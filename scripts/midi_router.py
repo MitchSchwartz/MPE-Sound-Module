@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Mapping
 
@@ -47,13 +47,17 @@ from midi_translate import ClassicToMpe  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+from patch_browser.midi_routing import (  # noqa: E402
+    TARGET_SAMPLER,
+    TARGET_SURGE,
+    device_display_name,
+    device_key,
+)
 from patch_browser.pressure_midi import remap_midi_message  # noqa: E402
 
 
 # --- the sampler target -------------------------------------------------------
 
-TARGET_SURGE = "surge"
-TARGET_SAMPLER = "sampler"
 KIND_SAMPLER = "sampler"
 
 DEFAULT_SAMPLER_SF2 = "/usr/share/sounds/sf2/FluidR3_GM.sf2"
@@ -70,12 +74,21 @@ class SamplerConfig:
     Off by default, and while off nothing in this module or the daemon
     behaves differently: `is_sampler_source` is False for every port.
     `channel` is zero-based here (the env is 1-16, as a player counts).
+
+    `routes` are the per-device choices saved from the touch menu
+    ({device key: target}, `patch_browser.midi_routing`). They are not in the
+    environment: `from_env` leaves them empty and the daemon adds them with
+    `with_routes` whenever the saved file changes.
     """
 
     enabled: bool = False
     sources: tuple[str, ...] = ()
     channel: int | None = None
     soundfont: str = DEFAULT_SAMPLER_SF2
+    routes: Mapping[str, str] = field(default_factory=dict, compare=False)
+
+    def with_routes(self, routes: Mapping[str, str]) -> "SamplerConfig":
+        return replace(self, routes=dict(routes))
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "SamplerConfig":
@@ -104,14 +117,22 @@ def is_sampler_source(
 ) -> bool:
     """THE decision: does everything this input port plays go to FluidSynth?
 
-    The only place the question is answered. Port selection and binding both
-    ask here, so they cannot disagree. An excluded port is never a source
-    (exclusion beats the match), and with the sampler off nothing is.
+    The only place the question is answered. Port selection, binding and the
+    menu's rows all ask here, so they cannot disagree. In order:
+
+      1. the sampler off: nothing is a source
+      2. an excluded port: never a source
+      3. a saved route for this device (the touch menu): that route
+      4. the `MPE_SAMPLER_SOURCES` list: a match is a source
+      5. otherwise Surge
     """
     if sampler is None or not sampler.enabled:
         return False
     if is_router_excluded(port_name, extra_exclusions):
         return False
+    saved = sampler.routes.get(device_key(port_name))
+    if saved is not None:
+        return saved == TARGET_SAMPLER
     lowered = port_name.lower()
     return any(token in lowered for token in sampler.sources)
 
@@ -266,6 +287,54 @@ def select_router_ports(
             continue
         selected.append(name)
     return selected
+
+
+def routable_devices(
+    port_names,
+    bound: Mapping[str, SourceBinding],
+    *,
+    sampler: SamplerConfig | None,
+    extra_exclusions=(),
+    classify: Callable[[str], Classification],
+) -> list[dict]:
+    """The rows of the routing menu: every connected controller, once.
+
+    A controller is any input port the router does not exclude, so the menu and
+    the binding share one exclusion list. `bound` maps port name to the open
+    binding; a port nobody bound (classic routing off) is still listed, marked
+    `bound: False`, with the target it would take. The kind is the controller's
+    (mpe/classic), never "sampler".
+    """
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for name in port_names:
+        if is_router_excluded(name, extra_exclusions):
+            continue
+        key = device_key(name)
+        if key in seen:
+            continue
+        seen.add(key)
+        binding = bound.get(name)
+        if binding is not None:
+            target = binding.target
+            kind = binding.kind if binding.kind != KIND_SAMPLER else classify(name).kind
+        else:
+            target = (
+                TARGET_SAMPLER
+                if is_sampler_source(name, sampler, extra_exclusions)
+                else TARGET_SURGE
+            )
+            kind = classify(name).kind
+        rows.append(
+            {
+                "key": key,
+                "name": device_display_name(name),
+                "kind": kind,
+                "target": target,
+                "bound": binding is not None,
+            }
+        )
+    return rows
 
 
 # Reconnect outcomes.

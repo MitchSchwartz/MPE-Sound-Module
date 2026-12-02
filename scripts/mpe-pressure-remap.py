@@ -27,6 +27,11 @@ from patch_browser.midi_sync import (  # noqa: E402
     resolve_quantize_grid_ticks,
     should_schedule,
 )
+from patch_browser.midi_routing import (  # noqa: E402
+    load_routes,
+    store_stamp,
+    write_live_devices,
+)
 from patch_browser.patch_pressure import PatchPressureStore  # noqa: E402
 from patch_browser.pedal_fade import PedalFade  # noqa: E402
 from patch_browser.poly_voice_tracker import (  # noqa: E402
@@ -61,7 +66,9 @@ from midi_router import (  # noqa: E402
     all_notes_off_messages,
     bind_source,
     find_sampler_port_index,
+    is_sampler_source,
     reconnect_decision,
+    routable_devices,
     select_router_ports,
     startup_report,
 )
@@ -143,7 +150,13 @@ class PressureRemapDaemon:
         self._clock = time.monotonic
         # Sampler engine (FluidSynth). Off unless MPE_SAMPLER is set; while off
         # no second MidiOut is ever created and nothing below changes.
-        self._sampler_cfg = SamplerConfig.from_env()
+        # Env first, then the routes saved from the touch menu on top
+        # (patch_browser.midi_routing): saved route > env list > Surge.
+        self._routes_stamp = store_stamp()
+        self._sampler_cfg = SamplerConfig.from_env().with_routes(load_routes())
+        # What the menu was last told (None = never, or the write failed).
+        self._published_devices: tuple | None = None
+        self._publish_warned = False
         self._sampler_out = None
         self._sampler_port_name: str | None = None
         self._sampler_warned = False
@@ -563,18 +576,7 @@ class PressureRemapDaemon:
             except Exception as exc:
                 print(f"Warning: could not open MIDI in {name!r}: {exc}", flush=True)
                 continue
-            binding = bind_source(
-                name,
-                classification,
-                sampler=self._sampler_cfg,
-                extra_exclusions=EXTRA_EXCLUSIONS,
-                on_promote=lambda port: print(
-                    f"  Reclassified: {port} → mpe "
-                    "(per-note bend on separate channels; it never announced "
-                    "itself, so it was bound as classic)",
-                    flush=True,
-                ),
-            )
+            binding = self._make_binding(name, classification)
             midi_in.set_callback(self._make_callback(binding))
             self._inputs.append(midi_in)
             self._bindings.append(binding)
@@ -586,20 +588,117 @@ class PressureRemapDaemon:
                 else f"{classification.kind}: {classification.reason}"
             )
             print(f"  Listening: {name}  [{label}]", flush=True)
-            # Surge holds bend, pressure and timbre per member channel for the
-            # life of the process, and nothing clears them (plan §7.9). A
-            # translator can prime a channel it has written before, but it
-            # cannot know what an earlier device -- or an earlier run of this
-            # one -- left behind, so the zone is written once at bind.
-            # MEASURED 2026-10-10: the appliance was playing notes a semitone
-            # or two off, with no bend anywhere in the stream Surge received,
-            # because one earlier use of the wheel had left channels bent.
-            # Sending exactly this cleared it.
-            if binding.translator is not None:
-                for reset_msg in binding.translator.zone_reset():
-                    self._send(reset_msg)
+            self._reset_surge_zone(binding)
         self._connected_port_names = tuple(sorted(connected))
         return opened
+
+    def _make_binding(self, name: str, classification) -> SourceBinding:
+        return bind_source(
+            name,
+            classification,
+            sampler=self._sampler_cfg,
+            extra_exclusions=EXTRA_EXCLUSIONS,
+            on_promote=lambda port: print(
+                f"  Reclassified: {port} → mpe "
+                "(per-note bend on separate channels; it never announced "
+                "itself, so it was bound as classic)",
+                flush=True,
+            ),
+        )
+
+    def _reset_surge_zone(self, binding: SourceBinding) -> None:
+        # Surge holds bend, pressure and timbre per member channel for the
+        # life of the process, and nothing clears them (plan §7.9). A
+        # translator can prime a channel it has written before, but it
+        # cannot know what an earlier device -- or an earlier run of this
+        # one -- left behind, so the zone is written once at bind, and again
+        # when a device moves to Surge from the sampler.
+        # MEASURED 2026-10-10: the appliance was playing notes a semitone
+        # or two off, with no bend anywhere in the stream Surge received,
+        # because one earlier use of the wheel had left channels bent.
+        # Sending exactly this cleared it.
+        if binding.translator is not None:
+            for reset_msg in binding.translator.zone_reset():
+                self._send(reset_msg)
+
+    # --- routes saved from the touch menu --------------------------------------
+
+    def _refresh_routes(self) -> bool:
+        """Pick up a changed routing file: one stat() per reconnect check, a
+        read only when its mtime moved. True when routes were reloaded."""
+        stamp = store_stamp()
+        if stamp == self._routes_stamp:
+            return False
+        self._routes_stamp = stamp
+        self._sampler_cfg = self._sampler_cfg.with_routes(load_routes())
+        print("MIDI routing changed", flush=True)
+        return True
+
+    def _release_binding(self, binding: SourceBinding) -> None:
+        """End whatever a device is holding on its OLD target, before its next
+        message can go to the new one -- a note-off routed to the new target
+        would never reach the voice that is still sounding."""
+        if binding.targets_sampler:
+            self._sampler_all_notes_off()
+            return
+        for msg in binding.reset():
+            self._send(msg)
+        self._release_pedal_held()
+
+    def _rebind_changed_targets(self) -> None:
+        """Move only the devices whose target changed; the others keep their
+        open port, binding and held notes. The ports stay open: only the
+        callback's binding is swapped."""
+        for index, old in enumerate(self._bindings):
+            wants_sampler = is_sampler_source(
+                old.port_name, self._sampler_cfg, EXTRA_EXCLUSIONS
+            )
+            if wants_sampler == old.targets_sampler:
+                continue
+            self._release_binding(old)
+            classification = classify_port(
+                old.port_name, override=override_for(old.port_name, MIDI_OVERRIDES)
+            )
+            new = self._make_binding(old.port_name, classification)
+            midi_in = self._inputs[index]
+            try:
+                midi_in.cancel_callback()
+            except Exception:
+                pass
+            midi_in.set_callback(self._make_callback(new))
+            self._bindings[index] = new
+            self._reset_surge_zone(new)
+            print(
+                f"  Routed: {old.port_name}  → "
+                f"{'sampler' if new.targets_sampler else 'surge'}",
+                flush=True,
+            )
+
+    def _publish_devices(self, ports) -> None:
+        """Tell the touch menu what is connected and where it goes. Written
+        only when it changed, and never allowed to take the router down."""
+        bound = {b.port_name: b for b in self._bindings}
+        rows = routable_devices(
+            list(ports),
+            bound,
+            sampler=self._sampler_cfg,
+            extra_exclusions=EXTRA_EXCLUSIONS,
+            classify=lambda name: classify_port(
+                name, override=override_for(name, MIDI_OVERRIDES)
+            ),
+        )
+        snapshot = (self._sampler_cfg.enabled, tuple(tuple(r.items()) for r in rows))
+        if snapshot == self._published_devices:
+            return
+        try:
+            write_live_devices(rows, sampler_enabled=self._sampler_cfg.enabled)
+        except OSError as exc:
+            if not self._publish_warned:
+                self._publish_warned = True
+                print(f"Warning: could not publish MIDI devices: {exc!r}", flush=True)
+            return
+        self._publish_warned = False
+        self._published_devices = snapshot
 
     def _selected_port_names(self, ports) -> list[str]:
         return select_router_ports(
@@ -610,9 +709,6 @@ class PressureRemapDaemon:
             sampler=self._sampler_cfg,
         )
 
-    def _router_ports_on_bus(self, probe) -> tuple[str, ...]:
-        return tuple(sorted(self._selected_port_names(probe.get_ports())))
-
     def _maybe_reconnect_inputs(self, probe) -> None:
         now = time.monotonic()
         if now < self._next_reconnect_check:
@@ -620,15 +716,21 @@ class PressureRemapDaemon:
         self._next_reconnect_check = now + RECONNECT_POLL_S
 
         self._maintain_sampler_out()
-        desired = self._router_ports_on_bus(probe)
+        routes_changed = self._refresh_routes()
+        ports = list(probe.get_ports())
+        desired = tuple(sorted(self._selected_port_names(ports)))
         action = reconnect_decision(
             desired, self._connected_port_names, have_inputs=bool(self._inputs)
         )
         if action == RECONNECT_IDLE:
+            if routes_changed:
+                self._rebind_changed_targets()
+            self._publish_devices(ports)
             return
         if action == RECONNECT_CLOSE:
             print("No MIDI inputs on bus — closing stale inputs", flush=True)
             self._close_inputs()
+            self._publish_devices(ports)
             return
 
         print(
@@ -644,6 +746,7 @@ class PressureRemapDaemon:
             return
         if opened == 0:
             print("Warning: ports seen on bus but no MIDI inputs opened", flush=True)
+        self._publish_devices(ports)
 
     def run(self) -> int:
         try:
@@ -697,6 +800,7 @@ class PressureRemapDaemon:
         )
         if report:
             print(f"{report}", flush=True)
+        self._publish_devices(probe.get_ports())
 
         try:
             while True:

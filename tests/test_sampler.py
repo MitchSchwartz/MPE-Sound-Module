@@ -248,11 +248,17 @@ class DaemonCase(unittest.TestCase):
         FakeMidiOut.ports = []
         self._tmp = tempfile.TemporaryDirectory()
         tmp = Path(self._tmp.name)
+        # The saved routing and the published device list live in the temp
+        # dir: a test never reads the real home or writes /run/mpe.
+        self.routing_file = tmp / "routing.json"
+        self.live_devices_file = tmp / "devices.state"
         env = {"MPE_PEDAL_FADE_S": "3", "MPE_PEDAL_RELEASE_FADE_S": "0"}
         env.update(self.env)
         self.module = _load_daemon()
         fake_rtmidi = types.SimpleNamespace(MidiOut=FakeMidiOut)
         for p in (
+            mock.patch("patch_browser.midi_routing.ROUTING_FILE", self.routing_file),
+            mock.patch("patch_browser.midi_routing.LIVE_DEVICES_FILE", self.live_devices_file),
             mock.patch("patch_browser.poly_voice_tracker.FADE_REQUEST_FILE", tmp / "req.json"),
             mock.patch("patch_browser.poly_voice_tracker.VOICE_TRACKER_FILE", tmp / "ledger.json"),
             mock.patch("builtins.print"),
