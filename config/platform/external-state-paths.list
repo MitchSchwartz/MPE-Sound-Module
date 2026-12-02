@@ -26,6 +26,7 @@ surge-cli-calibration.log
 .patch_browser_hold.json
 .patch_browser_last_patch.json
 .patch_browser_metadata.json
+.patch_browser_midi_routing.json
 .patch_browser_normalization.json
 .patch_browser_poly_state.json
 .patch_browser_pressure.json

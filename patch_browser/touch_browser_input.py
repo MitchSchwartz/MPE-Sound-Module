@@ -42,6 +42,7 @@ class TouchBrowserInputMixin:
             Screen.BRIGHTNESS_MODAL,
             Screen.WIFI_MODAL,
             Screen.MIDI_SYNC_MODAL,
+            Screen.MIDI_ROUTING_MODAL,
             Screen.FX_EFFECT_MODAL,
         }
     )
@@ -80,6 +81,8 @@ class TouchBrowserInputMixin:
             self._close_wifi_modal()
         elif state == Screen.MIDI_SYNC_MODAL:
             self._close_midi_sync_modal()
+        elif state == Screen.MIDI_ROUTING_MODAL:
+            self._close_midi_routing_modal()
         elif state == Screen.FX_EFFECT_MODAL:
             self._close_fx_effect_modal()
 
@@ -106,6 +109,7 @@ class TouchBrowserInputMixin:
             Screen.BRIGHTNESS_MODAL,
             Screen.WIFI_MODAL,
             Screen.MIDI_SYNC_MODAL,
+            Screen.MIDI_ROUTING_MODAL,
         )
         overlay_modal = self.screen_state in (
             Screen.CONTEXT_MENU,
@@ -152,6 +156,8 @@ class TouchBrowserInputMixin:
                 self._draw_wifi_modal()
             elif self.screen_state == Screen.MIDI_SYNC_MODAL:
                 self._draw_midi_sync_modal()
+            elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
+                self._draw_midi_routing_modal()
         elif overlay_modal:
             self._draw_browser()
             if self.screen_state == Screen.CONTEXT_MENU:
@@ -317,6 +323,8 @@ class TouchBrowserInputMixin:
 
         if self._settings_rect_hit(self.settings_audio_drill_rect, local_pos):
             return "audio_drill"
+        if self._settings_rect_hit(self.midi_routing_row_rect, local_pos):
+            return "midi_routing"
         wheel_rect = getattr(self, "mod_wheel_row_rect", None)
         if wheel_rect is not None and self._settings_rect_hit(wheel_rect, local_pos):
             return "mod_wheel"
@@ -385,6 +393,8 @@ class TouchBrowserInputMixin:
                 self, "_surge_audio_switching", False
             ):
                 self._open_audio_output_modal()
+        elif hit == "midi_routing":
+            self._open_midi_routing_modal()
         elif hit == "wifi":
             if not getattr(self, "_wifi_busy", False):
                 self._open_wifi_modal()
@@ -859,6 +869,8 @@ class TouchBrowserInputMixin:
                 self._handle_wifi_modal_pointer_down(event.pos)
             elif self.screen_state == Screen.MIDI_SYNC_MODAL:
                 self._handle_midi_sync_modal_pointer_down(event.pos)
+            elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
+                self._handle_midi_routing_modal_pointer_down(event.pos)
             elif self.screen_state == Screen.FX_EFFECT_MODAL:
                 self._handle_fx_effect_modal_pointer_down(event.pos)
             elif self.screen_state == Screen.BROWSER:
@@ -905,6 +917,8 @@ class TouchBrowserInputMixin:
                 self._handle_wifi_modal_pointer_up(event.pos)
             elif self.screen_state == Screen.MIDI_SYNC_MODAL:
                 self._handle_midi_sync_modal_pointer_up(event.pos)
+            elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
+                self._handle_midi_routing_modal_pointer_up(event.pos)
             elif self.screen_state == Screen.FX_EFFECT_MODAL:
                 self._handle_fx_effect_modal_pointer_up(event.pos)
             elif self.screen_state == Screen.BROWSER:

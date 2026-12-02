@@ -90,6 +90,10 @@ class TouchBrowserSettingsMixin:
         self.settings_audio_drill_rect = Rect(pad, y, inner_w, audio_h)
         y += audio_h + SETTINGS_ROW_GAP
 
+        routing_h = self._settings_chevron_row_height("MIDI routing", None, inner_w)
+        self.midi_routing_row_rect = Rect(pad, y, inner_w, routing_h)
+        y += routing_h + SETTINGS_ROW_GAP
+
         self.mod_wheel_row_rect = Rect(pad, y, 0, 0)
         policy = getattr(self, "fx_policy", None)
         if policy is not None and policy.enabled:
@@ -172,6 +176,7 @@ class TouchBrowserSettingsMixin:
         y = SETTINGS_ROW_GAP
         self._settings_section_headers = []
         self.settings_audio_drill_rect = Rect(pad, y, 0, 0)
+        self.midi_routing_row_rect = Rect(pad, y, 0, 0)
         self.mod_wheel_row_rect = Rect(pad, y, 0, 0)
         self.settings_advanced_header_rect = Rect(pad, y, 0, 0)
         self.brightness_row_rect = Rect(pad, y, 0, 0)
@@ -504,6 +509,13 @@ class TouchBrowserSettingsMixin:
                 "Audio",
                 self._audio_settings_summary_lines(),
                 pressed=self._pressed("settings:audio_drill"),
+            )
+
+            self._draw_settings_chevron_row(
+                self._panel_local_to_screen(self.midi_routing_row_rect, scrolled=True),
+                "MIDI routing",
+                None,
+                pressed=self._pressed("settings:midi_routing"),
             )
 
             wheel_rect = getattr(self, "mod_wheel_row_rect", None)
