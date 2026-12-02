@@ -39,6 +39,7 @@ from midi_device import (  # noqa: E402
     KIND_MPE,
     BehaviouralMpeDetector,
     Classification,
+    is_routable_controller,
     is_router_excluded,
     parse_extra_exclusions,
 )
@@ -128,7 +129,7 @@ def is_sampler_source(
     """
     if sampler is None or not sampler.enabled:
         return False
-    if is_router_excluded(port_name, extra_exclusions):
+    if not is_routable_controller(port_name, extra_exclusions):
         return False
     saved = sampler.routes.get(device_key(port_name))
     if saved is not None:
@@ -308,7 +309,7 @@ def routable_devices(
     rows: list[dict] = []
     seen: set[str] = set()
     for name in port_names:
-        if is_router_excluded(name, extra_exclusions):
+        if not is_routable_controller(name, extra_exclusions):
             continue
         key = device_key(name)
         if key in seen:

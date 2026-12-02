@@ -226,12 +226,14 @@ class RoutableDevices(unittest.TestCase):
         rows = self.rows([LUMI, LOOPER, THROUGH, APC_MK1])
         self.assertEqual([r["key"] for r in rows], [LUMI_KEY])
 
-    def test_the_looper_is_excluded_by_the_routers_own_list_not_a_second_one(self):
-        """One exclusion list answers 'is this a controller?' for binding and menu."""
+    def test_the_looper_stays_bound_by_the_router_and_is_only_hidden_from_the_menu(self):
+        """Hiding the looper from the menu must not change what the live router
+        binds: its port still reaches Surge as it did before the menu existed."""
         import midi_device
-        self.assertTrue(midi_device.is_router_excluded(LOOPER))
+        self.assertFalse(midi_device.is_router_excluded(LOOPER))
+        self.assertFalse(midi_device.is_routable_controller(LOOPER))
         self.assertEqual(mr.select_router_ports(
-            [LUMI, LOOPER], route_classic=True, is_mpe_port=lambda n: False), [LUMI])
+            [LUMI, LOOPER], route_classic=True, is_mpe_port=lambda n: False), [LUMI, LOOPER])
 
     def test_two_identical_controllers_are_one_row(self):
         rows = self.rows([LUMI, LUMI.replace("32:0", "33:0")])
@@ -411,12 +413,14 @@ class RebindOnChange(RoutingDaemon):
         self.assertEqual(self.surge, self.binding(KEYS).translator.zone_reset())
         self.assertTrue(self.surge)
 
-    def test_moving_to_the_sampler_sends_nothing_to_surge_but_the_release(self):
+    def test_an_mpe_device_moving_off_surge_ends_its_voices_there(self):
+        """No translator tracks an MPE device's notes, so a held one would ring
+        on in Surge after the move. All-notes-off on every channel ends it."""
         self.tick()
         self.surge.clear()
-        self.route(LUMI_KEY, "sampler")   # an MPE device: no translator, nothing held
+        self.route(LUMI_KEY, "sampler")
         self.tick()
-        self.assertEqual(self.surge, [])
+        self.assertEqual(self.surge, mr.all_notes_off_messages())
 
     def test_an_unchanged_store_is_not_even_read(self):
         self.tick()
@@ -457,7 +461,8 @@ class RebindOnChange(RoutingDaemon):
         self.ports = [LUMI, KEYS, LOOPER]
         self.route(routing.device_key(LOOPER), "sampler")
         self.tick()
-        self.assertEqual(sorted(b.port_name for b in self.daemon._bindings), sorted([LUMI, KEYS]))
+        self.assertEqual(sorted(b.port_name for b in self.daemon._bindings), sorted([LUMI, KEYS, LOOPER]))
+        self.assertFalse(self.binding(LOOPER).targets_sampler, "the looper is not routable")
 
     def test_a_route_to_an_unselected_port_binds_it(self):
         """Classic routing off: a keyboard is not bound until it is sent to the sampler."""

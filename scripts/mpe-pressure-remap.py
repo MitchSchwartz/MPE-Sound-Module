@@ -644,6 +644,13 @@ class PressureRemapDaemon:
         for msg in binding.reset():
             self._send(msg)
         self._release_pedal_held()
+        if binding.translator is None:
+            # An MPE device's notes are tracked by nobody here (no translator),
+            # so its held voices would ring on in Surge after the move. CC 123
+            # on every channel ends them -- and any other controller's held
+            # Surge notes with them, a cost paid only at a deliberate menu tap.
+            for msg in all_notes_off_messages():
+                self._send_to_surge(msg)
 
     def _rebind_changed_targets(self) -> None:
         """Move only the devices whose target changed; the others keep their

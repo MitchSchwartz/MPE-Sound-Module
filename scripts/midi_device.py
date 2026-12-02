@@ -178,18 +178,28 @@ def classify_port(
 #                     The token is "apc mini midi", not "apc mini": the latter
 #                     would also swallow the mk2's Notes port, which is the one
 #                     APC port that IS meant to reach the synth.
-#   mpe-looper        SooperLooper's own ALSA client and the looper's APC
-#                     subscription clients (`mpe-looper-apc-*`). They are the
-#                     looper talking, not a controller: binding one made it a
-#                     "classic keyboard" the router fed to Surge, and listed it
-#                     in the MIDI routing menu as an instrument to route.
 ROUTER_PORT_EXCLUSIONS = (
     "midi through",
     "rtmidi output",
     "apc mini mk2 control",
     "apc mini midi",
-    "mpe-looper",
 )
+
+# Ports the router binds but that are not instruments a player routes: the
+# looper's own ALSA client (`mpe-looper:sooperlooper`, `mpe-looper-apc-*`).
+# Kept bound -- what it sends today still reaches Surge (realtime clock bytes
+# pass through when MPE_MIDI_CLOCK_THROUGH is on) -- and only hidden from the
+# MIDI routing menu. Moving one into ROUTER_PORT_EXCLUSIONS is a behaviour
+# change to the live router and needs its own evidence.
+NOT_ROUTABLE_PORTS = ("mpe-looper",)
+
+
+def is_routable_controller(port_name: str, extra=()) -> bool:
+    """Should this port get a row in the MIDI routing menu?"""
+    if is_router_excluded(port_name, extra):
+        return False
+    lowered = port_name.lower()
+    return not any(token in lowered for token in NOT_ROUTABLE_PORTS)
 
 
 def is_router_excluded(port_name: str, extra=()) -> bool:
