@@ -56,8 +56,11 @@ from midi_device import (  # noqa: E402
 from midi_router import (  # noqa: E402
     RECONNECT_CLOSE,
     RECONNECT_IDLE,
+    SamplerConfig,
     SourceBinding,
+    all_notes_off_messages,
     bind_source,
+    find_sampler_port_index,
     reconnect_decision,
     select_router_ports,
     startup_report,
@@ -138,6 +141,16 @@ class PressureRemapDaemon:
         # (patch_browser/pedal_fade.py) and pedal-held notes end on a deadline.
         self._pedal = PedalFade.from_env()
         self._clock = time.monotonic
+        # Sampler engine (FluidSynth). Off unless MPE_SAMPLER is set; while off
+        # no second MidiOut is ever created and nothing below changes.
+        self._sampler_cfg = SamplerConfig.from_env()
+        self._sampler_out = None
+        self._sampler_port_name: str | None = None
+        self._sampler_warned = False
+
+    @property
+    def _sampler_connected(self) -> bool:
+        return self._sampler_port_name is not None
 
     def _refresh_floor(self) -> None:
         from patch_browser.patch_pressure import LIVE_STATE_FILE
@@ -249,7 +262,106 @@ class PressureRemapDaemon:
             except Exception as exc:  # Surge may already be gone at exit
                 print(f"Warning: pedal release failed: {exc!r}", flush=True)
 
+    # --- sampler output ------------------------------------------------------
+    #
+    # Sampler messages never enter _send: not the pedal filter (the remapper
+    # owns sustain for Surge only), not the voice tracker (the governor sheds
+    # Surge's polyphony and must not count or release FluidSynth's notes).
+
+    def _sampler_outage(self, why: str) -> None:
+        """Mark the sampler unavailable; one warning per outage."""
+        self._sampler_port_name = None
+        if not self._sampler_warned:
+            self._sampler_warned = True
+            print(
+                f"Warning: sampler unavailable ({why}) — dropping its messages "
+                "until it returns",
+                flush=True,
+            )
+
+    def _maintain_sampler_out(self) -> None:
+        """Open, reopen or drop the sampler port to match the ALSA bus.
+
+        Called from the existing reconnect check (RECONNECT_POLL_S) and once at
+        startup: no thread, no timer, no subprocess. ALSA accepts a write to a
+        port nobody is subscribed to without complaint, so a vanished engine
+        is only visible by looking at the port list -- and a restarted one
+        (new client id, same name) by its name changing.
+        """
+        if not self._sampler_cfg.enabled:
+            return
+        import rtmidi
+
+        if self._sampler_out is None:
+            self._sampler_out = rtmidi.MidiOut()
+        ports = list(self._sampler_out.get_ports())
+        index = find_sampler_port_index(ports)
+        if index is None:
+            if self._sampler_connected:
+                try:
+                    self._sampler_out.close_port()
+                except Exception:
+                    pass
+            if self._sampler_connected or not self._sampler_warned:
+                self._sampler_outage("port not on the ALSA bus")
+            return
+        if self._sampler_port_name == ports[index]:
+            return
+        try:
+            self._sampler_out.close_port()
+        except Exception:
+            pass
+        try:
+            self._sampler_out.open_port(index)
+        except Exception as exc:
+            self._sampler_outage(f"open failed: {exc!r}")
+            return
+        self._sampler_port_name = ports[index]
+        self._sampler_warned = False
+        print(f"Sampler: output → {ports[index]!r}", flush=True)
+
+    def _emit_to_sampler(self, binding: SourceBinding, message: list[int]) -> None:
+        try:
+            out_msgs = binding.apply(message, self._floor)
+        except (TypeError, ValueError, IndexError) as exc:
+            print(f"Warning: skipping bad MIDI message {message!r}: {exc}", flush=True)
+            return
+        if not self._sampler_connected:
+            # Dropped, never redirected: a drum pad must not play Surge.
+            if not self._sampler_warned:
+                self._sampler_outage("no output port")
+            return
+        for out_msg in out_msgs:
+            try:
+                self._sampler_out.send_message(out_msg)
+            except Exception as exc:
+                self._sampler_outage(f"send failed: {exc!r}")
+                return
+
+    def _sampler_all_notes_off(self) -> None:
+        if not self._sampler_connected:
+            return
+        for msg in all_notes_off_messages():
+            try:
+                self._sampler_out.send_message(msg)
+            except Exception:
+                return
+
+    def _close_sampler_out(self) -> None:
+        if self._sampler_out is None:
+            return
+        for step in ("close_port", "delete"):
+            try:
+                getattr(self._sampler_out, step)()
+            except Exception:
+                pass
+        self._sampler_out = None
+        self._sampler_port_name = None
+
     def _emit_message(self, binding: SourceBinding, message: list[int]) -> None:
+        if binding.targets_sampler:
+            self._emit_to_sampler(binding, message)
+            return
         if self._out is None:
             return
         try:
@@ -330,6 +442,11 @@ class PressureRemapDaemon:
     ) -> None:
         if not raw:
             return
+        if binding.targets_sampler:
+            # Straight through, now: the Surge-side offset, quantize grid,
+            # CC 1 router and clock policy are all about Surge.
+            self._emit_message(binding, raw)
+            return
         status = raw[0]
         if self._pass_clock and is_realtime_clock_byte(status):
             self._emit_message(binding, raw)
@@ -397,6 +514,8 @@ class PressureRemapDaemon:
         # The pedal goes with its port: with the remapper owning sustain, a
         # pedal left down would otherwise hold every later release.
         self._release_pedal_held()
+        # Same reason for the sampler: nothing else would end a held sample.
+        self._sampler_all_notes_off()
         self._bindings = []
         for midi_in in self._inputs:
             # close_port() does NOT free the ALSA sequencer client — that is
@@ -447,6 +566,8 @@ class PressureRemapDaemon:
             binding = bind_source(
                 name,
                 classification,
+                sampler=self._sampler_cfg,
+                extra_exclusions=EXTRA_EXCLUSIONS,
                 on_promote=lambda port: print(
                     f"  Reclassified: {port} → mpe "
                     "(per-note bend on separate channels; it never announced "
@@ -459,10 +580,12 @@ class PressureRemapDaemon:
             self._bindings.append(binding)
             opened += 1
             connected.append(name)
-            print(
-                f"  Listening: {name}  [{classification.kind}: {classification.reason}]",
-                flush=True,
+            label = (
+                "sampler: all output goes to FluidSynth"
+                if binding.targets_sampler
+                else f"{classification.kind}: {classification.reason}"
             )
+            print(f"  Listening: {name}  [{label}]", flush=True)
             # Surge holds bend, pressure and timbre per member channel for the
             # life of the process, and nothing clears them (plan §7.9). A
             # translator can prime a channel it has written before, but it
@@ -484,6 +607,7 @@ class PressureRemapDaemon:
             route_classic=ROUTE_CLASSIC,
             is_mpe_port=is_roli_controller_port,
             extra_exclusions=EXTRA_EXCLUSIONS,
+            sampler=self._sampler_cfg,
         )
 
     def _router_ports_on_bus(self, probe) -> tuple[str, ...]:
@@ -495,6 +619,7 @@ class PressureRemapDaemon:
             return
         self._next_reconnect_check = now + RECONNECT_POLL_S
 
+        self._maintain_sampler_out()
         desired = self._router_ports_on_bus(probe)
         action = reconnect_decision(
             desired, self._connected_port_names, have_inputs=bool(self._inputs)
@@ -533,7 +658,7 @@ class PressureRemapDaemon:
         # show up, so nothing is gained by blocking here. Measured on the
         # appliance 2026-08-28: with no ROLI attached this wait ran here AND
         # in the wrapper, delaying a classic-only startup by 32 s.
-        if not ROUTE_CLASSIC:
+        if not ROUTE_CLASSIC and not self._sampler_cfg.enabled:
             wait_script = REPO_ROOT / "scripts" / "wait-for-usb-midi.sh"
             if wait_script.is_file():
                 subprocess.run(["bash", str(wait_script)], check=False)
@@ -565,6 +690,7 @@ class PressureRemapDaemon:
             flush=True,
         )
 
+        self._maintain_sampler_out()
         probe = rtmidi.MidiIn()
         report = startup_report(
             self._open_inputs(probe), roli_on_bus=lsusb_has_roli()
@@ -581,6 +707,7 @@ class PressureRemapDaemon:
             return 0
         finally:
             self._close_inputs()
+            self._close_sampler_out()
 
 
 def _raise_keyboard_interrupt(_signum, _frame) -> None:
