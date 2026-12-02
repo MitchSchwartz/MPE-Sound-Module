@@ -1,0 +1,45 @@
+[Unit]
+Description=MPE sample player (FluidSynth as a JACK client beside Surge XT)
+After=mpe-jackd.service surge-xt-cli.service
+Wants=mpe-jackd.service
+PartOf=mpe-jackd.service
+# Opt-in, and in NEITHER list in install-units.sh — same reasoning as
+# mpe-live-monitor: start-sampler.sh gates on MPE_SAMPLER and exits 0 when off
+# (or when the soundfont is missing), so leaving it enabled is safe, while
+# listing it in DISABLED would `systemctl disable` it on every deploy with the
+# flag still set. Enable only after MPE_SAMPLER=1 in /etc/mpe/mpe.env.
+
+[Service]
+Type=simple
+User=@MPE_PI_USER@
+WorkingDirectory=@MPE_MODULE_REPO@
+EnvironmentFile=-/etc/mpe/mpe.env
+RuntimeDirectory=mpe
+RuntimeDirectoryPreserve=yes
+LimitRTPRIO=95
+LimitMEMLOCK=infinity
+ExecStart=@MPE_MODULE_REPO@/scripts/start-sampler.sh
+# Wiring the engine's outputs is the routing authority's job, done by the
+# script below (also run once at start by start-sampler.sh). Running it on stop
+# too keeps the same repair path every other JACK leaf client in this
+# appliance uses; it never disconnects anything. The `-` prefix keeps a
+# failure here from masking why the unit stopped.
+ExecStopPost=-@MPE_MODULE_REPO@/scripts/restore-direct-monitor-path.sh
+# Off and missing-soundfont exit 0 and so are not restarted. A crash or jackd
+# going away is non-zero and is.
+Restart=on-failure
+RestartSec=3
+# JACK leaf client — must not inherit 90s default when jackd tears down first.
+TimeoutStopSec=5
+KillMode=mixed
+StandardOutput=journal
+StandardError=journal
+
+# --- Audio cores (2026-08-21 hygiene baseline) --------------------------------
+# A JACK client's process callback is in the audio path like the other leaf
+# clients', so it sits on the same cores. One synthesis core
+# (synth.cpu-cores=1), at most 16 voices.
+CPUAffinity=2 3
+
+[Install]
+WantedBy=multi-user.target

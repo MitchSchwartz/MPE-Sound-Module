@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Start the sample player: FluidSynth as a JACK client beside Surge XT.
+#
+# Which MIDI devices feed it is the router's business (mpe-pressure-remap.py,
+# MPE_SAMPLER_SOURCES); this script only runs the engine. Settings, all from
+# /etc/mpe/mpe.env:
+#   MPE_SAMPLER      1 to run it. Anything else, or unset: exit 0 and say so.
+#   MPE_SAMPLER_SF2  soundfont path (default: Debian's fluid-soundfont-gm).
+#
+# Both "off" and "no soundfont" exit 0, not non-zero: the unit has
+# Restart=on-failure, so a failure exit would loop every few seconds forever
+# on a machine where the answer will not change. The line below is the report.
+#
+# Audio: phase 1 sends mpe-sampler:left/right straight to system:playback_1/2.
+# Not through the FX host, not looped, not metered. That edge is decided by
+# patch_browser/audio_routing.py (sampler_edges) and applied by
+# restore-direct-monitor-path.sh; nothing here connects a port.
+#
+# --check answers "would this start?" without reaching the binary.
+set -euo pipefail
+
+CHECK_ONLY=0
+if [ "${1:-}" = "--check" ]; then
+    CHECK_ONLY=1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"
+# shellcheck source=lib/paths.sh
+source "$SCRIPT_DIR/lib/paths.sh"
+# shellcheck source=lib/audio-engine.sh
+source "$SCRIPT_DIR/lib/audio-engine.sh"
+
+say() { echo "mpe-sampler: $*"; }
+
+case "${MPE_SAMPLER:-0}" in
+    "" | 0)
+        say "MPE_SAMPLER=0 — sampler engine is off, nothing to start"
+        exit 0
+        ;;
+esac
+
+SF2="${MPE_SAMPLER_SF2:-/usr/share/sounds/sf2/FluidR3_GM.sf2}"
+if [ ! -r "$SF2" ]; then
+    say "soundfont not found or unreadable: $SF2 — not starting (install fluid-soundfont-gm or set MPE_SAMPLER_SF2)"
+    exit 0
+fi
+
+if ! command -v fluidsynth >/dev/null 2>&1; then
+    say "ERROR: fluidsynth is not installed — not starting (apt install fluidsynth)"
+    exit 0
+fi
+
+if [ "$CHECK_ONLY" -eq 1 ]; then
+    say "enabled: $SF2"
+    exit 0
+fi
+
+# Put the engine's outputs on playback once they exist. The routing authority
+# decides the edge; this only asks it to run. Bounded and one-shot: it runs at
+# engine start, never on a timer. MPE_SAMPLER_WIRE=0 skips it (tests).
+if [ "${MPE_SAMPLER_WIRE:-1}" != "0" ]; then
+    (
+        for _ in $(seq 1 40); do
+            if mpe_jack_lsp 2>/dev/null | grep -q '^mpe-sampler:'; then
+                "$SCRIPT_DIR/restore-direct-monitor-path.sh" || true
+                exit 0
+            fi
+            sleep 0.5
+        done
+        say "engine did not appear on the JACK graph within 20 s — not wired"
+    ) &
+fi
+
+# stdin is held open by a FIFO this process opens read-write, instead of
+# passing -i -s. fluidsynth exits at once under -i without -s, and -s starts
+# its TCP command server (a network listener, which this appliance does not
+# want). Without -i it runs its interactive shell on stdin; a descriptor that
+# is its own writer never reaches EOF, so the shell sits idle and the process
+# stays up. No helper process is left behind when the engine dies.
+STDIN_FIFO="$(mktemp -u)"
+mkfifo "$STDIN_FIFO"
+exec 3<>"$STDIN_FIFO"
+rm -f "$STDIN_FIFO"
+
+# Reverb and chorus off and polyphony 16: the CPU is spoken for (see AGENTS.md).
+# synth.gain 0.2 is fluidsynth's own default made explicit; it is the level
+# that matters on headphones. -r follows the JACK server, which must match.
+exec fluidsynth \
+    -a jack -m alsa_seq \
+    -r "$(mpe_jack_rate)" \
+    -o synth.reverb.active=0 \
+    -o synth.chorus.active=0 \
+    -o synth.polyphony=16 \
+    -o synth.cpu-cores=1 \
+    -o synth.gain=0.2 \
+    -o synth.lock-memory=1 \
+    -o audio.jack.autoconnect=0 \
+    -o audio.jack.id=mpe-sampler \
+    -o midi.alsa_seq.id=mpe-sampler \
+    "$SF2" <&3
