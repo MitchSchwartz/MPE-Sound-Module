@@ -508,3 +508,30 @@ class StartSamplerChoice(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SamplerUnitStoppedTests(unittest.TestCase):
+    def _run(self, stdout=None, exc=None):
+        from unittest import mock
+        from patch_browser import engine_slots
+        if exc is not None:
+            side = mock.patch.object(engine_slots.subprocess, "run", side_effect=exc)
+        else:
+            side = mock.patch.object(
+                engine_slots.subprocess, "run",
+                return_value=mock.Mock(stdout=stdout),
+            )
+        with side:
+            return engine_slots.sampler_unit_stopped()
+
+    def test_inactive_unit_reads_as_off(self):
+        self.assertTrue(self._run("LoadState=loaded\nActiveState=inactive\n"))
+
+    def test_missing_unit_reads_as_on(self):
+        self.assertFalse(self._run("LoadState=not-found\nActiveState=inactive\n"))
+
+    def test_active_unit_reads_as_on(self):
+        self.assertFalse(self._run("LoadState=loaded\nActiveState=active\n"))
+
+    def test_failed_query_reads_as_on(self):
+        self.assertFalse(self._run(exc=OSError("no systemctl")))

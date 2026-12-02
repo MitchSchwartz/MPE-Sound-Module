@@ -41,8 +41,9 @@ class TouchBrowserEngineSlotsMixin:
         self._engine_slot_key = None
         self._engine_slot_checked_at = -1e9
         self._engine_slot_patch = None
-        # Set by the picker's Off row. In memory only: a reboot starts the unit.
-        self.sampler_off = False
+        # Set by the picker's Off row; read once from the unit at start so a UI
+        # restart after Off still shows Off. A reboot starts the unit again.
+        self.sampler_off = slots.sampler_unit_stopped()
 
     # --- state -------------------------------------------------------------
 

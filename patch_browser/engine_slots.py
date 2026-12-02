@@ -262,6 +262,21 @@ def _control_sampler(verb: str) -> bool:
     return True
 
 
+def sampler_unit_stopped() -> bool:
+    """One query at UI start, so a UI restart after Off still shows Off.
+    Never called from a loop. Unknown (no systemctl, no such unit, timeout)
+    reads as running."""
+    try:
+        r = subprocess.run(
+            ["systemctl", "show", SAMPLER_UNIT, "-p", "LoadState", "-p", "ActiveState"],
+            check=False, capture_output=True, text=True, timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    props = dict(line.split("=", 1) for line in (r.stdout or "").splitlines() if "=" in line)
+    return props.get("LoadState") == "loaded" and props.get("ActiveState") in ("inactive", "deactivating")
+
+
 def restart_sampler() -> bool:
     """Also starts it when it was stopped (`restart` starts an inactive unit)."""
     return _control_sampler("restart")
