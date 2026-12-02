@@ -359,7 +359,7 @@ class PressureRemapDaemon:
         self._sampler_port_name = None
 
     def _emit_message(self, binding: SourceBinding, message: list[int]) -> None:
-        if binding.targets_sampler:
+        if getattr(binding, "targets_sampler", False):
             self._emit_to_sampler(binding, message)
             return
         if self._out is None:
@@ -442,7 +442,7 @@ class PressureRemapDaemon:
     ) -> None:
         if not raw:
             return
-        if binding.targets_sampler:
+        if getattr(binding, "targets_sampler", False):
             # Straight through, now: the Surge-side offset, quantize grid,
             # CC 1 router and clock policy are all about Surge.
             self._emit_message(binding, raw)
