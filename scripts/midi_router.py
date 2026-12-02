@@ -26,10 +26,11 @@ Two invariants this module exists to protect:
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -39,6 +40,7 @@ from midi_device import (  # noqa: E402
     BehaviouralMpeDetector,
     Classification,
     is_router_excluded,
+    parse_extra_exclusions,
 )
 from midi_translate import ClassicToMpe  # noqa: E402
 
@@ -46,6 +48,86 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from patch_browser.pressure_midi import remap_midi_message  # noqa: E402
+
+
+# --- the sampler target -------------------------------------------------------
+
+TARGET_SURGE = "surge"
+TARGET_SAMPLER = "sampler"
+KIND_SAMPLER = "sampler"
+
+DEFAULT_SAMPLER_SF2 = "/usr/share/sounds/sf2/FluidR3_GM.sf2"
+
+#: The ALSA sequencer client the engine unit registers (`midi.alsa_seq.id` in
+#: scripts/start-sampler.sh). Matched as a substring of the output port name.
+SAMPLER_CLIENT_NAME = "mpe-sampler"
+
+
+@dataclass(frozen=True)
+class SamplerConfig:
+    """The sampler's settings, parsed once from the environment.
+
+    Off by default, and while off nothing in this module or the daemon
+    behaves differently: `is_sampler_source` is False for every port.
+    `channel` is zero-based here (the env is 1-16, as a player counts).
+    """
+
+    enabled: bool = False
+    sources: tuple[str, ...] = ()
+    channel: int | None = None
+    soundfont: str = DEFAULT_SAMPLER_SF2
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> "SamplerConfig":
+        env = os.environ if env is None else env
+        return cls(
+            enabled=env.get("MPE_SAMPLER", "0").strip() not in ("", "0"),
+            sources=parse_extra_exclusions(env.get("MPE_SAMPLER_SOURCES")),
+            channel=_parse_channel(env.get("MPE_SAMPLER_CHANNEL")),
+            soundfont=(env.get("MPE_SAMPLER_SF2") or "").strip() or DEFAULT_SAMPLER_SF2,
+        )
+
+
+def _parse_channel(spec: str | None) -> int | None:
+    """1-16 -> 0-15. Anything else is "no rewrite", never a guess."""
+    try:
+        value = int((spec or "").strip())
+    except ValueError:
+        return None
+    return value - 1 if 1 <= value <= 16 else None
+
+
+def is_sampler_source(
+    port_name: str,
+    sampler: SamplerConfig | None,
+    extra_exclusions=(),
+) -> bool:
+    """THE decision: does everything this input port plays go to FluidSynth?
+
+    The only place the question is answered. Port selection and binding both
+    ask here, so they cannot disagree. An excluded port is never a source
+    (exclusion beats the match), and with the sampler off nothing is.
+    """
+    if sampler is None or not sampler.enabled:
+        return False
+    if is_router_excluded(port_name, extra_exclusions):
+        return False
+    lowered = port_name.lower()
+    return any(token in lowered for token in sampler.sources)
+
+
+def all_notes_off_messages() -> list[list[int]]:
+    """CC 123 on all sixteen channels: what the sampler is sent when inputs
+    close, so a yanked controller cannot leave a sample ringing."""
+    return [[0xB0 | channel, 123, 0] for channel in range(16)]
+
+
+def find_sampler_port_index(output_ports) -> int | None:
+    """Index of the engine's ALSA input port among rtmidi's output ports."""
+    for index, name in enumerate(output_ports):
+        if SAMPLER_CLIENT_NAME in name.lower():
+            return index
+    return None
 
 
 @dataclass
@@ -57,12 +139,19 @@ class SourceBinding:
     translator: ClassicToMpe | None = None
     detector: BehaviouralMpeDetector | None = None
     on_promote: Callable[[str], None] | None = None
+    target: str = TARGET_SURGE
+    #: Zero-based channel to rewrite channel-voice messages to; sampler only.
+    channel: int | None = None
     _seen: int = field(default=0, repr=False)
     _promoted: bool = field(default=False, repr=False)
 
     @property
     def was_promoted(self) -> bool:
         return self._promoted
+
+    @property
+    def targets_sampler(self) -> bool:
+        return self.target == TARGET_SAMPLER
 
     @property
     def is_classic(self) -> bool:
@@ -75,6 +164,8 @@ class SourceBinding:
     def apply(self, raw: list[int], floor: float) -> list[list[int]]:
         """Transform one inbound message into zero or more outbound ones."""
         self._seen += 1
+        if self.target == TARGET_SAMPLER:
+            return [self._to_sampler(raw)]
         if self.translator is None:
             # MPE path: byte-identical to the pre-router daemon.
             out = remap_midi_message(raw, floor)
@@ -87,6 +178,17 @@ class SourceBinding:
             return self._promote(raw, floor)
 
         return self.translator.translate(raw)
+
+    def _to_sampler(self, raw: list[int]) -> list[int]:
+        """Bytes in, bytes out. No remap, no translation, no promotion: the
+        sampler wants the controller's own stream. The one edit is the
+        optional channel rewrite (e.g. 10 for General MIDI drums), and it
+        touches channel-voice messages only -- system messages carry no
+        channel."""
+        out = list(raw)
+        if self.channel is not None and out and 0x80 <= out[0] < 0xF0:
+            out[0] = (out[0] & 0xF0) | self.channel
+        return out
 
     def _promote(self, raw: list[int], floor: float) -> list[list[int]]:
         """Switch to the MPE path mid-stream.
@@ -117,7 +219,16 @@ def bind_source(
     classification: Classification,
     *,
     on_promote: Callable[[str], None] | None = None,
+    sampler: SamplerConfig | None = None,
+    extra_exclusions=(),
 ) -> SourceBinding:
+    if is_sampler_source(port_name, sampler, extra_exclusions):
+        return SourceBinding(
+            port_name=port_name,
+            kind=KIND_SAMPLER,
+            target=TARGET_SAMPLER,
+            channel=sampler.channel,
+        )
     if classification.kind == KIND_CLASSIC:
         return SourceBinding(
             port_name=port_name,
@@ -135,6 +246,7 @@ def select_router_ports(
     route_classic: bool,
     is_mpe_port: Callable[[str], bool],
     extra_exclusions=(),
+    sampler: SamplerConfig | None = None,
 ) -> list[str]:
     """Which input ports the router binds, in order.
 
@@ -146,7 +258,11 @@ def select_router_ports(
     for name in port_names:
         if is_router_excluded(name, extra_exclusions):
             continue
-        if not route_classic and not is_mpe_port(name):
+        if (
+            not route_classic
+            and not is_mpe_port(name)
+            and not is_sampler_source(name, sampler, extra_exclusions)
+        ):
             continue
         selected.append(name)
     return selected
