@@ -36,6 +36,12 @@ THE RULES
     and its output reaches playback, on every channel. Both legs, exact names:
     an insert wired to playback with nothing feeding it is the silent
     instrument this rule was first written to catch.
+  * **The sampler** (FluidSynth, `mpe-sampler`) is not Surge's signal and is
+    not part of the trunk. When its client is on the graph its two outputs go
+    straight to `system:playback_N`: not through the FX host, not through the
+    live monitor, not into the loop inputs, not metered. It is invisible to
+    every rule above -- `surge_paths`, `fanout_source` and the monitor/trunk
+    "carrying" tests only ever look at Surge's and the inserts' ports.
   * **Exactly one path** from Surge to each destination. Two -- direct and
     through an insert at once -- is two copies of your playing.
 
@@ -80,6 +86,11 @@ LOOPER_CLIENT_DEFAULT = "mpe-looper"
 TRUNK_INSERT = "mpe-fx-host"
 #: The monitor-branch insert.
 MONITOR_INSERT = "mpe-live-monitor"
+#: The sample player (scripts/start-sampler.sh: `audio.jack.id=mpe-sampler`).
+#: Phase 1 sends it straight to playback; see `sampler_edges`.
+SAMPLER_CLIENT = "mpe-sampler"
+#: FluidSynth's stereo pair, named by the driver, not by us.
+SAMPLER_PORTS = {1: "left", 2: "right"}
 #: 15 usable max -- see scripts/sooperlooper/sl_limits.py.
 LOOPS_DEFAULT = 15
 
@@ -112,6 +123,10 @@ class Topology:
 
     def loop_in(self, loop: int, ch: int) -> str:
         return f"{self.looper}:loop{loop}_in_{ch}"
+
+
+def sampler_out(ch: int) -> str:
+    return f"{SAMPLER_CLIENT}:{SAMPLER_PORTS[ch]}"
 
 
 def insert_in(client: str, ch: int) -> str:
@@ -296,7 +311,24 @@ def plan(graph: Graph, topo: Topology, *, scope: str = "fanout") -> list[tuple[s
     for ch, dest in destinations(graph, topo, scope=scope):
         if surge_paths(graph, topo, dest, ch) == 0:
             edges.append((fanout_source(graph, topo, ch), dest))
-    return edges
+    return edges + sampler_edges(graph)
+
+
+def sampler_edges(graph: Graph) -> list[tuple[str, str]]:
+    """The sampler's own edges: its outputs onto playback, once.
+
+    Only when its client is on the graph (an empty, unknown graph is not
+    evidence of one), and never beside an edge already there. The sampler is
+    summed with Surge at the DAC on purpose -- different instruments, so this
+    is not the doubled-signal fault `plan` guards Surge against.
+    """
+    if not graph.client_present(SAMPLER_CLIENT):
+        return []
+    return [
+        (sampler_out(ch), playback(ch))
+        for ch in CHANNELS
+        if graph.has(sampler_out(ch)) and not graph.connected(sampler_out(ch), playback(ch))
+    ]
 
 
 def doubled(graph: Graph, topo: Topology) -> list[str]:
@@ -313,8 +345,9 @@ def doubled(graph: Graph, topo: Topology) -> list[str]:
 
 def _assert_well_formed() -> None:
     """Names that would make the rules above mean something else."""
-    names = {SURGE_CLIENT_DEFAULT, LOOPER_CLIENT_DEFAULT, TRUNK_INSERT, MONITOR_INSERT}
-    if len(names) != 4:
+    names = {SURGE_CLIENT_DEFAULT, LOOPER_CLIENT_DEFAULT, TRUNK_INSERT, MONITOR_INSERT,
+             SAMPLER_CLIENT}
+    if len(names) != 5:
         raise ValueError("two roles share one JACK client name")
     if tuple(sorted(CHANNELS)) != (1, 2):
         raise ValueError("the native clients and the restore paths are stereo only")
