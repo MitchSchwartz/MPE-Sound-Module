@@ -57,6 +57,8 @@ from patch_browser.touch_browser_audio_profile_modal import TouchBrowserAudioPro
 from patch_browser.touch_browser_audio_output_modal import TouchBrowserAudioOutputModalMixin
 from patch_browser.touch_browser_surge_audio_modal import TouchBrowserSurgeAudioModalMixin
 from patch_browser.touch_browser_midi_routing_modal import TouchBrowserMidiRoutingModalMixin
+from patch_browser.touch_browser_soundfont_modal import TouchBrowserSoundfontModalMixin
+from patch_browser.touch_browser_engine_slots import TouchBrowserEngineSlotsMixin
 from patch_browser.touch_browser_midi_sync_modal import TouchBrowserMidiSyncModalMixin
 from patch_browser.touch_browser_wifi_modal import TouchBrowserWifiModalMixin
 from patch_browser.touch_ui_constants import TAP_MOVE_THRESHOLD_PX
@@ -86,6 +88,8 @@ class TouchPatchBrowser(
     TouchBrowserSurgeAudioModalMixin,
     TouchBrowserMidiSyncModalMixin,
     TouchBrowserMidiRoutingModalMixin,
+    TouchBrowserSoundfontModalMixin,
+    TouchBrowserEngineSlotsMixin,
     TouchBrowserWifiModalMixin,
     TouchBrowserLayoutMixin,
     TouchBrowserBrowseMixin,
@@ -299,6 +303,7 @@ class TouchPatchBrowser(
         self._az_rail_active_letter: str | None = None
         self._az_rail_active_until = 0.0
 
+        self._init_engine_slots()
         self._layout()
         self._bootstrap_patches()
         self._start_background_scan()

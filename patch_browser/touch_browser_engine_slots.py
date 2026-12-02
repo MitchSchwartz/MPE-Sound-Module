@@ -1,0 +1,169 @@
+"""The top bar's engine slots: Surge and, when the unit has one, the sampler.
+
+`engine_slots` decides what they say and how wide they are; this mixin reads
+the three small state files on change (an mtime stamp, no forks), lays the
+slots out beside the looper HUD, draws them and takes the taps.
+
+With no sampler the bar is exactly the old single title block: no slot chrome,
+no rects, no tap targets.
+"""
+
+from __future__ import annotations
+
+import time
+
+import pygame
+
+from patch_browser import engine_slots as slots
+from patch_browser import midi_routing
+from patch_browser.geometry import Rect
+from patch_browser.touch_ui_constants import (
+    LOOPER_HUD_MIN_W,
+    LOOPER_HUD_TITLE_GAP,
+)
+from patch_browser.ui_text import wrap_text_lines
+
+ACTIVE_BG = (0x2A, 0x13, 0x40)
+ACTIVE_EDGE = (0xA4, 0x3B, 0xE6)
+DIM_BG = (0x1C, 0x1C, 0x1C)
+EDGE_W = 2  # drawn inset; 1.5 px rounds up so it reads on the 800x480 panel
+SLOT_PAD_X = 8
+STAT_INTERVAL_S = 0.5
+
+
+class TouchBrowserEngineSlotsMixin:
+    """Mixin — expects TouchPatchBrowser host attributes."""
+
+    def _init_engine_slots(self) -> None:
+        self.active_engine = slots.ENGINE_SURGE
+        self.engine_slot_rects: dict[str, Rect] = {}
+        self._engine_slot_list: list[slots.Slot] = []
+        self._engine_slot_key = None
+        self._engine_slot_checked_at = -1e9
+        self._engine_slot_patch = None
+        # Set by the picker's Off row. In memory only: a reboot starts the unit.
+        self.sampler_off = False
+
+    # --- state -------------------------------------------------------------
+
+    def _engine_slot_inputs(self):
+        from patch_browser.usb_audio_recovery import status_subtitle
+
+        info = getattr(self, "loaded_patch_info", None) or None
+        live = midi_routing.read_live_devices()
+        routes = midi_routing.load_routes()
+        return info, live, routes, slots.effective_soundfont(), status_subtitle() or None
+
+    def _refresh_engine_slots(self, *, force: bool = False, relayout: bool = True) -> None:
+        """Rebuild the slot text when something it shows changed. The stat calls
+        are throttled; the JSON reads happen only after a stamp moved."""
+        now = time.monotonic()
+        if not force and now - self._engine_slot_checked_at < STAT_INTERVAL_S:
+            return
+        self._engine_slot_checked_at = now
+        info = getattr(self, "loaded_patch_info", None) or {}
+        from patch_browser.usb_audio_recovery import status_subtitle
+
+        key = (
+            midi_routing.store_stamp(),
+            midi_routing.store_stamp(midi_routing.LIVE_DEVICES_FILE),
+            slots.choice_stamp(),
+            info.get("name"),
+            info.get("category"),
+            status_subtitle() or None,
+            self.sampler_off,
+        )
+        if key == self._engine_slot_key and not force:
+            return
+        self._engine_slot_key = key
+        patch = (info.get("name"), info.get("category"), info.get("path"))
+        if patch != self._engine_slot_patch:
+            # A patch loaded (or restored at boot): Surge is what is being played.
+            if self._engine_slot_patch is not None:
+                self.active_engine = slots.ENGINE_SURGE
+            self._engine_slot_patch = patch
+        info, live, routes, sf, hint = self._engine_slot_inputs()
+        old = [(s.title, s.subtitle) for s in self._engine_slot_list]
+        self._engine_slot_list = slots.build_slots(info, live, routes, sf, hint, self.sampler_off)
+        new = [(s.title, s.subtitle) for s in self._engine_slot_list]
+        # Without a sampler the old bar is untouched: no relayout on a patch
+        # change. With one, slot text sets the slot widths, so it relays out.
+        if relayout and old != new and (len(old) != len(new) or len(new) > 1):
+            self._layout()
+
+    # --- layout --------------------------------------------------------------
+
+    def _layout_engine_slots(self, right_cursor: int) -> int | None:
+        """Place the slots left of `right_cursor`. Returns the x where the
+        slots end (the looper HUD starts after it), or None with no sampler."""
+        self._refresh_engine_slots(force=True, relayout=False)
+        self.engine_slot_rects = {}
+        if len(self._engine_slot_list) < 2:
+            return None
+        x = self.status_title_x
+        hud_on = getattr(self, "show_looper_hud", True)
+        reserve = (LOOPER_HUD_MIN_W + LOOPER_HUD_TITLE_GAP) if hud_on else 0
+        naturals = [
+            max(self.font_md.size(s.title)[0], self.font_xs.size(s.subtitle)[0]) + SLOT_PAD_X * 2
+            for s in self._engine_slot_list
+        ]
+        widths = slots.slot_widths(right_cursor - x, naturals, reserve=reserve)
+        for slot, w in zip(self._engine_slot_list, widths):
+            self.engine_slot_rects[slot.engine] = Rect(
+                x, self.status_rect.y + 2, w, self.status_rect.h - 4
+            )
+            x += w + slots.SLOT_GAP
+        return x - slots.SLOT_GAP
+
+    # --- draw ------------------------------------------------------------------
+
+    def _engine_slots_visible(self) -> bool:
+        return bool(self.engine_slot_rects)
+
+    def _draw_engine_slots(self) -> None:
+        for slot in self._engine_slot_list:
+            rect = self.engine_slot_rects.get(slot.engine)
+            if rect is None:
+                continue
+            active = slot.engine == self.active_engine
+            pygame.draw.rect(
+                self.screen, ACTIVE_BG if active else DIM_BG, rect.pygame_rect, border_radius=8
+            )
+            if active:
+                pygame.draw.rect(
+                    self.screen, ACTIVE_EDGE,
+                    Rect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2).pygame_rect,
+                    width=EDGE_W, border_radius=7,
+                )
+            inner_w = max(1, rect.w - SLOT_PAD_X * 2)
+            title_color = self.theme.text if active else self.theme.muted
+            title = wrap_text_lines(self.font_md, slot.title, inner_w, max_lines=1)[0]
+            title_surf = self.font_md.render(title, True, title_color)
+            self.screen.blit(title_surf, (rect.x + SLOT_PAD_X, rect.y + 1))
+            sub = wrap_text_lines(self.font_xs, slot.subtitle, inner_w, max_lines=1)[0]
+            self.screen.blit(
+                self.font_xs.render(sub, True, self.theme.muted),
+                (rect.x + SLOT_PAD_X, rect.y + rect.h - self.font_xs.get_height() - 1),
+            )
+            label = self.font_xs.render(slot.label, True, ACTIVE_EDGE if active else self.theme.muted)
+            if title_surf.get_width() + label.get_width() + SLOT_PAD_X * 3 <= rect.w:
+                self.screen.blit(label, (rect.right - SLOT_PAD_X - label.get_width(), rect.y + 3))
+
+    # --- taps ------------------------------------------------------------------
+
+    def _engine_slot_hit(self, pos: tuple[int, int]) -> str | None:
+        for engine, rect in self.engine_slot_rects.items():
+            if rect.contains(*pos):
+                return engine
+        return None
+
+    def _engine_slot_tap(self, pos: tuple[int, int]) -> bool:
+        """True when the tap landed on a slot (and was handled)."""
+        engine = self._engine_slot_hit(pos)
+        if engine is None:
+            return False
+        if engine == slots.ENGINE_SURGE:
+            self.active_engine = slots.ENGINE_SURGE
+        else:
+            self._open_soundfont_modal()
+        return True

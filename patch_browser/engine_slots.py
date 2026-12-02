@@ -1,0 +1,273 @@
+"""The two now-playing slots in the top bar: Surge and the sampler.
+
+What each slot says, which SoundFont the sampler plays, and where the picker
+looks for SoundFonts. Nothing here draws.
+
+Decisions that live elsewhere and are only read here:
+
+  whether the sampler exists    `midi_routing.read_live_devices().sampler_enabled`
+                                (the router daemon's own view of MPE_SAMPLER)
+  which controller feeds it     the live device row's `target`, overridden by
+                                the saved route (`midi_routing.load_routes`),
+                                which the daemon has not republished yet
+  which SoundFont is playing    CHOICE_FILE if it names a readable file, else
+                                the `MPE_SAMPLER_SF2` default. `start-sampler.sh`
+                                applies the same rule at engine start; this file
+                                is how the touch UI hands it a choice.
+
+The choice file is one line, the path, plain text: a shell script reads it.
+Switching restarts `mpe-sampler.service`, because the engine's stdin is an
+unlinked FIFO and there is no command channel to change a font in place.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+from patch_browser import midi_routing
+from patch_browser.patch_scanner import resolve_personal_repo
+
+ENGINE_SURGE = "surge"
+ENGINE_SAMPLER = "sampler"
+
+#: Same value as `midi_router.DEFAULT_SAMPLER_SF2` and `start-sampler.sh`
+#: (a test holds the three together).
+DEFAULT_SF2 = "/usr/share/sounds/sf2/FluidR3_GM.sf2"
+#: The system SoundFont directories: the one list the picker scans.
+SYSTEM_SF_DIRS = (Path("/usr/share/sounds/sf2"), Path("/usr/share/sounds/sf3"))
+SF_SUFFIXES = (".sf2", ".sf3")
+SAMPLER_UNIT = "mpe-sampler.service"
+MAX_LISTED = 300
+
+CHOICE_FILE = Path.home() / ".patch_browser_sampler_soundfont"
+
+SURGE_LABEL = "SURGE"
+SAMPLER_LABEL = "SAMPLER"
+NO_CONTROLLER = "No controller"
+OFF_TITLE = "Off"
+
+
+# --- which SoundFont ----------------------------------------------------------
+
+def default_soundfont() -> Path:
+    return Path((os.environ.get("MPE_SAMPLER_SF2") or "").strip() or DEFAULT_SF2)
+
+
+def _readable_file(path: Path) -> bool:
+    return path.is_file() and os.access(path, os.R_OK)
+
+
+def load_choice(path: Path | None = None) -> Path | None:
+    """The saved SoundFont path, or None when nothing is saved."""
+    try:
+        line = (path or CHOICE_FILE).read_text(encoding="utf-8").splitlines()[0].strip()
+    except (OSError, IndexError, UnicodeDecodeError):
+        return None
+    return Path(line) if line else None
+
+
+def choice_stamp(path: Path | None = None) -> int | None:
+    try:
+        return (path or CHOICE_FILE).stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def set_choice(sf: Path, path: Path | None = None) -> None:
+    """Save the chosen SoundFont (atomic: temp file + rename)."""
+    target = path or CHOICE_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(f"{sf}\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target)
+    except Exception:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+@dataclass(frozen=True)
+class EffectiveSoundfont:
+    path: Path
+    #: True when a saved choice exists but cannot be used, so the default plays.
+    fallback: bool
+
+
+def effective_soundfont(choice_path: Path | None = None) -> EffectiveSoundfont:
+    chosen = load_choice(choice_path)
+    if chosen is not None and _readable_file(chosen):
+        return EffectiveSoundfont(chosen, fallback=False)
+    return EffectiveSoundfont(default_soundfont(), fallback=chosen is not None)
+
+
+def soundfont_display_name(path: Path) -> str:
+    """`FluidR3_GM.sf2` -> `FluidR3 GM`."""
+    return " ".join(path.stem.replace("_", " ").replace("-", " ").split()) or path.name
+
+
+# --- the picker's list --------------------------------------------------------
+
+def soundfont_dirs(module_repo: Path | None = None) -> list[Path]:
+    """Where SoundFonts are looked for: the system directories and the personal
+    library checkout's `assets/soundfonts` (the checkout is found the way the
+    patch scanner finds it)."""
+    dirs = list(SYSTEM_SF_DIRS)
+    personal = resolve_personal_repo(module_repo)
+    if personal is not None:
+        dirs.append(personal / "assets" / "soundfonts")
+    return dirs
+
+
+def list_soundfonts(dirs: list[Path] | None = None) -> list[Path]:
+    """Every .sf2/.sf3 under the directories, one entry per real file, sorted
+    by display name. Walks the disk: call when the picker opens, not per frame."""
+    seen: dict[Path, Path] = {}
+    for root in dirs if dirs is not None else soundfont_dirs():
+        if not root.is_dir():
+            continue
+        for found in sorted(root.rglob("*")):
+            if found.suffix.lower() in SF_SUFFIXES and _readable_file(found):
+                seen.setdefault(found.resolve(), found)
+    ordered = sorted(seen.values(), key=lambda p: (soundfont_display_name(p).lower(), str(p)))
+    return ordered[:MAX_LISTED]
+
+
+# --- slot text ----------------------------------------------------------------
+
+def controller_short_name(name: str) -> str:
+    """`LUMI Keys BLOCK MIDI 1` -> `LUMI`: the brand word, enough to tell
+    controllers apart on a 110 px slot."""
+    words = name.split()
+    while len(words) > 1 and (words[-1].isdigit() or words[-1].upper() == "MIDI"):
+        words.pop()
+    return words[0] if words else name
+
+
+def sampler_controllers(
+    devices: tuple[Mapping[str, object], ...], routes: Mapping[str, str]
+) -> list[str]:
+    """Short names of the connected controllers routed to the sampler."""
+    names: list[str] = []
+    for row in devices:
+        key = str(row.get("key", ""))
+        if routes.get(key, row.get("target")) != midi_routing.TARGET_SAMPLER:
+            continue
+        short = controller_short_name(str(row.get("name") or midi_routing.device_display_name(key)))
+        if short and short not in names:
+            names.append(short)
+    return names
+
+
+def controllers_text(names: list[str]) -> str:
+    if not names:
+        return NO_CONTROLLER
+    if len(names) <= 2:
+        return ", ".join(names)
+    return f"{names[0]}, {names[1]} +{len(names) - 2}"
+
+
+@dataclass(frozen=True)
+class Slot:
+    engine: str
+    label: str
+    title: str
+    subtitle: str
+
+
+def surge_slot(info: Mapping[str, object] | None, subtitle_override: str | None = None) -> Slot:
+    info = info or {}
+    title = str(info.get("name") or "No patch loaded")
+    subtitle = subtitle_override or str(
+        info.get("category") or ("" if info else "Select a patch from the left list")
+    )
+    return Slot(ENGINE_SURGE, SURGE_LABEL, title, subtitle)
+
+
+def sampler_slot(
+    live: midi_routing.LiveDevices, routes: Mapping[str, str], sf: EffectiveSoundfont, off: bool = False
+) -> Slot:
+    title = OFF_TITLE if off else soundfont_display_name(sf.path) + (" (default)" if sf.fallback else "")
+    names = sampler_controllers(live.devices, routes)
+    return Slot(ENGINE_SAMPLER, SAMPLER_LABEL, title, controllers_text(names))
+
+
+def build_slots(
+    info: Mapping[str, object] | None,
+    live: midi_routing.LiveDevices,
+    routes: Mapping[str, str],
+    sf: EffectiveSoundfont,
+    subtitle_override: str | None = None,
+    sampler_off: bool = False,
+) -> list[Slot]:
+    """Surge always; the sampler only when the daemon says it is enabled."""
+    slots = [surge_slot(info, subtitle_override)]
+    if live.sampler_enabled:
+        slots.append(sampler_slot(live, routes, sf, sampler_off))
+    return slots
+
+
+# --- geometry -----------------------------------------------------------------
+
+SLOT_GAP = 6
+SLOT_MAX_W = 176
+SLOT_MIN_W = 96
+
+
+def slot_widths(available: int, naturals: list[int], *, reserve: int) -> list[int]:
+    """Width of each slot: its natural width, within [SLOT_MIN_W, SLOT_MAX_W],
+    shrunk evenly so that `reserve` px stay free for what shares the bar."""
+    count = len(naturals)
+    if count == 0:
+        return []
+    widths = [max(SLOT_MIN_W, min(SLOT_MAX_W, n)) for n in naturals]
+    room = available - reserve - SLOT_GAP * (count - 1)
+    over = sum(widths) - room
+    while over > 0 and any(w > SLOT_MIN_W for w in widths):
+        for i, w in enumerate(widths):
+            if over > 0 and w > SLOT_MIN_W:
+                widths[i] -= 1
+                over -= 1
+    return widths
+
+
+# --- switching ----------------------------------------------------------------
+
+def _control_sampler(verb: str) -> bool:
+    """Run `sudo systemctl <verb> mpe-sampler.service` the way the UI runs its
+    other service commands (the touch UI's sudoers line covers systemctl).
+    Returns False only when it could not be started; it runs in the background
+    because the unit's stop can take seconds."""
+    def run() -> None:
+        try:
+            subprocess.run(
+                ["sudo", "systemctl", verb, SAMPLER_UNIT],
+                check=False, capture_output=True, timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    try:
+        threading.Thread(target=run, name=f"sampler-{verb}", daemon=True).start()
+    except RuntimeError:
+        return False
+    return True
+
+
+def restart_sampler() -> bool:
+    """Also starts it when it was stopped (`restart` starts an inactive unit)."""
+    return _control_sampler("restart")
+
+
+def stop_sampler() -> bool:
+    """The picker's Off row. Not remembered: the unit's enablement is untouched,
+    so a reboot brings the sampler back."""
+    return _control_sampler("stop")

@@ -676,6 +676,11 @@ class TouchBrowserDrawMixin:
         if recovery_hint:
             subtitle = recovery_hint
 
+        self._refresh_engine_slots()
+        if self._engine_slots_visible():
+            self._draw_engine_slots()
+            self._draw_status_bar_widgets()
+            return
         title_x = getattr(self, "status_title_x", self.status_rect.x + 12)
         widget_left = getattr(self, "looper_hud_rect", self.audio_profile_badge_rect).x
         if widget_left <= title_x or getattr(self, "looper_hud_rect", Rect(0, 0, 0, 0)).w <= 0:
@@ -694,6 +699,9 @@ class TouchBrowserDrawMixin:
             self.font_sm.render(sub_lines[0], True, sub_color),
             (title_x, self.status_rect.y + 26),
         )
+        self._draw_status_bar_widgets()
+
+    def _draw_status_bar_widgets(self) -> None:
         if getattr(self, "show_looper_hud", True):
             self._draw_looper_hud(self.looper_hud_rect)
         self._draw_audio_profile_badge(self.audio_profile_badge_rect)

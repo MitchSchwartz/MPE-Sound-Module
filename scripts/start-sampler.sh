@@ -7,6 +7,11 @@
 #   MPE_SAMPLER      1 to run it. Anything else, or unset: exit 0 and say so.
 #   MPE_SAMPLER_SF2  soundfont path (default: Debian's fluid-soundfont-gm).
 #
+# The touch UI's SoundFont picker saves its choice in
+# ~/.patch_browser_sampler_soundfont (one line, a path; MPE_SAMPLER_SF2_CHOICE
+# overrides the location) and restarts this unit. A readable choice beats
+# MPE_SAMPLER_SF2; an unreadable one is reported and MPE_SAMPLER_SF2 plays.
+#
 # Both "off" and "no soundfont" exit 0, not non-zero: the unit has
 # Restart=on-failure, so a failure exit would loop every few seconds forever
 # on a machine where the answer will not change. The line below is the report.
@@ -40,6 +45,16 @@ case "${MPE_SAMPLER:-0}" in
 esac
 
 SF2="${MPE_SAMPLER_SF2:-/usr/share/sounds/sf2/FluidR3_GM.sf2}"
+CHOICE_FILE="${MPE_SAMPLER_SF2_CHOICE:-$HOME/.patch_browser_sampler_soundfont}"
+if [ -r "$CHOICE_FILE" ]; then
+    CHOSEN=""
+    read -r CHOSEN < "$CHOICE_FILE" || true
+    if [ -n "$CHOSEN" ] && [ -f "$CHOSEN" ] && [ -r "$CHOSEN" ]; then
+        SF2="$CHOSEN"
+    else
+        say "chosen soundfont unreadable: ${CHOSEN:-<empty>} — falling back to $SF2"
+    fi
+fi
 if [ ! -r "$SF2" ]; then
     say "soundfont not found or unreadable: $SF2 — not starting (install fluid-soundfont-gm or set MPE_SAMPLER_SF2)"
     exit 0

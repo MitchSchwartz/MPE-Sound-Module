@@ -1,0 +1,510 @@
+"""Engine slots in the top bar: what they say, where they sit, how the sampler
+SoundFont is chosen and handed to `start-sampler.sh`."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.fake_pygame import install_fake_pygame
+
+install_fake_pygame()
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+
+import midi_router  # noqa: E402
+from patch_browser import engine_slots as es  # noqa: E402
+from patch_browser import midi_routing as routing  # noqa: E402
+from patch_browser.geometry import Rect  # noqa: E402
+from patch_browser.touch_ui_enums import Screen  # noqa: E402
+from tests.test_fx_touch_ui import _BrowserCase  # noqa: E402
+
+LUMI_KEY = "LUMI Keys BLOCK:LUMI Keys BLOCK MIDI 1"
+KEYS_KEY = "Keystation 61:Keystation 61 MIDI 1"
+ROW_LUMI = {"key": LUMI_KEY, "name": "LUMI Keys BLOCK MIDI 1", "kind": "mpe", "target": "sampler", "bound": True}
+ROW_KEYS = {"key": KEYS_KEY, "name": "Keystation 61 MIDI 1", "kind": "classic", "target": "surge", "bound": True}
+
+
+def live(*rows, sampler=True):
+    return routing.LiveDevices(sampler_enabled=sampler, devices=tuple(rows))
+
+
+def sf(name="FluidR3_GM.sf2", fallback=False):
+    return es.EffectiveSoundfont(Path("/x") / name, fallback)
+
+
+class Labels(unittest.TestCase):
+    def test_soundfont_display_name(self):
+        self.assertEqual(es.soundfont_display_name(Path("/a/FluidR3_GM.sf2")), "FluidR3 GM")
+        self.assertEqual(es.soundfont_display_name(Path("/a/my-big_piano.sf3")), "my big piano")
+
+    def test_controller_short_name(self):
+        self.assertEqual(es.controller_short_name("LUMI Keys BLOCK MIDI 1"), "LUMI")
+        self.assertEqual(es.controller_short_name("Keystation 61 MIDI 1"), "Keystation")
+        self.assertEqual(es.controller_short_name("Seaboard"), "Seaboard")
+
+    def test_controllers_are_the_ones_routed_to_the_sampler(self):
+        self.assertEqual(es.sampler_controllers(live(ROW_LUMI, ROW_KEYS).devices, {}), ["LUMI"])
+
+    def test_a_saved_route_beats_the_daemons_not_yet_republished_row(self):
+        routes = {LUMI_KEY: "surge", KEYS_KEY: "sampler"}
+        self.assertEqual(es.sampler_controllers(live(ROW_LUMI, ROW_KEYS).devices, routes), ["Keystation"])
+
+    def test_no_controller_and_many_controllers(self):
+        self.assertEqual(es.controllers_text([]), es.NO_CONTROLLER)
+        self.assertEqual(es.controllers_text(["A", "B"]), "A, B")
+        self.assertEqual(es.controllers_text(["A", "B", "C", "D"]), "A, B +2")
+
+    def test_surge_slot_is_patch_and_category(self):
+        slot = es.surge_slot({"name": "Kick", "category": "Argitoth"})
+        self.assertEqual((slot.title, slot.subtitle, slot.label), ("Kick", "Argitoth", "SURGE"))
+        self.assertEqual(es.surge_slot(None).title, "No patch loaded")
+
+    def test_slots_with_the_sampler(self):
+        built = es.build_slots({"name": "Kick", "category": "Argitoth"}, live(ROW_LUMI), {}, sf())
+        self.assertEqual([s.engine for s in built], ["surge", "sampler"])
+        self.assertEqual((built[1].title, built[1].subtitle), ("FluidR3 GM", "LUMI"))
+
+    def test_only_surge_without_the_sampler(self):
+        built = es.build_slots({"name": "Kick", "category": "A"}, live(ROW_LUMI, sampler=False), {}, sf())
+        self.assertEqual([s.engine for s in built], ["surge"])
+
+    def test_fallback_is_named(self):
+        built = es.build_slots(None, live(), {}, sf(fallback=True))
+        self.assertIn("default", built[1].title)
+
+
+class Widths(unittest.TestCase):
+    def test_natural_widths_within_bounds(self):
+        self.assertEqual(es.slot_widths(900, [10, 500], reserve=0), [es.SLOT_MIN_W, es.SLOT_MAX_W])
+
+    def test_shrinks_to_leave_the_reserve(self):
+        widths = es.slot_widths(400, [200, 200], reserve=150)
+        self.assertLessEqual(sum(widths) + es.SLOT_GAP + 150, 400)
+        self.assertTrue(all(w >= es.SLOT_MIN_W for w in widths))
+
+    def test_never_below_the_minimum(self):
+        self.assertEqual(es.slot_widths(10, [200, 200], reserve=150), [es.SLOT_MIN_W] * 2)
+
+
+class ChoiceFile(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.choice = self.dir / "choice"
+        self.font = self.dir / "Piano.sf2"
+        self.font.write_text("x")
+
+    def test_round_trip(self):
+        es.set_choice(self.font, self.choice)
+        self.assertEqual(es.load_choice(self.choice), self.font)
+        self.assertEqual(self.choice.read_text(), f"{self.font}\n")
+
+    def test_no_file_is_no_choice_and_the_default_plays(self):
+        with mock.patch.dict(os.environ, {"MPE_SAMPLER_SF2": ""}):
+            result = es.effective_soundfont(self.choice)
+        self.assertEqual(result, es.EffectiveSoundfont(Path(es.DEFAULT_SF2), fallback=False))
+
+    def test_a_readable_choice_wins_over_the_env_default(self):
+        es.set_choice(self.font, self.choice)
+        with mock.patch.dict(os.environ, {"MPE_SAMPLER_SF2": "/env/other.sf2"}):
+            self.assertEqual(es.effective_soundfont(self.choice), es.EffectiveSoundfont(self.font, False))
+
+    def test_a_missing_file_falls_back_to_the_env_default_and_says_so(self):
+        es.set_choice(self.dir / "gone.sf2", self.choice)
+        with mock.patch.dict(os.environ, {"MPE_SAMPLER_SF2": "/env/other.sf2"}):
+            self.assertEqual(
+                es.effective_soundfont(self.choice), es.EffectiveSoundfont(Path("/env/other.sf2"), True)
+            )
+
+    def test_a_directory_is_not_a_soundfont(self):
+        es.set_choice(self.dir, self.choice)
+        self.assertTrue(es.effective_soundfont(self.choice).fallback)
+
+    def test_empty_file_is_no_choice(self):
+        self.choice.write_text("\n")
+        self.assertIsNone(es.load_choice(self.choice))
+
+    def test_the_python_default_matches_the_router_and_the_script(self):
+        self.assertEqual(es.DEFAULT_SF2, midi_router.DEFAULT_SAMPLER_SF2)
+        self.assertIn(es.DEFAULT_SF2, (REPO / "scripts" / "start-sampler.sh").read_text())
+
+    def test_the_choice_file_is_per_device_state(self):
+        name = es.CHOICE_FILE.name
+        self.assertIn(name, (REPO / "config/platform/external-state-paths.list").read_text().split())
+        self.assertIn(name, (REPO / "scripts/library-snapshot-settings.sh").read_text())
+
+
+class Listing(unittest.TestCase):
+    def test_finds_sf2_and_sf3_in_every_dir_and_nothing_else(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "sys").mkdir()
+        (root / "lib" / "deep").mkdir(parents=True)
+        (root / "sys" / "B.sf2").write_text("x")
+        (root / "sys" / "notes.txt").write_text("x")
+        (root / "lib" / "deep" / "a.SF3").write_text("x")
+        found = es.list_soundfonts([root / "sys", root / "lib", root / "absent"])
+        self.assertEqual([p.name for p in found], ["a.SF3", "B.sf2"])
+
+    def test_a_file_reachable_twice_is_listed_once(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "a").mkdir()
+        (root / "a" / "X.sf2").write_text("x")
+        (root / "link.sf2").symlink_to(root / "a" / "X.sf2")
+        self.assertEqual(len(es.list_soundfonts([root])), 1)
+
+    def test_dirs_are_the_system_dirs_and_the_library_soundfonts(self):
+        lib = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with mock.patch.object(es, "resolve_personal_repo", return_value=lib):
+            self.assertEqual(es.soundfont_dirs(), [*es.SYSTEM_SF_DIRS, lib / "assets" / "soundfonts"])
+        with mock.patch.object(es, "resolve_personal_repo", return_value=None):
+            self.assertEqual(es.soundfont_dirs(), list(es.SYSTEM_SF_DIRS))
+        self.assertIn(Path("/usr/share/sounds/sf3"), es.SYSTEM_SF_DIRS)
+
+    def test_restart_uses_the_ui_sudo_systemctl_pattern(self):
+        with mock.patch.object(es.threading, "Thread") as thread:
+            self.assertTrue(es.restart_sampler())
+        run = thread.call_args.kwargs["target"]
+        with mock.patch.object(es.subprocess, "run") as sub:
+            run()
+        self.assertEqual(sub.call_args.args[0], ["sudo", "systemctl", "restart", "mpe-sampler.service"])
+
+
+class BarCase(_BrowserCase):
+    def setUp(self):
+        super().setUp()
+        self.routes = self.root / "routing.json"
+        self.live = self.root / "midi-devices.state"
+        self.choice = self.root / "choice"
+        self.font = self.root / "Piano.sf2"
+        self.font.write_text("x")
+        for p in (
+            mock.patch.object(routing, "ROUTING_FILE", self.routes),
+            mock.patch.object(routing, "LIVE_DEVICES_FILE", self.live),
+            mock.patch.object(es, "CHOICE_FILE", self.choice),
+            mock.patch.object(es, "restart_sampler", return_value=True),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def publish(self, *rows, sampler=True):
+        self.live.write_text(json.dumps({"sampler_enabled": sampler, "devices": list(rows)}))
+
+    def browser(self):
+        b = self._make_browser(fx_enabled=False)
+        b.loaded_patch_info = {"name": "Kick", "category": "Argitoth", "path": "/p/Kick.fxp"}
+        b._refresh_engine_slots(force=True)
+        return b
+
+
+class SlotLayout(BarCase):
+    def test_no_sampler_means_the_old_bar_with_no_slots_or_targets(self):
+        self.publish(ROW_LUMI, sampler=False)
+        b = self.browser()
+        self.assertEqual(b.engine_slot_rects, {})
+        self.assertFalse(b._engine_slot_tap((b.status_title_x + 5, b.status_rect.y + 10)))
+        b._draw_status_bar()
+
+    def test_no_live_file_at_all_is_also_the_old_bar(self):
+        self.assertEqual(self.browser().engine_slot_rects, {})
+
+    def test_two_slots_side_by_side_inside_the_bar(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        surge, sampler = b.engine_slot_rects["surge"], b.engine_slot_rects["sampler"]
+        self.assertLess(surge.right, sampler.x)
+        self.assertGreaterEqual(surge.x, b.status_rect.x)
+        self.assertLessEqual(sampler.right, b.status_rect.right)
+        self.assertLessEqual(surge.bottom, b.status_rect.bottom)
+
+    def test_the_looper_hud_and_the_other_widgets_keep_their_room(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        sampler = b.engine_slot_rects["sampler"]
+        self.assertGreaterEqual(b.looper_hud_rect.x, sampler.right)
+        self.assertGreaterEqual(b.looper_hud_rect.w, 132)
+        self.assertLessEqual(b.looper_hud_rect.right, b.audio_profile_badge_rect.x)
+        self.assertTrue(b.system_settings_btn.w > 0 and b.peak_meter_rect.w > 0 and b.cpu_meter_rect.w > 0)
+        b._draw_status_bar()
+
+    def test_a_long_font_name_does_not_push_past_the_reserve(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        b.loaded_patch_info = {"name": "A very long patch name indeed", "category": "Some long category"}
+        self.choice.write_text(str(self.root / ("Long_" * 12 + ".sf2")) + "\n")
+        (self.root / ("Long_" * 12 + ".sf2")).write_text("x")
+        b._refresh_engine_slots(force=True)
+        self.assertGreaterEqual(b.looper_hud_rect.w, 132)
+        self.assertLessEqual(b.looper_hud_rect.x, b.looper_hud_rect.right)
+
+    def test_the_slot_appears_when_the_daemon_publishes_the_sampler(self):
+        b = self.browser()
+        self.assertEqual(b.engine_slot_rects, {})
+        self.publish(ROW_LUMI)
+        b._engine_slot_checked_at = -1e9
+        b._draw_status_bar()
+        self.assertIn("sampler", b.engine_slot_rects)
+
+    def test_slot_text_follows_routes_and_font(self):
+        self.publish(ROW_LUMI, ROW_KEYS)
+        es.set_choice(self.font, self.choice)
+        b = self.browser()
+        texts = {s.engine: (s.title, s.subtitle) for s in b._engine_slot_list}
+        self.assertEqual(texts["surge"], ("Kick", "Argitoth"))
+        self.assertEqual(texts["sampler"], ("Piano", "LUMI"))
+
+    def test_the_active_slot_defaults_to_surge_and_a_patch_load_returns_to_it(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        self.assertEqual(b.active_engine, "surge")
+        b.active_engine = "sampler"
+        b.loaded_patch_info = {"name": "Other", "category": "X", "path": "/p/Other.fxp"}
+        b._refresh_engine_slots(force=True)
+        self.assertEqual(b.active_engine, "surge")
+
+    def test_a_steady_state_does_not_reread_or_relayout(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        b._engine_slot_checked_at = -1e9
+        with mock.patch.object(routing, "read_live_devices") as read, mock.patch.object(b, "_layout") as lay:
+            b._refresh_engine_slots()
+        read.assert_not_called()
+        lay.assert_not_called()
+
+
+class SlotTaps(BarCase):
+    def center(self, rect: Rect):
+        return rect.x + rect.w // 2, rect.y + rect.h // 2
+
+    def test_tapping_surge_keeps_the_normal_browser(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        b.active_engine = "sampler"
+        b._handle_browser_tap(self.center(b.engine_slot_rects["surge"]))
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+        self.assertEqual(b.active_engine, "surge")
+
+    def test_tapping_sampler_opens_the_picker(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        with mock.patch.object(es, "list_soundfonts", return_value=[self.font]):
+            b._handle_browser_tap(self.center(b.engine_slot_rects["sampler"]))
+        self.assertEqual(b.screen_state, Screen.SOUNDFONT_MODAL)
+        b._draw_soundfont_modal()
+        self.assertEqual([p for p, _r in b._soundfont_row_rects], [None, self.font])
+
+    def test_choosing_saves_restarts_and_activates_the_sampler(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        with mock.patch.object(es, "list_soundfonts", return_value=[self.font]):
+            b._open_soundfont_modal()
+        b._draw_soundfont_modal()
+        pos = self.center(b._soundfont_row_rects[1][1])
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            b._handle_soundfont_modal_pointer_down(pos)
+            b._handle_soundfont_modal_pointer_up(pos)
+        restart.assert_called_once()
+        self.assertEqual(es.load_choice(), self.font)
+        self.assertEqual(b.active_engine, "sampler")
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+        self.assertEqual(b._engine_slot_list[1].title, "Piano")
+
+    def test_choosing_what_already_plays_does_not_restart(self):
+        self.publish(ROW_LUMI)
+        es.set_choice(self.font, self.choice)
+        b = self.browser()
+        with mock.patch.object(es, "restart_sampler") as restart:
+            b._select_soundfont(self.font)
+        restart.assert_not_called()
+
+    def test_a_failed_save_is_told_and_nothing_restarts(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        with mock.patch.object(es, "set_choice", side_effect=OSError), \
+                mock.patch.object(es, "restart_sampler") as restart, mock.patch.object(b, "_toast") as toast:
+            b._select_soundfont(self.font)
+        restart.assert_not_called()
+        toast.assert_called_once()
+
+    def test_empty_picker_and_done_and_back(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        with mock.patch.object(es, "list_soundfonts", return_value=[]):
+            b._open_soundfont_modal()
+        b._draw_soundfont_modal()
+        pos = self.center(b._soundfont_done_rect)
+        b._handle_soundfont_modal_pointer_down(pos)
+        b._handle_soundfont_modal_pointer_up(pos)
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+
+    def test_many_fonts_page_and_stay_on_screen(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        files = [self.root / f"F{i:02d}.sf2" for i in range(40)]
+        with mock.patch.object(es, "list_soundfonts", return_value=files):
+            b._open_soundfont_modal()
+        b._draw_soundfont_modal()
+        self.assertTrue(b._soundfont_next_rect is not None)
+        for _p, rect in b._soundfont_row_rects:
+            self.assertGreaterEqual(rect.y, 0)
+            self.assertLessEqual(rect.bottom, b.height)
+        first = b._soundfont_row_rects[0][0]
+        pos = self.center(b._soundfont_next_rect)
+        b._handle_soundfont_modal_pointer_down(pos)
+        b._handle_soundfont_modal_pointer_up(pos)
+        b._draw_soundfont_modal()
+        self.assertNotEqual(b._soundfont_row_rects[0][0], first)
+
+
+class SamplerOff(BarCase):
+    def center(self, rect: Rect):
+        return rect.x + rect.w // 2, rect.y + rect.h // 2
+
+    def open_picker(self, b, files=None):
+        with mock.patch.object(es, "list_soundfonts", return_value=files if files is not None else [self.font]):
+            b._open_soundfont_modal()
+        b._draw_soundfont_modal()
+
+    def tap(self, b, rect):
+        pos = self.center(rect)
+        b._handle_soundfont_modal_pointer_down(pos)
+        b._handle_soundfont_modal_pointer_up(pos)
+
+    def test_the_slot_label_is_off_when_off(self):
+        built = es.build_slots(None, live(ROW_LUMI), {}, sf(), sampler_off=True)
+        self.assertEqual(built[1].title, "Off")
+        self.assertEqual(built[1].subtitle, "LUMI")
+
+    def test_off_is_the_first_row_even_with_no_soundfonts(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        self.open_picker(b, files=[])
+        self.assertEqual([p for p, _r in b._soundfont_row_rects], [None])
+        self.assertEqual(b._soundfont_modal_hit_at(self.center(b._soundfont_row_rects[0][1])), "sf_off")
+
+    def test_off_is_above_the_soundfonts(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        self.open_picker(b)
+        self.assertEqual([p for p, _r in b._soundfont_row_rects], [None, self.font])
+
+    def test_tapping_off_stops_the_unit_and_relabels_the_slot(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        self.open_picker(b)
+        with mock.patch.object(es, "stop_sampler", return_value=True) as stop, \
+                mock.patch.object(es, "restart_sampler") as restart:
+            self.tap(b, b._soundfont_row_rects[0][1])
+        stop.assert_called_once()
+        restart.assert_not_called()
+        self.assertTrue(b.sampler_off)
+        self.assertEqual(b._engine_slot_list[1].title, "Off")
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+        self.assertFalse(self.choice.exists(), "Off must not persist anything")
+
+    def test_tapping_off_when_already_off_does_not_stop_again(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        b.sampler_off = True
+        with mock.patch.object(es, "stop_sampler") as stop:
+            b._select_sampler_off()
+        stop.assert_not_called()
+
+    def test_picking_a_soundfont_starts_it_again(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        b.sampler_off = True
+        b._refresh_engine_slots(force=True)
+        self.open_picker(b)
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            self.tap(b, b._soundfont_row_rects[1][1])
+        restart.assert_called_once()
+        self.assertFalse(b.sampler_off)
+        self.assertEqual(b._engine_slot_list[1].title, "Piano")
+
+    def test_the_same_soundfont_while_off_still_starts_it(self):
+        self.publish(ROW_LUMI)
+        es.set_choice(self.font, self.choice)
+        b = self.browser()
+        b.sampler_off = True
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            b._select_soundfont(self.font)
+        restart.assert_called_once()
+
+    def test_a_failed_stop_is_told_and_the_slot_stays(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        with mock.patch.object(es, "stop_sampler", return_value=False), mock.patch.object(b, "_toast") as toast:
+            b._select_sampler_off()
+        self.assertFalse(b.sampler_off)
+        toast.assert_called_once()
+
+    def test_stop_runs_systemctl_stop_on_the_sampler_unit(self):
+        with mock.patch.object(es.threading, "Thread") as thread:
+            self.assertTrue(es.stop_sampler())
+        with mock.patch.object(es.subprocess, "run") as sub:
+            thread.call_args.kwargs["target"]()
+        self.assertEqual(sub.call_args.args[0], ["sudo", "systemctl", "stop", "mpe-sampler.service"])
+
+    def test_off_is_not_saved_so_a_reboot_starts_the_sampler(self):
+        self.assertFalse(hasattr(es, "OFF_FILE"))
+        self.assertNotIn("ExecCondition", (REPO / "config" / "mpe-sampler.service").read_text())
+
+
+class StartSamplerChoice(unittest.TestCase):
+    SCRIPT = REPO / "scripts" / "start-sampler.sh"
+
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        fake = self.dir / "fluidsynth"
+        fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{self.dir}/argv"\n')
+        fake.chmod(0o755)
+        self.env_sf = self.dir / "env.sf2"
+        self.env_sf.write_text("x")
+        self.chosen = self.dir / "chosen.sf2"
+        self.chosen.write_text("x")
+        self.choice = self.dir / "choice"
+
+    def run_script(self):
+        env = {"PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}", "MPE_ENV_FILE": "",
+               "MPE_SAMPLER_WIRE": "0", "HOME": str(self.dir), "MPE_SAMPLER": "1",
+               "MPE_SAMPLER_SF2": str(self.env_sf), "MPE_SAMPLER_SF2_CHOICE": str(self.choice)}
+        p = subprocess.run(["bash", str(self.SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        argv = (self.dir / "argv").read_text().split()
+        return argv[-1], p.stdout + p.stderr
+
+    def test_no_choice_file_plays_the_env_soundfont(self):
+        self.assertEqual(self.run_script()[0], str(self.env_sf))
+
+    def test_a_readable_choice_beats_the_env_soundfont(self):
+        self.choice.write_text(f"{self.chosen}\n")
+        self.assertEqual(self.run_script()[0], str(self.chosen))
+
+    def test_a_choice_without_a_trailing_newline_works(self):
+        self.choice.write_text(str(self.chosen))
+        self.assertEqual(self.run_script()[0], str(self.chosen))
+
+    def test_a_missing_choice_falls_back_and_says_so(self):
+        self.choice.write_text(f"{self.dir}/gone.sf2\n")
+        played, out = self.run_script()
+        self.assertEqual(played, str(self.env_sf))
+        self.assertIn("falling back", out)
+
+    def test_an_empty_choice_file_falls_back(self):
+        self.choice.write_text("")
+        self.assertEqual(self.run_script()[0], str(self.env_sf))
+
+    def test_the_ui_writes_what_the_script_reads(self):
+        es.set_choice(self.chosen, self.choice)
+        self.assertEqual(self.run_script()[0], str(self.chosen))
+
+
+if __name__ == "__main__":
+    unittest.main()

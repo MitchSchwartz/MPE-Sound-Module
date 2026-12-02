@@ -43,6 +43,7 @@ class TouchBrowserInputMixin:
             Screen.WIFI_MODAL,
             Screen.MIDI_SYNC_MODAL,
             Screen.MIDI_ROUTING_MODAL,
+            Screen.SOUNDFONT_MODAL,
             Screen.FX_EFFECT_MODAL,
         }
     )
@@ -83,6 +84,8 @@ class TouchBrowserInputMixin:
             self._close_midi_sync_modal()
         elif state == Screen.MIDI_ROUTING_MODAL:
             self._close_midi_routing_modal()
+        elif state == Screen.SOUNDFONT_MODAL:
+            self._close_soundfont_modal()
         elif state == Screen.FX_EFFECT_MODAL:
             self._close_fx_effect_modal()
 
@@ -110,6 +113,7 @@ class TouchBrowserInputMixin:
             Screen.WIFI_MODAL,
             Screen.MIDI_SYNC_MODAL,
             Screen.MIDI_ROUTING_MODAL,
+            Screen.SOUNDFONT_MODAL,
         )
         overlay_modal = self.screen_state in (
             Screen.CONTEXT_MENU,
@@ -158,6 +162,8 @@ class TouchBrowserInputMixin:
                 self._draw_midi_sync_modal()
             elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
                 self._draw_midi_routing_modal()
+            elif self.screen_state == Screen.SOUNDFONT_MODAL:
+                self._draw_soundfont_modal()
         elif overlay_modal:
             self._draw_browser()
             if self.screen_state == Screen.CONTEXT_MENU:
@@ -202,6 +208,9 @@ class TouchBrowserInputMixin:
 
         if self.system_settings_btn.contains(*pos):
             self._open_settings_panel()
+            return
+
+        if self._engine_slot_tap(pos):
             return
 
         if self.detail_patch and self.normalize_btn.contains(*pos):
@@ -871,6 +880,8 @@ class TouchBrowserInputMixin:
                 self._handle_midi_sync_modal_pointer_down(event.pos)
             elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
                 self._handle_midi_routing_modal_pointer_down(event.pos)
+            elif self.screen_state == Screen.SOUNDFONT_MODAL:
+                self._handle_soundfont_modal_pointer_down(event.pos)
             elif self.screen_state == Screen.FX_EFFECT_MODAL:
                 self._handle_fx_effect_modal_pointer_down(event.pos)
             elif self.screen_state == Screen.BROWSER:
@@ -919,6 +930,8 @@ class TouchBrowserInputMixin:
                 self._handle_midi_sync_modal_pointer_up(event.pos)
             elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
                 self._handle_midi_routing_modal_pointer_up(event.pos)
+            elif self.screen_state == Screen.SOUNDFONT_MODAL:
+                self._handle_soundfont_modal_pointer_up(event.pos)
             elif self.screen_state == Screen.FX_EFFECT_MODAL:
                 self._handle_fx_effect_modal_pointer_up(event.pos)
             elif self.screen_state == Screen.BROWSER:

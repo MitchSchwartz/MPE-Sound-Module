@@ -172,6 +172,7 @@ class TouchBrowserLayoutMixin:
             24,
         )
         right_cursor -= STATUS_BAR_ITEM_GAP
+        slots_right = self._layout_engine_slots(right_cursor)
         if getattr(self, "show_looper_hud", True):
             # Elastic: the sweep takes everything between the patch title and
             # the badge to its right. More pixels is strictly better here — the
@@ -184,6 +185,9 @@ class TouchBrowserLayoutMixin:
             )
             title_w = min(title_w, int(self.status_rect.w * LOOPER_HUD_TITLE_MAX_FRAC))
             hud_left = self.status_title_x + title_w + LOOPER_HUD_TITLE_GAP
+            if slots_right is not None:
+                # Engine slots replace the title block; the sweep takes the rest.
+                hud_left = slots_right + LOOPER_HUD_TITLE_GAP
             looper_w = max(0, right_cursor - hud_left)
             if looper_w < LOOPER_HUD_MIN_W:
                 # Long title: fall back to the reserved minimum and let the
