@@ -279,3 +279,43 @@ class FxStaysPerFont(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InstrumentFor(unittest.TestCase):
+    """GM programs map into the instrument vocabulary Surge patches use."""
+
+    GM = tuple(sp.Preset(0, n, f"Prog {n}") for n in range(128)) + (sp.Preset(128, 0, "Standard"),)
+
+    def test_every_family_maps_into_the_display_order(self):
+        from patch_browser.patch_metadata import INSTRUMENT_DISPLAY_ORDER
+
+        for preset in self.GM:
+            self.assertIn(sp.instrument_for(preset, self.GM), INSTRUMENT_DISPLAY_ORDER)
+
+    def test_gm_families(self):
+        expect = {
+            0: "piano", 3: "piano", 4: "keys", 7: "keys", 8: "percussion", 15: "percussion",
+            16: "organ", 24: "pluck", 32: "bass", 40: "strings", 45: "strings", 46: "pluck",
+            47: "percussion", 48: "strings", 56: "brass", 64: "woodwind", 72: "woodwind",
+            80: "lead", 88: "pad", 96: "fx", 104: "pluck", 112: "percussion", 120: "fx",
+        }
+        for program, want in expect.items():
+            with self.subTest(program=program):
+                self.assertEqual(sp.instrument_for(sp.Preset(0, program, "x"), self.GM), want)
+
+    def test_a_variation_bank_follows_its_program_and_bank_128_is_percussion(self):
+        self.assertEqual(sp.instrument_for(sp.Preset(8, 33, "x"), self.GM), "bass")
+        self.assertEqual(sp.instrument_for(sp.Preset(128, 0, "Standard"), self.GM), "percussion")
+
+    def test_a_font_that_is_not_gm_shaped_uses_the_name_heuristic(self):
+        small = (sp.Preset(0, 0, "Warm Pad"), sp.Preset(0, 1, "Kick Drum"), sp.Preset(0, 2, "Zzz"))
+        # Program 0 is "piano" in GM; here the name decides.
+        self.assertEqual(sp.instrument_for(small[0], small), "pad")
+        self.assertEqual(sp.instrument_for(small[1], small), "percussion")
+        self.assertEqual(sp.instrument_for(small[2], small), "other")
+
+    def test_the_shape_threshold_counts_distinct_bank_zero_programs(self):
+        almost = tuple(sp.Preset(0, n, "Warm Pad") for n in range(63)) + (sp.Preset(8, 70, "Warm Pad"),)
+        self.assertFalse(sp.is_gm_shaped(almost))
+        self.assertEqual(sp.instrument_for(almost[0], almost), "pad")
+        self.assertTrue(sp.is_gm_shaped(almost + (sp.Preset(0, 64, "Warm Pad"),)))

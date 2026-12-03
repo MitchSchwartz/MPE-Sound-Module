@@ -10,7 +10,9 @@ reads that list from the file and decides the picker's grouping:
                               preset under "Drum kits"
 
 It also owns "is this preset a drum kit" (`is_drum_kit`), which the router asks
-to decide the swell. Only the `phdr` (preset header) chunk is read; the sample
+to decide the swell, and "which instrument is it" (`instrument_for`): the one
+answer the sampler's catalog, its favourites sections and the Set instrument
+menu all use. Only the `phdr` (preset header) chunk is read; the sample
 data, which is most of the file, is seeked over. SF3 uses the same layout.
 """
 
@@ -18,7 +20,10 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
+
+from patch_browser.patch_metadata import INSTRUMENT_DISPLAY_ORDER, classify_patch_instruments
 
 DRUM_BANK = 128
 DRUM_GROUP = "Drum kits"
@@ -156,3 +161,44 @@ def find_preset(presets: tuple[Preset, ...] | None, bank: int | None, program: i
         if preset.key == (bank, program):
             return preset
     return None
+
+
+# --- instrument ----------------------------------------------------------------
+
+#: A font with this many distinct bank-0 programs follows General MIDI's layout,
+#: so a program number means what the standard says. Fewer (a piano-only font,
+#: a hand-made kit) leave the numbers arbitrary.
+GM_SHAPED_MIN_PROGRAMS = 64
+
+#: GM family (program // 8) -> the instrument vocabulary of
+#: `patch_metadata.INSTRUMENT_VOCAB`, the one Surge patches are filed under.
+_FAMILY_INSTRUMENT = (
+    "piano", "percussion", "organ", "pluck", "bass", "strings", "strings", "brass",
+    "woodwind", "woodwind", "lead", "pad", "fx", "pluck", "percussion", "fx",
+)
+#: Programs whose family says otherwise: the electric pianos, harpsichord and
+#: clavinet are keys; the harp plucks and the timpani is a drum.
+_PROGRAM_INSTRUMENT = {4: "keys", 5: "keys", 6: "keys", 7: "keys", 46: "pluck", 47: "percussion"}
+
+assert all(name in INSTRUMENT_DISPLAY_ORDER for name in _FAMILY_INSTRUMENT)
+assert all(name in INSTRUMENT_DISPLAY_ORDER for name in _PROGRAM_INSTRUMENT.values())
+
+
+@lru_cache(maxsize=8)
+def is_gm_shaped(presets: tuple[Preset, ...]) -> bool:
+    return len({p.program for p in presets if p.bank == 0}) >= GM_SHAPED_MIN_PROGRAMS
+
+
+def instrument_for(preset: Preset, font_presets: tuple[Preset, ...]) -> str:
+    """The instrument a preset is filed under, from the font's own list.
+
+    Bank 128 is a drum kit in any font. In a General MIDI-shaped font the
+    program number decides. Any other font falls back to the name heuristic
+    Surge patches use (`classify_patch_instruments`), because its numbers carry
+    no meaning."""
+    if is_drum_kit(preset.bank):
+        return "percussion"
+    if is_gm_shaped(tuple(font_presets)):
+        program = preset.program % 128
+        return _PROGRAM_INSTRUMENT.get(program) or _FAMILY_INSTRUMENT[program // 8]
+    return classify_patch_instruments({"name": preset.name})[0]
