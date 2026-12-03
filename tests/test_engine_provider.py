@@ -82,6 +82,20 @@ class SamplerTab(ProviderCase):
         self.assertIn("piano", groups)
         self.assertTrue(all(e.get("sectioned") for e in b._browse_nav_entries if e["kind"] == "patch"))
 
+    def test_the_favourites_folder_is_sectioned_by_instrument_too(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.open_folder(b, "Big")
+        for name in ("Deep Bass", "Grand"):
+            b._select_nav_index(self.row(b, name))
+            b._toggle_favorites()
+        self.open_folder(b, FAVORITES_LABEL)
+        self.assertTrue(b.provider.sectioned(FAVORITES_LABEL))
+        kinds = [e["kind"] for e in b._browse_nav_entries]
+        self.assertGreaterEqual(kinds.count(HEADER_KIND), 2, "bass and piano headers")
+        self.assertTrue(all(e.get("sectioned") for e in b._browse_nav_entries if e["kind"] == "patch"))
+        self.assertEqual({g for g, _i in b._jump_strip_sections()} & {"bass", "piano"}, {"bass", "piano"})
+
     def test_the_panel_title_is_the_preset_name(self):
         b = self.sampler_browser()
         self.tap_sampler(b)
