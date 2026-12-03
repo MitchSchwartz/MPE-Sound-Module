@@ -16,7 +16,11 @@ Positive controls included, so this cannot pass by finding no starters.
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -72,6 +76,110 @@ class EngineStartAnnouncesItselfTests(unittest.TestCase):
         target = REPO / "scripts" / "sooperlooper" / Path(hook.group(1)).name
         self.assertTrue(target.is_file(), f"{target} is missing")
         self.assertTrue(EMITS.search(target.read_text()))
+
+
+# --- a switched-off engine must not be started by any other route ------------------
+
+#: Reads the authority, in any of the ways a script may.
+ASKS_AUTHORITY = re.compile(r"mpe_engine_switched_off|mpe_engine_off|mpe_measure_require_engine|engine_switch")
+
+#: Run by a unit whose ExecCondition is the gate, so systemd asks the authority
+#: before this ever runs. Each is checked against its unit below.
+GATED_BY_UNIT = {"scripts/sooperlooper/run-sooperlooper.sh": "mpe-sooperlooper"}
+
+
+#: The engine binary launched by name, however the variable is quoted.
+LAUNCHES_BINARY = re.compile(r'\$\{?SOOP_BIN\}?"?\s+-q\b|\bsooperlooper\s+-q\b')
+
+
+def launchers() -> list[Path]:
+    return [p for p in shell_scripts() if LAUNCHES_BINARY.search(p.read_text())]
+
+
+def direct_starters() -> list[Path]:
+    return [p for p in launchers() if p.relative_to(REPO).as_posix() not in GATED_BY_UNIT]
+
+
+class OffEngineIsNotStartedBypassingTheGateTests(unittest.TestCase):
+    def test_the_scan_finds_the_direct_starters_we_know_about(self) -> None:
+        """Positive control, in the shape of the check above."""
+        names = {p.relative_to(REPO).as_posix() for p in launchers()}
+        self.assertIn("scripts/sooperlooper/restart-sooperlooper.sh", names)
+        self.assertIn("scripts/sooperlooper/run-sooperlooper.sh", names)
+        self.assertIn("scripts/sooperlooper/smoke-16-loops.sh", names)
+
+    def test_every_direct_starter_asks_the_authority(self) -> None:
+        silent = [p.relative_to(REPO).as_posix() for p in direct_starters()
+                  if not ASKS_AUTHORITY.search(p.read_text())]
+        self.assertEqual(silent, [], "these launch the engine outside systemd without asking whether it "
+                         "should run, so the owner's off switch does not hold for them")
+
+    def test_a_script_run_by_a_unit_is_gated_by_that_unit(self) -> None:
+        for script, unit in GATED_BY_UNIT.items():
+            text = (REPO / "config" / f"{unit}.service").read_text()
+            self.assertIn("ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh looper", text)
+            self.assertIn(f"ExecStart=@MPE_MODULE_REPO@/{script}", text)
+
+    def test_the_shell_callers_that_start_engine_units_ask_first_or_are_gated(self) -> None:
+        """`systemctl start` of an engine unit is safe (the unit's gate skips it) but a measurement
+        run that assumes a looper is invalid when it is skipped, so those ask first."""
+        for rel in ("scripts/measure-soak.sh", "scripts/measure-latency-run.sh"):
+            self.assertIn("mpe_measure_require_engine looper", (REPO / rel).read_text(), rel)
+
+
+class RestartScriptRefusesWhenOffTests(unittest.TestCase):
+    SCRIPT = REPO / "scripts" / "sooperlooper" / "restart-sooperlooper.sh"
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.calls = self.dir / "calls"
+        unit_installed = '[ "$1" = cat ] && exit "${UNIT_CAT_RC:-1}"'
+        for name, body in {
+            "jack_lsp": "#!/bin/sh\nexit 0\n",
+            "systemctl": f'#!/bin/sh\necho "systemctl $@" >> "{self.calls}"\n{unit_installed}\nexit 0\n',
+            "sudo": f'#!/bin/sh\necho "sudo $@" >> "{self.calls}"\nexit 0\n',
+            "pgrep": "#!/bin/sh\nexit 1\n",
+            "pkill": f'#!/bin/sh\necho "pkill $@" >> "{self.calls}"\nexit 0\n',
+        }.items():
+            (self.bin / name).write_text(body)
+            (self.bin / name).chmod(0o755)
+
+    def run_script(self, engines: str, unit_installed: bool):
+        off = self.dir / "engines"
+        off.write_text(engines)
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "MPE_ENGINES_OFF_FILE": str(off),
+               "UNIT_CAT_RC": "0" if unit_installed else "1", "MPE_SOOPERLOOPER_BIN": str(self.dir / "absent"),
+               "MPE_SL_ENGINE_LOG": str(self.dir / "log")}
+        return subprocess.run(["bash", str(self.SCRIPT)], env=env, capture_output=True, text=True, timeout=60)
+
+    def test_off_refuses_on_the_unit_path(self) -> None:
+        r = self.run_script("looper=off\n", unit_installed=True)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("switched off", r.stderr)
+        self.assertFalse(self.calls.exists() and "restart" in self.calls.read_text())
+
+    def test_off_refuses_on_the_manual_path(self) -> None:
+        r = self.run_script("looper=off\n", unit_installed=False)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertNotIn("binary not found", r.stderr, "it must refuse before it tries to launch anything")
+
+    def test_on_gets_past_the_refusal_on_both_paths(self) -> None:
+        manual = self.run_script("looper=on\n", unit_installed=False)
+        self.assertEqual(manual.returncode, 1, manual.stdout + manual.stderr)
+        self.assertIn("binary not found", manual.stderr)
+        unit = self.run_script("looper=on\n", unit_installed=True)
+        self.assertTrue("restart mpe-sooperlooper.service" in self.calls.read_text(), unit.stdout + unit.stderr)
+        self.assertIn("sudo -n systemctl restart", self.calls.read_text())
+
+    def test_an_installed_but_not_enabled_unit_is_still_the_unit_path(self) -> None:
+        """restart-sooperlooper.sh once claimed the unit had been enabled since 2026-09-07 and went
+        manual when it was not. The owner's switch decides; the enable state does not."""
+        text = self.SCRIPT.read_text()
+        self.assertNotIn("is-enabled", text)
+        self.assertIn("systemctl cat mpe-sooperlooper.service", text)
 
 
 if __name__ == "__main__":

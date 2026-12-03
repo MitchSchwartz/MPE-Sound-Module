@@ -323,7 +323,12 @@ FAKE_SYSTEMCTL = """#!/usr/bin/env bash
 case "$1" in
     cat) exit 0 ;;
     is-active) [ "${ACTIVE:-no}" = yes ] && { echo active; exit 0; }; echo inactive; exit 3 ;;
-    show) echo "${EXEC_STATUS:-0}"; exit 0 ;;
+    show)
+        case "$*" in
+            *Result*) echo "${RESULT:-success}" ;;
+            *) echo "${EXEC_STATUS:-0}" ;;
+        esac
+        exit 0 ;;
     status) exit 3 ;;
 esac
 exit 0
@@ -349,9 +354,14 @@ class RestartScriptTests(unittest.TestCase):
             (bin_ / name).chmod(0o755)
         self.bin = bin_
 
-    def _run(self, exec_status: str) -> subprocess.CompletedProcess:
+    def _run(self, exec_status: str, result: str = "success", engines: str | None = None
+             ) -> subprocess.CompletedProcess:
+        off_file = self.tmp / "engines"
+        if engines is not None:
+            off_file.write_text(engines)
         env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
-                   EXEC_STATUS=exec_status, ACTIVE="no",
+                   EXEC_STATUS=exec_status, ACTIVE="no", RESULT=result,
+                   MPE_ENGINES_OFF_FILE=str(off_file),
                    MPE_SEQ_CLIENTS=str(self.tmp / "none"))
         return subprocess.run(["bash", str(RESTART)], capture_output=True, text=True,
                               env=env, timeout=60)
@@ -360,6 +370,15 @@ class RestartScriptTests(unittest.TestCase):
         r = self._run(str(ap.APC_ABSENT_EXIT))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("no APC connected", r.stdout)
+
+    def test_a_looper_switched_off_by_the_owner_is_a_successful_idle_restart(self) -> None:
+        r = self._run("0", result="exec-condition", engines="looper=off\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("switched off by owner", r.stdout)
+
+    def test_a_gate_skip_without_the_owners_off_switch_still_fails(self) -> None:
+        r = self._run("0", result="exec-condition", engines="looper=on\n")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
     def test_any_other_inactive_status_still_fails(self) -> None:
         r = self._run("1")

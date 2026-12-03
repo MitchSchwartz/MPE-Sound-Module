@@ -45,6 +45,11 @@ UNIT_TIMEOUT_S="${MPE_RESTART_BENCH_UNIT_TIMEOUT_S:-20}"
 #   touch-patch-browser LAST — it restores the last patch on startup, so this
 #                       doubles as the "reload what I had" step
 #
+# A gate of `engine:<name>` means the unit belongs to an engine the owner can
+# switch off (patch_browser/engine_switch.py). While the authority says that
+# engine should not run, the unit is not restarted and is recorded as `off`,
+# which is not a failure. Otherwise it is gated as `active`.
+#
 # MPE_RESTART_BENCH_UNITS overrides the list, space-separated "unit:gate" pairs.
 # TEST ONLY — it exists because the failure paths are otherwise unreachable
 # without breaking a real unit on a live appliance, and an untested failure path
@@ -53,7 +58,7 @@ UNITS=(
     "mpe-pressure-remap:active"
     "mpe-jackd:jack"
     "surge-xt-cli:surge"
-    "mpe-sooperlooper:active"
+    "mpe-sooperlooper:engine:looper"
     "mpe-peak-meter:active"
     "surge-poly-governor:active"
     "surge-watchdog:active"
@@ -72,7 +77,7 @@ if [ "$EXPLAIN" = true ]; then
     n=0
     for entry in "${UNITS[@]}"; do
         n=$((n + 1))
-        printf '  %d. %-22s gate=%s\n' "$n" "${entry%%:*}" "${entry##*:}"
+        printf '  %d. %-22s gate=%s\n' "$n" "${entry%%:*}" "${entry#*:}"
     done
     echo "restart-bench: pre-step — reap sooperlooper processes outside mpe-sooperlooper.service"
     echo "restart-bench: result file -> $RESULT_FILE"
@@ -147,8 +152,19 @@ printf 'reap.sooperlooper=%s\n' "$reaped" >>"$RESULT_FILE"
 
 for entry in "${UNITS[@]}"; do
     unit="${entry%%:*}"
-    gate="${entry##*:}"
+    gate="${entry#*:}"
     status=ok
+
+    case "$gate" in
+        engine:*)
+            if mpe_engine_off "${gate#engine:}"; then
+                log "$unit: ${gate#engine:} is switched off — not restarting"
+                printf 'unit.%s=off\n' "$unit" >>"$RESULT_FILE"
+                continue
+            fi
+            gate=active
+            ;;
+    esac
 
     log "restarting $unit"
     if ! mpe_systemctl restart "$unit.service" 2>/dev/null; then

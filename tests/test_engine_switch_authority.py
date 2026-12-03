@@ -378,3 +378,27 @@ class FailOpenGate(unittest.TestCase):
     def test_the_unit_files_still_name_the_gate_so_a_missing_one_warns(self):
         text = (REPO / "scripts" / "install-units.sh").read_text()
         self.assertIn("Exec\\(Condition\\|", text)
+
+
+class ConsumersAskTheAuthority(unittest.TestCase):
+    """Positive control for the scan, and the consumers that must be in it."""
+
+    def test_the_known_consumers_are_found(self):
+        asks = files_matching(r"mpe_engine_off|mpe_engine_switched_off|engine_switch")
+        for known in ("scripts/surge-watchdog.sh", "patch_browser/calibration_teardown.py",
+                      "scripts/restart-bench.sh", "scripts/restart-looper-session.sh",
+                      "scripts/looper-deploy.sh", "scripts/sooperlooper/restart-sooperlooper.sh",
+                      "scripts/lib/measure-env.sh", "patch_browser/engine_slots.py"):
+            self.assertIn(known, asks)
+
+    def test_a_measurement_that_needs_the_looper_stops_when_it_is_off(self):
+        off = Path(self.enterContext(tempfile.TemporaryDirectory())) / "engines"
+        script = (f'source "{REPO}/scripts/lib/audio-engine.sh"; source "{REPO}/scripts/lib/measure-env.sh"; '
+                  "mpe_measure_require_engine looper")
+        for content, rc in (("looper=off\n", 1), ("looper=on\n", 0)):
+            off.write_text(content)
+            p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
+                               env={"PATH": os.environ["PATH"], "MPE_ENGINES_OFF_FILE": str(off)})
+            self.assertEqual(p.returncode, rc, p.stderr)
+            if rc:
+                self.assertIn("switched off", p.stderr)

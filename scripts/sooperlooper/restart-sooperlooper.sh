@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 # Restart SooperLooper on JACK and restore the eval graph after jackd restarts.
 #
-# Smoke/eval starts sooperlooper manually (not mpe-looper.service). A jackd
-# restart leaves a live process that is no longer on the bus — record path dead,
-# crackle from Surge-only + orphan CPU. This script detects that and fixes it.
+# A jackd restart leaves a live process that is no longer on the bus — record
+# path dead, crackle from Surge-only + orphan CPU. This script detects that and
+# fixes it. Where mpe-sooperlooper.service is installed, systemd owns the engine
+# and this restarts the unit; the manual launch below is only for a host that has
+# no such unit (a bare checkout or bench machine).
+#
+# Refuses (exit 3) while the owner has the looper switched off: both paths would
+# otherwise start an engine the switch says should not run.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=../lib/engine-switch-check.sh
+source "${SCRIPT_DIR}/../lib/engine-switch-check.sh"
 SOOP_BIN="${MPE_SOOPERLOOPER_BIN:-${HOME}/src/sooperlooper-1.7.9/src/sooperlooper}"
 OSC_HOST="${MPE_SL_OSC_HOST:-127.0.0.1}"
 OSC_PORT="${MPE_SL_OSC_PORT:-9951}"
@@ -71,20 +78,20 @@ start_engine() {
 }
 
 restart_unit() {
-  # systemd owns the engine. Since 2026-09-07 mpe-sooperlooper.service is
-  # enabled at boot and mpe-looper-session.service Wants= it, so the old
-  # move here -- stop the unit, launch a manual engine, "manual bench owns
-  # the engine" -- turned every deploy into a hand-over: the session restart
-  # pulled the unit back in, run-sooperlooper.sh reaped the manual engine as
-  # a stray, the unit's graph verify failed against the half-torn-down
+  # systemd owns the engine wherever the unit is installed. The old move here --
+  # stop the unit, launch a manual engine, "manual bench owns the engine" --
+  # turned every deploy into a hand-over: the session restart pulled the unit
+  # back in (mpe-looper-session Wants= it), run-sooperlooper.sh reaped the manual
+  # engine as a stray, the unit's graph verify failed against the half-torn-down
   # graph, and Restart=always brought a THIRD engine up five seconds later.
   # MEASURED 2026-09-07 13:26:03-13:26:26 on the SD image: the freshly
-  # restarted session sat on a dead engine for six seconds. So when the unit
-  # is enabled, the unit is restarted and nothing else starts an engine. Its
+  # restarted session sat on a dead engine for six seconds. So when the unit is
+  # installed, the unit is restarted and nothing else starts an engine. Its
   # ExecStartPost wires the graph, applies grid sync and emits
-  # looper.engine.started; this only waits for that to have happened.
+  # looper.engine.started; this only waits for that to have happened. Whether
+  # the unit may run is the engine gate's call (engine_switch), checked above.
   log "restarting mpe-sooperlooper.service — systemd owns the engine"
-  if ! sudo systemctl restart mpe-sooperlooper.service; then
+  if ! sudo -n systemctl restart mpe-sooperlooper.service; then
     # Restart=always retries in 5 s; a start whose ExecStartPost lost a
     # race is not yet a failed engine. The wait below decides.
     log "WARN: systemctl restart returned non-zero — waiting for the unit's retry"
@@ -106,22 +113,18 @@ restart_unit() {
 
 main() {
   need_cmd jack_lsp
+  if mpe_engine_switched_off looper; then
+    echo "sl-restart: looper is switched off — run \`mpe looper on\` first" >&2
+    exit 3
+  fi
+  # The unit is installed (whether or not it is enabled at boot: the owner's
+  # switch decides, not systemd's enable state): systemd owns the engine.
   if command -v systemctl >/dev/null 2>&1 \
-     && systemctl is-enabled --quiet mpe-sooperlooper.service 2>/dev/null; then
+     && systemctl cat mpe-sooperlooper.service >/dev/null 2>&1; then
     restart_unit
     exit $?
   fi
-  # No enabled unit: the manual path. A unit that exists but is disabled is
-  # the pre-2026-09-07 opt-in layout, where a stray unit instance must not
-  # be left competing with the engine started here.
-  if command -v systemctl >/dev/null 2>&1; then
-    if systemctl is-active --quiet mpe-sooperlooper.service 2>/dev/null; then
-      log "stopping mpe-sooperlooper.service — manual bench owns the engine"
-      sudo systemctl stop mpe-sooperlooper.service 2>/dev/null \
-        || log "WARN: could not stop mpe-sooperlooper.service (sudo?)"
-      sleep 0.5
-    fi
-  fi
+  # No unit on this host: the manual path.
   local sl_count=0
   if pgrep -x sooperlooper >/dev/null 2>&1; then
     sl_count="$(pgrep -xc sooperlooper)"

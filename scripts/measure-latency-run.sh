@@ -293,6 +293,9 @@ _record_provenance() {
 
 _set_condition() {
     case "$1" in
+        B | C | D) mpe_measure_require_engine looper || exit 3 ;;
+    esac
+    case "$1" in
         A)
             systemctl stop mpe-looper-session.service sl-watchdog.service mpe-sooperlooper.service 2>/dev/null || true
             ;;

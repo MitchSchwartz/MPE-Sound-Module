@@ -23,6 +23,12 @@
 #   mpe_unit_stop_for_measure UNIT
 #                          stop UNIT if it is active, and start it again on
 #                          restore. A unit that was not running stays stopped.
+#   mpe_measure_require_engine ENGINE
+#                          return non-zero, with a message, when the authority
+#                          (mpe_engine_off, audio-engine.sh) says ENGINE should not
+#                          run. The engine units' gate skips them silently, so a run
+#                          that assumes a looper would otherwise measure a stack
+#                          without one and call it the looper's number.
 #   mpe_env_restore        restore the snapshot (verified with cmp), then run
 #                          the registered functions. Idempotent.
 #
@@ -35,6 +41,15 @@ _MPE_ENV_SNAP_DIR=""
 _MPE_ENV_SNAP_EXISTED=0
 _MPE_ENV_HOOK=""
 _MPE_ENV_RESTORE_FNS=()
+
+mpe_measure_require_engine() {
+    local engine="${1:?engine required}"
+    if mpe_engine_off "$engine"; then
+        echo "ERROR: the $engine is switched off, so its units will not start and this run" >&2
+        echo "       would not measure it. Switch it on first: mpe $engine on" >&2
+        return 1
+    fi
+}
 
 mpe_env_get() {
     local key="$1"

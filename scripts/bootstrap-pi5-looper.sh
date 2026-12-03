@@ -111,6 +111,16 @@ fi
 log "idle sink"
 bash "$REPO_ROOT/scripts/install-idle-sink.sh"
 
+# The engine restart and health gate are only meaningful while the looper is
+# meant to run. Switched off by the owner, a deploy has nothing to restart and
+# must not fail for it (restart-sooperlooper.sh refuses, rightly, to start one).
+# shellcheck source=lib/engine-switch-check.sh
+source "$REPO_ROOT/scripts/lib/engine-switch-check.sh"
+if mpe_engine_switched_off looper; then
+    log "looper switched off by owner: engine restart and health gate skipped"
+    exit 0
+fi
+
 log "restarting SooperLooper + JACK graph"
 bash "$REPO_ROOT/scripts/sooperlooper/restart-sooperlooper.sh"
 
