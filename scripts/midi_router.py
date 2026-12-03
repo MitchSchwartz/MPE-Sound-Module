@@ -98,6 +98,11 @@ class SamplerConfig:
     #: The selected preset is a drum kit (`soundfont_presets.is_drum_kit`), so
     #: no swell. Set by the daemon when the choice file changes, like routes.
     drum: bool = field(default=False, compare=False)
+    #: The mod wheel's router (`fx_policy.Cc1Router`, shared like `swell`): CC 1
+    #: from a sampler source goes through it, so the wheel is Patch mod (CC 1 to
+    #: the engine) or the overall effect depth exactly as on Surge. None: CC 1
+    #: reaches the engine untouched.
+    wheel: object = field(default=None, compare=False, repr=False)
     routes: Mapping[str, str] = field(default_factory=dict, compare=False)
     #: One swell tracker for every controller on the sampler. `replace` copies
     #: the reference, so the daemon's updated configs all share it.
@@ -105,6 +110,9 @@ class SamplerConfig:
 
     def with_routes(self, routes: Mapping[str, str]) -> "SamplerConfig":
         return replace(self, routes=dict(routes))
+
+    def with_wheel(self, wheel) -> "SamplerConfig":
+        return replace(self, wheel=wheel)
 
     def with_drum(self, drum: bool) -> "SamplerConfig":
         return replace(self, drum=drum)
@@ -434,6 +442,8 @@ class SourceBinding:
     target: str = TARGET_SURGE
     #: Zero-based channel to rewrite channel-voice messages to; sampler only.
     channel: int | None = None
+    #: Sampler only: the config's wheel router (`SamplerConfig.wheel`).
+    wheel: object = None
     #: Sampler only: the config's shared tracker (`SamplerConfig.swell`), never
     #: one per binding.
     _swell: SamplerSwell = field(default_factory=SamplerSwell, repr=False)
@@ -479,6 +489,14 @@ class SourceBinding:
         controller's own stream with the optional channel rewrite."""
         if SamplerSwell.is_pressure(raw):
             return self._swell.pressure(raw, self.channel, self.port_name)
+        if self.wheel is not None and len(raw) >= 3 and (raw[0] & 0xF0) == 0xB0 and raw[1] == 1:
+            # The router's pickup works on the master channel's CC 1; the value
+            # it leaves in `probe` is what the engine is sent when it is not the
+            # effect's.
+            probe = [0xB0, 1, raw[2]]
+            if self.wheel.consume(probe, self.port_name):
+                return []
+            raw = [raw[0], 1, probe[2]]
         before, after = self._swell.track(raw, self.channel, self.port_name)
         return [*before, self._to_sampler(raw), *after]
 
@@ -535,6 +553,7 @@ def bind_source(
             kind=KIND_SAMPLER,
             target=TARGET_SAMPLER,
             channel=sampler.channel,
+            wheel=sampler.wheel,
             _swell=sampler.swell,
         )
         binding.set_sampler_drum(sampler.drum)

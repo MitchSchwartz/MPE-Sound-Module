@@ -197,7 +197,10 @@ class PressureRemapDaemon:
             sender=self._sampler_fx_sender,
             route_path=sampler_fx.fx_route_path(),
             levels_path=sampler_fx.fx_levels_path(),
+            on_patch_mod=self._send_sampler_patch_mod,
         )
+        # The one wheel router for every controller on the sampler.
+        self._sampler_cfg = self._sampler_cfg.with_wheel(self._sampler_fx)
         self._fx_dirty = True
         self._expression_dirty = True
 
@@ -713,6 +716,10 @@ class PressureRemapDaemon:
                 self._sampler_outage(f"send failed: {exc!r}")
                 return False
         return True
+
+    def _send_sampler_patch_mod(self, value: int) -> None:
+        """The Patch mod fader moved: the wheel's value, as CC 1 to the engine."""
+        self._deliver_to_sampler([[0xB0 | self._sampler_cfg.channel, 1, int(value)]])
 
     def _refresh_sampler_fx(self, now: float) -> None:
         """Apply the UI's sampler effects: `Cc1Router` reads the route when its

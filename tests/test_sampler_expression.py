@@ -857,6 +857,48 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.tick()
         self.assertEqual(self.out.sent, mr.sampler_fx_messages(0, 0, 0))
 
+    def wheel(self, value, channel=0):
+        b = self.daemon._make_binding(PADS, CLASSIC)
+        self.daemon._handle_incoming(b, [0xB0 | channel, 1, value], self.now)
+
+    def test_in_effect_mode_the_wheel_is_the_depth_times_each_level(self):
+        self.publish(cc1="fx", levels=(1.0, 0.5))
+        self.tick()
+        self.out.sent.clear()
+        self.wheel(64)
+        self.assertEqual(self.out.sent, [[0xB9, 91, 64], [0xB9, 93, 32]])
+        self.assertNotIn(1, [m[1] for m in self.out.sent], "CC 1 itself never reaches the engine")
+
+    def test_in_patch_mod_mode_cc1_passes_through_on_the_sampler_channel(self):
+        self.publish(cc1="surge")
+        self.tick()
+        self.out.sent.clear()
+        self.wheel(64, channel=3)
+        self.assertIn([0xB9, 1, 64], self.out.sent)
+        self.assertNotIn(91, [m[1] for m in self.out.sent])
+
+    def test_the_patch_mod_fader_sends_cc1(self):
+        self.tick()
+        self.out.sent.clear()
+        route = json.loads(self.route.read_text()) if self.route.exists() else {}
+        route.update(cc1="surge", mask=0, patch_mod=80, patch_mod_stamp="p1", patch_mod_at=1.0)
+        atomic_write_json(self.route, route)
+        self.tick()
+        self.assertIn([0xB9, 1, 80], self.out.sent)
+
+    def test_a_restarted_engine_is_given_the_wheel_value_again(self):
+        route = {"cc1": "surge", "mask": 0, "patch_mod": 80, "patch_mod_stamp": "p1", "patch_mod_at": 1.0}
+        atomic_write_json(self.route, route)
+        self.tick()
+        self.out.sent.clear()
+        self.daemon._sampler_outage("engine restarted")
+        self.connect_sampler()
+        self.tick()
+        self.assertIn([0xB9, 1, 80], self.out.sent)
+
+    def test_every_controller_shares_one_wheel(self):
+        self.assertIs(self.daemon._make_binding(PADS, CLASSIC).wheel, self.daemon._sampler_fx)
+
     def test_surges_router_is_not_the_samplers(self):
         self.assertIsNot(self.daemon._sampler_fx, self.daemon._cc1)
         self.assertEqual(self.daemon._sampler_fx._path, self.route)

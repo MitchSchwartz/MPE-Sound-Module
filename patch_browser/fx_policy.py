@@ -1192,8 +1192,13 @@ class Cc1Router:
         route_path: Path | None = None,
         levels_path: Path | None = None,
         clock=time.monotonic,
+        on_patch_mod=None,
     ) -> None:
         self._sender = sender or FxHostSender()
+        #: Called with the Patch mod fader's value when the fader moves it. Surge
+        #: gets it over OSC from the UI; an engine with no OSC (the Sampler) is
+        #: sent CC 1 by whoever passes this.
+        self._on_patch_mod = on_patch_mod
         self._path = route_path or route_state_path()
         self._levels_path = levels_path or levels_state_path()
         #: Must be the UI's clock: moves from both processes are compared.
@@ -1268,6 +1273,8 @@ class Cc1Router:
                 # Pickup re-arm: the knob's next move scales from this value.
                 self.patch_mod = route.patch_mod
                 self._surge_ref = float(route.patch_mod)
+                if self._on_patch_mod is not None:
+                    self._on_patch_mod(route.patch_mod)
         if route.depth_stamp is not None and route.depth_stamp != self._depth_stamp:
             self._depth_stamp = route.depth_stamp
             if route.depth_request is not None:
@@ -1280,6 +1287,8 @@ class Cc1Router:
         """Send the depth in force again, whatever the sender last delivered: the
         engine behind it restarted. No depth yet is a dry start (0)."""
         self._sender.send(self.mask, 0.0 if self.depth is None else self.depth, self.levels, self.bass_hz)
+        if self._on_patch_mod is not None and self.patch_mod is not None:
+            self._on_patch_mod(self.patch_mod)
 
     def _set_depth(self, depth: float, source: str, request: str | None = None) -> None:
         self.depth = max(0.0, min(1.0, float(depth)))
