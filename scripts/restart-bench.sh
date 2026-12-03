@@ -56,11 +56,16 @@ UNIT_TIMEOUT_S="${MPE_RESTART_BENCH_UNIT_TIMEOUT_S:-20}"
 # TEST ONLY — it exists because the failure paths are otherwise unreachable
 # without breaking a real unit on a live appliance, and an untested failure path
 # in a recovery tool is the thing most likely to be wrong when it finally runs.
+# The looper's own unit comes from the authority, not from this list. A missing
+# authority leaves it out of the run, loudly in the result file's unit list.
 UNITS=(
     "mpe-pressure-remap:active"
     "mpe-jackd:jack"
     "surge-xt-cli:surge"
-    "mpe-sooperlooper:engine:looper"
+)
+_looper_unit="$(mpe_engine_primary_unit looper 2>/dev/null || true)"
+[ -z "$_looper_unit" ] || UNITS+=("${_looper_unit}:engine:looper")
+UNITS+=(
     "mpe-peak-meter:active"
     "surge-poly-governor:active"
     "surge-watchdog:active"

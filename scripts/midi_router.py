@@ -205,14 +205,17 @@ def sampler_preset_messages(bank: int, program: int, channel: int | None) -> lis
     return out
 
 
-def sampler_fx_messages(reverb: int, chorus: int, channel: int | None) -> list[list[int]]:
+def sampler_fx_messages(reverb: int | None, chorus: int | None, channel: int | None) -> list[list[int]]:
     """The reverb and chorus sends on the sampler's channel, or on all sixteen
-    when sources keep their own (MPE member channels)."""
+    when sources keep their own (MPE member channels). An amount of None is an
+    effect the mod wheel owns: nothing is sent for it."""
     channels = range(16) if channel is None else (channel,)
     out: list[list[int]] = []
     for ch in channels:
-        out.append([0xB0 | ch, CC_REVERB, reverb])
-        out.append([0xB0 | ch, CC_CHORUS, chorus])
+        if reverb is not None:
+            out.append([0xB0 | ch, CC_REVERB, reverb])
+        if chorus is not None:
+            out.append([0xB0 | ch, CC_CHORUS, chorus])
     return out
 
 

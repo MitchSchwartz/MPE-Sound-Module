@@ -138,16 +138,20 @@ no longer exists to start. Its ExecStart had been stripped on 2026-08-12
 (8e6759b) and never restored, so the unit only ever logged "skipped, unmet
 condition" — starting it looked like it worked and did nothing.
 
-The looper in use is the sooperlooper stack, which has **no unit of its own**: it
-is started by `mpe looper sl-restart` (or `scripts/sooperlooper/restart-sooperlooper.sh`
-on the appliance) and does not come back automatically after a reboot. Only its
-supervisor, `sl-watchdog.service`, is enabled at boot. After a restore, bring the
-engine up deliberately and confirm the graph:
+The looper is the sooperlooper stack: `mpe-sooperlooper.service` and
+`mpe-looper-session.service`, enabled at boot like the sampler's unit. Whether an
+engine runs is the owner's switch, kept in the appliance user's home and read by
+each unit's start gate (`scripts/engine-gate.sh`). A restore brings back no switch
+file, so the defaults apply: the looper is **off**, the sampler on. Switch the
+looper on deliberately, then confirm the graph:
 
 ```bash
-mpe looper sl-restart              # starts the engine + wires the JACK graph
-mpe looper sl-watchdog status      # expect the unit running, alarm state ok
+mpe looper on                      # records the choice, starts the stack
+mpe looper status                  # what the switch says for the sampler and looper
+mpe looper sl-watchdog status      # unit running; alarm ok (off-by-owner while the looper is off)
 ```
+
+`mpe looper sl-restart` refuses (exit 3) while the looper is switched off.
 
 From the laptop:
 

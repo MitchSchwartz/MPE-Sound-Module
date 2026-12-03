@@ -24,3 +24,38 @@ mpe_engine_unprovisioned() {
     python3 -I "$_MPE_ENGINE_SWITCH_PY" provisioned "${1:?engine required}" >/dev/null 2>&1 || rc=$?
     [ "$rc" -eq 10 ]
 }
+
+# mpe_engine_all_units   every unit an engine owns, one per line, start order.
+mpe_engine_all_units() {
+    [ -f "$_MPE_ENGINE_SWITCH_PY" ] || return 1
+    python3 -I "$_MPE_ENGINE_SWITCH_PY" all-units
+}
+
+# mpe_engine_primary_unit <engine>   the engine's own unit (first in start order).
+mpe_engine_primary_unit() {
+    [ -f "$_MPE_ENGINE_SWITCH_PY" ] || return 1
+    python3 -I "$_MPE_ENGINE_SWITCH_PY" units "${1:?engine required}" | head -n 1
+}
+
+# mpe_engine_enable_units <config dir>   the engine units that can be enabled at
+# boot, one per line: those whose unit file has an [Install] section. The
+# udev-started session has none, so it is never listed. Both installers ask this,
+# so neither carries a list of engine units of its own.
+mpe_engine_enable_units() {
+    local conf="${1:?config dir required}" unit
+    while IFS= read -r unit; do
+        grep -q '^\[Install\]' "$conf/$unit.service" 2>/dev/null && printf '%s\n' "$unit"
+    done < <(mpe_engine_all_units)
+    return 0
+}
+
+# mpe_engine_gate_present <repo>   warn when the gate every engine unit's
+# ExecCondition names is missing or not executable: systemd then skips the unit
+# with nothing failed. install-units.sh checks every Exec path; the other
+# installer asks this, so both report the same fact.
+mpe_engine_gate_present() {
+    local repo="${1:?repo required}"
+    [ -x "$repo/scripts/engine-gate.sh" ] && return 0
+    echo "WARNING: $repo/scripts/engine-gate.sh is missing or not executable: every engine unit will be skipped with nothing failed" >&2
+    return 1
+}

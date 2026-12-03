@@ -17,7 +17,9 @@ else. This module only holds what that decision is given: the saved routes,
 the stable name they are keyed by, and the file the menu reads.
 
 Precedence, for the record: saved route > `MPE_SAMPLER_SOURCES` > Surge.
-Exclusions and `MPE_SAMPLER=0` beat all three.
+Exclusions, a unit with no sampler and the owner's switch (`engine_switch`)
+beat all three: while the sampler is not running every route plays Surge, and
+the saved choices come back with it.
 """
 
 from __future__ import annotations

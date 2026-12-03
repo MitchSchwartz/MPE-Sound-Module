@@ -97,6 +97,8 @@ MIDI_OVERRIDES = parse_overrides(os.environ.get("MPE_MIDI_OVERRIDE"))
 # should not play.
 EXTRA_EXCLUSIONS = parse_extra_exclusions(os.environ.get("MPE_ROUTER_EXCLUDE"))
 CLOCK_REFRESH_S = 0.05
+#: How often the sampler FX file is looked at (one stat() per look).
+SAMPLER_FX_CHECK_S = 0.05
 # jack.state changes once per graph restart. _drain_queue runs every 2 ms, so an
 # unthrottled stat() here would be ~500 syscalls/second to watch a file that
 # moves a few times a day. Cheap check before the expensive one, on the busiest
@@ -686,12 +688,12 @@ class PressureRemapDaemon:
         return True
 
     def _refresh_sampler_fx(self, now: float) -> None:
-        """Apply the UI's sampler FX. At most every ROUTE_REFRESH_S, and only
+        """Apply the UI's sampler FX. At most every SAMPLER_FX_CHECK_S, and only
         while a sampler is connected: one stat() per tick, a read and the sends
         only when the file moved (or the engine just appeared)."""
         if not self._sampler_connected or now < self._next_fx_check:
             return
-        self._next_fx_check = now + 0.05
+        self._next_fx_check = now + SAMPLER_FX_CHECK_S
         path = sampler_fx.route_path()
         try:
             stamp = path.stat().st_mtime_ns

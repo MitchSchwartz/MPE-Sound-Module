@@ -57,10 +57,12 @@ def to_cc(amount: float) -> int:
 
 @dataclass(frozen=True)
 class Published:
-    """What the router reads: CC values and the wheel's destination."""
+    """What the router reads: CC values and the wheel's destination. An effect
+    the wheel owns is None: the router sends nothing for it, so a publish for
+    some other reason cannot snap the wheel's live position back to the slider."""
 
-    reverb: int = 0
-    chorus: int = 0
+    reverb: int | None = 0
+    chorus: int | None = 0
     wheel: str = WHEEL_PASSTHROUGH
 
 
@@ -68,8 +70,10 @@ def read_published(path: Path | None = None) -> Published:
     """A missing or malformed file is the factory default: dry, wheel to the engine."""
     raw = read_json_dict(path or route_path(), label="sampler FX")
 
-    def cc(key: str) -> int:
+    def cc(key: str) -> int | None:
         value = raw.get(key)
+        if key in raw and value is None:
+            return None
         return max(0, min(127, int(value))) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
 
     wheel = raw.get("wheel")
@@ -169,8 +173,9 @@ class SamplerFx:
         try:
             atomic_write_json(
                 self._publish_path or route_path(),
-                {"reverb": to_cc(self.reverb), "chorus": to_cc(self.chorus), "wheel": self.wheel,
-                 "font": self._font},
+                {"reverb": None if self.locked(FX_REVERB) else to_cc(self.reverb),
+                 "chorus": None if self.locked(FX_CHORUS) else to_cc(self.chorus),
+                 "wheel": self.wheel, "font": self._font},
             )
         except OSError as exc:
             print(f"Warning: could not publish sampler FX ({exc})")

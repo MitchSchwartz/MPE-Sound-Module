@@ -13,10 +13,18 @@
 set -uo pipefail
 
 REPO="${MPE_MODULE_REPO:-/home/pi/MPE-Module}"
-UNITS="${MPE_UNITS:-mpe-jackd mpe-sooperlooper mpe-looper-session mpe-sampler touch-patch-browser mpe-peak-meter}"
 rc=0
 
 cd "$REPO" 2>/dev/null || { echo "deployed-version: FAIL — no repo at $REPO" >&2; exit 1; }
+
+# The engine units are the authority's list (patch_browser/engine_switch.py).
+if [ -z "${MPE_UNITS:-}" ]; then
+    # shellcheck source=lib/engine-switch-check.sh
+    source "$REPO/scripts/lib/engine-switch-check.sh"
+    UNITS="mpe-jackd $(mpe_engine_all_units | tr '\n' ' ')touch-patch-browser mpe-peak-meter"
+else
+    UNITS="$MPE_UNITS"
+fi
 
 head_sha=$(git rev-parse --short HEAD 2>/dev/null)
 head_sub=$(git log -1 --pretty=%s 2>/dev/null)

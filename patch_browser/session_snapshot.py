@@ -51,9 +51,8 @@ STATUS_SERVICE_UNITS = (
     "usb-audio-gadget",
     "uac2-stall-watchdog",
     "mpe-pressure-remap",
-    "mpe-looper-session",
-    "mpe-sooperlooper",
-    "mpe-sampler",
+    # The engines' units are the authority's list; the watchdog is always on.
+    *(unit for units in engine_switch.UNITS.values() for unit in units),
     "sl-watchdog",
 )
 

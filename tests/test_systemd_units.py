@@ -16,8 +16,11 @@ watching it. These tests assert the units exist, name real files, and are superv
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -123,11 +126,19 @@ class LooperStackIsSupervisedTests(unittest.TestCase):
         self.assertIs(engine_switch.decide("sampler", absent, {"MPE_SAMPLER": "1"}), engine_switch.Decision.RUN)
 
     def test_the_engine_units_are_enabled_constantly(self) -> None:
-        """Enable state is not a second switch: the owner's choice alone decides."""
+        """Enable state is not a second switch: the owner's choice alone decides.
+        The list comes from the authority; install-units.sh does not spell it."""
+        from patch_browser import engine_switch
+
         enabled = _enabled_units()
-        for name in ("mpe-sampler", "mpe-sooperlooper", "sl-watchdog"):
-            self.assertIn(name, enabled, f"{name} must be enabled at boot; the gate decides whether it runs")
-        self.assertNotIn("mpe-looper-session", enabled, "udev starts the session; it has no [Install]")
+        self.assertIn("sl-watchdog", enabled, "sl-watchdog must be enabled at boot")
+        text = INSTALL_UNITS.read_text(encoding="utf-8")
+        self.assertIn("mpe_engine_enable_units", text)
+        for unit in (u for units in engine_switch.UNITS.values() for u in units):
+            self.assertNotIn(unit, enabled, f"{unit} is the authority's to list, not a hand-copied entry")
+        self.assertEqual(_engine_enable_units(), {"mpe-sampler", "mpe-sooperlooper"},
+                         "enabled at boot, whatever the owner's switch says")
+        self.assertNotIn("mpe-looper-session", _engine_enable_units(), "udev starts the session; it has no [Install]")
 
     def test_looper_units_are_still_installed(self) -> None:
         """Opt-in, not deleted — the unit files must still ship and be startable."""
@@ -299,37 +310,65 @@ class EngineLauncherTests(unittest.TestCase):
         self.assertIn("mpe_wait_for_jack_server", text)
 
 
-class InstallersAgreeTests(unittest.TestCase):
-    """install-units.sh and configure-pi-paths.sh (lib/mpe-services.sh) enabled different
-    sets: the second never enabled mpe-sampler. Engine units are enabled the same way by both."""
+def _run_lib(script: str, **env: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                          env={"PATH": os.environ["PATH"], **env})
 
-    def _core_enable_text(self) -> str:
-        text = (REPO / "scripts" / "lib" / "mpe-services.sh").read_text(encoding="utf-8")
-        return text.split("mpe_enable_core_services() {", 1)[1].split("\n}\n", 1)[0]
 
-    def test_every_enabled_engine_unit_is_enabled_by_both_installers(self) -> None:
+def _engine_enable_units() -> set[str]:
+    out = _run_lib(f'source "{REPO}/scripts/lib/engine-switch-check.sh"; mpe_engine_enable_units "{CONFIG}"')
+    return set(out.stdout.split())
+
+
+class InstallersShareOneEngineUnitList(unittest.TestCase):
+    """Neither installer spells the engine units: both ask the authority
+    (engine_switch.py all-units) through one library function, so a unit added
+    there reaches both, and the 2026-12-02 mpe-sampler gap cannot recur."""
+
+    def _configure_pi_enable_calls(self, repo: Path) -> list[str]:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / "bin").mkdir()
+        log = tmp / "calls"
+        for tool in ("sudo", "systemctl"):
+            (tmp / "bin" / tool).write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n')
+            (tmp / "bin" / tool).chmod(0o755)
+        script = f'source "{REPO}/scripts/lib/mpe-services.sh"; mpe_enable_core_services'
+        _run_lib(script, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", HOME=str(tmp),
+                 MPE_MODULE_REPO=str(repo), MPE_SCRIPTS_DIR=str(repo / "scripts"))
+        return log.read_text().splitlines()
+
+    def test_configure_pi_paths_enables_what_the_authority_lists(self) -> None:
+        calls = self._configure_pi_enable_calls(REPO)
+        engine = next(c for c in calls if "mpe-sampler.service" in c)
+        for unit in ("mpe-sampler.service", "mpe-sooperlooper.service", "sl-watchdog.service"):
+            self.assertIn(unit, engine.split())
+        self.assertNotIn("mpe-looper-session", " ".join(calls))
+
+    def test_both_installers_enable_the_same_engine_units(self) -> None:
+        calls = self._configure_pi_enable_calls(REPO)
+        engine_call = next(c for c in calls if "mpe-sampler.service" in c)
+        by_configure = {w.removesuffix(".service") for w in engine_call.split() if w.endswith(".service")}
+        self.assertEqual(by_configure - {"sl-watchdog"}, _engine_enable_units())
+
+    def test_neither_installer_hand_copies_an_engine_unit(self) -> None:
         from patch_browser import engine_switch
 
-        engine_units = {u for units in engine_switch.UNITS.values() for u in units} | {"sl-watchdog"}
-        constant = {u for u in engine_units if u != "mpe-looper-session"}
-        core = self._core_enable_text()
-        self.assertEqual(constant, constant & set(_enabled_units()))
-        for unit in sorted(constant):
-            self.assertIn(f"{unit}.service", core, f"configure-pi-paths never enables {unit}")
+        core = (REPO / "scripts" / "lib" / "mpe-services.sh").read_text(encoding="utf-8")
+        core = core.split("mpe_enable_core_services() {", 1)[1].split("\n}\n", 1)[0]
+        core = "\n".join(ln for ln in core.splitlines() if not ln.lstrip().startswith("#"))
+        for unit in (u for units in engine_switch.UNITS.values() for u in units):
+            self.assertNotIn(unit, core)
+            self.assertNotIn(unit, _enabled_units())
 
-    def test_neither_installer_enables_the_udev_started_session(self) -> None:
-        self.assertNotIn("mpe-looper-session", _enabled_units())
-        self.assertNotIn("mpe-looper-session.service", self._core_enable_text())
-
-    def test_the_two_installers_enable_the_same_engine_units(self) -> None:
-        """A unit enabled by one and not the other is exactly the 2026-12-02 mpe-sampler gap."""
-        from patch_browser import engine_switch
-
-        engine_units = {u for units in engine_switch.UNITS.values() for u in units} | {"sl-watchdog"}
-        core = self._core_enable_text()
-        by_install = {u for u in engine_units if u in _enabled_units()}
-        by_configure = {u for u in engine_units if f"{u}.service" in core}
-        self.assertEqual(by_install, by_configure)
+    def test_the_other_installer_reports_a_missing_gate_like_install_units(self) -> None:
+        empty = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, empty, ignore_errors=True)
+        out = _run_lib(f'source "{REPO}/scripts/lib/engine-switch-check.sh"; mpe_engine_gate_present "{empty}"')
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("engine-gate.sh", out.stderr)
+        ok = _run_lib(f'source "{REPO}/scripts/lib/engine-switch-check.sh"; mpe_engine_gate_present "{REPO}"')
+        self.assertEqual(ok.returncode, 0)
 
 
 class RepoLintIntegrationTests(unittest.TestCase):

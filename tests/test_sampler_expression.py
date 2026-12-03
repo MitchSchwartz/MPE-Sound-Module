@@ -706,6 +706,19 @@ class FxFileAndStore(unittest.TestCase):
         self.assertTrue(self.fx.locked("reverb"))
         self.assertFalse(self.fx.locked("chorus"))
 
+    def test_the_effect_the_wheel_owns_is_not_published_so_it_cannot_be_snapped_back(self):
+        self.fx.follow_font("/sf/a.sf2")
+        self.fx.set_level("reverb", 0.5, final=True)
+        self.fx.cycle_wheel()  # reverb
+        self.assertTrue(self.fx.locked("reverb"))
+        self.fx.set_level("chorus", 0.3, final=True)  # any other publish
+        published = self.published()
+        self.assertIsNone(published.reverb, "the wheel owns it: nothing to send")
+        self.assertEqual(published.chorus, fx.to_cc(0.3))
+        self.fx.cycle_wheel()  # chorus
+        self.assertEqual(self.published().reverb, fx.to_cc(0.5), "released: the slider's amount returns")
+        self.assertIsNone(self.published().chorus)
+
     def test_the_state_files_are_per_device_state(self):
         name = fx.STORE_FILE.name
         self.assertIn(name, (REPO / "config/platform/external-state-paths.list").read_text().split())
@@ -736,6 +749,8 @@ class WheelOnTheBinding(unittest.TestCase):
     def test_fx_messages_go_to_the_channel_or_to_all_sixteen(self):
         self.assertEqual(mr.sampler_fx_messages(10, 20, 0), [[0xB0, 91, 10], [0xB0, 93, 20]])
         self.assertEqual(len(mr.sampler_fx_messages(0, 0, None)), 32)
+        self.assertEqual(mr.sampler_fx_messages(None, 20, 0), [[0xB0, 93, 20]])
+        self.assertEqual(len(mr.sampler_fx_messages(None, None, None)), 0)
 
 
 class RouterAppliesSamplerFx(DaemonCase):
@@ -768,6 +783,13 @@ class RouterAppliesSamplerFx(DaemonCase):
     def test_a_fresh_engine_is_told_dry_with_no_file_at_all(self):
         self.tick()
         self.assertEqual(self.out.sent, mr.sampler_fx_messages(0, 0, 9))
+
+    def test_an_effect_the_wheel_owns_gets_no_send_from_a_publish(self):
+        self.tick()
+        self.out.sent.clear()
+        self.publish(reverb=None, chorus=20, wheel="reverb")
+        self.tick()
+        self.assertEqual(self.out.sent, [[0xB9, 93, 20]], "no CC 91: the wheel's position stands")
 
     def test_a_published_amount_is_sent_on_the_sampler_channel(self):
         self.tick()

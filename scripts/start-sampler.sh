@@ -14,9 +14,11 @@
 # change restarts this unit; a preset change does not. A readable choice beats
 # MPE_SAMPLER_SF2; an unreadable one is reported and MPE_SAMPLER_SF2 plays.
 #
-# Both "off" and "no soundfont" exit 0, not non-zero: the unit has
-# Restart=on-failure, so a failure exit would loop every few seconds forever
-# on a machine where the answer will not change. The line below is the report.
+# "No soundfont" exits 0, not non-zero: the unit has Restart=on-failure, so a
+# failure exit would loop every few seconds forever on a machine where the
+# answer will not change. The line below is the report. Whether the sampler
+# should run at all is not asked here: the unit's ExecCondition gate
+# (engine-gate.sh) skips it when the owner has it switched off.
 #
 # Audio: phase 1 sends mpe-sampler:left/right straight to system:playback_1/2.
 # Not through the FX host, not looped, not metered. That edge is decided by
