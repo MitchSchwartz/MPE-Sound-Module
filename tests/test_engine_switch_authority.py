@@ -437,6 +437,43 @@ class FailOpenGate(unittest.TestCase):
         self.assertIn("Exec\\(Condition\\|", text)
 
 
+class ProvisioningDoesNotDependOnTheCallersShell(unittest.TestCase):
+    """/etc/mpe/mpe.env has no `export` lines: systemd loads it, a sourcing shell
+    does not pass it on. The authority reads it itself."""
+
+    def run_cli(self, env_file_text: str | None, *args: str, **env):
+        d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        clean = {"PATH": os.environ["PATH"], "MPE_ENGINES_OFF_FILE": str(d / "owner"),
+                 "MPE_ENGINES_STATE_FILE": str(d / "published"), **env}
+        if env_file_text is not None:
+            (d / "mpe.env").write_text(env_file_text)
+            clean["MPE_APPLIANCE_ENV_FILE"] = str(d / "mpe.env")
+        else:
+            clean["MPE_APPLIANCE_ENV_FILE"] = str(d / "absent.env")
+        return subprocess.run(["python3", "-I", str(REPO / "patch_browser" / "engine_switch.py"), *args],
+                              env=clean, capture_output=True, text=True, timeout=30), d
+
+    def test_a_clean_environment_and_an_env_file_saying_sampler_1_is_run(self):
+        r, d = self.run_cli("MPE_SAMPLER=1\n", "check", "sampler")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.startswith("engine=sampler decision=run"), r.stdout)
+        self.assertIn("sampler=run", (d / "published").read_text())
+
+    def test_without_the_file_or_the_key_it_is_unprovisioned(self):
+        for text in (None, "MPE_PI_USER=pi\n", "MPE_SAMPLER=0\n"):
+            r, _ = self.run_cli(text, "check", "sampler")
+            self.assertEqual(r.returncode, 10, text)
+            self.assertIn("off-unprovisioned", r.stdout)
+
+    def test_the_process_environment_overrides_the_file(self):
+        r, _ = self.run_cli("MPE_SAMPLER=0\n", "check", "sampler", MPE_SAMPLER="1")
+        self.assertEqual(r.returncode, 0)
+
+    def test_provisioned_verb_agrees(self):
+        self.assertEqual(self.run_cli("MPE_SAMPLER=1\n", "provisioned", "sampler")[0].returncode, 0)
+        self.assertEqual(self.run_cli("", "provisioned", "sampler")[0].returncode, 10)
+
+
 class OneShotReaderFailOpen(unittest.TestCase):
     """`mpe_engine_switched_off` (deploy, restart, bootstrap, smoke, measurement,
     mpe-cli) is fail-open like the unit gate: only the authority's positive

@@ -11,7 +11,8 @@ Inputs
                  `engine` line means off. An engine with no (valid) line takes
                  `DEFAULTS`: no owner choice means looper off, sampler on.
   provisioned    whether the unit has what it needs. The sampler needs
-                 `MPE_SAMPLER` set in the environment; the looper always has it.
+                 `MPE_SAMPLER` (process environment, else the appliance env
+                 file); the looper always has it.
 
 Not this question: whether an APC is plugged in (`apc_presence`), and the
 `MPE_LOOPER_ENABLED` guard (a different thing, shown as `guard=`).
@@ -108,19 +109,29 @@ _APPLIANCE_ENV = "/etc/mpe/mpe.env"
 _USER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 
 
+def _appliance_env_value(key: str, env: Mapping[str, str]) -> str:
+    """`key` from the process environment, else from the appliance env file that
+    systemd loads as EnvironmentFile. That file has no `export` lines, so a shell
+    that sourced it hands its children nothing: ssh one-shots, mpe-cli and
+    hand-run scripts must see what a unit sees. Last line wins, as in systemd."""
+    if env.get(key):
+        return env[key]
+    value = ""
+    try:
+        for line in Path(env.get("MPE_APPLIANCE_ENV_FILE", _APPLIANCE_ENV)).read_text().splitlines():
+            if line.startswith(f"{key}="):
+                value = line.split("=", 1)[1].strip().strip("\"'")
+    except (OSError, UnicodeDecodeError):
+        pass
+    return value
+
+
 def _appliance_home(env: Mapping[str, str]) -> Path:
     """MPE_HOME, else the appliance user's home from the account database,
     else the process's own home. Root units resolve the same file this way."""
     if env.get("MPE_HOME"):
         return Path(env["MPE_HOME"])
-    user = env.get("MPE_PI_USER", "")
-    if not user:
-        try:
-            for line in Path(env.get("MPE_APPLIANCE_ENV_FILE", _APPLIANCE_ENV)).read_text().splitlines():
-                if line.startswith("MPE_PI_USER="):
-                    user = line.split("=", 1)[1].strip().strip("\"'")
-        except (OSError, UnicodeDecodeError):
-            pass
+    user = _appliance_env_value("MPE_PI_USER", env)
     if user and _USER_RE.match(user):
         try:
             return Path(pwd.getpwnam(user).pw_dir)
@@ -197,7 +208,7 @@ def owner_choice(engine: str, path: Path | None = None) -> str:
 def provisioned(engine: str, env: Mapping[str, str] | None = None) -> bool:
     env = os.environ if env is None else env
     if engine == ENGINE_SAMPLER:
-        return env.get("MPE_SAMPLER", "0").strip() not in ("", "0")
+        return (_appliance_env_value("MPE_SAMPLER", env).strip() or "0") != "0"
     return True
 
 
