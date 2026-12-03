@@ -57,7 +57,6 @@ from patch_browser.touch_browser_audio_profile_modal import TouchBrowserAudioPro
 from patch_browser.touch_browser_audio_output_modal import TouchBrowserAudioOutputModalMixin
 from patch_browser.touch_browser_surge_audio_modal import TouchBrowserSurgeAudioModalMixin
 from patch_browser.touch_browser_midi_routing_modal import TouchBrowserMidiRoutingModalMixin
-from patch_browser.touch_browser_soundfont_modal import TouchBrowserSoundfontModalMixin
 from patch_browser.touch_browser_engine_slots import TouchBrowserEngineSlotsMixin
 from patch_browser.touch_browser_midi_sync_modal import TouchBrowserMidiSyncModalMixin
 from patch_browser.touch_browser_wifi_modal import TouchBrowserWifiModalMixin
@@ -90,7 +89,6 @@ class TouchPatchBrowser(
     TouchBrowserSurgeAudioModalMixin,
     TouchBrowserMidiSyncModalMixin,
     TouchBrowserMidiRoutingModalMixin,
-    TouchBrowserSoundfontModalMixin,
     TouchBrowserEngineSlotsMixin,
     TouchBrowserWifiModalMixin,
     TouchBrowserLayoutMixin,

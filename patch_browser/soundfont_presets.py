@@ -26,14 +26,6 @@ from pathlib import Path
 from patch_browser.patch_metadata import INSTRUMENT_DISPLAY_ORDER, classify_patch_instruments
 
 DRUM_BANK = 128
-DRUM_GROUP = "Drum kits"
-#: A font with this many presets or fewer is listed flat.
-SMALL_FONT_MAX = 16
-#: General MIDI's sixteen instrument families, eight programs each.
-GM_FAMILIES = (
-    "Piano", "Chromatic Perc", "Organ", "Guitar", "Bass", "Strings", "Ensemble", "Brass",
-    "Reed", "Pipe", "Synth Lead", "Synth Pad", "Synth FX", "Ethnic", "Percussive", "SFX",
-)
 
 _PHDR_RECORD = 38  # SoundFont 2 `sfPresetHeader`
 _MAX_CHUNK_WALK = 64
@@ -48,14 +40,6 @@ class Preset:
     @property
     def key(self) -> tuple[int, int]:
         return (self.bank, self.program)
-
-
-@dataclass(frozen=True)
-class Group:
-    """One picker section. `name` is None for the flat list of a small font."""
-
-    name: str | None
-    presets: tuple[Preset, ...]
 
 
 def is_drum_kit(bank: int) -> bool:
@@ -127,28 +111,6 @@ def _read_phdr(f, remaining: int) -> list[Preset] | None:
             return presets
         f.seek(size + (size & 1), 1)
     return None
-
-
-# --- grouping ------------------------------------------------------------------
-
-def group_presets(presets: tuple[Preset, ...]) -> tuple[Group, ...]:
-    if len(presets) <= SMALL_FONT_MAX:
-        return (Group(None, tuple(presets)),)
-    families: dict[str, list[Preset]] = {}
-    drums: list[Preset] = []
-    for preset in presets:
-        if is_drum_kit(preset.bank):
-            drums.append(preset)
-        else:
-            families.setdefault(GM_FAMILIES[min(preset.program // 8, 15)], []).append(preset)
-    groups = [
-        Group(name, tuple(sorted(families[name], key=lambda p: (p.program, p.bank))))
-        for name in GM_FAMILIES
-        if name in families
-    ]
-    if drums:
-        groups.append(Group(DRUM_GROUP, tuple(drums)))
-    return tuple(groups)
 
 
 def default_preset(presets: tuple[Preset, ...] | None) -> Preset | None:

@@ -411,6 +411,25 @@ class TappingAPresetWhileOffStartsIt(Case):
         self.assertFalse(b.sampler_off)
 
 
+class SelectingAPreset(Case):
+    def test_the_preset_already_playing_restarts_nothing(self):
+        b = self.on_sampler()
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            b._select_nav_index(self.row(b, "Deep Bass"))
+        restart.assert_not_called()
+
+    def test_a_failed_save_is_told_and_nothing_restarts(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.open_folder(b, "Big")
+        with mock.patch.object(es, "set_choice", side_effect=OSError), \
+                mock.patch.object(es, "restart_sampler") as restart, mock.patch.object(b, "_toast") as toast:
+            b._select_nav_index(self.row(b, "Deep Bass"))
+        restart.assert_not_called()
+        toast.assert_called_with("Could not save the SoundFont choice", 3.0)
+        self.assertFalse(b._loader_toast_active)
+
+
 class LongPressAndAllInTheSampler(Case):
     def test_the_sampler_favourites_folder_gets_the_favourites_menu(self):
         from patch_browser.soundfont_catalog import FAVORITES_LABEL

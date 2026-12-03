@@ -344,69 +344,6 @@ class SlotTaps(BarCase):
         self.assertEqual(b.screen_state, Screen.BROWSER)
         self.assertEqual(b.active_engine, "sampler")
 
-    def test_choosing_saves_restarts_and_activates_the_sampler(self):
-        self.publish(ROW_LUMI)
-        b = self.browser()
-        with mock.patch.object(es, "list_soundfonts", return_value=[self.font]):
-            b._open_soundfont_modal()
-        b._draw_soundfont_modal()
-        pos = self.center(b._soundfont_row_rects[1][1])
-        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
-            b._handle_soundfont_modal_pointer_down(pos)
-            b._handle_soundfont_modal_pointer_up(pos)
-        restart.assert_called_once()
-        self.assertEqual(es.load_choice(), es.Choice(self.font))
-        self.assertEqual(b.active_engine, "sampler")
-        self.assertEqual(b.screen_state, Screen.BROWSER)
-        self.assertEqual(b._engine_slot_list[1].title, "Piano")
-
-    def test_choosing_what_already_plays_does_not_restart(self):
-        self.publish(ROW_LUMI)
-        es.set_choice(self.font, self.choice)
-        b = self.browser()
-        with mock.patch.object(es, "restart_sampler") as restart:
-            b._select_soundfont(self.font)
-        restart.assert_not_called()
-
-    def test_a_failed_save_is_told_and_nothing_restarts(self):
-        self.publish(ROW_LUMI)
-        b = self.browser()
-        with mock.patch.object(es, "set_choice", side_effect=OSError), \
-                mock.patch.object(es, "restart_sampler") as restart, mock.patch.object(b, "_toast") as toast:
-            b._select_soundfont(self.font)
-        restart.assert_not_called()
-        toast.assert_called_once()
-
-    def test_empty_picker_and_done_and_back(self):
-        self.publish(ROW_LUMI)
-        b = self.browser()
-        with mock.patch.object(es, "list_soundfonts", return_value=[]):
-            b._open_soundfont_modal()
-        b._draw_soundfont_modal()
-        pos = self.center(b._soundfont_done_rect)
-        b._handle_soundfont_modal_pointer_down(pos)
-        b._handle_soundfont_modal_pointer_up(pos)
-        self.assertEqual(b.screen_state, Screen.BROWSER)
-
-    def test_many_fonts_page_and_stay_on_screen(self):
-        self.publish(ROW_LUMI)
-        b = self.browser()
-        files = [self.root / f"F{i:02d}.sf2" for i in range(40)]
-        with mock.patch.object(es, "list_soundfonts", return_value=files):
-            b._open_soundfont_modal()
-        b._draw_soundfont_modal()
-        self.assertTrue(b._soundfont_next_rect is not None)
-        for _p, rect in b._soundfont_row_rects:
-            self.assertGreaterEqual(rect.y, 0)
-            self.assertLessEqual(rect.bottom, b.height)
-        first = b._soundfont_row_rects[0][0]
-        pos = self.center(b._soundfont_next_rect)
-        b._handle_soundfont_modal_pointer_down(pos)
-        b._handle_soundfont_modal_pointer_up(pos)
-        b._draw_soundfont_modal()
-        self.assertNotEqual(b._soundfont_row_rects[0][0], first)
-
-
 class SamplerOff(BarCase):
     def center(self, rect: Rect):
         return rect.x + rect.w // 2, rect.y + rect.h // 2
