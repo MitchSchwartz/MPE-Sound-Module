@@ -71,8 +71,8 @@ class TouchBrowserSoundfontModalMixin:
             self._toast("Could not restart the sampler", 3.0)
             return
         self.sampler_off = False
-        self.active_engine = slots.ENGINE_SAMPLER
         self._refresh_engine_slots(force=True)
+        self._set_active_engine(slots.ENGINE_SAMPLER)
         self._toast(f"Sampler: {slots.soundfont_display_name(path)}", 2.5)
         self._close_soundfont_modal()
 

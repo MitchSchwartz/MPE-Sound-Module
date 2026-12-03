@@ -55,6 +55,7 @@ from patch_browser.midi_routing import (  # noqa: E402
     device_key,
 )
 from patch_browser.pressure_midi import remap_midi_message  # noqa: E402
+from patch_browser.sampler_fx import CC_CHORUS, CC_REVERB  # noqa: E402
 
 
 # --- the sampler target -------------------------------------------------------
@@ -86,10 +87,27 @@ class SamplerConfig:
     sources: tuple[str, ...] = ()
     channel: int | None = None
     soundfont: str = DEFAULT_SAMPLER_SF2
+    #: Zero-based channel the chosen SoundFont is played on
+    #: (`patch_browser.engine_slots.sampler_channel`); beats `channel`, which
+    #: stays the fallback when there is no choice. Set by the daemon, like routes.
+    font_channel: int | None = field(default=None, compare=False)
+    #: The CC a CC 1 from a sampler source becomes (91 reverb, 93 chorus), or
+    #: None: the wheel reaches the engine as CC 1. Set from the UI's file.
+    wheel_cc: int | None = field(default=None, compare=False)
     routes: Mapping[str, str] = field(default_factory=dict, compare=False)
 
     def with_routes(self, routes: Mapping[str, str]) -> "SamplerConfig":
         return replace(self, routes=dict(routes))
+
+    def with_font_channel(self, one_based: int | None) -> "SamplerConfig":
+        return replace(self, font_channel=None if one_based is None else one_based - 1)
+
+    def with_wheel_cc(self, cc: int | None) -> "SamplerConfig":
+        return replace(self, wheel_cc=cc)
+
+    @property
+    def effective_channel(self) -> int | None:
+        return self.font_channel if self.font_channel is not None else self.channel
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "SamplerConfig":
@@ -152,6 +170,129 @@ def find_sampler_port_index(output_ports) -> int | None:
     return None
 
 
+#: CC 11 (expression) is the sampler's volume swell; CC 123 ends held notes.
+CC_EXPRESSION = 11
+CC_ALL_NOTES_OFF = 123
+#: Expression with no pressure on a held note. Pressure raises it to 127, so a
+#: resting finger is quieter rather than silent. One number to tune by ear.
+SWELL_FLOOR = 64
+
+
+def sampler_fx_messages(reverb: int, chorus: int, channel: int | None) -> list[list[int]]:
+    """The reverb and chorus sends on the sampler's channel, or on all sixteen
+    when sources keep their own (MPE member channels)."""
+    channels = range(16) if channel is None else (channel,)
+    out: list[list[int]] = []
+    for ch in channels:
+        out.append([0xB0 | ch, CC_REVERB, reverb])
+        out.append([0xB0 | ch, CC_CHORUS, chorus])
+    return out
+
+
+def sampler_all_notes_off_messages() -> list[list[int]]:
+    """What the sampler is sent when inputs close or a device moves away: end
+    every note, and put expression back at full so the next source starts loud."""
+    out: list[list[int]] = []
+    for channel in range(16):
+        out.append([0xB0 | channel, CC_ALL_NOTES_OFF, 0])
+        out.append([0xB0 | channel, CC_EXPRESSION, 127])
+    return out
+
+
+class SamplerSwell:
+    """Channel and key pressure from a sampler source, as CC 11.
+
+    FluidSynth's default modulators send channel pressure to vibrato depth,
+    which is the warble a pressure-sensitive controller makes on a SoundFont.
+    So pressure never reaches the engine: this turns it into expression.
+
+    One value per OUTPUT channel, the max of the pressure on the notes held
+    there, so held notes do not fight: an MPE source sends each note's
+    pressure on its own member channel, and a source forced onto one channel
+    (`MPE_SAMPLER_CHANNEL`, or a SoundFont's channel) has all of them land on
+    that one. When the last note of a channel is released the channel goes
+    back to 127.
+    """
+
+    def __init__(self) -> None:
+        self._held: set[tuple[int, int]] = set()  # (source channel, note)
+        self._channel_pressure: dict[int, int] = {}
+        self._key_pressure: dict[tuple[int, int], int] = {}
+        self._sent: dict[int, int] = {}  # output channel -> last CC 11 value
+
+    @staticmethod
+    def is_pressure(raw: list[int]) -> bool:
+        return bool(raw) and (raw[0] & 0xF0) in (0xA0, 0xD0)
+
+    def clear(self) -> None:
+        self._held.clear()
+        self._channel_pressure.clear()
+        self._key_pressure.clear()
+        self._sent.clear()
+
+    def _out_channel(self, source_channel: int, forced: int | None) -> int:
+        return source_channel if forced is None else forced
+
+    def _value(self, notes: list[tuple[int, int]]) -> int:
+        best = max(
+            max(self._channel_pressure.get(ch, 0), self._key_pressure.get((ch, note), 0))
+            for ch, note in notes
+        )
+        return SWELL_FLOOR + best * (127 - SWELL_FLOOR) // 127
+
+    def _expression(self, out_channel: int, value: int) -> list[list[int]]:
+        if self._sent.get(out_channel, 127) == value:
+            return []
+        self._sent[out_channel] = value
+        return [[0xB0 | out_channel, CC_EXPRESSION, value]]
+
+    def _swell_for(self, out_channel: int, forced: int | None) -> list[list[int]]:
+        notes = [n for n in self._held if self._out_channel(n[0], forced) == out_channel]
+        if not notes:
+            return self._expression(out_channel, 127)
+        return self._expression(out_channel, self._value(notes))
+
+    def pressure(self, raw: list[int], forced: int | None) -> list[list[int]]:
+        """CC 11 for a pressure message ([] while nothing is held there)."""
+        status, source = raw[0] & 0xF0, raw[0] & 0x0F
+        if status == 0xD0 and len(raw) >= 2:
+            self._channel_pressure[source] = raw[1]
+        elif status == 0xA0 and len(raw) >= 3:
+            self._key_pressure[(source, raw[1])] = raw[2]
+        else:
+            return []
+        return self._swell_for(self._out_channel(source, forced), forced)
+
+    def track(self, raw: list[int], forced: int | None) -> list[list[int]]:
+        """Note bookkeeping. Returns CC 11 messages to send AFTER the note
+        message itself (a channel's last release resets it to 127)."""
+        if not raw:
+            return []
+        status, source = raw[0] & 0xF0, raw[0] & 0x0F
+        if status == 0x90 and len(raw) >= 3 and raw[2] > 0:
+            self._held.add((source, raw[1]))
+            # A new note starts with no pressure of its own.
+            self._key_pressure.pop((source, raw[1]), None)
+            if not any(n[0] == source and n != (source, raw[1]) for n in self._held):
+                self._channel_pressure.pop(source, None)
+            return []
+        if status == 0x80 or (status == 0x90 and len(raw) >= 3):
+            self._held.discard((source, raw[1]))
+            self._key_pressure.pop((source, raw[1]), None)
+            out = self._out_channel(source, forced)
+            if not any(self._out_channel(n[0], forced) == out for n in self._held):
+                return self._expression(out, 127)
+            return self._swell_for(out, forced)
+        if status == 0xB0 and len(raw) >= 3 and raw[1] == CC_ALL_NOTES_OFF:
+            return self.release_all()
+        return []
+
+    def release_all(self) -> list[list[int]]:
+        channels = list(self._sent)
+        self.clear()
+        return [[0xB0 | ch, CC_EXPRESSION, 127] for ch in channels]
+
+
 @dataclass
 class SourceBinding:
     """One open input port plus the transform its messages take."""
@@ -164,6 +305,9 @@ class SourceBinding:
     target: str = TARGET_SURGE
     #: Zero-based channel to rewrite channel-voice messages to; sampler only.
     channel: int | None = None
+    #: Sampler only: the CC a CC 1 becomes (`SamplerConfig.wheel_cc`).
+    wheel_cc: int | None = None
+    _swell: SamplerSwell = field(default_factory=SamplerSwell, repr=False)
     _seen: int = field(default=0, repr=False)
     _promoted: bool = field(default=False, repr=False)
 
@@ -187,7 +331,7 @@ class SourceBinding:
         """Transform one inbound message into zero or more outbound ones."""
         self._seen += 1
         if self.target == TARGET_SAMPLER:
-            return [self._to_sampler(raw)]
+            return self._sampler_messages(raw)
         if self.translator is None:
             # MPE path: byte-identical to the pre-router daemon.
             out = remap_midi_message(raw, floor)
@@ -201,6 +345,18 @@ class SourceBinding:
 
         return self.translator.translate(raw)
 
+    def _sampler_messages(self, raw: list[int]) -> list[list[int]]:
+        """Pressure becomes expression (`SamplerSwell`); everything else is the
+        controller's own stream with the optional channel rewrite."""
+        if SamplerSwell.is_pressure(raw):
+            return self._swell.pressure(raw, self.channel)
+        if self.wheel_cc is not None and len(raw) >= 3 and (raw[0] & 0xF0) == 0xB0 and raw[1] == 1:
+            # The wheel drives an effect send instead of the engine's vibrato.
+            return [[(raw[0] & 0xF0) | (raw[0] & 0x0F if self.channel is None else self.channel), self.wheel_cc, raw[2]]]
+        out = [self._to_sampler(raw)]
+        out.extend(self._swell.track(raw, self.channel))
+        return out
+
     def _to_sampler(self, raw: list[int]) -> list[int]:
         """Bytes in, bytes out. No remap, no translation, no promotion: the
         sampler wants the controller's own stream. The one edit is the
@@ -211,6 +367,12 @@ class SourceBinding:
         if self.channel is not None and out and 0x80 <= out[0] < 0xF0:
             out[0] = (out[0] & 0xF0) | self.channel
         return out
+
+    def set_sampler_channel(self, channel: int | None) -> None:
+        """The channel changed under a held note: forget what was held (the
+        caller ends the notes on the engine)."""
+        self.channel = channel
+        self._swell.clear()
 
     def _promote(self, raw: list[int], floor: float) -> list[list[int]]:
         """Switch to the MPE path mid-stream.
@@ -249,7 +411,8 @@ def bind_source(
             port_name=port_name,
             kind=KIND_SAMPLER,
             target=TARGET_SAMPLER,
-            channel=sampler.channel,
+            channel=sampler.effective_channel,
+            wheel_cc=sampler.wheel_cc,
         )
     if classification.kind == KIND_CLASSIC:
         return SourceBinding(

@@ -1046,6 +1046,9 @@ class TouchBrowserDrawMixin:
         (`_mod_wheel_switch_shown`): the knob goes to the effect regardless."""
         if not self._mod_wheel_switch_shown():
             return
+        if self._sampler_slot_active():
+            self._draw_sampler_wheel_switch()
+            return
         self._draw_normalize_toggle(
             self.mod_wheel_switch_rect,
             self.fx_policy.target == MOD_WHEEL_EFFECT,

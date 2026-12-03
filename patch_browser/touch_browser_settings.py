@@ -105,6 +105,10 @@ class TouchBrowserSettingsMixin:
             self.mod_wheel_row_rect = Rect(pad, y, inner_w, wheel_h)
             y += wheel_h + SETTINGS_ROW_GAP
 
+        looper_engine_h = self._settings_row_height("Looper", inner_w, toggle=True)
+        self.looper_engine_toggle_rect = Rect(pad, y, inner_w, looper_engine_h)
+        y += looper_engine_h + SETTINGS_ROW_GAP
+
         y = self._layout_settings_section_header(pad, inner_w, y, "Display")
         brightness_h = self._settings_chevron_row_height(
             "Brightness",
@@ -177,6 +181,7 @@ class TouchBrowserSettingsMixin:
         self._settings_section_headers = []
         self.settings_audio_drill_rect = Rect(pad, y, 0, 0)
         self.midi_routing_row_rect = Rect(pad, y, 0, 0)
+        self.looper_engine_toggle_rect = Rect(pad, y, 0, 0)
         self.mod_wheel_row_rect = Rect(pad, y, 0, 0)
         self.settings_advanced_header_rect = Rect(pad, y, 0, 0)
         self.brightness_row_rect = Rect(pad, y, 0, 0)
@@ -516,6 +521,13 @@ class TouchBrowserSettingsMixin:
                 "MIDI routing",
                 None,
                 pressed=self._pressed("settings:midi_routing"),
+            )
+
+            self._draw_normalize_toggle(
+                self._panel_local_to_screen(self.looper_engine_toggle_rect, scrolled=True),
+                not self.looper_off,
+                has_gain=True,
+                label="Looper",
             )
 
             wheel_rect = getattr(self, "mod_wheel_row_rect", None)

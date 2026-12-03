@@ -1,0 +1,709 @@
+"""Sampler: pressure as volume swell, the channel that follows the SoundFont,
+and the switches (sampler Off, looper) that survive a reboot."""
+
+from __future__ import annotations
+
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.fake_pygame import install_fake_pygame
+
+install_fake_pygame()
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(0, str(REPO))
+
+import midi_router as mr  # noqa: E402
+from patch_browser import calibration_teardown as ct  # noqa: E402
+from patch_browser import engine_slots as es  # noqa: E402
+from patch_browser import engine_switch as sw  # noqa: E402
+from patch_browser import soundfont_channel as sc  # noqa: E402
+from tests.test_engine_slots import BarCase  # noqa: E402
+from tests.test_midi_routing import KEYS, KEYS_KEY, RoutingDaemon  # noqa: E402
+from tests.test_sampler import MPE, CLASSIC, PADS  # noqa: E402
+
+
+def binding(channel=None, mpe=False):
+    cfg = mr.SamplerConfig(enabled=True, sources=("drum pad",), channel=channel)
+    return mr.bind_source(PADS, MPE if mpe else CLASSIC, sampler=cfg)
+
+
+def cc11(channel, value):
+    return [0xB0 | channel, 11, value]
+
+
+class SwellFromPressure(unittest.TestCase):
+    def test_channel_pressure_never_reaches_the_engine_as_pressure(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        for raw in ([0xD0, 0], [0xD0, 127], [0xD0, 50], [0xA0, 60, 80]):
+            for out in b.apply(list(raw), 0.0):
+                self.assertNotIn(out[0] & 0xF0, (0xA0, 0xD0), raw)
+
+    def test_pressure_is_expression_between_the_floor_and_full(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        self.assertEqual(b.apply([0xD0, 0], 0.0), [cc11(0, mr.SWELL_FLOOR)])
+        self.assertEqual(b.apply([0xD0, 127], 0.0), [cc11(0, 127)])
+
+    def test_key_pressure_does_the_same(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        self.assertEqual(b.apply([0xA0, 60, 0], 0.0), [cc11(0, mr.SWELL_FLOOR)])
+
+    def test_pressure_with_nothing_held_sends_nothing(self):
+        self.assertEqual(binding().apply([0xD0, 90], 0.0), [])
+
+    def test_an_unchanged_value_is_not_resent(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        b.apply([0xD0, 0], 0.0)
+        self.assertEqual(b.apply([0xD0, 0], 0.0), [])
+
+    def test_the_last_release_puts_expression_back_to_full(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        b.apply([0xD0, 0], 0.0)
+        out = b.apply([0x80, 60, 0], 0.0)
+        self.assertEqual(out, [[0x80, 60, 0], cc11(0, 127)])
+
+    def test_note_on_with_velocity_zero_is_a_release(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        b.apply([0xD0, 0], 0.0)
+        self.assertEqual(b.apply([0x90, 60, 0], 0.0)[-1], cc11(0, 127))
+
+    def test_all_notes_off_resets_it(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        b.apply([0xD0, 0], 0.0)
+        self.assertEqual(b.apply([0xB0, 123, 0], 0.0), [[0xB0, 123, 0], cc11(0, 127)])
+
+    def test_a_release_with_other_notes_still_held_keeps_the_swell(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        b.apply([0x90, 64, 90], 0.0)
+        b.apply([0xD0, 127], 0.0)
+        out = b.apply([0x80, 60, 0], 0.0)
+        self.assertEqual(out, [[0x80, 60, 0]])
+
+
+class SwellForMpe(unittest.TestCase):
+    """MPE: each held note's pressure arrives on its own member channel."""
+
+    def forced(self):
+        b = binding(channel=0, mpe=True)  # everything lands on channel 1
+        b.apply([0x91, 60, 90], 0.0)
+        b.apply([0x92, 64, 90], 0.0)
+        return b
+
+    def test_the_loudest_held_note_wins_so_notes_do_not_fight(self):
+        b = self.forced()
+        self.assertEqual(b.apply([0xD1, 0], 0.0), [cc11(0, mr.SWELL_FLOOR)])
+        self.assertEqual(b.apply([0xD2, 127], 0.0), [cc11(0, 127)])
+        self.assertEqual(b.apply([0xD2, 0], 0.0), [cc11(0, mr.SWELL_FLOOR)], "the louder note eased off")
+        self.assertEqual(b.apply([0xD1, 127], 0.0), [cc11(0, 127)])
+
+    def test_releasing_the_loud_note_lets_the_swell_fall_to_the_rest(self):
+        b = self.forced()
+        b.apply([0xD1, 0], 0.0)
+        b.apply([0xD2, 127], 0.0)
+        out = b.apply([0x82, 64, 0], 0.0)
+        self.assertEqual(out, [[0x80, 64, 0], cc11(0, mr.SWELL_FLOOR)])
+
+    def test_everything_released_resets_to_full(self):
+        b = self.forced()
+        b.apply([0xD1, 0], 0.0)
+        b.apply([0x81, 60, 0], 0.0)
+        self.assertEqual(b.apply([0x82, 64, 0], 0.0)[-1], cc11(0, 127))
+
+    def test_without_a_forced_channel_each_member_channel_swells_alone(self):
+        b = binding(channel=None, mpe=True)
+        b.apply([0x91, 60, 90], 0.0)
+        b.apply([0x92, 64, 90], 0.0)
+        self.assertEqual(b.apply([0xD1, 0], 0.0), [cc11(1, mr.SWELL_FLOOR)])
+        self.assertEqual(b.apply([0xD2, 127], 0.0), [], "channel 3 was already at full")
+        self.assertEqual(b.apply([0xD2, 0], 0.0), [cc11(2, mr.SWELL_FLOOR)])
+
+    def test_a_new_note_on_a_member_channel_starts_without_the_last_pressure(self):
+        b = binding(channel=None, mpe=True)
+        b.apply([0x91, 60, 90], 0.0)
+        b.apply([0xD1, 127], 0.0)
+        b.apply([0x81, 60, 0], 0.0)
+        b.apply([0x91, 62, 90], 0.0)
+        self.assertEqual(b.apply([0xA1, 62, 0], 0.0), [cc11(1, mr.SWELL_FLOOR)])
+
+
+class BindingChannelChange(unittest.TestCase):
+    def test_changing_the_channel_forgets_held_notes(self):
+        b = binding(channel=9)
+        b.apply([0x90, 36, 90], 0.0)
+        b.set_sampler_channel(0)
+        self.assertEqual(b.apply([0x90, 60, 90], 0.0), [[0x90, 60, 90]])
+        self.assertEqual(b.channel, 0)
+
+
+def make_sf2(path: Path, banks: list[int], *, junk_before=b"") -> Path:
+    """A minimal SoundFont: INFO, a stub sdta, and a pdta holding just `phdr`."""
+    records = b""
+    for i, bank in enumerate(banks):
+        records += struct.pack("<20sHHHIII", f"P{i}".encode(), i, bank, 0, 0, 0, 0)
+    records += struct.pack("<20sHHHIII", b"EOP", 0, 0, 0, 0, 0, 0)
+    phdr = b"phdr" + struct.pack("<I", len(records)) + records
+    pdta = b"LIST" + struct.pack("<I", 4 + len(phdr)) + b"pdta" + phdr
+    sdta_body = b"smpl" + struct.pack("<I", 8) + b"\0" * 8
+    sdta = b"LIST" + struct.pack("<I", 4 + len(sdta_body)) + b"sdta" + sdta_body
+    info = b"LIST" + struct.pack("<I", 4 + len(junk_before)) + b"INFO" + junk_before
+    body = b"sfbk" + info + sdta + pdta
+    path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
+    return path
+
+
+class SoundfontChannel(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_a_melodic_font_plays_on_channel_1(self):
+        self.assertEqual(sc.channel_for_soundfont(make_sf2(self.dir / "p.sf2", [0, 0, 1])), 1)
+
+    def test_a_drum_only_font_plays_on_channel_10(self):
+        self.assertEqual(sc.channel_for_soundfont(make_sf2(self.dir / "d.sf2", [128, 128])), 10)
+
+    def test_a_gm_font_with_a_drum_bank_is_melodic(self):
+        self.assertEqual(sc.channel_for_soundfont(make_sf2(self.dir / "g.sf2", [0, 0, 128])), 1)
+
+    def test_odd_sized_chunks_are_walked_correctly(self):
+        f = make_sf2(self.dir / "o.sf2", [128], junk_before=b"ifil\x01\x00\x00\x00X\x00")
+        self.assertEqual(sc.channel_for_soundfont(f), 10)
+
+    def test_not_a_soundfont_or_missing_is_none(self):
+        (self.dir / "x.sf2").write_bytes(b"not a soundfont at all")
+        self.assertIsNone(sc.channel_for_soundfont(self.dir / "x.sf2"))
+        self.assertIsNone(sc.channel_for_soundfont(self.dir / "absent.sf2"))
+        (self.dir / "t.sf2").write_bytes(b"RIFF\x04\x00\x00\x00sfbk")
+        self.assertIsNone(sc.channel_for_soundfont(self.dir / "t.sf2"))
+
+    def test_the_choice_decides_and_no_choice_leaves_the_fallback(self):
+        choice = self.dir / "choice"
+        self.assertIsNone(es.sampler_channel(choice))
+        es.set_choice(make_sf2(self.dir / "d.sf2", [128]), choice)
+        self.assertEqual(es.sampler_channel(choice), 10)
+        es.set_choice(self.dir / "gone.sf2", choice)
+        self.assertIsNone(es.sampler_channel(choice))
+
+    def test_the_config_prefers_the_font_and_falls_back_to_the_env_channel(self):
+        cfg = mr.SamplerConfig(enabled=True, channel=9)
+        self.assertEqual(cfg.effective_channel, 9)
+        self.assertEqual(cfg.with_font_channel(1).effective_channel, 0)
+        self.assertEqual(cfg.with_font_channel(1).with_font_channel(None).effective_channel, 9)
+
+
+class RouterFollowsTheFont(RoutingDaemon):
+    env = {"MPE_SAMPLER": "1", "MPE_SAMPLER_SOURCES": "keystation", "MPE_SAMPLER_CHANNEL": "10"}
+
+    def setUp(self):
+        super().setUp()
+        self.choice = Path(self._tmp.name) / "sf-choice"
+        self.fonts = Path(self._tmp.name)
+
+    def pick(self, banks, name="f.sf2"):
+        font = make_sf2(self.fonts / name, banks)
+        es.set_choice(font, self.choice)
+        # A distinct mtime on a coarse-clock filesystem.
+        self._bump += 1
+        os.utime(self.choice, (1_700_100_000 + self._bump, 1_700_100_000 + self._bump))
+
+    def test_with_no_choice_the_env_channel_stands(self):
+        self.tick()
+        self.assertEqual(self.binding(KEYS).channel, 9)
+
+    def test_picking_a_melodic_font_moves_sampler_bindings_to_channel_1(self):
+        self.tick()
+        out = self.daemon._sampler_out
+        out.sent.clear()
+        self.pick([0, 0])
+        self.tick()
+        self.assertEqual(self.binding(KEYS).channel, 0)
+        self.assertEqual(out.sent, mr.sampler_all_notes_off_messages(), "held notes end first")
+        self.assertEqual(self.binding(KEYS).apply([0x90, 60, 90], 0.0), [[0x90, 60, 90]])
+
+    def test_a_drum_font_keeps_it_on_channel_10(self):
+        self.pick([0])
+        self.tick()
+        self.assertEqual(self.binding(KEYS).channel, 0)
+        self.pick([128], "d.sf2")
+        self.tick()
+        self.assertEqual(self.binding(KEYS).channel, 9)
+
+    def test_an_unchanged_choice_is_not_even_read(self):
+        self.pick([0])
+        self.tick()
+        with mock.patch.object(es, "sampler_channel") as read:
+            self.tick()
+        read.assert_not_called()
+
+    def test_a_bad_choice_falls_back_to_the_env_channel(self):
+        self.pick([0])
+        self.tick()
+        es.set_choice(self.fonts / "gone.sf2", self.choice)
+        self._bump += 1
+        os.utime(self.choice, (1_700_200_000 + self._bump, 1_700_200_000 + self._bump))
+        self.tick()
+        self.assertEqual(self.binding(KEYS).channel, 9)
+
+    def test_surge_bindings_are_untouched(self):
+        self.tick()
+        before = [b.channel for b in self.daemon._bindings if not b.targets_sampler]
+        self.pick([0])
+        self.tick()
+        self.assertEqual([b.channel for b in self.daemon._bindings if not b.targets_sampler], before)
+
+
+class EngineSwitchFile(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "off"
+
+    def test_round_trip_and_independence(self):
+        sw.set_off("sampler", True, self.path)
+        sw.set_off("looper", True, self.path)
+        self.assertEqual(sw.off_engines(self.path), {"sampler", "looper"})
+        sw.set_off("sampler", False, self.path)
+        self.assertEqual(sw.off_engines(self.path), {"looper"})
+
+    def test_nothing_saved_means_on(self):
+        self.assertFalse(sw.is_off("looper", self.path))
+        self.assertIsNone(sw.off_stamp(self.path))
+
+    def test_unknown_names_and_junk_are_ignored(self):
+        self.path.write_text("bogus\nlooper\n\n")
+        self.assertEqual(sw.off_engines(self.path), {"looper"})
+        with self.assertRaises(ValueError):
+            sw.set_off("bogus", True, self.path)
+
+    def test_the_file_is_per_device_state(self):
+        name = sw.OFF_FILE.name
+        self.assertIn(name, (REPO / "config/platform/external-state-paths.list").read_text().split())
+        self.assertIn(name, (REPO / "scripts/library-snapshot-settings.sh").read_text())
+
+
+class GateScript(unittest.TestCase):
+    GATE = REPO / "scripts" / "engine-gate.sh"
+
+    def setUp(self):
+        self.file = Path(self.enterContext(tempfile.TemporaryDirectory())) / "off"
+
+    def run_gate(self, engine):
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.file.parent), "MPE_ENV_FILE": "",
+               "MPE_ENGINES_OFF_FILE": str(self.file)}
+        return subprocess.run(["bash", str(self.GATE), engine], env=env, capture_output=True,
+                              text=True, timeout=30)
+
+    def test_no_file_runs(self):
+        self.assertEqual(self.run_gate("looper").returncode, 0)
+
+    def test_a_switched_off_engine_is_skipped_with_exit_1_not_a_failure_code(self):
+        sw.set_off("looper", True, self.file)
+        p = self.run_gate("looper")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("switched off", p.stdout)
+
+    def test_the_other_engine_still_runs(self):
+        sw.set_off("looper", True, self.file)
+        self.assertEqual(self.run_gate("sampler").returncode, 0)
+
+    def test_all_the_looper_stack_and_the_sampler_are_gated(self):
+        for unit, engine in (("mpe-sampler", "sampler"), ("mpe-sooperlooper", "looper"),
+                             ("mpe-looper-session", "looper"), ("sl-watchdog", "looper")):
+            text = (REPO / "config" / f"{unit}.service").read_text()
+            self.assertIn(f"ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh {engine}", text, unit)
+
+    def test_the_watchdog_prefilter_does_not_fork_python_for_a_switched_off_looper(self):
+        text = (REPO / "scripts" / "surge-watchdog.sh").read_text()
+        self.assertIn("mpe_engine_off looper && return 0", text)
+        sw.set_off("looper", True, self.file)
+        script = (f'source "{REPO}/scripts/lib/audio-engine.sh"; '
+                  f'MPE_ENGINES_OFF_FILE="{self.file}"; mpe_engine_off looper && echo off')
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                             env={"PATH": os.environ["PATH"], "HOME": str(self.file.parent)})
+        self.assertIn("off", out.stdout)
+
+
+class LooperReconcile(unittest.TestCase):
+    def test_the_python_reconciler_leaves_a_switched_off_looper_alone(self):
+        with mock.patch.object(ct, "maintenance_mode_active", return_value=False), \
+                mock.patch.object(sw, "is_off", return_value=True), \
+                mock.patch.object(ct, "_systemctl") as systemctl:
+            ct.ensure_looper_units_running()
+        systemctl.assert_not_called()
+
+
+class LooperToggle(BarCase):
+    def center(self, rect):
+        return rect.x + rect.w // 2, rect.y + rect.h // 2
+
+    def test_off_stops_the_whole_stack_and_is_remembered(self):
+        with mock.patch.object(es.threading, "Thread") as thread:
+            self.assertTrue(es.set_looper(False))
+        self.assertTrue(sw.is_off("looper"))
+        with mock.patch.object(es.subprocess, "run") as sub:
+            thread.call_args.kwargs["target"]()
+        argv = sub.call_args.args[0]
+        self.assertEqual(argv[:3], ["sudo", "systemctl", "stop"])
+        self.assertEqual(set(argv[3:]), {"mpe-sooperlooper.service", "mpe-looper-session.service",
+                                         "sl-watchdog.service"})
+
+    def test_on_clears_it_and_starts_the_stack(self):
+        sw.set_off("looper", True)
+        with mock.patch.object(es.threading, "Thread") as thread:
+            self.assertTrue(es.set_looper(True))
+        self.assertFalse(sw.is_off("looper"))
+        with mock.patch.object(es.subprocess, "run") as sub:
+            thread.call_args.kwargs["target"]()
+        self.assertEqual(sub.call_args.args[0][:3], ["sudo", "systemctl", "start"])
+
+    def test_the_settings_row_toggles_it_and_the_ui_reads_the_saved_state_at_start(self):
+        b = self.browser()
+        self.assertFalse(b.looper_off)
+        b._layout_settings_content()
+        self.assertGreater(b.looper_engine_toggle_rect.h, 0)
+        with mock.patch.object(es.threading, "Thread"):
+            b._toggle_looper_engine()
+        self.assertTrue(b.looper_off)
+        self.assertTrue(sw.is_off("looper"))
+        self.assertTrue(self.browser().looper_off, "a new UI process: off from the first frame")
+        b._open_settings_panel()
+        screen_rect = b._panel_local_to_screen(b.looper_engine_toggle_rect, scrolled=True)
+        self.assertEqual(
+            b._settings_hit_at((screen_rect.x + screen_rect.w // 2, screen_rect.y + screen_rect.h // 2)),
+            "looper_engine",
+        )
+
+    def test_a_failed_switch_changes_nothing(self):
+        b = self.browser()
+        with mock.patch.object(es, "set_looper", return_value=False), mock.patch.object(b, "_toast") as toast:
+            b._toggle_looper_engine()
+        self.assertFalse(b.looper_off)
+        toast.assert_called_once()
+
+    def test_the_router_is_not_touched_by_the_toggle(self):
+        text = (REPO / "patch_browser" / "engine_slots.py").read_text()
+        self.assertNotIn("mpe-pressure-remap", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+# --- item 4: the sampler's effects ----------------------------------------------
+
+import json  # noqa: E402
+
+from patch_browser import mixer_controls as mc  # noqa: E402
+from patch_browser import sampler_fx as fx  # noqa: E402
+from tests.test_engine_slots import ROW_LUMI  # noqa: E402
+from tests.test_sampler import DaemonCase  # noqa: E402
+
+
+class FxFileAndStore(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store, self.pub = self.dir / "store.json", self.dir / "pub.json"
+        self.clock = mock.Mock(return_value=100.0)
+        self.fx = fx.SamplerFx(store_path=self.store, publish_path=self.pub, clock=self.clock)
+
+    def published(self):
+        return fx.read_published(self.pub)
+
+    def test_a_missing_or_corrupt_file_is_dry_with_the_wheel_on_the_engine(self):
+        self.assertEqual(fx.read_published(self.dir / "none"), fx.Published(0, 0, "passthrough"))
+        self.pub.write_text("{nope")
+        self.assertEqual(self.published(), fx.Published(0, 0, "passthrough"))
+        self.pub.write_text(json.dumps({"reverb": "x", "chorus": 999, "wheel": "bogus"}))
+        self.assertEqual(self.published(), fx.Published(0, 127, "passthrough"))
+
+    def test_levels_become_cc_values(self):
+        self.assertEqual((fx.to_cc(0), fx.to_cc(1), fx.to_cc(0.5), fx.to_cc(9), fx.to_cc(-1)), (0, 127, 64, 127, 0))
+
+    def test_a_soundfont_with_no_entry_is_dry(self):
+        self.fx.follow_font("/sf/a.sf2")
+        self.assertEqual((self.fx.reverb, self.fx.chorus), (0.0, 0.0))
+        self.assertEqual(self.published(), fx.Published(0, 0, "passthrough"))
+
+    def test_amounts_are_remembered_per_soundfont(self):
+        self.fx.follow_font("/sf/a.sf2")
+        self.fx.set_level("reverb", 0.5, final=True)
+        self.fx.follow_font("/sf/b.sf2")
+        self.assertEqual(self.fx.reverb, 0.0)
+        self.fx.set_level("chorus", 1.0, final=True)
+        self.fx.follow_font("/sf/a.sf2")
+        self.assertEqual((self.fx.reverb, self.fx.chorus), (0.5, 0.0))
+        self.assertEqual(self.published(), fx.Published(64, 0, "passthrough"))
+        again = fx.SamplerFx(store_path=self.store, publish_path=self.pub)
+        again.follow_font("/sf/b.sf2")
+        self.assertEqual((again.reverb, again.chorus), (0.0, 1.0))
+
+    def test_the_same_font_again_does_not_reload_or_republish(self):
+        self.fx.follow_font("/sf/a.sf2")
+        self.fx.set_level("reverb", 0.5, final=True)
+        self.pub.unlink()
+        self.fx.follow_font("/sf/a.sf2")
+        self.assertFalse(self.pub.exists())
+
+    def test_a_drag_is_throttled_and_the_release_always_publishes(self):
+        self.fx.follow_font("/sf/a.sf2")
+        self.fx.set_level("reverb", 0.2)
+        self.assertEqual(self.published().reverb, fx.to_cc(0.2))
+        self.fx.set_level("reverb", 0.9)  # same instant: held back
+        self.assertEqual(self.published().reverb, fx.to_cc(0.2))
+        self.fx.finish()
+        self.assertEqual(self.published().reverb, fx.to_cc(0.9))
+        self.assertEqual(json.loads(self.store.read_text())["fonts"]["/sf/a.sf2"]["reverb"], 0.9)
+
+    def test_wheel_cycles_and_persists_globally(self):
+        self.assertEqual([self.fx.cycle_wheel() for _ in range(3)], ["reverb", "chorus", "passthrough"])
+        self.fx.cycle_wheel()
+        self.assertEqual(self.published().wheel, "reverb")
+        self.assertEqual(fx.SamplerFx(store_path=self.store, publish_path=self.pub).wheel, "reverb")
+
+    def test_the_effect_the_wheel_owns_is_locked(self):
+        self.fx.cycle_wheel()
+        self.assertTrue(self.fx.locked("reverb"))
+        self.assertFalse(self.fx.locked("chorus"))
+
+    def test_the_state_files_are_per_device_state(self):
+        name = fx.STORE_FILE.name
+        self.assertIn(name, (REPO / "config/platform/external-state-paths.list").read_text().split())
+        self.assertIn(name, (REPO / "scripts/library-snapshot-settings.sh").read_text())
+
+
+class WheelOnTheBinding(unittest.TestCase):
+    def test_cc1_is_untouched_by_default(self):
+        self.assertEqual(binding().apply([0xB0, 1, 70], 0.0), [[0xB0, 1, 70]])
+
+    def test_cc1_becomes_the_effect_send_when_assigned(self):
+        b = binding()
+        b.wheel_cc = fx.CC_REVERB
+        self.assertEqual(b.apply([0xB0, 1, 70], 0.0), [[0xB0, 91, 70]])
+        b.wheel_cc = fx.CC_CHORUS
+        self.assertEqual(b.apply([0xB0, 1, 33], 0.0), [[0xB0, 93, 33]])
+
+    def test_it_goes_to_the_sampler_channel_and_other_ccs_pass(self):
+        b = binding(channel=9)
+        b.wheel_cc = fx.CC_REVERB
+        self.assertEqual(b.apply([0xB3, 1, 70], 0.0), [[0xB9, 91, 70]])
+        self.assertEqual(b.apply([0xB3, 64, 127], 0.0), [[0xB9, 64, 127]])
+
+    def test_a_new_binding_takes_the_wheel_from_the_config(self):
+        cfg = mr.SamplerConfig(enabled=True, sources=("drum pad",)).with_wheel_cc(93)
+        self.assertEqual(mr.bind_source(PADS, CLASSIC, sampler=cfg).wheel_cc, 93)
+
+    def test_fx_messages_go_to_the_channel_or_to_all_sixteen(self):
+        self.assertEqual(mr.sampler_fx_messages(10, 20, 0), [[0xB0, 91, 10], [0xB0, 93, 20]])
+        self.assertEqual(len(mr.sampler_fx_messages(0, 0, None)), 32)
+
+
+class RouterAppliesSamplerFx(DaemonCase):
+    env = {"MPE_SAMPLER": "1", "MPE_SAMPLER_SOURCES": "drum pad", "MPE_SAMPLER_CHANNEL": "10"}
+
+    def setUp(self):
+        super().setUp()
+        self.fxfile = Path(self._tmp.name) / "sampler-fx.json"
+        p = mock.patch.object(fx, "route_path", return_value=self.fxfile)
+        p.start()
+        self.addCleanup(p.stop)
+        self.out = self.connect_sampler()
+        self.out.sent.clear()
+        self.now = 1000.0
+
+    def connect_sampler(self):
+        from tests.test_sampler import SAMPLER_PORT, FakeMidiOut
+        FakeMidiOut.ports = [SAMPLER_PORT]
+        self.daemon._maintain_sampler_out()
+        return self.daemon._sampler_out
+
+    def tick(self):
+        self.now += 1.0
+        self.daemon._refresh_sampler_fx(self.now)
+
+    def publish(self, **kw):
+        self.fxfile.write_text(json.dumps(kw))
+        os.utime(self.fxfile, (1_700_000_000 + self.now, 1_700_000_000 + self.now))
+
+    def test_a_fresh_engine_is_told_dry_with_no_file_at_all(self):
+        self.tick()
+        self.assertEqual(self.out.sent, mr.sampler_fx_messages(0, 0, 9))
+
+    def test_a_published_amount_is_sent_on_the_sampler_channel(self):
+        self.tick()
+        self.out.sent.clear()
+        self.publish(reverb=50, chorus=20, wheel="passthrough")
+        self.tick()
+        self.assertEqual(self.out.sent, [[0xB9, 91, 50], [0xB9, 93, 20]])
+
+    def test_an_unchanged_file_is_not_reread_or_resent(self):
+        self.publish(reverb=50, chorus=20)
+        self.tick()
+        self.out.sent.clear()
+        with mock.patch.object(fx, "read_published") as read:
+            self.tick()
+        read.assert_not_called()
+        self.assertEqual(self.out.sent, [])
+
+    def test_the_throttle_holds_a_tick_inside_the_interval(self):
+        self.tick()
+        self.out.sent.clear()
+        self.publish(reverb=9)
+        self.daemon._refresh_sampler_fx(self.now + 0.01)
+        self.assertEqual(self.out.sent, [])
+
+    def test_a_restarted_engine_gets_the_amounts_again(self):
+        self.publish(reverb=50, chorus=20)
+        self.tick()
+        self.out.sent.clear()
+        self.daemon._sampler_outage("engine restarted")
+        self.connect_sampler()
+        self.tick()
+        self.assertEqual(self.out.sent, [[0xB9, 91, 50], [0xB9, 93, 20]])
+
+    def test_the_wheel_target_reaches_the_bindings(self):
+        b = self.daemon._make_binding(PADS, CLASSIC)
+        self.daemon._bindings = [b]
+        self.publish(reverb=0, chorus=0, wheel="chorus")
+        self.tick()
+        self.assertEqual(b.wheel_cc, 93)
+        self.assertEqual(self.daemon._make_binding(PADS, CLASSIC).wheel_cc, 93)
+        self.publish(reverb=0, chorus=0, wheel="passthrough")
+        self.tick()
+        self.assertIsNone(b.wheel_cc)
+
+    def test_nothing_is_sent_without_a_sampler_connected(self):
+        self.daemon._sampler_outage("gone")
+        self.out.sent.clear()
+        self.publish(reverb=50)
+        self.tick()
+        self.assertEqual(self.out.sent, [])
+
+    def test_the_channel_change_resends_on_the_new_channel(self):
+        self.tick()
+        self.out.sent.clear()
+        self.daemon._fx_dirty = True
+        self.daemon._sampler_cfg = self.daemon._sampler_cfg.with_font_channel(1)
+        self.tick()
+        self.assertEqual(self.out.sent, mr.sampler_fx_messages(0, 0, 0))
+
+    def test_start_sampler_turns_reverb_and_chorus_on(self):
+        text = (REPO / "scripts" / "start-sampler.sh").read_text()
+        self.assertIn("synth.reverb.active=1", text)
+        self.assertIn("synth.chorus.active=1", text)
+
+
+class SamplerEffectsPanel(BarCase):
+    def center(self, rect):
+        return rect.x + rect.w // 2, rect.y + rect.h // 2
+
+    def ids(self, b):
+        return [c.channel_id for c in b.mixer_channels]
+
+    def with_sampler(self):
+        self.publish(ROW_LUMI)
+        return self.browser()
+
+    def test_surge_slot_active_the_strip_is_exactly_the_old_one(self):
+        b = self.with_sampler()
+        before = self.ids(b)
+        self.assertEqual(b.active_engine, "surge")
+        self.assertNotIn("sampler_reverb", before)
+        self.assertEqual([c.spec.channel_id for c in mc.mixer_controls_for_browser(b)],
+                         [c.spec.channel_id for c in mc._MIXER_CONTROLS])
+        b._set_active_engine("sampler")
+        b._set_active_engine("surge")
+        self.assertEqual(self.ids(b), before)
+
+    def test_sampler_slot_active_shows_volume_reverb_and_chorus(self):
+        b = self.with_sampler()
+        b._set_active_engine("sampler")
+        self.assertEqual(self.ids(b), ["volume", "sampler_reverb", "sampler_chorus"])
+
+    def test_without_a_sampler_the_sampler_strip_can_never_show(self):
+        self.publish(ROW_LUMI, sampler=False)
+        b = self.browser()
+        b.active_engine = "sampler"
+        self.assertNotIn("sampler_reverb", [c.spec.channel_id for c in mc.mixer_controls_for_browser(b)])
+
+    def test_a_slider_drag_sets_the_amount_and_publishes_it_for_the_router(self):
+        b = self.with_sampler()
+        b._set_active_engine("sampler")
+        channel = next(c for c in b.mixer_channels if c.channel_id == "sampler_reverb")
+        b._set_mixer_value(channel, 0.5, persist=True)
+        self.assertEqual(b.sampler_fx.reverb, 0.5)
+        self.assertEqual(fx.read_published(self.root / "sampler-fx.json").reverb, 64)
+
+    def test_reverb_and_chorus_move_independently(self):
+        b = self.with_sampler()
+        b._set_active_engine("sampler")
+        by_id = {c.channel_id: c for c in b.mixer_channels}
+        b._set_mixer_value(by_id["sampler_reverb"], 0.25, persist=True)
+        b._set_mixer_value(by_id["sampler_chorus"], 0.75, persist=True)
+        self.assertEqual((b.sampler_fx.reverb, b.sampler_fx.chorus), (0.25, 0.75))
+
+    def test_the_wheel_switch_cycles_and_is_hit_testable(self):
+        b = self.with_sampler()
+        b._set_active_engine("sampler")
+        self.assertGreater(b.mod_wheel_switch_rect.w, 0, "no FX host needed")
+        self.assertTrue(b._mod_wheel_switch_hit(self.center(b.mod_wheel_switch_rect)))
+        self.assertEqual(b._sampler_wheel_label(), "Wheel: Sampler")
+        b._toggle_mod_wheel_target()
+        self.assertEqual(b._sampler_wheel_label(), "Wheel: Reverb")
+        b._toggle_mod_wheel_target()
+        self.assertEqual(b._sampler_wheel_label(), "Wheel: Chorus")
+        b._toggle_mod_wheel_target()
+        self.assertEqual(b._sampler_wheel_label(), "Wheel: Sampler")
+        b._draw_mod_wheel_row()
+
+    def test_a_slider_the_wheel_owns_is_greyed_and_takes_no_input(self):
+        b = self.with_sampler()
+        b._set_active_engine("sampler")
+        b._toggle_mod_wheel_target()  # reverb
+        reverb = next(c for c in b.mixer_channels if c.channel_id == "sampler_reverb")
+        self.assertFalse(b._mixer_channel_enabled(reverb))
+        b._set_mixer_value(reverb, 0.9, persist=True)
+        self.assertEqual(b.sampler_fx.reverb, 0.0)
+        chorus = next(c for c in b.mixer_channels if c.channel_id == "sampler_chorus")
+        self.assertTrue(b._mixer_channel_enabled(chorus))
+
+    def test_the_surge_wheel_switch_is_unchanged_with_the_surge_slot_active(self):
+        b = self.with_sampler()
+        self.assertFalse(b._sampler_slot_active())
+        self.assertEqual(b.mod_wheel_switch_rect.w, 0, "the FX host is off in this fixture")
+
+    def test_the_slot_tap_switches_the_strip(self):
+        b = self.with_sampler()
+        with mock.patch.object(es, "list_soundfonts", return_value=[]):
+            b._select_soundfont(self.font)
+        self.assertEqual(b.active_engine, "sampler")
+        self.assertIn("sampler_reverb", self.ids(b))
+        b._handle_browser_tap(self.center(b.engine_slot_rects["surge"]))
+        self.assertNotIn("sampler_reverb", self.ids(b))
+
+    def test_each_soundfont_remembers_its_amounts(self):
+        first = self.root / "First.sf2"
+        first.write_text("x")
+        es.set_choice(first, self.choice)
+        b = self.with_sampler()
+        b._set_active_engine("sampler")
+        b.sampler_fx.set_level("reverb", 0.4, final=True)
+        other = self.root / "Other.sf2"
+        other.write_text("x")
+        es.set_choice(other, self.choice)
+        b._refresh_engine_slots(force=True)
+        self.assertEqual(b.sampler_fx.reverb, 0.0)
+        es.set_choice(first, self.choice)
+        b._refresh_engine_slots(force=True)
+        self.assertEqual(b.sampler_fx.reverb, 0.4)

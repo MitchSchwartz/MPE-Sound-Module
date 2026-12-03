@@ -343,6 +343,19 @@ mpe_engine_state_get() {
     mpe_state_get "$(mpe_engine_state_file)" "${1:?key required}"
 }
 
+# True when the owner switched the named engine off from the touch UI
+# (patch_browser/engine_switch.py: one name per line). Bash builtins only, no
+# fork: the watchdog asks this on every reconcile tick.
+mpe_engine_off() {
+    local name="${1:?engine required}" line
+    local file="${MPE_ENGINES_OFF_FILE:-${HOME:-/nonexistent}/.patch_browser_engines_off}"
+    [ -r "$file" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ "$line" = "$name" ] && return 0
+    done < "$file"
+    return 1
+}
+
 # Looper state for the engine status line: guarded whenever the looper is asked
 # for (spec D5) — JACK is the only engine, so this is no longer conditional on
 # which engine is active. "enabled" remains a valid future label for when the

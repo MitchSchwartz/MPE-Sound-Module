@@ -19,6 +19,7 @@ import sys
 import time
 from collections.abc import Iterator
 
+from patch_browser import engine_switch
 from patch_browser.apc_presence import apc_present
 from patch_browser.calibration_constants import (
     MPE_CALIB_FROM_BROWSER,
@@ -88,6 +89,8 @@ def ensure_looper_units_running() -> None:
     """
     if maintenance_mode_active():
         return
+    if engine_switch.is_off(engine_switch.ENGINE_LOOPER):
+        return  # switched off from the touch UI: stopped on purpose
     for unit in LOOPER_UNITS_START_ORDER:
         if systemd_unit_enabled(unit) is False:
             continue

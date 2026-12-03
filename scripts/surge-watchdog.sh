@@ -157,6 +157,9 @@ _reconcile_looper_units_if_needed() {
     )
     script="${MPE_MODULE_REPO}/scripts/ensure-looper-units-running.py"
 
+    # Switched off from the touch UI: stopped on purpose, nothing to repair.
+    mpe_engine_off looper && return 0
+
     while IFS= read -r state; do
         if [ "$state" != "active" ]; then
             need=1

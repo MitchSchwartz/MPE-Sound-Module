@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from patch_browser.fx_policy import EFFECT_FADER_LABEL, PATCH_MOD_FADER_LABEL
+from patch_browser.sampler_fx import FX_CHORUS, FX_LABELS, FX_REVERB
 from patch_browser.patch_hold import (
     DEFAULT_HOLD_MULT,
     HOLD_OFFSET_MAX,
@@ -456,6 +457,48 @@ class EffectControl:
         browser.fx_policy.finish_depth()
 
 
+class SamplerFxControl:
+    """FluidSynth's reverb or chorus send: one fader per effect, shown in place
+    of Surge's controls while the Sampler slot is active. The UI half of
+    `patch_browser.sampler_fx` (the router applies it as CC 91 / 93).
+
+    While the mod wheel is assigned to this effect the fader is greyed out as
+    Patch mod is for a patch with no wheel routing: it reads 0 and takes no
+    input, and the kept amount comes back when the wheel is reassigned.
+    """
+
+    def __init__(self, fx: str, label: str) -> None:
+        self.fx = fx
+        self.spec = MixerControlSpec(f"sampler_{fx}", label, 0.0, 1.0)
+
+    def visible(self, browser) -> bool:
+        return True
+
+    def enabled(self, browser) -> bool:
+        return not browser.sampler_fx.locked(self.fx)
+
+    def read(self, browser) -> float:
+        return browser.sampler_fx.level(self.fx) if self.enabled(browser) else 0.0
+
+    def default(self, browser) -> float:
+        return 0.0
+
+    def write(self, browser, value: float, *, persist: bool) -> None:
+        if self.enabled(browser):
+            browser.sampler_fx.set_level(self.fx, value, final=persist)
+
+    def reset(self, browser) -> None:
+        if self.enabled(browser):
+            browser.sampler_fx.set_level(self.fx, 0.0, final=True)
+            browser._toast(f"{self.spec.label} off", 1.2)
+
+    def format(self, value: float) -> str:
+        return f"{round(max(0.0, min(1.0, value)) * 100)}%"
+
+    def persist(self, browser) -> None:
+        browser.sampler_fx.finish()
+
+
 _MIXER_CONTROLS: list[MixerControl] = [
     VolumeControl(),
     TailControl(),
@@ -465,15 +508,24 @@ _MIXER_CONTROLS: list[MixerControl] = [
     EffectControl(),
 ]
 
+#: Shown instead of the Surge list while the Sampler slot is active. Volume is
+#: the output stage, common to both engines.
+_SAMPLER_CONTROLS: list[MixerControl] = [
+    VolumeControl(),
+    SamplerFxControl(FX_REVERB, FX_LABELS[FX_REVERB]),
+    SamplerFxControl(FX_CHORUS, FX_LABELS[FX_CHORUS]),
+]
+
 
 def mixer_controls_for_browser(browser) -> list[MixerControl]:
-    del browser
-    return _MIXER_CONTROLS
+    from patch_browser.engine_slots import sampler_active
+
+    return _SAMPLER_CONTROLS if sampler_active(browser) else _MIXER_CONTROLS
 
 
 def mixer_control_by_id(browser, channel_id: str) -> MixerControl | None:
     del browser
-    for control in _MIXER_CONTROLS:
+    for control in (*_MIXER_CONTROLS, *_SAMPLER_CONTROLS):
         if control.spec.channel_id == channel_id:
             return control
     return None

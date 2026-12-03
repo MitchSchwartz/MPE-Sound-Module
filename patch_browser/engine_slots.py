@@ -30,8 +30,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
-from patch_browser import midi_routing
+from patch_browser import engine_switch, midi_routing
 from patch_browser.patch_scanner import resolve_personal_repo
+from patch_browser.soundfont_channel import channel_for_soundfont
 
 ENGINE_SURGE = "surge"
 ENGINE_SAMPLER = "sampler"
@@ -114,6 +115,15 @@ def soundfont_display_name(path: Path) -> str:
     return " ".join(path.stem.replace("_", " ").replace("-", " ").split()) or path.name
 
 
+def sampler_channel(choice_path: Path | None = None) -> int | None:
+    """The 1-based channel the chosen SoundFont is played on, or None when there
+    is no readable choice (the router then keeps `MPE_SAMPLER_CHANNEL`)."""
+    chosen = load_choice(choice_path)
+    if chosen is None or not _readable_file(chosen):
+        return None
+    return channel_for_soundfont(chosen)
+
+
 # --- the picker's list --------------------------------------------------------
 
 def soundfont_dirs(module_repo: Path | None = None) -> list[Path]:
@@ -139,6 +149,15 @@ def list_soundfonts(dirs: list[Path] | None = None) -> list[Path]:
                 seen.setdefault(found.resolve(), found)
     ordered = sorted(seen.values(), key=lambda p: (soundfont_display_name(p).lower(), str(p)))
     return ordered[:MAX_LISTED]
+
+
+def sampler_active(browser) -> bool:
+    """The Sampler slot is on screen and is the active engine: the play screen
+    then shows the sampler's controls instead of Surge's."""
+    return (
+        getattr(browser, "active_engine", ENGINE_SURGE) == ENGINE_SAMPLER
+        and ENGINE_SAMPLER in getattr(browser, "engine_slot_rects", {})
+    )
 
 
 # --- slot text ----------------------------------------------------------------
@@ -241,48 +260,59 @@ def slot_widths(available: int, naturals: list[int], *, reserve: int) -> list[in
 
 # --- switching ----------------------------------------------------------------
 
-def _control_sampler(verb: str) -> bool:
-    """Run `sudo systemctl <verb> mpe-sampler.service` the way the UI runs its
-    other service commands (the touch UI's sudoers line covers systemctl).
-    Returns False only when it could not be started; it runs in the background
-    because the unit's stop can take seconds."""
+def _systemctl_background(verb: str, units: tuple[str, ...]) -> bool:
+    """Run `sudo systemctl <verb> <units>` the way the UI runs its other
+    service commands (the touch UI's sudoers line covers systemctl). Returns
+    False only when it could not be started; it runs in the background because
+    a unit's stop can take seconds."""
     def run() -> None:
         try:
             subprocess.run(
-                ["sudo", "systemctl", verb, SAMPLER_UNIT],
+                ["sudo", "systemctl", verb, *units],
                 check=False, capture_output=True, timeout=30,
             )
         except (OSError, subprocess.SubprocessError):
             pass
 
     try:
-        threading.Thread(target=run, name=f"sampler-{verb}", daemon=True).start()
+        threading.Thread(target=run, name=f"engine-{verb}", daemon=True).start()
     except RuntimeError:
         return False
     return True
 
 
-def sampler_unit_stopped() -> bool:
-    """One query at UI start, so a UI restart after Off still shows Off.
-    Never called from a loop. Unknown (no systemctl, no such unit, timeout)
-    reads as running."""
+def _remember(engine: str, off: bool) -> bool:
+    """Persist the switch first: the units' gate reads it at every start."""
     try:
-        r = subprocess.run(
-            ["systemctl", "show", SAMPLER_UNIT, "-p", "LoadState", "-p", "ActiveState"],
-            check=False, capture_output=True, text=True, timeout=2,
-        )
-    except (OSError, subprocess.SubprocessError):
+        engine_switch.set_off(engine, off)
+    except OSError:
         return False
-    props = dict(line.split("=", 1) for line in (r.stdout or "").splitlines() if "=" in line)
-    return props.get("LoadState") == "loaded" and props.get("ActiveState") in ("inactive", "deactivating")
+    return True
 
 
 def restart_sampler() -> bool:
-    """Also starts it when it was stopped (`restart` starts an inactive unit)."""
-    return _control_sampler("restart")
+    """Switch the sampler on (if it was off) and restart it onto the saved
+    SoundFont. `restart` also starts a stopped unit."""
+    return _remember(engine_switch.ENGINE_SAMPLER, False) and _systemctl_background(
+        "restart", (SAMPLER_UNIT,)
+    )
 
 
 def stop_sampler() -> bool:
-    """The picker's Off row. Not remembered: the unit's enablement is untouched,
-    so a reboot brings the sampler back."""
-    return _control_sampler("stop")
+    """The picker's Off row: stop now and stay off through a reboot."""
+    return _remember(engine_switch.ENGINE_SAMPLER, True) and _systemctl_background(
+        "stop", (SAMPLER_UNIT,)
+    )
+
+
+def set_looper(on: bool) -> bool:
+    """The Settings toggle. Off stops the whole looper stack and keeps it off
+    through a reboot, a udev APC start and the watchdog's reconcile; on starts
+    it the way `mpe looper on` does. The router is untouched: it keeps the
+    `mpe-looper` port bound for clock, which only exists while the looper runs."""
+    from patch_browser.calibration_teardown import LOOPER_UNITS_START_ORDER, LOOPER_UNITS_STOP_ORDER
+
+    units = tuple(f"{u}.service" for u in (LOOPER_UNITS_START_ORDER if on else LOOPER_UNITS_STOP_ORDER))
+    return _remember(engine_switch.ENGINE_LOOPER, not on) and _systemctl_background(
+        "start" if on else "stop", units
+    )

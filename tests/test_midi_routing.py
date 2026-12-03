@@ -401,7 +401,7 @@ class RebindOnChange(RoutingDaemon):
         self.surge.clear()
         self.route(KEYS_KEY, "surge")
         self.tick()
-        self.assertEqual(out.sent, mr.all_notes_off_messages())
+        self.assertEqual(out.sent, mr.sampler_all_notes_off_messages())
         self.assertFalse(self.binding(KEYS).targets_sampler)
 
     def test_moving_to_surge_resets_the_zone_as_a_fresh_bind_does(self):

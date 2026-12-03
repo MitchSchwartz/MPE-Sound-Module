@@ -21,6 +21,8 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 import midi_router  # noqa: E402
 from patch_browser import engine_slots as es  # noqa: E402
+from patch_browser import engine_switch  # noqa: E402
+from patch_browser import sampler_fx  # noqa: E402
 from patch_browser import midi_routing as routing  # noqa: E402
 from patch_browser.geometry import Rect  # noqa: E402
 from patch_browser.touch_ui_enums import Screen  # noqa: E402
@@ -30,6 +32,9 @@ LUMI_KEY = "LUMI Keys BLOCK:LUMI Keys BLOCK MIDI 1"
 KEYS_KEY = "Keystation 61:Keystation 61 MIDI 1"
 ROW_LUMI = {"key": LUMI_KEY, "name": "LUMI Keys BLOCK MIDI 1", "kind": "mpe", "target": "sampler", "bound": True}
 ROW_KEYS = {"key": KEYS_KEY, "name": "Keystation 61 MIDI 1", "kind": "classic", "target": "surge", "bound": True}
+
+
+REAL_RESTART = es.restart_sampler  # BarCase replaces the module's
 
 
 def live(*rows, sampler=True):
@@ -168,6 +173,8 @@ class Listing(unittest.TestCase):
         self.assertIn(Path("/usr/share/sounds/sf3"), es.SYSTEM_SF_DIRS)
 
     def test_restart_uses_the_ui_sudo_systemctl_pattern(self):
+        off = Path(self.enterContext(tempfile.TemporaryDirectory())) / "off"
+        self.enterContext(mock.patch.object(engine_switch, "OFF_FILE", off))
         with mock.patch.object(es.threading, "Thread") as thread:
             self.assertTrue(es.restart_sampler())
         run = thread.call_args.kwargs["target"]
@@ -188,6 +195,9 @@ class BarCase(_BrowserCase):
             mock.patch.object(routing, "ROUTING_FILE", self.routes),
             mock.patch.object(routing, "LIVE_DEVICES_FILE", self.live),
             mock.patch.object(es, "CHOICE_FILE", self.choice),
+            mock.patch.object(engine_switch, "OFF_FILE", self.root / "engines-off"),
+            mock.patch.object(sampler_fx, "STORE_FILE", self.root / "sampler-fx-store.json"),
+            mock.patch.object(sampler_fx, "route_path", return_value=self.root / "sampler-fx.json"),
             mock.patch.object(es, "restart_sampler", return_value=True),
         ):
             p.start()
@@ -445,16 +455,45 @@ class SamplerOff(BarCase):
         self.assertFalse(b.sampler_off)
         toast.assert_called_once()
 
-    def test_stop_runs_systemctl_stop_on_the_sampler_unit(self):
+    def test_stop_runs_systemctl_stop_on_the_sampler_unit_and_remembers_it(self):
         with mock.patch.object(es.threading, "Thread") as thread:
             self.assertTrue(es.stop_sampler())
+        self.assertTrue(engine_switch.is_off("sampler"))
         with mock.patch.object(es.subprocess, "run") as sub:
             thread.call_args.kwargs["target"]()
         self.assertEqual(sub.call_args.args[0], ["sudo", "systemctl", "stop", "mpe-sampler.service"])
 
-    def test_off_is_not_saved_so_a_reboot_starts_the_sampler(self):
-        self.assertFalse(hasattr(es, "OFF_FILE"))
-        self.assertNotIn("ExecCondition", (REPO / "config" / "mpe-sampler.service").read_text())
+    def test_off_is_saved_so_a_reboot_keeps_it_off(self):
+        with mock.patch.object(es.threading, "Thread"):
+            es.stop_sampler()
+        self.assertEqual((self.root / "engines-off").read_text(), "sampler\n")
+
+    def test_a_new_ui_process_shows_off_from_the_saved_file(self):
+        self.publish(ROW_LUMI)
+        engine_switch.set_off("sampler", True)
+        b = self.browser()
+        self.assertTrue(b.sampler_off)
+        self.assertEqual(b._engine_slot_list[1].title, "Off")
+
+    def test_picking_a_soundfont_clears_the_saved_off(self):
+        engine_switch.set_off("sampler", True)
+        with mock.patch.object(es.threading, "Thread") as thread:
+            self.assertTrue(REAL_RESTART())
+        self.assertFalse(engine_switch.is_off("sampler"))
+        with mock.patch.object(es.subprocess, "run") as sub:
+            thread.call_args.kwargs["target"]()
+        self.assertEqual(sub.call_args.args[0][:3], ["sudo", "systemctl", "restart"])
+
+    def test_the_unit_is_gated_by_the_saved_switch(self):
+        unit = (REPO / "config" / "mpe-sampler.service").read_text()
+        self.assertIn("ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh sampler", unit)
+        self.assertIn("Restart=on-failure", unit)
+
+    def test_a_failed_save_stops_nothing(self):
+        with mock.patch.object(engine_switch, "set_off", side_effect=OSError), \
+                mock.patch.object(es.threading, "Thread") as thread:
+            self.assertFalse(es.stop_sampler())
+        thread.assert_not_called()
 
 
 class StartSamplerChoice(unittest.TestCase):
@@ -506,32 +545,7 @@ class StartSamplerChoice(unittest.TestCase):
         self.assertEqual(self.run_script()[0], str(self.chosen))
 
 
+
+
 if __name__ == "__main__":
     unittest.main()
-
-
-class SamplerUnitStoppedTests(unittest.TestCase):
-    def _run(self, stdout=None, exc=None):
-        from unittest import mock
-        from patch_browser import engine_slots
-        if exc is not None:
-            side = mock.patch.object(engine_slots.subprocess, "run", side_effect=exc)
-        else:
-            side = mock.patch.object(
-                engine_slots.subprocess, "run",
-                return_value=mock.Mock(stdout=stdout),
-            )
-        with side:
-            return engine_slots.sampler_unit_stopped()
-
-    def test_inactive_unit_reads_as_off(self):
-        self.assertTrue(self._run("LoadState=loaded\nActiveState=inactive\n"))
-
-    def test_missing_unit_reads_as_on(self):
-        self.assertFalse(self._run("LoadState=not-found\nActiveState=inactive\n"))
-
-    def test_active_unit_reads_as_on(self):
-        self.assertFalse(self._run("LoadState=loaded\nActiveState=active\n"))
-
-    def test_failed_query_reads_as_on(self):
-        self.assertFalse(self._run(exc=OSError("no systemctl")))

@@ -97,14 +97,17 @@ mkfifo "$STDIN_FIFO"
 exec 3<>"$STDIN_FIFO"
 rm -f "$STDIN_FIFO"
 
-# Reverb and chorus off and polyphony 16: the CPU is spoken for (see AGENTS.md).
+# Reverb and chorus are ON (the touch UI's Reverb and Chorus sliders are MIDI
+# CC 91/93 sends into them, applied by the router, which sends 0 whenever the
+# engine appears, so the sound stays dry until a slider moves). Polyphony 16:
+# the CPU is spoken for (see AGENTS.md).
 # synth.gain 0.2 is fluidsynth's own default made explicit; it is the level
 # that matters on headphones. -r follows the JACK server, which must match.
 exec fluidsynth \
     -a jack -m alsa_seq \
     -r "$(mpe_jack_rate)" \
-    -o synth.reverb.active=0 \
-    -o synth.chorus.active=0 \
+    -o synth.reverb.active=1 \
+    -o synth.chorus.active=1 \
     -o synth.polyphony=16 \
     -o synth.cpu-cores=1 \
     -o synth.gain=0.2 \

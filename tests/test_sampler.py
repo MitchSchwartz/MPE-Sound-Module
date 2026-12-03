@@ -139,17 +139,24 @@ class SamplerBinding(unittest.TestCase):
         b = sampler_binding()
         checked = 0
         for status in range(0x80, 0x100):
+            if status & 0xF0 in (0xA0, 0xD0):
+                continue  # pressure becomes CC 11: see SamplerSwellTests
             for _ in range(8):
                 raw = [status] + [rng.randrange(128) for _ in range(2)]
-                self.assertEqual(b.apply(list(raw), 0.9), [raw], raw)
+                # The message itself is untouched; a note-off may add a CC 11
+                # reset after it.
+                self.assertEqual(b.apply(list(raw), 0.9)[0], raw, raw)
                 checked += 1
-        self.assertGreater(checked, 1000)
+        self.assertGreater(checked, 700)
 
     def test_it_is_not_remapped_even_where_surge_would_change_it(self):
-        """Pressure floor 1.0 rewrites aftertouch on the Surge path; not here."""
+        """Pressure floor 1.0 rewrites aftertouch on the Surge path; the sampler
+        gets no Surge-remapped pressure at all (it becomes CC 11)."""
         raw = [0xD1, 0]
         self.assertNotEqual(remap_midi_message(list(raw), 1.0), raw, "control: Surge path rewrites it")
-        self.assertEqual(sampler_binding().apply(list(raw), 1.0), [raw])
+        b = sampler_binding()
+        b.apply([0x91, 60, 90], 1.0)
+        self.assertEqual(b.apply(list(raw), 1.0), [[0xB1, 11, 64]])
 
     def test_no_translator_detector_or_promotion(self):
         b = sampler_binding()
@@ -169,8 +176,6 @@ class SamplerBinding(unittest.TestCase):
             "note off": ([0x83, 36, 0], [0x89, 36, 0]),
             "cc": ([0xB0, 64, 127], [0xB9, 64, 127]),
             "pitch bend": ([0xEF, 1, 2], [0xE9, 1, 2]),
-            "channel pressure": ([0xD5, 40], [0xD9, 40]),
-            "poly pressure": ([0xA2, 60, 40], [0xA9, 60, 40]),
             "program change": ([0xC1, 5], [0xC9, 5]),
         }
         for name, (raw, expected) in cases.items():
@@ -259,6 +264,7 @@ class DaemonCase(unittest.TestCase):
         for p in (
             mock.patch("patch_browser.midi_routing.ROUTING_FILE", self.routing_file),
             mock.patch("patch_browser.midi_routing.LIVE_DEVICES_FILE", self.live_devices_file),
+            mock.patch("patch_browser.engine_slots.CHOICE_FILE", tmp / "sf-choice"),
             mock.patch("patch_browser.poly_voice_tracker.FADE_REQUEST_FILE", tmp / "req.json"),
             mock.patch("patch_browser.poly_voice_tracker.VOICE_TRACKER_FILE", tmp / "ledger.json"),
             mock.patch("builtins.print"),
@@ -319,9 +325,9 @@ class SamplerOn(DaemonCase):
 
     def test_sampler_messages_go_to_the_sampler_and_not_to_surge(self):
         out = self.connect_sampler()
-        for raw in ([0x99, 36, 100], [0x89, 36, 0], [0xE0, 0, 70], [0xD0, 20]):
+        for raw in ([0x99, 36, 100], [0x89, 36, 0], [0xE0, 0, 70]):
             self.daemon._emit_message(self.sampler_binding(), raw)
-        self.assertEqual(out.sent, [[0x99, 36, 100], [0x89, 36, 0], [0xE0, 0, 70], [0xD0, 20]])
+        self.assertEqual(out.sent, [[0x99, 36, 100], [0x89, 36, 0], [0xE0, 0, 70]])
         self.assertEqual(self.surge, [])
 
     def test_it_bypasses_send_the_pedal_and_the_voice_tracker(self):
@@ -404,7 +410,8 @@ class SamplerOn(DaemonCase):
     def test_close_inputs_sends_all_notes_off_on_every_channel(self):
         out = self.connect_sampler()
         self.daemon._close_inputs()
-        self.assertEqual(out.sent, [[0xB0 | ch, 123, 0] for ch in range(16)])
+        self.assertEqual(out.sent, mr.sampler_all_notes_off_messages())
+        self.assertEqual([m for m in out.sent if m[1] == 123], [[0xB0 | ch, 123, 0] for ch in range(16)])
         self.assertEqual(self.surge, [], "and none of it reaches Surge")
 
     def test_close_inputs_with_no_sampler_connected_is_quiet(self):
@@ -548,7 +555,7 @@ class StartSamplerScript(unittest.TestCase):
                             MPE_SURGE_SAMPLE_RATE="48000")
         self.assertEqual(p.returncode, 0, p.stderr)
         argv = (self.dir / "argv").read_text().split()
-        for setting in ("synth.reverb.active=0", "synth.chorus.active=0", "synth.polyphony=16",
+        for setting in ("synth.reverb.active=1", "synth.chorus.active=1", "synth.polyphony=16",
                         "synth.cpu-cores=1", "synth.gain=0.2", "synth.lock-memory=1",
                         "audio.jack.autoconnect=0", "audio.jack.id=mpe-sampler",
                         "midi.alsa_seq.id=mpe-sampler"):

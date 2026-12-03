@@ -18,6 +18,8 @@ RuntimeDirectory=mpe
 RuntimeDirectoryPreserve=yes
 LimitRTPRIO=95
 LimitMEMLOCK=infinity
+# Skipped, not failed, while switched off from the touch UI (engine_switch.py).
+ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh sampler
 ExecStart=@MPE_MODULE_REPO@/scripts/start-sampler.sh
 # Wiring the engine's outputs is the routing authority's job, done by the
 # script below (also run once at start by start-sampler.sh). Running it on stop

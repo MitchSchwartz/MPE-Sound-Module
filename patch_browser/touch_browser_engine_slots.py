@@ -15,6 +15,8 @@ import time
 import pygame
 
 from patch_browser import engine_slots as slots
+from patch_browser import engine_switch
+from patch_browser import sampler_fx as sampler_fx_mod
 from patch_browser import midi_routing
 from patch_browser.geometry import Rect
 from patch_browser.touch_ui_constants import (
@@ -41,9 +43,12 @@ class TouchBrowserEngineSlotsMixin:
         self._engine_slot_key = None
         self._engine_slot_checked_at = -1e9
         self._engine_slot_patch = None
-        # Set by the picker's Off row; read once from the unit at start so a UI
-        # restart after Off still shows Off. A reboot starts the unit again.
-        self.sampler_off = slots.sampler_unit_stopped()
+        # The owner's Off switches, from the file the unit gates read: correct
+        # from the first frame after boot or a UI restart.
+        self.sampler_off = engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
+        self.looper_off = engine_switch.is_off(engine_switch.ENGINE_LOOPER)
+        self._engine_off_stamp = engine_switch.off_stamp()
+        self.sampler_fx = sampler_fx_mod.SamplerFx()
 
     # --- state -------------------------------------------------------------
 
@@ -72,25 +77,60 @@ class TouchBrowserEngineSlotsMixin:
             info.get("name"),
             info.get("category"),
             status_subtitle() or None,
-            self.sampler_off,
+            engine_switch.off_stamp(),
         )
         if key == self._engine_slot_key and not force:
             return
         self._engine_slot_key = key
+        if key[-1] != self._engine_off_stamp:
+            self._engine_off_stamp = key[-1]
+            self.sampler_off = engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
+            self.looper_off = engine_switch.is_off(engine_switch.ENGINE_LOOPER)
         patch = (info.get("name"), info.get("category"), info.get("path"))
         if patch != self._engine_slot_patch:
             # A patch loaded (or restored at boot): Surge is what is being played.
-            if self._engine_slot_patch is not None:
-                self.active_engine = slots.ENGINE_SURGE
+            seen_before = self._engine_slot_patch is not None
             self._engine_slot_patch = patch
+            if seen_before:
+                self._set_active_engine(slots.ENGINE_SURGE)
         info, live, routes, sf, hint = self._engine_slot_inputs()
         old = [(s.title, s.subtitle) for s in self._engine_slot_list]
         self._engine_slot_list = slots.build_slots(info, live, routes, sf, hint, self.sampler_off)
+        if live.sampler_enabled:
+            self.sampler_fx.follow_font(sf.path)
         new = [(s.title, s.subtitle) for s in self._engine_slot_list]
         # Without a sampler the old bar is untouched: no relayout on a patch
         # change. With one, slot text sets the slot widths, so it relays out.
         if relayout and old != new and (len(old) != len(new) or len(new) > 1):
             self._layout()
+
+    def _set_active_engine(self, engine: str) -> None:
+        """The play screen follows the engine: the mixer strip and the mod-wheel
+        switch are laid out for it."""
+        if engine == self.active_engine:
+            return
+        self.active_engine = engine
+        self._layout()
+
+    def _sampler_slot_active(self) -> bool:
+        return slots.sampler_active(self)
+
+    # --- sampler effects: the wheel switch -------------------------------------
+
+    def _sampler_wheel_label(self) -> str:
+        return "Wheel: " + sampler_fx_mod.WHEEL_LABELS[self.sampler_fx.wheel]
+
+    def _cycle_sampler_wheel(self) -> None:
+        self.sampler_fx.cycle_wheel()
+        self._toast(self._sampler_wheel_label(), 1.2)
+
+    def _draw_sampler_wheel_switch(self) -> None:
+        self._draw_normalize_toggle(
+            self.mod_wheel_switch_rect,
+            self.sampler_fx.wheel != sampler_fx_mod.WHEEL_PASSTHROUGH,
+            has_gain=True,
+            label=self._sampler_wheel_label(),
+        )
 
     # --- layout --------------------------------------------------------------
 
@@ -164,7 +204,19 @@ class TouchBrowserEngineSlotsMixin:
         if engine is None:
             return False
         if engine == slots.ENGINE_SURGE:
-            self.active_engine = slots.ENGINE_SURGE
+            self._set_active_engine(slots.ENGINE_SURGE)
         else:
             self._open_soundfont_modal()
         return True
+
+    # --- looper switch -----------------------------------------------------------
+
+    def _toggle_looper_engine(self) -> None:
+        """Settings > Looper. Persisted and applied by `engine_slots.set_looper`."""
+        turning_on = self.looper_off
+        if not slots.set_looper(turning_on):
+            self._toast("Could not switch the looper", 3.0)
+            return
+        self.looper_off = not turning_on
+        self._engine_slot_key = None
+        self._toast("Looper on" if turning_on else "Looper off", 1.5)
