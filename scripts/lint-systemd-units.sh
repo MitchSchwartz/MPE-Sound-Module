@@ -59,4 +59,6 @@ require_not_in "$jackd" "ExecCondition=" "jackd must not gate on engine conditio
 cond_script="${ROOT}/scripts/jackd-engine-condition.sh"
 [ ! -f "$cond_script" ] || fail "retired jackd-engine-condition.sh must stay deleted"
 
+[ -x "${ROOT}/scripts/engine-gate.sh" ] || fail "scripts/engine-gate.sh must exist and be executable: a missing gate skips every engine unit silently"
+
 ok "unit invariants"

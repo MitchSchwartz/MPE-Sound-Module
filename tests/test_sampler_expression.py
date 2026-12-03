@@ -354,26 +354,28 @@ class GateScript(unittest.TestCase):
 
     def run_gate(self, engine):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.file.parent), "MPE_ENV_FILE": "",
-               "MPE_ENGINES_OFF_FILE": str(self.file)}
+               "MPE_ENGINES_OFF_FILE": str(self.file), "MPE_SAMPLER": "1"}
         return subprocess.run(["bash", str(self.GATE), engine], env=env, capture_output=True,
                               text=True, timeout=30)
 
-    def test_no_file_runs(self):
-        self.assertEqual(self.run_gate("looper").returncode, 0)
+    def test_no_owner_choice_runs_the_sampler_and_skips_the_opt_in_looper(self):
+        self.assertEqual(self.run_gate("sampler").returncode, 0)
+        self.assertEqual(self.run_gate("looper").returncode, 1)
 
     def test_a_switched_off_engine_is_skipped_with_exit_1_not_a_failure_code(self):
-        sw.set_off("looper", True, self.file)
-        p = self.run_gate("looper")
+        sw.set_off("sampler", True, self.file)
+        p = self.run_gate("sampler")
         self.assertEqual(p.returncode, 1)
         self.assertIn("switched off", p.stdout)
 
     def test_the_other_engine_still_runs(self):
-        sw.set_off("looper", True, self.file)
-        self.assertEqual(self.run_gate("sampler").returncode, 0)
+        sw.set_off("looper", False, self.file)
+        sw.set_off("sampler", True, self.file)
+        self.assertEqual(self.run_gate("looper").returncode, 0)
 
     def test_all_the_looper_stack_and_the_sampler_are_gated(self):
         for unit, engine in (("mpe-sampler", "sampler"), ("mpe-sooperlooper", "looper"),
-                             ("mpe-looper-session", "looper"), ("sl-watchdog", "looper")):
+                             ("mpe-looper-session", "looper")):
             text = (REPO / "config" / f"{unit}.service").read_text()
             self.assertIn(f"ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh {engine}", text, unit)
 

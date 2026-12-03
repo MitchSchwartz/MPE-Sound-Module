@@ -216,11 +216,13 @@ missing_exec=0
 for u in "${ENABLED[@]}"; do
     # The RENDERED copy — the template's @MPE_MODULE_REPO@ is not a path on disk,
     # so checking the template would warn on every unit and mean nothing.
-    # Every Exec* line, not just ExecStart. An ExecStartPre pointing at a missing
+    # Every Exec* line, not just ExecStart. ExecCondition counts: a gate that is
+    # missing or not executable makes systemd skip the unit with nothing failed
+    # (the ghost-unit pattern), so engine-gate.sh is checked like any start path. An ExecStartPre pointing at a missing
     # script fails the unit exactly as hard as a missing ExecStart, and this guard
     # was blind to it -- which is how a `-`-less ExecStartPre could have thrashed
     # mpe-jackd forever with nothing reporting it.
-    exec_lines="$(sed -n 's/^Exec\(Start\|StartPre\|StartPost\|Stop\|StopPost\|Reload\)=//p' \
+    exec_lines="$(sed -n 's/^Exec\(Condition\|Start\|StartPre\|StartPost\|Stop\|StopPost\|Reload\)=//p' \
         "$RENDER_TMP/$u.service")"
     [ -n "$exec_lines" ] || continue
   while IFS= read -r exec_line; do

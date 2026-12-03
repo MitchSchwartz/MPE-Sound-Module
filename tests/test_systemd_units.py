@@ -60,7 +60,7 @@ class EnabledUnitsExistTests(unittest.TestCase):
         """The ghost-unit failure: enabled, silent, and pointing at nothing."""
         for name in _enabled_units():
             text = _unit_text(name)
-            for key in ("ExecStart", "ExecStartPre", "ExecStartPost"):
+            for key in ("ExecCondition", "ExecStart", "ExecStartPre", "ExecStartPost"):
                 for line in _directive(text, key):
                     for token in line.split():
                         token = token.lstrip("-@:+!")
@@ -77,7 +77,7 @@ class EnabledUnitsExistTests(unittest.TestCase):
 
         for name in _enabled_units():
             text = _unit_text(name)
-            for key in ("ExecStart", "ExecStartPre", "ExecStartPost"):
+            for key in ("ExecCondition", "ExecStart", "ExecStartPre", "ExecStartPost"):
                 for line in _directive(text, key):
                     for token in line.split():
                         token = token.lstrip("-@:+!")

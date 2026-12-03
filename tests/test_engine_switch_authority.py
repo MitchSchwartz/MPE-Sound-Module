@@ -284,3 +284,97 @@ class ShellReaderParity(unittest.TestCase):
         body = text.split("mpe_engine_off() {", 1)[1].split("\n}\n", 1)[0]
         for fork in ("$(", "`", "| grep", "| tr", "grep ", "cat ", "sed ", "awk ", "cut "):
             self.assertNotIn(fork, body)
+
+
+# --- the gate is fail-open ---------------------------------------------------------
+
+GATE = REPO / "scripts" / "engine-gate.sh"
+
+
+class FailOpenGate(unittest.TestCase):
+    """Exit 1 only on a positive off answer. Everything else starts the unit."""
+
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.file = self.dir / "engines"
+
+    def gate(self, engine="looper", *, path=None, gate=GATE, **env):
+        run_env = {"PATH": os.environ["PATH"], "MPE_ENGINES_OFF_FILE": str(self.file), "MPE_SAMPLER": "1", **env}
+        if path is not None:
+            run_env["PATH"] = path
+        return subprocess.run(["bash", str(gate), engine], env=run_env, capture_output=True, text=True, timeout=30)
+
+    def copy_gate(self, switch_source):
+        """A copy of the repo layout with the authority replaced."""
+        root = self.dir / "repo"
+        (root / "scripts").mkdir(parents=True, exist_ok=True)
+        (root / "patch_browser").mkdir(exist_ok=True)
+        (root / "scripts" / "engine-gate.sh").write_text(GATE.read_text())
+        (root / "patch_browser" / "engine_switch.py").write_text(switch_source)
+        return root / "scripts" / "engine-gate.sh"
+
+    def test_positive_off_skips_with_exit_1(self):
+        sw.set_off("looper", True, self.file)
+        p = self.gate("looper")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("not starting", p.stdout)
+
+    def test_on_runs(self):
+        sw.set_off("looper", False, self.file)
+        self.assertEqual(self.gate("looper").returncode, 0)
+
+    def test_garbage_file_falls_back_to_the_defaults_and_still_decides(self):
+        self.file.write_bytes(b"\xff\x00looper=\n=\n")
+        self.assertEqual(self.gate("sampler").returncode, 0)
+
+    def test_an_authority_that_raises_starts_the_unit(self):
+        for body in ("raise SystemExit(3)\n", "raise RuntimeError('boom')\n", "import sys; sys.exit(255)\n",
+                     "this is not python\n"):
+            p = self.gate("looper", gate=self.copy_gate(body))
+            self.assertEqual(p.returncode, 0, body)
+            self.assertIn("fail-open", p.stdout, body)
+
+    def test_off_without_the_off_marker_is_not_a_skip(self):
+        """rc 10 alone is not enough: the answer must say it is off."""
+        p = self.gate("looper", gate=self.copy_gate("import sys; print('garbled'); sys.exit(10)\n"))
+        self.assertEqual(p.returncode, 0)
+
+    def test_a_hung_authority_times_out_and_starts_the_unit(self):
+        if not subprocess.run(["which", "timeout"], capture_output=True).returncode == 0:
+            self.skipTest("no timeout(1)")
+        shim = self.dir / "bin"
+        shim.mkdir()
+        real = subprocess.run(["which", "timeout"], capture_output=True, text=True).stdout.strip()
+        (shim / "timeout").write_text(f'#!/bin/sh\nshift\nexec {real} 0.3 "$@"\n')
+        (shim / "timeout").chmod(0o755)
+        gate = self.copy_gate("import time; time.sleep(30)\n")
+        p = self.gate("looper", gate=gate, path=f"{shim}:{os.environ['PATH']}")
+        self.assertEqual(p.returncode, 0)
+
+    def test_no_python_on_the_path_starts_the_unit(self):
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        for tool in ("bash", "dirname", "readlink", "timeout", "cat"):
+            found = subprocess.run(["which", tool], capture_output=True, text=True).stdout.strip()
+            if found:
+                (bin_dir / tool).symlink_to(found)
+        p = self.gate("looper", path=str(bin_dir))
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("fail-open", p.stdout)
+
+    def test_broken_libraries_cannot_stop_it(self):
+        """The old gate sourced paths.sh and audio-engine.sh; any error there skipped the unit."""
+        text = GATE.read_text()
+        self.assertNotIn("source ", text)
+        self.assertNotIn("set -e", text)
+
+    def test_never_exits_255_or_anything_but_0_or_1(self):
+        for engine in ("looper", "sampler", "bogus", ""):
+            self.assertIn(self.gate(engine).returncode, (0, 1), engine)
+        self.assertEqual(self.gate("bogus").returncode, 0, "an unknown engine is a failure to decide")
+        self.assertEqual(self.gate("looper", gate=self.dir / "absent.sh").returncode, 127,
+                         "control: a missing script is what systemd would report as 203")
+
+    def test_the_unit_files_still_name_the_gate_so_a_missing_one_warns(self):
+        text = (REPO / "scripts" / "install-units.sh").read_text()
+        self.assertIn("Exec\\(Condition\\|", text)
