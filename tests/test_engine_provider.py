@@ -19,7 +19,8 @@ from patch_browser.engine_provider import EngineProvider, SurgeProvider  # noqa:
 from patch_browser.sampler_provider import SamplerProvider  # noqa: E402
 from patch_browser.favorites_sections import HEADER_KIND  # noqa: E402
 from patch_browser.soundfont_catalog import ALL_LABEL, FAVORITES_LABEL, SoundfontCatalog  # noqa: E402
-from patch_browser.touch_ui_enums import LeftNavMode, Screen  # noqa: E402
+from patch_browser.patch_scanner import favorites_display_name  # noqa: E402
+from patch_browser.touch_ui_enums import CalibrateMode, LeftNavMode, Screen  # noqa: E402
 from tests.sf2_builder import make_sf2  # noqa: E402
 from tests.test_engine_slots import ROW_LUMI, BarCase  # noqa: E402
 
@@ -261,3 +262,19 @@ class NoEngineIdentityInTheBrowser(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CalibrationScopeFollowsSurge(ProviderCase):
+    """Q1: calibration is Surge's, so its targets come from Surge's catalog
+    whichever tab is up."""
+
+    def test_the_sampler_tab_counts_surge_quick_select_patches(self):
+        b = self.sampler_browser()
+        label = favorites_display_name()
+        b.surge_scanner.patches = {label: [{"name": f"P{i}", "path": f"/p/P{i}.fxp"} for i in range(3)]}
+        b.loader.normalization.list_missing.side_effect = lambda patches: [p["name"] for p in patches]
+        on_surge = b._calibration_scope_stats(CalibrateMode.MISSING_ONLY)
+        self.tap_sampler(b)
+        self.assertEqual(b.active_engine, "sampler")
+        self.assertEqual(b._calibration_scope_stats(CalibrateMode.MISSING_ONLY), on_surge)
+        self.assertEqual(on_surge[0], 3)

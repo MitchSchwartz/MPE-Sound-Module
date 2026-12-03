@@ -194,10 +194,11 @@ class TouchBrowserNormalizationMixin:
             border_color=border_color,
         )
     def _favorites_scope_patches(self) -> list[dict]:
-        """Quick Select patches (root + nested subfolders) for cal scope hints."""
+        """Quick Select patches (root + nested subfolders) for cal scope hints.
+        Surge's calibration, whichever tab is up."""
         label = favorites_display_name()
         with self._scan_lock:
-            return [p for p in self.scanner.patches.get(label, []) if not p.get("missing")]
+            return [p for p in self.surge_scanner.patches.get(label, []) if not p.get("missing")]
 
     def _calibration_scope_stats(self, mode: CalibrateMode) -> tuple[int, int]:
         """Return (target_count, total_in_scope) for confirm modal duration hints."""
