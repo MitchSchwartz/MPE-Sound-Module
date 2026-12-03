@@ -17,6 +17,7 @@ install_fake_pygame()
 
 from patch_browser import engine_slots as es  # noqa: E402
 from patch_browser import mixer_controls as mc  # noqa: E402
+from patch_browser import fx_policy as fp  # noqa: E402
 from patch_browser import sampler_fx  # noqa: E402
 from patch_browser.sampler_fx_policy import SamplerFxPolicy  # noqa: E402
 from patch_browser.sampler_stores import NORM_MAX_DB, NORM_MIN_DB, SamplerStores  # noqa: E402
@@ -716,3 +717,35 @@ class WhatIsPlayingIsFollowedNotOnlyTapped(Case):
         self.assertEqual(self.voice()["cc7"], sampler_fx.volume_cc(0.0, -6.0))
         old = b.providers["sampler"].catalog.item_for(self.big, 0, 32)
         self.assertEqual(store.get_trim_db(old["name"], stable_key=old["stable_key"]), 0.0, "Deep Bass untouched")
+
+
+class TheWheelDefaultIsOneSettingForBothEngines(Case):
+    """Q3: Settings > Mod wheel applies to the Sampler as it does to Surge,
+    through the same pref."""
+
+    def setUp(self):
+        super().setUp()
+        self.prefs = self.root / "ui.json"
+        patcher = mock.patch("patch_browser.ui_prefs.UI_STATE_FILE", self.prefs)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_default_set_in_settings_reaches_the_samplers_presets(self):
+        b = self.on_sampler()  # Surge's FX host is off: the row is the Sampler's alone
+        self.assertEqual(b.fx_model.destination, "surge")
+        b._cycle_mod_wheel_default()
+        self.assertEqual(b.fx_model.global_target, fp.MOD_WHEEL_EFFECT)
+        self.assertEqual(b.fx_model.destination, "fx", "a preset with no wheel setting of its own follows it")
+        self.assertEqual(json.loads(self.prefs.read_text())[fp.MOD_WHEEL_PREF_KEY], fp.MOD_WHEEL_EFFECT)
+        b._cycle_mod_wheel_default()
+        self.assertEqual(b.fx_model.destination, "surge")
+
+    def test_a_restart_starts_the_sampler_from_the_saved_default(self):
+        self.prefs.write_text(json.dumps({fp.MOD_WHEEL_PREF_KEY: fp.MOD_WHEEL_EFFECT}))
+        b = self.sampler_browser()
+        self.assertEqual(b.providers["sampler"].fx.global_target, fp.MOD_WHEEL_EFFECT)
+
+    def test_the_settings_row_shows_with_only_the_sampler_on(self):
+        b = self.sampler_browser()
+        b._layout_settings_content()
+        self.assertGreater(b.mod_wheel_row_rect.h, 0)

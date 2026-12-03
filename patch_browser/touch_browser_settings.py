@@ -95,11 +95,11 @@ class TouchBrowserSettingsMixin:
         y += routing_h + SETTINGS_ROW_GAP
 
         self.mod_wheel_row_rect = Rect(pad, y, 0, 0)
-        policy = getattr(self, "fx_policy", None)
-        if policy is not None and policy.enabled:
+        wheel_policies = self._mod_wheel_policies()
+        if wheel_policies:
             wheel_h = self._settings_chevron_row_height(
                 "Mod wheel",
-                mod_wheel_target_label(policy.global_target),
+                mod_wheel_target_label(wheel_policies[0].global_target),
                 inner_w,
             )
             self.mod_wheel_row_rect = Rect(pad, y, inner_w, wheel_h)
@@ -554,7 +554,7 @@ class TouchBrowserSettingsMixin:
                 self._draw_settings_chevron_row(
                     self._panel_local_to_screen(wheel_rect, scrolled=True),
                     "Mod wheel",
-                    mod_wheel_target_label(self.fx_policy.global_target),
+                    mod_wheel_target_label(self._mod_wheel_policies()[0].global_target),
                     pressed=self._pressed("settings:mod_wheel"),
                 )
 

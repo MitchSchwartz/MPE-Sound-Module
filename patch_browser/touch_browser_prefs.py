@@ -311,15 +311,24 @@ class TouchBrowserPrefsMixin:
             policy.set_target(MOD_WHEEL_EFFECT)
         self._toast(policy.knob_label(), 1.2)
 
+    def _mod_wheel_policies(self) -> list:
+        """The effects models the Settings default applies to: those of the
+        engines this unit has (its slots) that are on (Surge's needs its FX
+        host, the Sampler's is always)."""
+        have = {slot.engine for slot in self._engine_slot_list}
+        found = (getattr(p, "fx", None) for engine, p in self.providers.items() if engine in have)
+        return [fx for fx in found if fx is not None and fx.enabled]
+
     def _cycle_mod_wheel_default(self) -> None:
-        """Settings: the default every patch load starts from."""
+        """Settings: the default every patch load starts from, for every engine."""
         from patch_browser.fx_policy import MOD_WHEEL_EFFECT, MOD_WHEEL_PATCH_FIRST
 
-        policy = self.fx_policy
-        if policy.global_target == MOD_WHEEL_EFFECT:
-            policy.set_global_default(MOD_WHEEL_PATCH_FIRST)
-        else:
-            policy.set_global_default(MOD_WHEEL_EFFECT)
+        policies = self._mod_wheel_policies()
+        if not policies:
+            return
+        new = MOD_WHEEL_PATCH_FIRST if policies[0].global_target == MOD_WHEEL_EFFECT else MOD_WHEEL_EFFECT
+        for index, policy in enumerate(policies):
+            policy.set_global_default(new, persist=index == 0)  # one write: the same pref
         self._layout_settings_content()
 
     def _toggle_poly_governor(self) -> None:

@@ -9,7 +9,8 @@ Only what differs from Surge is here:
 
   the effects   Reverb and Chorus (FluidSynth CC 91 / 93), not the FX host's
                 seven; ids 0 and 1 are the mask's bits. No dry-bass row.
-  the wheel     with no patch file to ask, the loaded preset "uses the wheel":
+  the wheel     the Settings default is Surge's own (`fp.MOD_WHEEL_PREF_KEY`, read
+                at start and set with it); with no patch file to ask, the loaded preset "uses the wheel":
                 Patch mod is always a real choice, so the switch is always shown
   who sends     the router (`midi_router`), as `Cc1Router` does for the FX host
   the store     one entry per preset, keyed by its stable key, in the Sampler's
@@ -53,7 +54,6 @@ class SamplerFxPolicy(fp.FxPolicy):
             enabled=True,  # no FX host: the engine's own sends
             route_path=route_path or sampler_fx.fx_route_path(),
             levels_path=levels_path or sampler_fx.fx_levels_path(),
-            global_target=fp.MOD_WHEEL_PATCH_FIRST,
             store=stores.fx,
             **kwargs,
         )
