@@ -624,8 +624,10 @@ class StartSamplerScript(unittest.TestCase):
                       "a crashed engine must not leave the routing authority's edges stale")
 
     def test_the_unit_is_in_the_enable_list_since_0db24096(self):
-        text = (REPO / "scripts" / "install-units.sh").read_text()
-        self.assertIn("    mpe-sampler\n", text.split("DISABLED=(")[0])
+        out = subprocess.run(["bash", "-c", f'source "{REPO}/scripts/lib/engine-switch-check.sh"; '
+                              f'mpe_engine_enable_units "{REPO}/config"'], capture_output=True, text=True,
+                             timeout=30, env={"PATH": os.environ["PATH"]}).stdout.split()
+        self.assertIn("mpe-sampler", out)
 
     def run_wrapper(self, *, sampler_env: str, owner: str | None, classic: str = "0"):
         """Run the real wrapper with no ROLI on the bus. The router it would
