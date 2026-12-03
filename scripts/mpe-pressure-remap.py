@@ -99,6 +99,10 @@ EXTRA_EXCLUSIONS = parse_extra_exclusions(os.environ.get("MPE_ROUTER_EXCLUDE"))
 CLOCK_REFRESH_S = 0.05
 #: How often the sampler FX file is looked at (one stat() per look).
 SAMPLER_FX_CHECK_S = 0.05
+#: After the SoundFont changes the unit restarts. A small font is back inside one
+#: reconnect poll, possibly with the same ALSA name, so nothing here sees it go:
+#: the preset, effects and expression are re-asserted each poll for this long.
+SAMPLER_RESTART_SETTLE_S = 6.0
 # jack.state changes once per graph restart. _drain_queue runs every 2 ms, so an
 # unthrottled stat() here would be ~500 syscalls/second to watch a file that
 # moves a few times a day. Cheap check before the expensive one, on the busiest
@@ -166,7 +170,11 @@ class PressureRemapDaemon:
         # The preset the engine should be playing, from the same choice file the
         # UI writes. Applied over MIDI on connect and when the file's mtime moves.
         self._preset_stamp = engine_slots.choice_stamp()
-        self._preset = engine_slots.sampler_preset()
+        effective = engine_slots.effective_soundfont()
+        self._preset = effective.preset
+        self._font = effective.path
+        self._clock = time.monotonic
+        self._settle_until = 0.0
         self._preset_dirty = True
         self._sampler_switch = engine_switch.CachedDecision(engine_switch.ENGINE_SAMPLER)
         self._sampler_cfg = (
@@ -185,6 +193,10 @@ class PressureRemapDaemon:
         # port appears or its channel changes (a restarted engine is dry-default).
         self._fx_stamp: int | None = None
         self._fx_dirty = True
+        # The effect the wheel owns is sent nothing by a publish (the wheel's
+        # position stands), but a freshly started engine holds its own default
+        # for it: one dry send on the engine's appearance, then the wheel again.
+        self._fx_reset_locked = True
         self._expression_dirty = True
         self._next_fx_check = 0.0
 
@@ -359,6 +371,7 @@ class PressureRemapDaemon:
         self._sampler_port_name = ports[index]
         self._sampler_warned = False
         self._fx_dirty = True
+        self._fx_reset_locked = True
         self._preset_dirty = True  # a restarted engine is back on program 0
         self._expression_dirty = True  # ... and may hold the last swell level
         print(f"Sampler: output → {ports[index]!r}", flush=True)
@@ -673,6 +686,7 @@ class PressureRemapDaemon:
             self._sampler_port_name = None
             self._preset_dirty = True
             self._fx_dirty = True
+            self._fx_reset_locked = True
             self._expression_dirty = True
         return True
 
@@ -709,9 +723,12 @@ class PressureRemapDaemon:
         for binding in self._bindings:
             if binding.targets_sampler:
                 binding.wheel_cc = cc
-        for msg in sampler_fx_messages(
-            published.reverb, published.chorus, self._sampler_cfg.channel
-        ):
+        reverb, chorus = published.reverb, published.chorus
+        if self._fx_reset_locked:
+            self._fx_reset_locked = False
+            reverb = 0 if reverb is None else reverb
+            chorus = 0 if chorus is None else chorus
+        for msg in sampler_fx_messages(reverb, chorus, self._sampler_cfg.channel):
             try:
                 self._sampler_out.send_message(msg)
             except Exception:
@@ -728,7 +745,11 @@ class PressureRemapDaemon:
         if stamp == self._preset_stamp:
             return
         self._preset_stamp = stamp
-        self._preset = engine_slots.sampler_preset()
+        effective = engine_slots.effective_soundfont()
+        self._preset = effective.preset
+        if effective.path != self._font:
+            self._font = effective.path
+            self._settle_until = self._clock() + SAMPLER_RESTART_SETTLE_S
         self._preset_dirty = True
         drum = self._preset_is_drum()
         if drum == self._sampler_cfg.drum:
@@ -740,6 +761,8 @@ class PressureRemapDaemon:
     def _apply_preset(self) -> None:
         """Send bank select and program change when the engine just appeared or
         the choice changed; otherwise nothing."""
+        if self._sampler_connected and self._clock() < self._settle_until:
+            self._preset_dirty = self._fx_dirty = self._expression_dirty = self._fx_reset_locked = True
         if not self._sampler_connected or not self._preset_dirty:
             return
         if self._expression_dirty:
@@ -768,7 +791,16 @@ class PressureRemapDaemon:
         message can go to the new one -- a note-off routed to the new target
         would never reach the voice that is still sounding."""
         if binding.targets_sampler:
-            self._sampler_all_notes_off()
+            # Only this device's notes: another controller on the sampler keeps
+            # what it is holding, and so does its swell.
+            if self._sampler_connected:
+                for msg in self._sampler_cfg.swell.release_owner(binding.port_name, binding.channel):
+                    try:
+                        self._sampler_out.send_message(msg)
+                    except Exception:
+                        break
+            else:
+                self._sampler_cfg.swell.release_owner(binding.port_name, binding.channel)
             return
         for msg in binding.reset():
             self._send(msg)

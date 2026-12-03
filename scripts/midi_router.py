@@ -126,15 +126,20 @@ class SamplerConfig:
 
 
 def _parse_channel(spec: str | None) -> int | None:
-    """1-16 -> 0-15; unset or empty is the default channel. Anything else is
-    "no rewrite" (the controller's own channels), never a guess."""
+    """1-16 -> 0-15; unset, empty or invalid is the default channel. Never "no
+    rewrite": a controller's own member channels would land on the engine's
+    percussion channel, and the sound is chosen by preset, not by channel."""
     if not (spec or "").strip():
         return DEFAULT_SAMPLER_CHANNEL
     try:
         value = int(spec.strip())
     except ValueError:
-        return None
-    return value - 1 if 1 <= value <= 16 else None
+        value = 0
+    if 1 <= value <= 16:
+        return value - 1
+    print(f"midi_router: MPE_SAMPLER_CHANNEL={spec!r} is not 1-16; using the default channel",
+          file=sys.stderr, flush=True)
+    return DEFAULT_SAMPLER_CHANNEL
 
 
 def is_sampler_source(
@@ -360,6 +365,34 @@ class SamplerSwell:
         if status == 0xB0 and len(raw) >= 3 and raw[1] == CC_ALL_NOTES_OFF:
             return [], self.release_all()
         return [], []
+
+    def release_owner(self, owner: str, forced: int | None) -> list[list[int]]:
+        """End one device's held notes and forget its pressure, leaving every
+        other device's notes and swell alone. Returns the note-offs for the
+        engine, then expression: re-derived where another device still holds a
+        note on the channel, back at full where nothing does."""
+        mine = sorted(n for n in self._held if n[0] == owner)
+        pressured = {k for k in self._channel_pressure if k[0] == owner}
+        out: list[list[int]] = []
+        channels: list[int] = []
+        for _, source, note in mine:
+            ch = self._out_channel(source, forced)
+            out.append([0x80 | ch, note, 0])
+            if ch not in channels:
+                channels.append(ch)
+            self._held.discard((owner, source, note))
+        for key in pressured:
+            self._channel_pressure.pop(key, None)
+        for key in [k for k in self._key_pressure if k[0] == owner]:
+            self._key_pressure.pop(key, None)
+        for ch in channels:
+            if self.drum:
+                continue
+            if self._held_on(ch, forced):
+                out.extend(self._swell_for(ch, forced))
+            elif self._sent.pop(ch, 127) != 127:
+                out.append([0xB0 | ch, CC_EXPRESSION, 127])
+        return out
 
     def release_all(self) -> list[list[int]]:
         channels = list(self._sent)

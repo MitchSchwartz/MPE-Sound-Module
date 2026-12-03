@@ -459,16 +459,33 @@ class RebindOnChange(RoutingDaemon):
         self.assertTrue(any(m[0] & 0xF0 == 0x80 and m[2] == 0 for m in self.surge), self.surge)
         self.assertEqual(out.sent, [], "nothing is sent to the sampler for a Surge release")
 
-    def test_moving_off_the_sampler_sends_all_notes_off_there(self):
+    def test_moving_off_the_sampler_ends_only_that_devices_notes(self):
+        self.route(KEYS_KEY, "sampler")
+        self.route(LUMI_KEY, "sampler")
+        self.tick()
+        keys, lumi = self.binding(KEYS), self.binding(LUMI)
+        keys.apply([0x90, 60, 100], 0.0)
+        lumi.apply([0x90, 72, 100], 0.0)
+        out = self.daemon._sampler_out
+        out.sent.clear()
+        self.route(KEYS_KEY, "surge")
+        self.tick()
+        note_offs = [m for m in out.sent if m[0] & 0xF0 == 0x80]
+        self.assertEqual([m[1] for m in note_offs], [60], out.sent)
+        self.assertNotIn(mr.sampler_all_notes_off_messages()[0], out.sent)
+        self.assertFalse(self.binding(KEYS).targets_sampler)
+        out.sent.clear()
+        lumi.apply([0x80, 72, 0], 0.0)  # the other device still owns its note
+        self.assertEqual(self.daemon._sampler_cfg.swell._held, set())
+
+    def test_moving_a_device_with_nothing_held_sends_nothing_to_the_sampler(self):
         self.route(KEYS_KEY, "sampler")
         self.tick()
         out = self.daemon._sampler_out
         out.sent.clear()
-        self.surge.clear()
         self.route(KEYS_KEY, "surge")
         self.tick()
-        self.assertEqual(out.sent, mr.sampler_all_notes_off_messages())
-        self.assertFalse(self.binding(KEYS).targets_sampler)
+        self.assertEqual(out.sent, [])
 
     def test_moving_to_surge_resets_the_zone_as_a_fresh_bind_does(self):
         self.route(KEYS_KEY, "sampler")

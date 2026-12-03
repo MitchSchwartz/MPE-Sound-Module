@@ -142,6 +142,16 @@ class SwellEdges(unittest.TestCase):
         self.assertEqual(b.apply([0x90, 62, 90], 0.0), [cc11(0, mr.SWELL_FLOOR), [0x90, 62, 90]],
                          "a new note starts at the floor, not at the stray pressure")
 
+    def test_releasing_one_device_leaves_the_other_devices_swell_alone(self):
+        sw_ = mr.SamplerSwell()
+        sw_.track([0x90, 60, 100], 0, "A")
+        sw_.track([0x90, 64, 100], 0, "B")
+        sw_.pressure([0xD0, 100], 0, "B")
+        out = sw_.release_owner("A", 0)
+        self.assertEqual(out, [[0x80, 60, 0]], "B still holds a note: its level stands, A's pressure is gone")
+        self.assertEqual(sw_.release_owner("B", 0), [[0x80, 64, 0], cc11(0, 127)])
+        self.assertEqual(sw_.release_owner("B", 0), [], "nothing held, nothing sent")
+
     def test_the_first_note_while_a_tail_rings_takes_the_floor_by_design(self):
         """One expression value per channel: the new note's attack and the old
         tail cannot differ, and the attack is the deliberate one. Pinned so the
@@ -290,7 +300,7 @@ class RouterAppliesThePreset(RoutingDaemon):
         channel. Whatever the font env names and whatever preset is saved, the
         channel is the env's own."""
         names = ("", "FluidR3_GM.sf2", "/x/Drum Kit.sf2", "/x/drums.sf3", "/x/GM_Percussion.sf2", "/x/piano.sf2")
-        for env_channel, wanted in ((None, mr.DEFAULT_SAMPLER_CHANNEL), ("3", 2), ("10", 9), ("bogus", None)):
+        for env_channel, wanted in ((None, mr.DEFAULT_SAMPLER_CHANNEL), ("3", 2), ("10", 9), ("bogus", mr.DEFAULT_SAMPLER_CHANNEL)):
             for name in names:
                 for bank, program in ((0, 0), (128, 0), (128, 40)):
                     self.pick(bank, program)
@@ -346,9 +356,14 @@ class RouterAppliesThePreset(RoutingDaemon):
         self.tick()
         self.assertEqual([m for m in out.sent if m[0] & 0xF0 == 0xC0], [[0xC0, 24]])
 
+    def settled(self):
+        """The restart-settle window (a font change) is over."""
+        self.daemon._clock = lambda: self.daemon._settle_until + 1.0
+
     def test_a_changed_choice_is_applied_without_any_restart(self):
         self.pick(0, 0)
         self.tick()
+        self.settled()
         out = self.daemon._sampler_out
         out.sent.clear()
         self.pick(0, 24)
@@ -358,11 +373,47 @@ class RouterAppliesThePreset(RoutingDaemon):
     def test_unrelated_ticks_send_nothing(self):
         self.pick(0, 0)
         self.tick()
+        self.settled()
+        self.tick()
         out = self.daemon._sampler_out
         out.sent.clear()
         for _ in range(3):
             self.tick()
         self.assertEqual(out.sent, [])
+
+    def test_a_font_change_is_reasserted_while_the_unit_restarts_under_the_same_port_name(self):
+        """A small font is back inside one poll with the same ALSA name, so the
+        port never looks gone: preset, expression and effects go out again for
+        the settle window, then stop."""
+        self.pick(0, 0)
+        self.tick()
+        self.settled()
+        self.tick()
+        other = make_sf2(self.fonts / "g.sf2", self.FONT)
+        out = self.daemon._sampler_out
+        self.pick(0, 24, font=other)
+        self.daemon._clock = lambda: 100.0
+        self.tick()
+        out.sent.clear()
+        self.daemon._clock = lambda: 101.0  # the engine restarted; same port name
+        self.tick()
+        self.assertEqual([m for m in out.sent if m[0] & 0xF0 == 0xC0], [[0xC0, 24]])
+        self.daemon._clock = lambda: 100.0 + self.module.SAMPLER_RESTART_SETTLE_S + 1
+        out.sent.clear()
+        self.tick()
+        self.tick()
+        self.assertEqual(out.sent, [], "the window closes")
+
+    def test_a_preset_change_in_the_same_font_opens_no_window(self):
+        self.pick(0, 0)
+        self.tick()
+        self.settled()
+        self.tick()
+        before = self.daemon._settle_until
+        self.daemon._clock = lambda: before + 1000.0
+        self.pick(0, 24)
+        self.tick()
+        self.assertEqual(self.daemon._settle_until, before)
 
     def test_an_unchanged_choice_is_not_even_read(self):
         self.pick(0, 0)
@@ -790,6 +841,15 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.publish(reverb=None, chorus=20, wheel="reverb")
         self.tick()
         self.assertEqual(self.out.sent, [[0xB9, 93, 20]], "no CC 91: the wheel's position stands")
+
+    def test_a_restarted_engine_is_told_dry_for_the_wheel_owned_effect_once(self):
+        self.publish(reverb=None, chorus=20, wheel="reverb")
+        self.tick()
+        self.assertEqual(self.out.sent, [[0xB9, 91, 0], [0xB9, 93, 20]], "the engine's own default is not left standing")
+        self.out.sent.clear()
+        self.publish(reverb=None, chorus=30, wheel="reverb")
+        self.tick()
+        self.assertEqual(self.out.sent, [[0xB9, 93, 30]], "afterwards the wheel's position stands again")
 
     def test_a_published_amount_is_sent_on_the_sampler_channel(self):
         self.tick()

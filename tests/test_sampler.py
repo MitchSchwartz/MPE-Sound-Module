@@ -73,10 +73,18 @@ class SamplerConfigFromEnv(unittest.TestCase):
         for blank in ("", "  "):
             self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": blank}).channel, 0)
 
-    def test_a_bad_channel_means_pass_through_not_a_guess(self):
+    def test_a_bad_channel_is_the_default_channel_and_says_so(self):
+        """Never "no rewrite": an MPE controller's member channel 10 would land
+        on the engine's percussion channel."""
+        import contextlib
+        import io
+
         for bad in ("0", "17", "-1", "ten"):
-            self.assertIsNone(
-                mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": bad}).channel, bad)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                channel = mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": bad}).channel
+            self.assertEqual(channel, mr.DEFAULT_SAMPLER_CHANNEL, bad)
+            self.assertIn("MPE_SAMPLER_CHANNEL", err.getvalue())
 
     def test_sampler_flag_zero_or_blank_is_off(self):
         for off in ("0", "", " "):
