@@ -73,6 +73,7 @@ _classify() {
     case "$1" in
         .patch_browser_favorites.json|.patch_browser_fx.json|.patch_browser_hold.json|\
 .patch_browser_metadata.json|.patch_browser_normalization.json|.patch_browser_pressure.json|\
+.patch_browser_sampler_favorites.json|.patch_browser_sampler_metadata.json|\
 .patch_browser_ui.json|.patch_browser_volume.json|.mpe_sl_hud_state.json)
             KIND=synced NAME="${1#.}" ;;
         ".local/share/Surge XT")
@@ -93,6 +94,8 @@ _live_override() {
         .patch_browser_pressure.json) v="${MPE_PRESSURE_FILE:-}" ;;
         .patch_browser_normalization.json) v="${MPE_NORMALIZATION_FILE:-}" ;;
         .patch_browser_favorites.json) v="${MPE_FAVORITES_INDEX_FILE:-}" ;;
+        .patch_browser_sampler_favorites.json) v="${MPE_SAMPLER_FAVORITES_FILE:-}" ;;
+        .patch_browser_sampler_metadata.json) v="${MPE_SAMPLER_METADATA_FILE:-}" ;;
     esac
     [ -n "$v" ] && printf '%s' "${v/#\~/$HOME}"
     return 0

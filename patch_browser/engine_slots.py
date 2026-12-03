@@ -157,15 +157,21 @@ def soundfont_display_name(path: Path) -> str:
 
 # --- the picker's list --------------------------------------------------------
 
-def soundfont_dirs(module_repo: Path | None = None) -> list[Path]:
-    """Where SoundFonts are looked for: the system directories and the personal
+def soundfont_roots(module_repo: Path | None = None) -> list[tuple[str, Path]]:
+    """Where SoundFonts are looked for, each with the label its presets' keys
+    carry (`sampler_items.preset_key`): the system directories and the personal
     library checkout's `assets/soundfonts` (the checkout is found the way the
     patch scanner finds it)."""
-    dirs = list(SYSTEM_SF_DIRS)
+    roots = [("system", d) for d in SYSTEM_SF_DIRS]
     personal = resolve_personal_repo(module_repo)
     if personal is not None:
-        dirs.append(personal / "assets" / "soundfonts")
-    return dirs
+        roots.append(("library", personal / "assets" / "soundfonts"))
+    return roots
+
+
+def soundfont_dirs(module_repo: Path | None = None) -> list[Path]:
+    """The directories of `soundfont_roots`: the one list the picker scans."""
+    return [directory for _label, directory in soundfont_roots(module_repo)]
 
 
 def list_soundfonts(dirs: list[Path] | None = None) -> list[Path]:
