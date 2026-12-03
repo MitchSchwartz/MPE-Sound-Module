@@ -746,6 +746,14 @@ class SendsAreDepthTimesLevel(unittest.TestCase):
     def test_no_levels_is_every_level_full(self):
         self.assertEqual(fx.sends(0b11, 0.5), (64, 64))
 
+    def test_volume_cc_is_unity_at_a_hundred_and_squared_in_dB(self):
+        self.assertEqual(fx.volume_cc(0.0, 0.0), 100)
+        self.assertEqual(fx.volume_cc(None, 0.0), 0, "mute")
+        self.assertEqual(fx.volume_cc(0.0, -12.04), 50, "halving the CC is -12 dB")
+        self.assertEqual(fx.volume_cc(-6.02, -6.02), 50, "trim and Norm add in dB")
+        self.assertEqual(fx.volume_cc(0.0, 30.0), 127, "clamped")
+        self.assertEqual(fx.volume_cc(-120.0, 0.0), 0)
+
     def test_fx_messages_go_to_the_one_sampler_channel(self):
         self.assertEqual(mr.sampler_fx_messages(10, 20, 0), [[0xB0, 91, 10], [0xB0, 93, 20]])
         self.assertEqual(mr.sampler_fx_messages(None, 20, 0), [[0xB0, 93, 20]])
@@ -768,7 +776,9 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.addCleanup(self._files.cleanup)
         self.route = Path(self._files.name) / "sampler-fx-route.json"
         self.levels = Path(self._files.name) / "sampler-fx-levels.json"
-        for target, value in (("fx_route_path", self.route), ("fx_levels_path", self.levels)):
+        self.voice = Path(self._files.name) / "sampler-voice.json"
+        for target, value in (("fx_route_path", self.route), ("fx_levels_path", self.levels),
+                              ("voice_path", self.voice)):
             patcher = mock.patch.object(fx, target, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -898,6 +908,36 @@ class RouterAppliesSamplerFx(DaemonCase):
 
     def test_every_controller_shares_one_wheel(self):
         self.assertIs(self.daemon._make_binding(PADS, CLASSIC).wheel, self.daemon._sampler_fx)
+
+    def test_the_published_level_is_sent_as_cc7_on_the_sampler_channel(self):
+        self.tick()
+        self.out.sent.clear()
+        atomic_write_json(self.voice, {"cc7": 50})
+        self.tick()
+        self.assertEqual(self.out.sent, [[0xB9, 7, 50]])
+        self.out.sent.clear()
+        self.tick()
+        self.assertEqual(self.out.sent, [], "unchanged: not sent again")
+
+    def test_no_level_published_sends_no_cc7_so_a_preset_plays_as_it_always_has(self):
+        self.tick()
+        self.assertNotIn(7, [m[1] for m in self.out.sent])
+
+    def test_a_restarted_engine_is_given_the_level_again(self):
+        atomic_write_json(self.voice, {"cc7": 70})
+        self.tick()
+        self.out.sent.clear()
+        self.daemon._sampler_outage("engine restarted")
+        self.connect_sampler()
+        self.tick()
+        self.assertIn([0xB9, 7, 70], self.out.sent)
+
+    def test_a_bad_level_is_ignored(self):
+        for bad in ({"cc7": 200}, {"cc7": "x"}, {"cc7": True}, {}):
+            atomic_write_json(self.voice, bad)
+            self.out.sent.clear()
+            self.tick()
+            self.assertNotIn(7, [m[1] for m in self.out.sent], bad)
 
     def test_surges_router_is_not_the_samplers(self):
         self.assertIsNot(self.daemon._sampler_fx, self.daemon._cc1)

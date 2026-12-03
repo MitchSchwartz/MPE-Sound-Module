@@ -29,6 +29,7 @@ from patch_browser.midi_sync import (  # noqa: E402
     should_schedule,
 )
 from patch_browser import engine_slots, engine_switch, sampler_fx  # noqa: E402
+from patch_browser.json_store import read_json_dict  # noqa: E402
 from patch_browser.soundfont_presets import is_drum_kit  # noqa: E402
 from patch_browser.midi_routing import (  # noqa: E402
     load_routes,
@@ -202,6 +203,12 @@ class PressureRemapDaemon:
         # The one wheel router for every controller on the sampler.
         self._sampler_cfg = self._sampler_cfg.with_wheel(self._sampler_fx)
         self._fx_dirty = True
+        # The level the UI published (Vol trim x Norm as one CC 7) and what the
+        # engine was last sent; None sent = send it again.
+        self._voice_ident: tuple | None = None
+        self._voice_cc: int | None = None
+        self._voice_sent: int | None = None
+        self._next_voice_check = 0.0
         self._expression_dirty = True
 
     @property
@@ -730,6 +737,30 @@ class PressureRemapDaemon:
             self._fx_dirty = False
             self._sampler_fx_sender.forget()
             self._sampler_fx.reassert()
+            self._voice_sent = None
+        self._refresh_sampler_voice(now)
+
+    def _refresh_sampler_voice(self, now: float) -> None:
+        """CC 7 = the Vol trim x the preset's Norm, as the UI worked it out.
+        One stat() per tick; the read only when the file was rewritten; a send
+        only when it differs from what the engine holds."""
+        if now < self._next_voice_check:
+            return
+        self._next_voice_check = now + 0.05
+        path = sampler_fx.voice_path()
+        try:
+            st = path.stat()
+            ident = (st.st_ino, st.st_mtime_ns)
+        except OSError:
+            ident = None
+        if ident != self._voice_ident:
+            self._voice_ident = ident
+            cc = read_json_dict(path).get("cc7") if ident is not None else None
+            self._voice_cc = cc if isinstance(cc, int) and not isinstance(cc, bool) and 0 <= cc <= 127 else None
+        if self._voice_cc is None or self._voice_cc == self._voice_sent:
+            return
+        if self._deliver_to_sampler([[0xB0 | self._sampler_cfg.channel, 7, self._voice_cc]]):
+            self._voice_sent = self._voice_cc
 
     def _preset_is_drum(self) -> bool:
         return self._preset is not None and is_drum_kit(self._preset.bank)

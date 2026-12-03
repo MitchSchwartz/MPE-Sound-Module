@@ -116,6 +116,7 @@ class _BrowserCase(unittest.TestCase):
             ("patch_browser.sampler_stores.norm_path", lambda: self.root / "sampler-preset-norm.json"),
             ("patch_browser.sampler_fx.fx_route_path", lambda: self.root / "sampler-fx-route.json"),
             ("patch_browser.sampler_fx.fx_levels_path", lambda: self.root / "sampler-fx-levels.json"),
+            ("patch_browser.sampler_fx.voice_path", lambda: self.root / "sampler-voice.json"),
         ):
             patcher = mock.patch(target, value)
             patcher.start()

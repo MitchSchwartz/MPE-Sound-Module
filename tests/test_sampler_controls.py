@@ -249,6 +249,52 @@ class TheWheelSwitchIsTwoWayOnBothTabs(Case):
         self.assertEqual(b.mod_wheel_switch_rect.w, 0)
 
 
+class VolAndNormAreOneCc7(Case):
+    def cc7(self):
+        return json.loads((self.root / "sampler-voice.json").read_text())["cc7"]
+
+    def test_device_mode_sends_norm_alone(self):
+        b = self.on_sampler()
+        b.device_volume = mock.Mock(active=True)
+        b._apply_volume(0.2, persist=False)  # the DAC moves, not the engine
+        self.assertEqual(self.cc7(), sampler_fx.volume_cc(0.0, 0.0))
+        b._set_mixer_value(self.channel(b, "norm"), -6.0, persist=True)
+        self.assertEqual(self.cc7(), sampler_fx.volume_cc(0.0, -6.0))
+
+    def test_trim_mode_sends_the_trim_times_norm(self):
+        from patch_browser.patch_normalization import volume_fader_trim_to_db
+        from patch_browser.touch_ui_constants import VOLUME_MAX, VOLUME_MIN
+
+        b = self.on_sampler()
+        b.device_volume = mock.Mock(active=False)
+        b._set_mixer_value(self.channel(b, "norm"), -3.0, persist=True)
+        b._apply_volume(0.3, persist=False)
+        trim = volume_fader_trim_to_db(b.volume_level, fader_min=VOLUME_MIN, fader_max=VOLUME_MAX)
+        self.assertEqual(self.cc7(), sampler_fx.volume_cc(trim, -3.0))
+        self.assertLess(self.cc7(), sampler_fx.volume_cc(0.0, -3.0))
+
+    def test_the_fader_at_mute_mutes_the_engine(self):
+        from patch_browser.touch_ui_constants import VOLUME_MIN
+
+        b = self.on_sampler()
+        b.device_volume = mock.Mock(active=False)
+        b._apply_volume(VOLUME_MIN, persist=False)
+        self.assertEqual(self.cc7(), 0)
+
+    def test_selecting_another_preset_publishes_its_own_norm(self):
+        b = self.on_sampler()
+        b.device_volume = mock.Mock(active=True)
+        b._set_mixer_value(self.channel(b, "norm"), -6.0, persist=True)
+        with mock.patch.object(es, "restart_sampler", return_value=True):
+            b._select_nav_index(self.row(b, "Prog 2"))
+        self.assertEqual(self.cc7(), sampler_fx.volume_cc(0.0, 0.0), "Norm is per preset")
+
+    def test_surge_never_hears_about_it(self):
+        b = self.sampler_browser()
+        self.assertIsNone(b.providers["surge"].volume_changed(-3.0))
+        self.assertFalse((self.root / "sampler-voice.json").exists())
+
+
 class StateFiles(unittest.TestCase):
     def test_the_per_preset_files_are_device_state_the_snapshot_knows(self):
         from pathlib import Path

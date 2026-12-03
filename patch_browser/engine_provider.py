@@ -19,6 +19,7 @@ never asks which engine is up:
     mixer_controls() the right panel's faders, in column order
     send_patch_mod() the Patch mod fader: the wheel's value to the engine
     voice_changed()  a stored per-preset setting (Norm, Tail) changed
+    volume_changed() the Vol fader's stage trim moved (None = mute)
     status()         a short data string for the engine's state, or None. Data
                      only: nothing draws it (the panel always shows its normal
                      layout; loading feedback is the loader toast's job)
@@ -34,7 +35,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from patch_browser import engine_slots, engine_switch
+from patch_browser import engine_slots, engine_switch, sampler_fx
+from patch_browser.json_store import atomic_write_json
+from patch_browser.patch_sidecar_key import sidecar_kwargs_from_patch
 from patch_browser import mixer_controls as mc
 from patch_browser.sampler_fx_policy import SamplerFxPolicy
 from patch_browser.sampler_items import is_sampler_item
@@ -60,6 +63,7 @@ class EngineProvider(Protocol):
     def mixer_controls(self) -> list: ...
     def send_patch_mod(self, value: float, *, final: bool = True) -> bool: ...
     def voice_changed(self, patch: dict) -> None: ...
+    def volume_changed(self, trim_db: float | None) -> None: ...
 
 
 class SurgeProvider:
@@ -85,6 +89,9 @@ class SurgeProvider:
 
     def voice_changed(self, patch: dict) -> None:
         pass  # Surge's Tail and Norm reach it through the loader
+
+    def volume_changed(self, trim_db: float | None) -> None:
+        pass  # Surge's stage gain is set by the loader
 
     def all_category(self) -> str | None:
         return None  # Surge's All is the A-Z list
@@ -119,6 +126,11 @@ class SamplerProvider:
         self._activate = activate
         self.stores = stores or SamplerStores.default()
         self.fx = SamplerFxPolicy(self.stores)
+        #: The Vol fader's stage trim in dB: 0 while the DAC is the level stage
+        #: (the router then sends Norm alone), None at mute.
+        self._trim_db: float | None = 0.0
+        self._voice_patch: dict | None = None
+        self._voice_sent: tuple | None = None
 
     def mixer_controls(self) -> list:
         return mc.SAMPLER_CONTROLS
@@ -128,9 +140,32 @@ class SamplerProvider:
         return True
 
     def voice_changed(self, patch: dict) -> None:
-        """Norm or Tail of `patch` was edited. Nothing is sent until the router
-        applies them (Norm as CC 7, Tail as NRPN)."""
-        del patch
+        """Norm or Tail of `patch` was edited (or it was just selected): publish
+        what the router sends the engine, Norm and the Vol trim as one CC 7."""
+        self._voice_patch = patch
+        self._publish_voice()
+
+    def volume_changed(self, trim_db: float | None) -> None:
+        self._trim_db = trim_db
+        self._publish_voice()
+
+    def _publish_voice(self) -> None:
+        """Written only when what the engine would be sent changed: a Norm drag
+        is at most ~130 distinct writes, and a repeat is none."""
+        patch = self._voice_patch
+        if patch is None:
+            return
+        kw = sidecar_kwargs_from_patch(patch)
+        cc7 = sampler_fx.volume_cc(self._trim_db, self.stores.norm.get_trim_db(patch["name"], **kw))
+        state = (cc7,)
+        if state == self._voice_sent:
+            return
+        try:
+            atomic_write_json(sampler_fx.voice_path(), {"cc7": cc7})
+        except OSError as exc:
+            print(f"Warning: could not publish the sampler's level ({exc})")
+            return
+        self._voice_sent = state
 
     def all_category(self) -> str | None:
         return ALL_LABEL
@@ -147,6 +182,7 @@ class SamplerProvider:
     def activate(self, patch: dict) -> bool:
         if is_sampler_item(patch):
             self.fx.on_preset_loaded(patch)  # its setup is published before the engine switches
+            self.voice_changed(patch)
         return self._activate(patch)
 
     def current_item(self, sf=None) -> dict | None:
@@ -162,6 +198,7 @@ class SamplerProvider:
         item = self.current_item(sf)
         if item is not None and item.get("stable_key") != self.fx.preset_key:
             self.fx.on_preset_loaded(item)
+            self.voice_changed(item)
 
     def start_scan(self) -> None:
         self.catalog.scan_patches_background()

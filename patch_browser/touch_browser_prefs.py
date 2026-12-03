@@ -627,8 +627,22 @@ class TouchBrowserPrefsMixin:
             return
         send_master(level)
 
+    def _tell_providers_the_volume(self) -> None:
+        """An engine with no gain stage of its own follows the Vol fader: the
+        trim it stands for in dB. 0 while the DAC is the level stage."""
+        from patch_browser.patch_normalization import volume_fader_trim_to_db
+
+        device = getattr(self, "device_volume", None)
+        if device is not None and device.active:
+            trim = 0.0
+        else:
+            trim = volume_fader_trim_to_db(self.volume_level, fader_min=VOLUME_MIN, fader_max=VOLUME_MAX)
+        for provider in getattr(self, "providers", {}).values():
+            provider.volume_changed(trim)
+
     def _apply_volume(self, level: float, persist: bool = True) -> None:
         self.volume_level = max(VOLUME_MIN, min(VOLUME_MAX, level))
+        self._tell_providers_the_volume()
         device = getattr(self, "device_volume", None)
         if device is not None and device.active:
             # The DAC is the level stage (patch_browser/device_volume.py). The

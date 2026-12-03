@@ -28,6 +28,13 @@ EFFECT_CCS = {EFFECT_REVERB: CC_REVERB, EFFECT_CHORUS: CC_CHORUS}
 
 FX_ROUTE_FILE_NAME = "sampler-fx-route.json"
 FX_LEVELS_FILE_NAME = "sampler-fx-levels.json"
+VOICE_FILE_NAME = "sampler-voice.json"
+
+#: FluidSynth's own channel volume (CC 7) at power-up (fluid_chan.c,
+#: `fluid_channel_init_ctrl`). Its CC 7 law is squared (attenuation =
+#: 40 x log10(127 / cc)), so 100 is about -4.2 dB below the 127 ceiling and the
+#: level every unset preset has always played at: unity here.
+UNITY_CC7 = 100
 
 
 def fx_route_path() -> Path:
@@ -43,6 +50,22 @@ def fx_levels_path() -> Path:
     from patch_browser.mpe_run_dir import run_dir
 
     return run_dir() / FX_LEVELS_FILE_NAME
+
+
+def voice_path() -> Path:
+    """UI -> router: what a preset's level should be, as the CC 7 to send."""
+    from patch_browser.mpe_run_dir import run_dir
+
+    return run_dir() / VOICE_FILE_NAME
+
+
+def volume_cc(trim_db: float | None, norm_db: float) -> int:
+    """The CC 7 for the Vol fader's stage trim (0 dB when the DAC is the level
+    stage, None at mute) plus the preset's Norm, both in dB. Unity is
+    `UNITY_CC7`; the cc is clamped to 0-127, so Norm can add about 4 dB at most."""
+    if trim_db is None:
+        return 0
+    return max(0, min(127, int(round(UNITY_CC7 * 10 ** ((trim_db + norm_db) / 40.0)))))
 
 
 def to_cc(amount: float) -> int:
