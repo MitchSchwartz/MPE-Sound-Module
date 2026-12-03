@@ -90,6 +90,11 @@ from patch_browser.ui_theme import (
 )
 
 
+
+#: The Norm track above the patch's ceiling: a neutral grey, so it reads as
+#: "not available" against the dark track and the purple theme.
+OUT_OF_REACH_TRACK = (64, 64, 70)
+
 class TouchBrowserDrawMixin:
     """Mixin — expects TouchPatchBrowser host attributes."""
 
@@ -365,13 +370,12 @@ class TouchBrowserDrawMixin:
         pygame.draw.rect(self.screen, track_color, channel.track_rect.pygame_rect, border_radius=5)
         limit_y = self._mixer_limit_y(channel) if enabled else None
         if limit_y is not None:
-            # The part of the scale this patch can't reach: a hollow track in
-            # the muted colour (the disabled fill is too close to the track's
-            # own to read on the panel). The handle stops at its lower edge.
+            # The part of the scale this patch can't reach, filled grey (the
+            # disabled fill is too close to the track's own to read on the
+            # panel). The handle stops at its lower edge.
             track = channel.track_rect
             out_of_reach = pygame.Rect(track.x, track.y, track.w, limit_y - track.y)
-            pygame.draw.rect(self.screen, self.theme.bg, out_of_reach, border_radius=5)
-            pygame.draw.rect(self.screen, self.theme.muted, out_of_reach, width=1, border_radius=5)
+            pygame.draw.rect(self.screen, OUT_OF_REACH_TRACK, out_of_reach, border_radius=5)
 
         # Tick marks for mixing-board feel
         for tick in range(5):
