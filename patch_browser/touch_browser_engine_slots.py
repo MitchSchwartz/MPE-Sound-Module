@@ -57,8 +57,7 @@ class TouchBrowserEngineSlotsMixin:
 
         info = getattr(self, "loaded_patch_info", None) or None
         live = midi_routing.read_live_devices()
-        routes = midi_routing.load_routes()
-        return info, live, routes, slots.effective_soundfont(), status_subtitle() or None
+        return info, live, slots.effective_soundfont(), status_subtitle() or None
 
     def _refresh_engine_slots(self, *, force: bool = False, relayout: bool = True) -> None:
         """Rebuild the slot text when something it shows changed. The stat calls
@@ -96,9 +95,9 @@ class TouchBrowserEngineSlotsMixin:
             self._engine_slot_patch = patch
             if seen_before:
                 self._set_active_engine(slots.ENGINE_SURGE)
-        info, live, routes, sf, hint = self._engine_slot_inputs()
+        info, live, sf, hint = self._engine_slot_inputs()
         old = [(s.title, s.subtitle) for s in self._engine_slot_list]
-        self._engine_slot_list = slots.build_slots(info, live, routes, sf, hint, self.sampler_off)
+        self._engine_slot_list = slots.build_slots(info, live, sf, hint, self.sampler_off)
         if live.sampler_provisioned:
             self.sampler_fx.follow_font(sf.path)
         new = [(s.title, s.subtitle) for s in self._engine_slot_list]

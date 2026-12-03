@@ -250,17 +250,17 @@ class SlotLabel(unittest.TestCase):
 
     def test_preset_name_big_font_and_controllers_small(self):
         sf = es.EffectiveSoundfont(Path("/x/GeneralUser_GS.sf2"), False, sp.Preset(0, 0, "Grand Piano"))
-        slot = es.sampler_slot(self.LIVE, {}, sf)
+        slot = es.sampler_slot(self.LIVE, sf)
         self.assertEqual((slot.title, slot.subtitle), ("Grand Piano", "GeneralUser GS · LUMI"))
 
     def test_a_defaulted_font_says_so_and_off_is_just_off(self):
         sf = es.EffectiveSoundfont(Path("/x/F.sf2"), True, sp.Preset(0, 0, "Piano"))
-        self.assertEqual(es.sampler_slot(self.LIVE, {}, sf).subtitle, "F (default) · LUMI")
-        off = es.sampler_slot(self.LIVE, {}, sf, off=True)
+        self.assertEqual(es.sampler_slot(self.LIVE, sf).subtitle, "F (default) · LUMI")
+        off = es.sampler_slot(self.LIVE, sf, off=True)
         self.assertEqual((off.title, off.subtitle), ("Off", "LUMI"))
 
     def test_no_preset_falls_back_to_the_font_name(self):
-        slot = es.sampler_slot(self.LIVE, {}, es.EffectiveSoundfont(Path("/x/Piano.sf2"), False))
+        slot = es.sampler_slot(self.LIVE, es.EffectiveSoundfont(Path("/x/Piano.sf2"), False))
         self.assertEqual((slot.title, slot.subtitle), ("Piano", "LUMI"))
 
 

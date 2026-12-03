@@ -57,11 +57,13 @@ class Labels(unittest.TestCase):
         self.assertEqual(es.controller_short_name("Seaboard"), "Seaboard")
 
     def test_controllers_are_the_ones_routed_to_the_sampler(self):
-        self.assertEqual(es.sampler_controllers(live(ROW_LUMI, ROW_KEYS).devices, {}), ["LUMI"])
+        self.assertEqual(es.sampler_controllers(live(ROW_LUMI, ROW_KEYS).devices), ["LUMI"])
 
-    def test_a_saved_route_beats_the_daemons_not_yet_republished_row(self):
-        routes = {LUMI_KEY: "surge", KEYS_KEY: "sampler"}
-        self.assertEqual(es.sampler_controllers(live(ROW_LUMI, ROW_KEYS).devices, routes), ["Keystation"])
+    def test_a_saved_route_does_not_override_the_routers_published_target(self):
+        """Which route beats which is the router's one decision. The slot shows
+        what the router published, however the saved routes read."""
+        with mock.patch.object(es.midi_routing, "load_routes", return_value={LUMI_KEY: "surge", KEYS_KEY: "sampler"}):
+            self.assertEqual(es.sampler_controllers(live(ROW_LUMI, ROW_KEYS).devices), ["LUMI"])
 
     def test_no_controller_and_many_controllers(self):
         self.assertEqual(es.controllers_text([]), es.NO_CONTROLLER)
@@ -74,16 +76,16 @@ class Labels(unittest.TestCase):
         self.assertEqual(es.surge_slot(None).title, "No patch loaded")
 
     def test_slots_with_the_sampler(self):
-        built = es.build_slots({"name": "Kick", "category": "Argitoth"}, live(ROW_LUMI), {}, sf())
+        built = es.build_slots({"name": "Kick", "category": "Argitoth"}, live(ROW_LUMI), sf())
         self.assertEqual([s.engine for s in built], ["surge", "sampler"])
         self.assertEqual((built[1].title, built[1].subtitle), ("FluidR3 GM", "LUMI"))
 
     def test_only_surge_without_the_sampler(self):
-        built = es.build_slots({"name": "Kick", "category": "A"}, live(ROW_LUMI, sampler=False), {}, sf())
+        built = es.build_slots({"name": "Kick", "category": "A"}, live(ROW_LUMI, sampler=False), sf())
         self.assertEqual([s.engine for s in built], ["surge"])
 
     def test_fallback_is_named(self):
-        built = es.build_slots(None, live(), {}, sf(fallback=True))
+        built = es.build_slots(None, live(), sf(fallback=True))
         self.assertIn("default", built[1].title)
 
 
@@ -420,7 +422,7 @@ class SamplerOff(BarCase):
         b._handle_soundfont_modal_pointer_up(pos)
 
     def test_the_slot_label_is_off_when_off(self):
-        built = es.build_slots(None, live(ROW_LUMI), {}, sf(), sampler_off=True)
+        built = es.build_slots(None, live(ROW_LUMI), sf(), sampler_off=True)
         self.assertEqual(built[1].title, "Off")
         self.assertEqual(built[1].subtitle, "LUMI")
 

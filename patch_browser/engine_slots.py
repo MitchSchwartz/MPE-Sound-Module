@@ -9,9 +9,8 @@ Decisions that live elsewhere and are only read here:
                                 (the router relays `engine_switch.provisioned`).
                                 An owner-off sampler still exists: its slot
                                 stays and reads Off, and the picker turns it on
-  which controller feeds it     the live device row's `target`, overridden by
-                                the saved route (`midi_routing.load_routes`),
-                                which the daemon has not republished yet
+  which controller feeds it     the live device row's `target`, as the router
+                                published it; nothing here reads the saved routes
   which SoundFont is playing    CHOICE_FILE if it names a readable file, else
                                 the `MPE_SAMPLER_SF2` default. `start-sampler.sh`
                                 applies the same rule at engine start; this file
@@ -202,14 +201,14 @@ def controller_short_name(name: str) -> str:
     return words[0] if words else name
 
 
-def sampler_controllers(
-    devices: tuple[Mapping[str, object], ...], routes: Mapping[str, str]
-) -> list[str]:
-    """Short names of the connected controllers routed to the sampler."""
+def sampler_controllers(devices: tuple[Mapping[str, object], ...]) -> list[str]:
+    """Short names of the connected controllers the router says play the sampler.
+    The router's published `target` is the only answer: which route beats which
+    is decided once, by `midi_router.is_sampler_source`, never again here."""
     names: list[str] = []
     for row in devices:
         key = str(row.get("key", ""))
-        if routes.get(key, row.get("target")) != midi_routing.TARGET_SAMPLER:
+        if row.get("target") != midi_routing.TARGET_SAMPLER:
             continue
         short = controller_short_name(str(row.get("name") or midi_routing.device_display_name(key)))
         if short and short not in names:
@@ -242,12 +241,10 @@ def surge_slot(info: Mapping[str, object] | None, subtitle_override: str | None 
     return Slot(ENGINE_SURGE, SURGE_LABEL, title, subtitle)
 
 
-def sampler_slot(
-    live: midi_routing.LiveDevices, routes: Mapping[str, str], sf: EffectiveSoundfont, off: bool = False
-) -> Slot:
+def sampler_slot(live: midi_routing.LiveDevices, sf: EffectiveSoundfont, off: bool = False) -> Slot:
     """Preset name big, `font · controllers` small. A font whose presets cannot
     be read shows its own name big and just the controllers."""
-    controllers = controllers_text(sampler_controllers(live.devices, routes))
+    controllers = controllers_text(sampler_controllers(live.devices))
     font = soundfont_display_name(sf.path) + (" (default)" if sf.fallback else "")
     if off:
         return Slot(ENGINE_SAMPLER, SAMPLER_LABEL, OFF_TITLE, controllers)
@@ -259,7 +256,6 @@ def sampler_slot(
 def build_slots(
     info: Mapping[str, object] | None,
     live: midi_routing.LiveDevices,
-    routes: Mapping[str, str],
     sf: EffectiveSoundfont,
     subtitle_override: str | None = None,
     sampler_off: bool = False,
@@ -268,7 +264,7 @@ def build_slots(
     not: the Off slot is how the owner turns it back on."""
     slots = [surge_slot(info, subtitle_override)]
     if live.sampler_provisioned:
-        slots.append(sampler_slot(live, routes, sf, sampler_off))
+        slots.append(sampler_slot(live, sf, sampler_off))
     return slots
 
 
