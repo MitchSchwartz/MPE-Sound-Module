@@ -340,6 +340,16 @@ def publish(state_path: Path | None = None, owner_path: Path | None = None,
     return True
 
 
+def _publish_or_warn() -> bool:
+    """`publish`, saying so on stderr (the journal, for the unit gate) when the
+    answer could not be written: loops then read an old file or none."""
+    ok = publish()
+    if not ok:
+        print(f"engine_switch: published answer not written ({resolve_published_file()}); "
+              "shell loops keep the old answer or fail open", file=sys.stderr)
+    return ok
+
+
 def start_order(engine: str) -> tuple[str, ...]:
     return UNITS[engine]
 
@@ -385,15 +395,15 @@ def main(argv: list[str]) -> int:
     try:
         if cmd == "check" and len(rest) == 1:
             info = describe(rest[0])
-            publish()
+            _publish_or_warn()
             print(f"engine={info['engine']} decision={info['decision']} reason={info['reason']}")
             return EXIT_RUN if info["decision"] == Decision.RUN.value else EXIT_OFF
         if cmd == "publish" and not rest:
-            return EXIT_RUN if publish() else EXIT_ERROR
+            return EXIT_RUN if _publish_or_warn() else EXIT_ERROR
         if cmd == "provisioned" and len(rest) == 1:
             return EXIT_RUN if provisioned(rest[0]) else EXIT_OFF
         if cmd == "show" and not rest:
-            publish()
+            _publish_or_warn()
             for engine in ENGINES:
                 info = describe(engine)
                 print(f"{engine}={info['decision']} source={info['source']}")

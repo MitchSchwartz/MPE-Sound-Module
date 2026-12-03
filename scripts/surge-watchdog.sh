@@ -11,6 +11,8 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || ec
 source "$SCRIPT_DIR/lib/paths.sh"
 # shellcheck source=lib/audio-engine.sh
 source "$SCRIPT_DIR/lib/audio-engine.sh"
+# shellcheck source=lib/engine-switch-check.sh
+source "$SCRIPT_DIR/lib/engine-switch-check.sh"
 
 SURGE_SERVICE="surge-xt-cli.service"
 USER_DEFAULTS="$MPE_SURGE_USER_DEFAULTS"
@@ -156,6 +158,7 @@ _reconcile_looper_units_if_needed() {
     # looper should run: a looper switched off is stopped on purpose.
     local -a units=(sl-watchdog.service)
     script="${MPE_MODULE_REPO}/scripts/ensure-looper-units-running.py"
+    mpe_engine_ensure_published
     mpe_engine_off looper || units+=(mpe-sooperlooper.service)
 
     while IFS= read -r state; do

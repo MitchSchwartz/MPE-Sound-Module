@@ -350,8 +350,16 @@ mpe_engine_state_get() {
 # published file is "not off" (fail-open: the units' gate asks the authority
 # again at every start). Builtins only, no fork: the watchdog asks this on
 # every reconcile tick.
+# mpe_engine_published_path <var>   sets <var> to the published file's path
+# (no fork: a loop calls it). The one bash spelling of engine_switch's
+# resolve_published_file; every bash reader asks here.
+mpe_engine_published_path() {
+    printf -v "${1:?variable required}" '%s' "${MPE_ENGINES_STATE_FILE:-${MPE_RUN_DIR:-/run/mpe}/engines.state}"
+}
+
 mpe_engine_off() {
-    local name="${1:?engine required}" line f="${MPE_ENGINES_STATE_FILE:-${MPE_RUN_DIR:-/run/mpe}/engines.state}"
+    local name="${1:?engine required}" line f
+    mpe_engine_published_path f
     [ -r "$f" ] && [ -f "$f" ] || return 1
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in "$name"=off-*) return 0 ;; esac

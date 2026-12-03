@@ -26,6 +26,19 @@ mpe_engine_publish() {
     python3 -I "$_MPE_ENGINE_SWITCH_PY" publish || echo "WARNING: the engine switch's published answer could not be refreshed" >&2
 }
 
+# mpe_engine_ensure_published   when the published answer is absent (after a
+# boot where no engine gate has run yet), ask the authority to publish it, once
+# per process: a loop that finds it missing every cycle must not fork every
+# cycle. Needs audio-engine.sh (mpe_engine_published_path).
+mpe_engine_ensure_published() {
+    local f
+    [ -n "${_MPE_ENGINE_PUBLISH_TRIED:-}" ] && return 0
+    mpe_engine_published_path f
+    [ -f "$f" ] && return 0
+    _MPE_ENGINE_PUBLISH_TRIED=1
+    mpe_engine_publish
+}
+
 # mpe_engine_decision <engine>   the authority's decision word (run, off-owner,
 # off-unprovisioned), empty when it cannot be asked. For messages and records:
 # which way an engine is off is the authority's answer, never inferred here.

@@ -613,10 +613,39 @@ class GateScript(unittest.TestCase):
     def test_the_watchdog_prefilter_skips_a_switched_off_looper_without_forking_python(self):
         self.assertEqual(self.prefilter_units("sampler=run\nlooper=off-owner\n"), ["sl-watchdog.service"])
 
-    def test_the_watchdog_prefilter_checks_the_looper_engine_when_it_runs_or_is_unknown(self):
+    def test_the_watchdog_prefilter_checks_the_looper_engine_when_it_runs(self):
         both = ["sl-watchdog.service", "mpe-sooperlooper.service"]
         self.assertEqual(self.prefilter_units("sampler=run\nlooper=run\n"), both)
-        self.assertEqual(self.prefilter_units(None), both, "nothing published: fail-open")
+
+    def test_an_absent_published_answer_is_asked_of_the_authority_once_and_published(self):
+        """After a boot where no gate has run, the file is absent. The watchdog
+        asks the authority to publish it (the default looper is off, so the
+        engine is not checked) instead of forking the reconciler every cycle."""
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        state = tmp / "engines.state"
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "MPE_ENGINES_STATE_FILE": str(state),
+               "MPE_ENGINES_OFF_FILE": str(tmp / "owner"), "MPE_MODULE_REPO": str(REPO)}
+        script = (f'source "{REPO}/scripts/surge-watchdog.sh"; mpe_engine_ensure_published; '
+                  'mpe_engine_ensure_published; mpe_engine_off looper && echo off')
+        p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(p.stdout.split()[-1], "off", p.stdout + p.stderr)
+        self.assertIn("looper=off-default", state.read_text())
+
+    def test_when_publishing_is_impossible_the_watchdog_tries_once_and_fails_open(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        calls = tmp / "calls"
+        fake = tmp / "repo" / "patch_browser"
+        fake.mkdir(parents=True)
+        (tmp / "repo" / "scripts" / "lib").mkdir(parents=True)
+        for name in ("engine-switch-check.sh", "audio-engine.sh"):
+            (tmp / "repo" / "scripts" / "lib" / name).write_text((REPO / "scripts" / "lib" / name).read_text())
+        (fake / "engine_switch.py").write_text(f'open("{calls}", "a").write("x")\nraise SystemExit(2)\n')
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "MPE_ENGINES_STATE_FILE": str(tmp / "nope" / "engines.state")}
+        script = (f'source "{tmp}/repo/scripts/lib/engine-switch-check.sh"; source "{tmp}/repo/scripts/lib/audio-engine.sh" 2>/dev/null; '
+                  'for i in 1 2 3; do mpe_engine_ensure_published 2>/dev/null; done; mpe_engine_off looper || echo open')
+        p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(calls.read_text(), "x", "one attempt, however many cycles")
+        self.assertIn("open", p.stdout)
 
 
 class LooperReconcile(unittest.TestCase):

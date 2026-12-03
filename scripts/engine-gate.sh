@@ -19,7 +19,7 @@ repo="${here%/scripts}"
 
 out=""
 rc=0
-out="$(timeout 5 python3 -I "$repo/patch_browser/engine_switch.py" check "$engine" 2>/dev/null)" || rc=$?
+out="$(timeout 5 python3 -I "$repo/patch_browser/engine_switch.py" check "$engine")" || rc=$?
 
 if [ "$rc" -eq 10 ]; then
     case "$out" in

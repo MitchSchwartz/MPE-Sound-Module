@@ -523,6 +523,14 @@ class OwnerFileWrites(unittest.TestCase):
         self.assertIn("could not be written", r.stderr)
         self.assertEqual(self.owner.read_text(), "looper=on\n", "the choice itself is still saved")
 
+    def test_the_gate_path_says_so_when_it_cannot_publish(self):
+        env = {"MPE_ENGINES_OFF_FILE": str(self.owner), "MPE_ENGINES_STATE_FILE": "/proc/nope/engines.state",
+               "PATH": os.environ["PATH"]}
+        r = subprocess.run(["python3", "-I", str(REPO / "patch_browser" / "engine_switch.py"), "check", "looper"],
+                           env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, sw.EXIT_OFF, "the answer is still given")
+        self.assertIn("published answer not written", r.stderr)
+
     def test_set_off_returns_whether_it_published(self):
         with mock.patch.object(sw, "OFF_FILE", self.owner), mock.patch.object(sw, "publish", return_value=False):
             self.assertFalse(sw.set_off("looper", True))

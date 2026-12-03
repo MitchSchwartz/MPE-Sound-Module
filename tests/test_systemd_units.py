@@ -122,7 +122,7 @@ class LooperStackIsSupervisedTests(unittest.TestCase):
 
         absent = REPO / "no-such-owner-file"
         self.assertEqual(engine_switch.DEFAULTS[engine_switch.ENGINE_LOOPER], engine_switch.OFF)
-        self.assertIs(engine_switch.decide("looper", absent, {}), engine_switch.Decision.OFF_OWNER)
+        self.assertIs(engine_switch.decide("looper", absent, {}), engine_switch.Decision.OFF_DEFAULT)
         self.assertIs(engine_switch.decide("sampler", absent, {"MPE_SAMPLER": "1"}), engine_switch.Decision.RUN)
 
     def test_the_engine_units_are_enabled_constantly(self) -> None:
