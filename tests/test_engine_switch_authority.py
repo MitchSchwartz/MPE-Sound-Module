@@ -437,6 +437,62 @@ class FailOpenGate(unittest.TestCase):
         self.assertIn("Exec\\(Condition\\|", text)
 
 
+class OwnerFileWrites(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.owner = self.dir / "owner"
+
+    def test_an_unreadable_owner_file_is_not_rewritten_from_nothing(self):
+        self.owner.write_text("looper=on\nsampler=off\n")
+        self.owner.chmod(0)
+        self.addCleanup(self.owner.chmod, 0o644)
+        if os.access(self.owner, os.R_OK):
+            self.skipTest("running as a user that ignores file modes")
+        with self.assertRaises(OSError):
+            sw.set_off("looper", True, self.owner)
+        self.owner.chmod(0o644)
+        self.assertEqual(self.owner.read_text(), "looper=on\nsampler=off\n")
+
+    def test_the_written_file_is_world_readable(self):
+        sw.set_off("looper", False, self.owner)
+        self.assertEqual(self.owner.stat().st_mode & 0o777, 0o644)
+
+    def test_a_failed_publish_is_reported_not_silent(self):
+        env = {"MPE_ENGINES_OFF_FILE": str(self.owner), "MPE_ENGINES_STATE_FILE": "/proc/nope/engines.state",
+               "PATH": os.environ["PATH"]}
+        r = subprocess.run(["python3", "-I", str(REPO / "patch_browser" / "engine_switch.py"), "set", "looper", "on"],
+                           env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, sw.EXIT_ERROR)
+        self.assertIn("could not be written", r.stderr)
+        self.assertEqual(self.owner.read_text(), "looper=on\n", "the choice itself is still saved")
+
+    def test_set_off_returns_whether_it_published(self):
+        with mock.patch.object(sw, "OFF_FILE", self.owner), mock.patch.object(sw, "publish", return_value=False):
+            self.assertFalse(sw.set_off("looper", True))
+        self.assertTrue(sw.set_off("looper", True, self.owner))
+
+
+class OneShotNamesTheReason(unittest.TestCase):
+    def say(self, engine: str, sampler_env: str) -> str:
+        d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = {"PATH": os.environ["PATH"], "MPE_ENGINES_OFF_FILE": str(d / "o"), "MPE_ENGINES_STATE_FILE": str(d / "p"),
+               "MPE_APPLIANCE_ENV_FILE": str(d / "none"), "MPE_SAMPLER": sampler_env}
+        (d / "o").write_text("looper=off\n")
+        return subprocess.run(["bash", "-c", f'source "{REPO}/scripts/lib/measure-env.sh"; '
+                               f'mpe_measure_require_engine {engine}'], env=env, capture_output=True,
+                              text=True, timeout=30).stderr
+
+    def test_unprovisioned_is_not_called_switched_off(self):
+        err = self.say("sampler", "")
+        self.assertIn("not provisioned", err)
+        self.assertNotIn("switched off", err)
+
+    def test_owner_off_says_how_to_switch_on(self):
+        err = self.say("looper", "1")
+        self.assertIn("switched off", err)
+        self.assertIn("mpe looper on", err)
+
+
 class ProvisioningDoesNotDependOnTheCallersShell(unittest.TestCase):
     """/etc/mpe/mpe.env has no `export` lines: systemd loads it, a sourcing shell
     does not pass it on. The authority reads it itself."""

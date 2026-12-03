@@ -8,12 +8,24 @@
 # Fail-open like the unit gate: only a positive off answer is "off".
 _MPE_ENGINE_SWITCH_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd)/patch_browser/engine_switch.py"
 
-# mpe_engine_switched_off <engine>   true (0) only when the authority says off.
+# mpe_engine_switched_off <engine>   true (0) only when the authority says the
+# engine should not run, for either reason; mpe_engine_decision says which.
 mpe_engine_switched_off() {
     local rc=0
     [ -f "$_MPE_ENGINE_SWITCH_PY" ] || return 1
     python3 -I "$_MPE_ENGINE_SWITCH_PY" check "${1:?engine required}" >/dev/null 2>&1 || rc=$?
     [ "$rc" -eq 10 ]
+}
+
+# mpe_engine_decision <engine>   the authority's decision word (run, off-owner,
+# off-unprovisioned), empty when it cannot be asked. For messages and records:
+# which way an engine is off is the authority's answer, never inferred here.
+mpe_engine_decision() {
+    local out
+    [ -f "$_MPE_ENGINE_SWITCH_PY" ] || return 0
+    out="$(python3 -I "$_MPE_ENGINE_SWITCH_PY" check "${1:?engine required}" 2>/dev/null)" || true
+    out="${out#*decision=}"
+    printf '%s\n' "${out%% *}"
 }
 
 # mpe_engine_unprovisioned <engine>   true (0) only when the authority says the

@@ -48,8 +48,13 @@ _MPE_ENV_RESTORE_FNS=()
 mpe_measure_require_engine() {
     local engine="${1:?engine required}"
     if mpe_engine_switched_off "$engine"; then
-        echo "ERROR: the $engine is switched off, so its units will not start and this run" >&2
-        echo "       would not measure it. Switch it on first: mpe $engine on" >&2
+        if mpe_engine_unprovisioned "$engine"; then
+            echo "ERROR: the $engine is not provisioned on this unit, so its units will not start" >&2
+            echo "       and this run would not measure it." >&2
+        else
+            echo "ERROR: the $engine is switched off, so its units will not start and this run" >&2
+            echo "       would not measure it. Switch it on first: mpe $engine on" >&2
+        fi
         return 1
     fi
 }

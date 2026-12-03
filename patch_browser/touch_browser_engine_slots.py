@@ -67,6 +67,9 @@ class TouchBrowserEngineSlotsMixin:
         if not force and now - self._engine_slot_checked_at < STAT_INTERVAL_S:
             return
         self._engine_slot_checked_at = now
+        failure = slots.take_failure()
+        if failure:
+            self._toast(f"Engine switch failed ({failure})", 4.0)
         info = getattr(self, "loaded_patch_info", None) or {}
         from patch_browser.usb_audio_recovery import status_subtitle
 

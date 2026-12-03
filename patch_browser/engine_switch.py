@@ -256,12 +256,21 @@ class CachedDecision:
         return self.decision() is Decision.RUN
 
 
-def set_off(engine: str, off: bool, path: Path | None = None) -> None:
+def set_off(engine: str, off: bool, path: Path | None = None) -> bool:
     """Record the owner's choice, on or off (atomic: temp file + rename). The
-    choice is written explicitly either way: `on` must beat a default of off."""
+    choice is written explicitly either way: `on` must beat a default of off.
+
+    Returns whether the published answer was refreshed too (True for an explicit
+    `path`, which publishes nothing). A False means the choice is saved but
+    shell readers still hold the old answer: the caller must say so.
+
+    Refuses (OSError) when the file is there but cannot be read: rewriting it
+    from nothing would drop the other engine's choice."""
     if engine not in ENGINES:
         raise ValueError(f"unknown engine {engine!r}")
     target = path or OFF_FILE
+    if _read_owner_file(target)[1]:
+        raise OSError(f"owner file {target} exists but cannot be read; not rewriting it")
     choices = owner_choices(target)
     choices[engine] = OFF if off else ON
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -271,12 +280,12 @@ def set_off(engine: str, off: bool, path: Path | None = None) -> None:
             handle.write("".join(f"{name}={choices[name]}\n" for name in ENGINES if name in choices))
             handle.flush()
             os.fsync(handle.fileno())
+        os.chmod(tmp, 0o644)
         os.replace(tmp, target)
     except Exception:
         Path(tmp).unlink(missing_ok=True)
         raise
-    if path is None:
-        publish()
+    return publish() if path is None else True
 
 
 def publish(state_path: Path | None = None, owner_path: Path | None = None,
@@ -355,7 +364,11 @@ def main(argv: list[str]) -> int:
             return EXIT_RUN
         if cmd in ("set", "apply") and len(rest) == 2 and rest[1] in CHOICES:
             engine, on = rest[0], rest[1] == ON
-            set_off(engine, not on)
+            published = set_off(engine, not on)
+            if not published:
+                print(f"engine_switch: {engine} choice saved, but the published answer could not be "
+                      f"written ({resolve_published_file()}); shell readers keep the old one until "
+                      "an engine unit next starts", file=sys.stderr)
             if cmd == "apply":
                 import subprocess
 
@@ -363,7 +376,7 @@ def main(argv: list[str]) -> int:
                     code = subprocess.run(command, check=False).returncode
                     if code:
                         return code
-            return EXIT_RUN
+            return EXIT_RUN if published else EXIT_ERROR
         if cmd == "off-units" and not rest:
             print("\n".join(f"{u}\t{describe(e)['reason']}" for e in ENGINES
                              if decide(e) is not Decision.RUN for u in start_order(e)))

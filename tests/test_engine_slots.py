@@ -551,6 +551,46 @@ class SamplerOff(BarCase):
         self.assertIn("ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh sampler", unit)
         self.assertIn("Restart=on-failure", unit)
 
+    def run_worker(self, returncode=None, raises=None):
+        while es.take_failure():
+            pass
+        with mock.patch.object(es.threading, "Thread") as thread:
+            es.stop_sampler()
+        while es.take_failure():  # the unwritable test /run/mpe is its own report
+            pass
+        fake = mock.Mock(return_value=mock.Mock(returncode=returncode), side_effect=raises)
+        with mock.patch.object(es.subprocess, "run", fake):
+            thread.call_args.kwargs["target"]()
+
+    def test_a_refused_or_failed_systemctl_is_reported_to_the_ui(self):
+        self.run_worker(returncode=1)
+        self.assertIn("exited 1", es.take_failure())
+        self.assertIsNone(es.take_failure())
+
+    def test_a_missing_sudo_is_reported_to_the_ui(self):
+        self.run_worker(raises=OSError("no sudo"))
+        self.assertIn("OSError", es.take_failure())
+
+    def test_a_clean_switch_reports_nothing(self):
+        self.run_worker(returncode=0)
+        self.assertIsNone(es.take_failure())
+
+    def test_a_saved_but_unpublished_switch_is_reported(self):
+        while es.take_failure():
+            pass
+        with mock.patch.object(engine_switch, "publish", return_value=False), \
+                mock.patch.object(es.threading, "Thread"):
+            self.assertTrue(es.stop_sampler())
+        self.assertIn("not updated", es.take_failure())
+
+    def test_the_ui_toasts_a_reported_failure(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        es._failures.append("sampler: systemctl exited 1")
+        with mock.patch.object(b, "_toast") as toast:
+            b._refresh_engine_slots(force=True)
+        self.assertIn("exited 1", toast.call_args.args[0])
+
     def test_a_failed_save_stops_nothing(self):
         with mock.patch.object(engine_switch, "set_off", side_effect=OSError), \
                 mock.patch.object(es.threading, "Thread") as thread:

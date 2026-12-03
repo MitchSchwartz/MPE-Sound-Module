@@ -29,6 +29,7 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import collections
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -297,6 +298,19 @@ def slot_widths(available: int, naturals: list[int], *, reserve: int) -> list[in
 
 # --- switching ----------------------------------------------------------------
 
+_failures: "collections.deque[str]" = collections.deque(maxlen=8)
+
+
+def take_failure() -> str | None:
+    """The oldest unreported failure of a background switch (a refused sudo, a
+    non-zero systemctl, a timeout, or a choice saved but not published), or
+    None. The UI thread polls this: the worker thread never touches the UI."""
+    try:
+        return _failures.popleft()
+    except IndexError:
+        return None
+
+
 def _apply_background(engine: str, on: bool, verb: str | None = None) -> bool:
     """Run the authority's `sudo -n systemctl` batch for an engine, in the
     background because a unit's stop can take seconds. Returns False only when
@@ -307,9 +321,13 @@ def _apply_background(engine: str, on: bool, verb: str | None = None) -> bool:
     def run() -> None:
         for argv in commands:
             try:
-                subprocess.run(argv, check=False, capture_output=True, timeout=30)
-            except (OSError, subprocess.SubprocessError):
-                pass
+                code = subprocess.run(argv, check=False, capture_output=True, timeout=30).returncode
+            except (OSError, subprocess.SubprocessError) as exc:
+                _failures.append(f"{engine}: {type(exc).__name__}")
+                return
+            if code:
+                _failures.append(f"{engine}: systemctl exited {code}")
+                return
 
     try:
         threading.Thread(target=run, name=f"engine-{engine}", daemon=True).start()
@@ -321,9 +339,11 @@ def _apply_background(engine: str, on: bool, verb: str | None = None) -> bool:
 def _remember(engine: str, off: bool) -> bool:
     """Persist the switch first: the units' gate reads it at every start."""
     try:
-        engine_switch.set_off(engine, off)
+        published = engine_switch.set_off(engine, off)
     except OSError:
         return False
+    if not published:
+        _failures.append(f"{engine}: saved, but status readers were not updated")
     return True
 
 

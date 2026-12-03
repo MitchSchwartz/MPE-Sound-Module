@@ -165,7 +165,8 @@ for entry in "${UNITS[@]}"; do
     case "$gate" in
         engine:*)
             if mpe_engine_switched_off "${gate#engine:}"; then
-                log "$unit: ${gate#engine:} is switched off — not restarting"
+                decision="$(mpe_engine_decision "${gate#engine:}")"
+                log "$unit: ${gate#engine:} is ${decision:-off} — not restarting"
                 printf 'unit.%s=off\n' "$unit" >>"$RESULT_FILE"
                 continue
             fi
