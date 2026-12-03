@@ -537,6 +537,18 @@ class TouchBrowserPatchesMixin:
             reset_list_scroll=True,
         )
 
+    def _all_is_open(self) -> bool:
+        """The nav header's All button is the open view: the A-Z list, or the
+        provider's All folder (the Sampler's "All presets")."""
+        if self.left_nav_mode == LeftNavMode.ALL_PATCHES:
+            return True
+        folder = self.provider.all_category()
+        return (
+            folder is not None
+            and self.left_nav_mode == LeftNavMode.PATCHES
+            and self._browse_category_name() == folder
+        )
+
     def _enter_all_patches(self) -> None:
         folder = self.provider.all_category()
         if folder is not None and folder in self.categories:

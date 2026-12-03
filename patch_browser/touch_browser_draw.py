@@ -225,7 +225,7 @@ class TouchBrowserDrawMixin:
 
         if self.left_nav_mode in (LeftNavMode.PATCHES, LeftNavMode.ALL_PATCHES):
             self._draw_icon_button(self.nav_back_btn, "back", muted=True)
-        all_selected = self.left_nav_mode == LeftNavMode.ALL_PATCHES
+        all_selected = self._all_is_open()
         current_selected = (
             self.left_nav_mode == LeftNavMode.PATCHES
             and self.loaded_patch_info is not None

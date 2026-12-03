@@ -44,7 +44,7 @@ from patch_browser.sampler_items import is_sampler_item
 from patch_browser.sampler_stores import SamplerStores
 from patch_browser.all_patches_index import build_flat_patch_list
 from patch_browser.patch_scanner import favorites_folder_matches
-from patch_browser.soundfont_catalog import ALL_LABEL
+from patch_browser.soundfont_catalog import ALL_LABEL, FAVORITES_LABEL
 
 
 class EngineProvider(Protocol):
@@ -53,6 +53,7 @@ class EngineProvider(Protocol):
 
     def all_category(self) -> str | None: ...
     def sectioned(self, category: str) -> bool: ...
+    def is_favorites_folder(self, category: str) -> bool: ...
     def row_subtitle(self, patch: dict) -> str: ...
     def flat_patch_list(self) -> tuple[list[dict], dict[str, int]]: ...
     def activate(self, patch: dict) -> bool: ...
@@ -98,6 +99,9 @@ class SurgeProvider:
 
     def sectioned(self, category: str) -> bool:
         return favorites_folder_matches(category)  # only the favourites folder
+
+    def is_favorites_folder(self, category: str) -> bool:
+        return favorites_folder_matches(category)
 
     def row_subtitle(self, patch: dict) -> str:
         return ""
@@ -173,6 +177,9 @@ class SamplerProvider:
 
     def sectioned(self, category: str) -> bool:
         return True  # every folder is flat, under instrument headers
+
+    def is_favorites_folder(self, category: str) -> bool:
+        return category == FAVORITES_LABEL
 
     def row_subtitle(self, patch: dict) -> str:
         return self.catalog.row_subtitle(patch)

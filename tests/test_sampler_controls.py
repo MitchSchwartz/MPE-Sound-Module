@@ -20,7 +20,7 @@ from patch_browser import mixer_controls as mc  # noqa: E402
 from patch_browser import sampler_fx  # noqa: E402
 from patch_browser.sampler_fx_policy import SamplerFxPolicy  # noqa: E402
 from patch_browser.sampler_stores import NORM_MAX_DB, NORM_MIN_DB, SamplerStores  # noqa: E402
-from patch_browser.touch_ui_enums import Screen  # noqa: E402
+from patch_browser.touch_ui_enums import LeftNavMode, Screen  # noqa: E402
 from tests.test_engine_provider import ProviderCase  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -409,6 +409,54 @@ class TappingAPresetWhileOffStartsIt(Case):
             b._select_nav_index(self.row(b, "Prog 2"))
         restart.assert_called_once()
         self.assertFalse(b.sampler_off)
+
+
+class LongPressAndAllInTheSampler(Case):
+    def test_the_sampler_favourites_folder_gets_the_favourites_menu(self):
+        from patch_browser.soundfont_catalog import FAVORITES_LABEL
+
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        favourites = b.categories.index(FAVORITES_LABEL)
+        self.assertEqual(b._context_target_for_nav_index(favourites).kind, "qa_folder")
+        self.assertEqual(b._context_target_for_nav_index(b.categories.index("Big")).kind, "library_folder")
+
+    def test_a_subfolder_of_sampler_favourites_is_a_favourites_folder_too(self):
+        from patch_browser.soundfont_catalog import FAVORITES_LABEL
+
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.open_folder(b, FAVORITES_LABEL)
+        b._browse_nav_entries = [{"kind": "folder", "name": "Gigs"}]
+        target = b._context_target_for_nav_index(0)
+        self.assertEqual((target.kind, target.folder_name), ("qa_folder", "Gigs"))
+
+    def test_surges_folders_are_unchanged(self):
+        b = self.sampler_browser()
+        self.assertTrue(b.provider.is_favorites_folder("!Quick Access"))
+        self.assertFalse(b.provider.is_favorites_folder("Favourites"))
+
+    def test_the_all_button_is_lit_when_the_all_presets_folder_is_open(self):
+        from patch_browser.soundfont_catalog import ALL_LABEL
+
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.assertFalse(b._all_is_open())
+        b._enter_all_patches()
+        self.assertEqual(b._browse_category_name(), ALL_LABEL)
+        self.assertTrue(b._all_is_open())
+        with mock.patch.object(b, "_draw_nav_all_button") as draw, mock.patch.object(b, "_draw_nav_current_button"), \
+                mock.patch.object(b, "_draw_icon_button"):
+            b._draw_nav_header()
+        self.assertTrue(draw.call_args.kwargs["selected"])
+        self.open_folder(b, "Big")
+        self.assertFalse(b._all_is_open())
+
+    def test_surges_all_button_is_the_a_to_z_list_as_before(self):
+        b = self.sampler_browser()
+        self.assertFalse(b._all_is_open())
+        b.left_nav_mode = LeftNavMode.ALL_PATCHES
+        self.assertTrue(b._all_is_open())
 
 
 class StateFiles(unittest.TestCase):

@@ -13,7 +13,6 @@ from patch_browser.context_menu import (
     build_context_actions,
     folder_picker_actions,
     instrument_picker_actions,
-    is_qa_browse,
     qa_folder_display_name,
 )
 from patch_browser.favorites_index import qa_folder_key_for_library, qa_folder_key_from_target_inner
@@ -87,7 +86,7 @@ class TouchBrowserContextMixin:
             if index < 0 or index >= len(self.categories):
                 return None
             category = self.categories[index]
-            if is_qa_browse(category):
+            if self.provider.is_favorites_folder(category):
                 return ContextTarget(kind="qa_folder", category=category, inner_segments=())
             return ContextTarget(kind="library_folder", category=category, inner_segments=())
         if self.left_nav_mode == LeftNavMode.PATCHES:
@@ -100,7 +99,7 @@ class TouchBrowserContextMixin:
             inner = self._browse_inner_segments()
             if entry["kind"] == "folder":
                 name = entry["name"]
-                if is_qa_browse(category):
+                if self.provider.is_favorites_folder(category):
                     return ContextTarget(
                         kind="qa_folder",
                         category=category,
