@@ -47,16 +47,34 @@ class SwellFromPressure(unittest.TestCase):
             for out in b.apply(list(raw), 0.0):
                 self.assertNotIn(out[0] & 0xF0, (0xA0, 0xD0), raw)
 
+    def test_the_first_note_sets_the_floor_before_it_sounds(self):
+        out = binding().apply([0x90, 60, 90], 0.0)
+        self.assertEqual(out, [cc11(0, mr.SWELL_FLOOR), [0x90, 60, 90]])
+
+    def test_a_second_note_on_the_same_channel_adds_no_floor(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        self.assertEqual(b.apply([0x90, 64, 90], 0.0), [[0x90, 64, 90]])
+
     def test_pressure_is_expression_between_the_floor_and_full(self):
         b = binding()
         b.apply([0x90, 60, 90], 0.0)
-        self.assertEqual(b.apply([0xD0, 0], 0.0), [cc11(0, mr.SWELL_FLOOR)])
+        self.assertEqual(b.apply([0xD0, 0], 0.0), [], "already at the floor")
         self.assertEqual(b.apply([0xD0, 127], 0.0), [cc11(0, 127)])
+        self.assertEqual(b.apply([0xD0, 0], 0.0), [cc11(0, mr.SWELL_FLOOR)])
 
     def test_key_pressure_does_the_same(self):
         b = binding()
         b.apply([0x90, 60, 90], 0.0)
+        b.apply([0xA0, 60, 127], 0.0)
         self.assertEqual(b.apply([0xA0, 60, 0], 0.0), [cc11(0, mr.SWELL_FLOOR)])
+
+    def test_the_drum_channel_gets_no_swell_at_all(self):
+        b = binding(channel=mr.DRUM_CHANNEL)
+        self.assertEqual(b.apply([0x99, 36, 90], 0.0), [[0x99, 36, 90]])
+        for raw in ([0xD9, 127], [0xA9, 36, 127]):
+            self.assertEqual(b.apply(list(raw), 0.0), [], raw)
+        self.assertEqual(b.apply([0x89, 36, 0], 0.0), [[0x89, 36, 0]])
 
     def test_pressure_with_nothing_held_sends_nothing(self):
         self.assertEqual(binding().apply([0xD0, 90], 0.0), [])
@@ -67,18 +85,24 @@ class SwellFromPressure(unittest.TestCase):
         b.apply([0xD0, 0], 0.0)
         self.assertEqual(b.apply([0xD0, 0], 0.0), [])
 
-    def test_the_last_release_puts_expression_back_to_full(self):
+    def test_the_last_release_emits_nothing_so_the_tail_decays_as_played(self):
         b = binding()
         b.apply([0x90, 60, 90], 0.0)
-        b.apply([0xD0, 0], 0.0)
-        out = b.apply([0x80, 60, 0], 0.0)
-        self.assertEqual(out, [[0x80, 60, 0], cc11(0, 127)])
+        b.apply([0xD0, 127], 0.0)
+        self.assertEqual(b.apply([0x80, 60, 0], 0.0), [[0x80, 60, 0]])
 
     def test_note_on_with_velocity_zero_is_a_release(self):
         b = binding()
         b.apply([0x90, 60, 90], 0.0)
-        b.apply([0xD0, 0], 0.0)
-        self.assertEqual(b.apply([0x90, 60, 0], 0.0)[-1], cc11(0, 127))
+        b.apply([0xD0, 127], 0.0)
+        self.assertEqual(b.apply([0x90, 60, 0], 0.0), [[0x90, 60, 0]])
+
+    def test_the_next_note_after_a_release_sets_the_floor_again(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        b.apply([0xD0, 127], 0.0)
+        b.apply([0x80, 60, 0], 0.0)
+        self.assertEqual(b.apply([0x90, 62, 90], 0.0), [cc11(0, mr.SWELL_FLOOR), [0x90, 62, 90]])
 
     def test_all_notes_off_resets_it(self):
         b = binding()
@@ -106,7 +130,7 @@ class SwellForMpe(unittest.TestCase):
 
     def test_the_loudest_held_note_wins_so_notes_do_not_fight(self):
         b = self.forced()
-        self.assertEqual(b.apply([0xD1, 0], 0.0), [cc11(0, mr.SWELL_FLOOR)])
+        self.assertEqual(b.apply([0xD1, 0], 0.0), [], "floor was set by the first note")
         self.assertEqual(b.apply([0xD2, 127], 0.0), [cc11(0, 127)])
         self.assertEqual(b.apply([0xD2, 0], 0.0), [cc11(0, mr.SWELL_FLOOR)], "the louder note eased off")
         self.assertEqual(b.apply([0xD1, 127], 0.0), [cc11(0, 127)])
@@ -118,27 +142,27 @@ class SwellForMpe(unittest.TestCase):
         out = b.apply([0x82, 64, 0], 0.0)
         self.assertEqual(out, [[0x80, 64, 0], cc11(0, mr.SWELL_FLOOR)])
 
-    def test_everything_released_resets_to_full(self):
+    def test_everything_released_holds_expression(self):
         b = self.forced()
         b.apply([0xD1, 0], 0.0)
         b.apply([0x81, 60, 0], 0.0)
-        self.assertEqual(b.apply([0x82, 64, 0], 0.0)[-1], cc11(0, 127))
+        self.assertEqual(b.apply([0x82, 64, 0], 0.0), [[0x80, 64, 0]], "held, not reset")
 
     def test_without_a_forced_channel_each_member_channel_swells_alone(self):
         b = binding(channel=None, mpe=True)
         b.apply([0x91, 60, 90], 0.0)
         b.apply([0x92, 64, 90], 0.0)
+        self.assertEqual(b.apply([0xD1, 127], 0.0), [cc11(1, 127)])
+        self.assertEqual(b.apply([0xD2, 0], 0.0), [], "channel 3 sits at its floor")
         self.assertEqual(b.apply([0xD1, 0], 0.0), [cc11(1, mr.SWELL_FLOOR)])
-        self.assertEqual(b.apply([0xD2, 127], 0.0), [], "channel 3 was already at full")
-        self.assertEqual(b.apply([0xD2, 0], 0.0), [cc11(2, mr.SWELL_FLOOR)])
 
     def test_a_new_note_on_a_member_channel_starts_without_the_last_pressure(self):
         b = binding(channel=None, mpe=True)
         b.apply([0x91, 60, 90], 0.0)
         b.apply([0xD1, 127], 0.0)
         b.apply([0x81, 60, 0], 0.0)
-        b.apply([0x91, 62, 90], 0.0)
-        self.assertEqual(b.apply([0xA1, 62, 0], 0.0), [cc11(1, mr.SWELL_FLOOR)])
+        self.assertEqual(b.apply([0x91, 62, 90], 0.0), [cc11(1, mr.SWELL_FLOOR), [0x91, 62, 90]])
+        self.assertEqual(b.apply([0xA1, 62, 0], 0.0), [], "pressure restarted at zero: floor")
 
 
 class BindingChannelChange(unittest.TestCase):
@@ -146,7 +170,7 @@ class BindingChannelChange(unittest.TestCase):
         b = binding(channel=9)
         b.apply([0x90, 36, 90], 0.0)
         b.set_sampler_channel(0)
-        self.assertEqual(b.apply([0x90, 60, 90], 0.0), [[0x90, 60, 90]])
+        self.assertEqual(b.apply([0x90, 60, 90], 0.0), [cc11(0, mr.SWELL_FLOOR), [0x90, 60, 90]])
         self.assertEqual(b.channel, 0)
 
 
@@ -232,7 +256,7 @@ class RouterFollowsTheFont(RoutingDaemon):
         self.tick()
         self.assertEqual(self.binding(KEYS).channel, 0)
         self.assertEqual(out.sent, mr.sampler_all_notes_off_messages(), "held notes end first")
-        self.assertEqual(self.binding(KEYS).apply([0x90, 60, 90], 0.0), [[0x90, 60, 90]])
+        self.assertEqual(self.binding(KEYS).apply([0x90, 60, 90], 0.0), [cc11(0, mr.SWELL_FLOOR), [0x90, 60, 90]])
 
     def test_a_drum_font_keeps_it_on_channel_10(self):
         self.pick([0])

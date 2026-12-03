@@ -143,9 +143,19 @@ class SamplerBinding(unittest.TestCase):
                 continue  # pressure becomes CC 11: see SamplerSwellTests
             for _ in range(8):
                 raw = [status] + [rng.randrange(128) for _ in range(2)]
-                # The message itself is untouched; a note-off may add a CC 11
-                # reset after it.
-                self.assertEqual(b.apply(list(raw), 0.9)[0], raw, raw)
+                out = b.apply(list(raw), 0.9)
+                kind = status & 0xF0
+                is_note_on = kind == 0x90 and raw[2] > 0
+                is_all_off = kind == 0xB0 and raw[1] == 123
+                self.assertEqual(out.count(raw), 1, raw)  # the bytes are untouched
+                if is_note_on:
+                    # at most one CC 11 (the floor), and it comes first
+                    self.assertEqual(out[-1], raw, raw)
+                    self.assertLessEqual(len(out), 2, raw)
+                    self.assertTrue(len(out) == 1 or out[0][1] == 11, raw)
+                elif not is_all_off:
+                    if kind not in (0x80, 0x90):
+                        self.assertEqual(out, [raw], raw)
                 checked += 1
         self.assertGreater(checked, 700)
 
@@ -156,6 +166,7 @@ class SamplerBinding(unittest.TestCase):
         self.assertNotEqual(remap_midi_message(list(raw), 1.0), raw, "control: Surge path rewrites it")
         b = sampler_binding()
         b.apply([0x91, 60, 90], 1.0)
+        b.apply([0xD1, 127], 1.0)
         self.assertEqual(b.apply(list(raw), 1.0), [[0xB1, 11, 64]])
 
     def test_no_translator_detector_or_promotion(self):
@@ -187,7 +198,8 @@ class SamplerBinding(unittest.TestCase):
             self.assertEqual(b.apply(list(raw), 0.0), [raw], raw)
 
     def test_unset_channel_passes_the_controllers_channel_through(self):
-        self.assertEqual(sampler_binding().apply([0x95, 40, 90], 0.0), [[0x95, 40, 90]])
+        out = sampler_binding().apply([0x95, 40, 90], 0.0)
+        self.assertEqual(out, [[0xB5, 11, mr.SWELL_FLOOR], [0x95, 40, 90]])
 
     def test_all_notes_off_covers_all_sixteen_channels(self):
         msgs = mr.all_notes_off_messages()
@@ -340,7 +352,7 @@ class SamplerOn(DaemonCase):
                 self.daemon._handle_incoming(self.sampler_binding(), raw, 0.0)
         for spy in (send, to_surge, observe, pedal):
             spy.assert_not_called()
-        self.assertEqual(out.sent, [[0x90, 60, 100], [0xB0, 64, 127], [0x80, 60, 0]])
+        self.assertEqual(out.sent, [[0xB0, 11, mr.SWELL_FLOOR], [0x90, 60, 100], [0xB0, 64, 127], [0x80, 60, 0]])
 
     def test_the_governor_never_counts_a_sampler_note(self):
         self.connect_sampler()

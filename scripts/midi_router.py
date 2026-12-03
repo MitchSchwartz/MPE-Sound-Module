@@ -176,6 +176,8 @@ CC_ALL_NOTES_OFF = 123
 #: Expression with no pressure on a held note. Pressure raises it to 127, so a
 #: resting finger is quieter rather than silent. One number to tune by ear.
 SWELL_FLOOR = 64
+#: General MIDI drums, zero-based channel 10. Drum kits take no swell.
+DRUM_CHANNEL = 9
 
 
 def sampler_fx_messages(reverb: int, chorus: int, channel: int | None) -> list[list[int]]:
@@ -210,8 +212,13 @@ class SamplerSwell:
     there, so held notes do not fight: an MPE source sends each note's
     pressure on its own member channel, and a source forced onto one channel
     (`MPE_SAMPLER_CHANNEL`, or a SoundFont's channel) has all of them land on
-    that one. When the last note of a channel is released the channel goes
-    back to 127.
+    that one.
+
+    A channel's first note sets expression to the floor BEFORE the note
+    sounds, so the attack is not loud-then-dip when pressure arrives a moment
+    later. The last release leaves expression where it was, so release tails
+    decay at the level they were played at instead of jumping up. The General
+    MIDI drum channel (10) takes no swell: its pressure is simply dropped.
     """
 
     def __init__(self) -> None:
@@ -261,31 +268,37 @@ class SamplerSwell:
             self._key_pressure[(source, raw[1])] = raw[2]
         else:
             return []
-        return self._swell_for(self._out_channel(source, forced), forced)
-
-    def track(self, raw: list[int], forced: int | None) -> list[list[int]]:
-        """Note bookkeeping. Returns CC 11 messages to send AFTER the note
-        message itself (a channel's last release resets it to 127)."""
-        if not raw:
+        out = self._out_channel(source, forced)
+        if out == DRUM_CHANNEL:
             return []
+        return self._swell_for(out, forced)
+
+    def track(self, raw: list[int], forced: int | None) -> tuple[list[list[int]], list[list[int]]]:
+        """Note bookkeeping. Returns (before, after): CC 11 messages to send
+        before the note message and after it."""
+        if not raw:
+            return [], []
         status, source = raw[0] & 0xF0, raw[0] & 0x0F
+        out = self._out_channel(source, forced)
         if status == 0x90 and len(raw) >= 3 and raw[2] > 0:
+            first_here = not any(self._out_channel(n[0], forced) == out for n in self._held)
             self._held.add((source, raw[1]))
             # A new note starts with no pressure of its own.
             self._key_pressure.pop((source, raw[1]), None)
             if not any(n[0] == source and n != (source, raw[1]) for n in self._held):
                 self._channel_pressure.pop(source, None)
-            return []
+            if first_here and out != DRUM_CHANNEL:
+                return self._expression(out, SWELL_FLOOR), []
+            return [], []
         if status == 0x80 or (status == 0x90 and len(raw) >= 3):
             self._held.discard((source, raw[1]))
             self._key_pressure.pop((source, raw[1]), None)
-            out = self._out_channel(source, forced)
-            if not any(self._out_channel(n[0], forced) == out for n in self._held):
-                return self._expression(out, 127)
-            return self._swell_for(out, forced)
+            if out == DRUM_CHANNEL or not any(self._out_channel(n[0], forced) == out for n in self._held):
+                return [], []
+            return [], self._swell_for(out, forced)
         if status == 0xB0 and len(raw) >= 3 and raw[1] == CC_ALL_NOTES_OFF:
-            return self.release_all()
-        return []
+            return [], self.release_all()
+        return [], []
 
     def release_all(self) -> list[list[int]]:
         channels = list(self._sent)
@@ -353,9 +366,8 @@ class SourceBinding:
         if self.wheel_cc is not None and len(raw) >= 3 and (raw[0] & 0xF0) == 0xB0 and raw[1] == 1:
             # The wheel drives an effect send instead of the engine's vibrato.
             return [[(raw[0] & 0xF0) | (raw[0] & 0x0F if self.channel is None else self.channel), self.wheel_cc, raw[2]]]
-        out = [self._to_sampler(raw)]
-        out.extend(self._swell.track(raw, self.channel))
-        return out
+        before, after = self._swell.track(raw, self.channel)
+        return [*before, self._to_sampler(raw), *after]
 
     def _to_sampler(self, raw: list[int]) -> list[int]:
         """Bytes in, bytes out. No remap, no translation, no promotion: the
