@@ -494,7 +494,7 @@ class SamplerOff(BarCase):
     def test_off_is_saved_so_a_reboot_keeps_it_off(self):
         with mock.patch.object(es.threading, "Thread"):
             es.stop_sampler()
-        self.assertEqual((self.root / "engines-off").read_text(), "sampler\n")
+        self.assertEqual((self.root / "engines-off").read_text(), "sampler=off\n")
 
     def test_a_new_ui_process_shows_off_from_the_saved_file(self):
         self.publish(ROW_LUMI)

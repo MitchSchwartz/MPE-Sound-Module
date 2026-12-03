@@ -329,8 +329,9 @@ class EngineSwitchFile(unittest.TestCase):
         sw.set_off("sampler", False, self.path)
         self.assertEqual(sw.off_engines(self.path), {"looper"})
 
-    def test_nothing_saved_means_on(self):
-        self.assertFalse(sw.is_off("looper", self.path))
+    def test_nothing_saved_means_the_defaults(self):
+        self.assertFalse(sw.is_off("sampler", self.path))
+        self.assertTrue(sw.is_off("looper", self.path), "the looper is opt-in")
         self.assertIsNone(sw.off_stamp(self.path))
 
     def test_unknown_names_and_junk_are_ignored(self):
@@ -422,9 +423,13 @@ class LooperToggle(BarCase):
 
     def test_the_settings_row_toggles_it_and_the_ui_reads_the_saved_state_at_start(self):
         b = self.browser()
-        self.assertFalse(b.looper_off)
+        self.assertTrue(b.looper_off, "no owner choice: the looper is opt-in")
         b._layout_settings_content()
         self.assertGreater(b.looper_engine_toggle_rect.h, 0)
+        with mock.patch.object(es.threading, "Thread"):
+            b._toggle_looper_engine()
+        self.assertFalse(b.looper_off)
+        self.assertFalse(sw.is_off("looper"))
         with mock.patch.object(es.threading, "Thread"):
             b._toggle_looper_engine()
         self.assertTrue(b.looper_off)
@@ -441,7 +446,7 @@ class LooperToggle(BarCase):
         b = self.browser()
         with mock.patch.object(es, "set_looper", return_value=False), mock.patch.object(b, "_toast") as toast:
             b._toggle_looper_engine()
-        self.assertFalse(b.looper_off)
+        self.assertTrue(b.looper_off)
         toast.assert_called_once()
 
     def test_the_router_is_not_touched_by_the_toggle(self):
