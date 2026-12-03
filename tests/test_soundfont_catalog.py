@@ -70,6 +70,37 @@ class TwoSystemDirectories(CatalogCase):
         self.assertEqual(len(labels), len(set(labels)))
 
 
+class OneInstrumentDecision(CatalogCase):
+    """P14: the GM-shaped threshold ran twice per preset on a scan."""
+
+    def test_a_scan_files_each_preset_once(self):
+        from unittest import mock
+
+        from patch_browser import sampler_items, soundfont_catalog
+        from patch_browser.soundfont_presets import instrument_for
+
+        font = gm(self.fonts / "Zeta.sf2")
+        calls = []
+
+        def counting(preset, presets):
+            calls.append(preset)
+            return instrument_for(preset, presets)
+
+        with mock.patch.object(sampler_items, "instrument_for", counting), \
+                mock.patch.object(soundfont_catalog, "instrument_for", counting):
+            cat = self.catalog()
+        self.assertEqual(len(calls), len(cat.get_patches_in_folder("Zeta", ())))
+
+    def test_a_set_instrument_row_still_wins(self):
+        gm(self.fonts / "Zeta.sf2")
+        cat = self.catalog()
+        row = cat.get_patches_in_folder("Zeta", ())[0]
+        cat.metadata_index.set_user_instrument(row["stable_key"], "pad", patch=row)
+        cat.scan()
+        again = next(r for r in cat.get_patches_in_folder("Zeta", ()) if r["stable_key"] == row["stable_key"])
+        self.assertEqual(again["instrument_primary"], "pad")
+
+
 class Folders(CatalogCase):
     def test_favourites_then_all_then_one_per_font(self):
         gm(self.fonts / "Zeta.sf2")

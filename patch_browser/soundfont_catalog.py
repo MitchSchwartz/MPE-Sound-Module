@@ -112,7 +112,11 @@ class SoundfontCatalog(CatalogFavoritesMixin):
             for preset in presets:
                 item = preset_item(font=font, root=root, font_relpath=relpath, category=name,
                                    preset=preset, font_presets=presets)
-                item["instrument_primary"] = self.metadata_index.instruments_for_patch(item)[0]
+                # `preset_item` already filed it by its own program (once); only a
+                # Set instrument row overrides that.
+                user = self.metadata_index.user_instrument(item["stable_key"])
+                if user:
+                    item["instrument_primary"] = user
                 by_key[item["stable_key"]] = item
                 rows.append(item)
                 fonts_of_name.setdefault(preset.name.casefold(), set()).add(str(font))
