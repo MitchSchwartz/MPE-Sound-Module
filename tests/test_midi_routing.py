@@ -478,6 +478,26 @@ class RebindOnChange(RoutingDaemon):
         lumi.apply([0x80, 72, 0], 0.0)  # the other device still owns its note
         self.assertEqual(self.daemon._sampler_cfg.swell._held, set())
 
+    def test_a_move_or_an_input_close_never_resets_expression_under_ringing_tails(self):
+        self.route(KEYS_KEY, "sampler")
+        self.tick()
+        keys = self.binding(KEYS)
+        self.daemon._emit_to_sampler(keys, [0x90, 60, 100])
+        self.daemon._emit_to_sampler(keys, [0xD0, 20])
+        out = self.daemon._sampler_out
+        out.sent.clear()
+        self.route(KEYS_KEY, "surge")
+        self.tick()
+        full = [m for m in out.sent if m[0] & 0xF0 == 0xB0 and m[1] == 11 and m[2] == 127]
+        self.assertEqual(full, [], out.sent)
+        self.route(KEYS_KEY, "sampler")
+        self.tick()
+        self.daemon._emit_to_sampler(self.binding(KEYS), [0x90, 62, 100])
+        out.sent.clear()
+        self.daemon._close_inputs()
+        self.assertEqual([m for m in out.sent if m[1] == 11], [], "closing the inputs ends notes, it does not lift the tails")
+        self.assertIn([0xB0, 123, 0], out.sent)
+
     def test_moving_a_device_with_nothing_held_sends_nothing_to_the_sampler(self):
         self.route(KEYS_KEY, "sampler")
         self.tick()

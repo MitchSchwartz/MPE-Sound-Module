@@ -224,13 +224,17 @@ def sampler_fx_messages(reverb: int | None, chorus: int | None, channel: int | N
     return out
 
 
-def sampler_all_notes_off_messages() -> list[list[int]]:
-    """What the sampler is sent when inputs close or a device moves away: end
-    every note, and put expression back at full so the next source starts loud."""
+def sampler_all_notes_off_messages(*, reset_expression: bool = False) -> list[list[int]]:
+    """What the sampler is sent when inputs close: end every note. Expression is
+    left alone by default, because the notes' release tails are still ringing at
+    the level they were played at and a reset to full would make them jump up;
+    the next phrase's first note sets the level itself. A preset or drum change
+    asks for the reset (`reset_expression`): its notes have ended for good."""
     out: list[list[int]] = []
     for channel in range(16):
         out.append([0xB0 | channel, CC_ALL_NOTES_OFF, 0])
-        out.append([0xB0 | channel, CC_EXPRESSION, 127])
+        if reset_expression:
+            out.append([0xB0 | channel, CC_EXPRESSION, 127])
     return out
 
 
@@ -369,8 +373,10 @@ class SamplerSwell:
     def release_owner(self, owner: str, forced: int | None) -> list[list[int]]:
         """End one device's held notes and forget its pressure, leaving every
         other device's notes and swell alone. Returns the note-offs for the
-        engine, then expression: re-derived where another device still holds a
-        note on the channel, back at full where nothing does."""
+        engine, then expression re-derived where another device still holds a
+        note on the channel. Where nothing does, expression is left where it
+        was: the release tails decay at the level they were played at, and the
+        next first note sets the level."""
         mine = sorted(n for n in self._held if n[0] == owner)
         pressured = {k for k in self._channel_pressure if k[0] == owner}
         out: list[list[int]] = []
@@ -390,14 +396,15 @@ class SamplerSwell:
                 continue
             if self._held_on(ch, forced):
                 out.extend(self._swell_for(ch, forced))
-            elif self._sent.pop(ch, 127) != 127:
-                out.append([0xB0 | ch, CC_EXPRESSION, 127])
+            else:
+                self._sent.pop(ch, None)
         return out
 
     def release_all(self) -> list[list[int]]:
-        channels = list(self._sent)
+        """CC 123 from a controller: forget what is held. No expression is sent,
+        so the tails the panic leaves ringing do not jump to full."""
         self.clear()
-        return [[0xB0 | ch, CC_EXPRESSION, 127] for ch in channels]
+        return []
 
 
 @dataclass

@@ -394,13 +394,15 @@ class PressureRemapDaemon:
                 self._sampler_outage(f"send failed: {exc!r}")
                 return
 
-    def _sampler_all_notes_off(self) -> None:
-        # The messages put expression back to full on every channel, so what the
-        # shared swell remembers of the engine is true again only if it forgets.
+    def _sampler_all_notes_off(self, *, reset_expression: bool = False) -> None:
+        # Held notes are over, so the swell forgets them; the next first note
+        # sets the level again. With reset_expression the engine's levels are put
+        # back to full as well (a preset or drum change), otherwise the tails keep
+        # the level they were played at.
         self._sampler_cfg.swell.clear()
         if not self._sampler_connected:
             return
-        for msg in sampler_all_notes_off_messages():
+        for msg in sampler_all_notes_off_messages(reset_expression=reset_expression):
             try:
                 self._sampler_out.send_message(msg)
             except Exception:
@@ -755,7 +757,7 @@ class PressureRemapDaemon:
         if drum == self._sampler_cfg.drum:
             return
         self._sampler_cfg = self._sampler_cfg.with_drum(drum)
-        self._sampler_all_notes_off()
+        self._sampler_all_notes_off(reset_expression=True)
         self._sampler_cfg.swell.set_drum(drum)
 
     def _apply_preset(self) -> None:

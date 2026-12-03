@@ -109,11 +109,20 @@ class SwellFromPressure(unittest.TestCase):
         b.apply([0x80, 60, 0], 0.0)
         self.assertEqual(b.apply([0x90, 62, 90], 0.0), [cc11(0, mr.SWELL_FLOOR), [0x90, 62, 90]])
 
-    def test_all_notes_off_resets_it(self):
+    def test_all_notes_off_leaves_the_tails_at_the_level_they_were_played_at(self):
+        """CC 11 stays where the swell put it: a reset to full here would make
+        every release tail jump up. The next phrase's first note sets the level."""
         b = binding()
         b.apply([0x90, 60, 90], 0.0)
         b.apply([0xD0, 0], 0.0)
-        self.assertEqual(b.apply([0xB0, 123, 0], 0.0), [[0xB0, 123, 0], cc11(0, 127)])
+        self.assertEqual(b.apply([0xB0, 123, 0], 0.0), [[0xB0, 123, 0]])
+        self.assertEqual(b.apply([0x90, 62, 90], 0.0)[0], cc11(0, mr.SWELL_FLOOR), "and the next note re-establishes it")
+
+    def test_the_messages_for_a_closed_input_reset_nothing_unless_asked(self):
+        plain = mr.sampler_all_notes_off_messages()
+        self.assertTrue(all(m[1] == 123 for m in plain) and len(plain) == 16)
+        asked = mr.sampler_all_notes_off_messages(reset_expression=True)
+        self.assertEqual(sum(1 for m in asked if m[1] == 11 and m[2] == 127), 16)
 
     def test_a_release_with_other_notes_still_held_keeps_the_swell(self):
         b = binding()
@@ -149,7 +158,7 @@ class SwellEdges(unittest.TestCase):
         sw_.pressure([0xD0, 100], 0, "B")
         out = sw_.release_owner("A", 0)
         self.assertEqual(out, [[0x80, 60, 0]], "B still holds a note: its level stands, A's pressure is gone")
-        self.assertEqual(sw_.release_owner("B", 0), [[0x80, 64, 0], cc11(0, 127)])
+        self.assertEqual(sw_.release_owner("B", 0), [[0x80, 64, 0]], "the last release leaves the tail's level alone")
         self.assertEqual(sw_.release_owner("B", 0), [], "nothing held, nothing sent")
 
     def test_the_first_note_while_a_tail_rings_takes_the_floor_by_design(self):
