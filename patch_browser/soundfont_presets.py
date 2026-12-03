@@ -170,8 +170,8 @@ def find_preset(presets: tuple[Preset, ...] | None, bank: int | None, program: i
 #: a hand-made kit) leave the numbers arbitrary.
 GM_SHAPED_MIN_PROGRAMS = 64
 
-#: GM family (program // 8) -> the instrument vocabulary of
-#: `patch_metadata.INSTRUMENT_VOCAB`, the one Surge patches are filed under.
+#: GM family (program // 8) -> the instrument names of
+#: `patch_metadata` (the vocabulary Surge patches are filed under).
 _FAMILY_INSTRUMENT = (
     "piano", "percussion", "organ", "pluck", "bass", "strings", "strings", "brass",
     "woodwind", "woodwind", "lead", "pad", "fx", "pluck", "percussion", "fx",
