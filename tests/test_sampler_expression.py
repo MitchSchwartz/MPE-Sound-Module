@@ -341,7 +341,7 @@ class EngineSwitchFile(unittest.TestCase):
             sw.set_off("bogus", True, self.path)
 
     def test_the_file_is_per_device_state(self):
-        name = sw.OFF_FILE.name
+        name = ".patch_browser_engines_off"  # the production name; the suite points OFF_FILE elsewhere
         self.assertIn(name, (REPO / "config/platform/external-state-paths.list").read_text().split())
         self.assertIn(name, (REPO / "scripts/library-snapshot-settings.sh").read_text())
 
