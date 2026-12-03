@@ -100,6 +100,40 @@ class SettingsToggle:
     toggle: Callable[[], ToggleResult]
 
 
+class LooperSwitch:
+    """The Looper's Settings row. The looper has no tab, only the switch, so it
+    is declared like a provider's (`settings_toggle`) and listed beside the
+    providers in `engine_registry.SWITCHES`."""
+
+    engine = engine_switch.ENGINE_LOOPER
+
+    def __init__(self) -> None:
+        #: From the file the unit's gate reads (correct from the first frame).
+        self.off = engine_switch.is_off(self.engine)
+        self._off_stamp = engine_switch.off_stamp()
+
+    @classmethod
+    def build(cls, host: Any) -> "LooperSwitch":
+        return cls()
+
+    def refresh(self, live) -> None:
+        stamp = engine_switch.off_stamp()
+        if stamp != self._off_stamp:
+            self._off_stamp = stamp
+            self.off = engine_switch.is_off(self.engine)
+
+    def settings_toggle(self) -> SettingsToggle:
+        return SettingsToggle("Looper", lambda: not self.off, self._toggle)
+
+    def _toggle(self) -> ToggleResult:
+        """Persisted and applied by `engine_slots.set_looper`."""
+        turning_on = self.off
+        if not engine_slots.set_looper(turning_on):
+            return ToggleResult("Could not switch the looper", failed=True)
+        self.off = not turning_on
+        return ToggleResult("Looper on" if turning_on else "Looper off")
+
+
 class EngineProvider(Protocol):
     engine: str
     session: NavSession

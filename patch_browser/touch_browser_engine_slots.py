@@ -48,8 +48,6 @@ class TouchBrowserEngineSlotsMixin:
         self.engine_toggle_rects: dict[str, Rect] = {}
         #: (what is loading, deadline) while an engine loads what a tap asked for.
         self._engine_load: tuple[LoadWatch, float] | None = None
-        self.looper_off = engine_switch.is_off(engine_switch.ENGINE_LOOPER)
-        self._engine_off_stamp = engine_switch.off_stamp()
 
     # --- state -------------------------------------------------------------
 
@@ -77,9 +75,6 @@ class TouchBrowserEngineSlotsMixin:
         if key == self._engine_slot_key and not force:
             return
         self._engine_slot_key = key
-        if off_stamp != self._engine_off_stamp:
-            self._engine_off_stamp = off_stamp
-            self.looper_off = engine_switch.is_off(engine_switch.ENGINE_LOOPER)
         for provider in providers:
             seen = provider.playing()
             if seen is None:
@@ -90,6 +85,8 @@ class TouchBrowserEngineSlotsMixin:
             self._engine_playing[provider.engine] = seen
         live = midi_routing.read_live_devices()
         hint = status_subtitle() or None
+        for switch in self.switches.values():
+            switch.refresh(live)
         old = [(s.title, s.subtitle) for s in self._engine_slot_list]
         for provider in providers:
             provider.refresh(live)
@@ -219,14 +216,15 @@ class TouchBrowserEngineSlotsMixin:
     # --- engine switches (Settings) -----------------------------------------------
 
     def _engine_toggles(self) -> list:
-        """(engine, SettingsToggle) for each engine that has a Settings row, in tab order."""
-        found = ((p.engine, p.settings_toggle()) for p in self.providers.values())
+        """(engine, SettingsToggle) for each engine that has a Settings row: the
+        providers', then the tabless switches' (the Looper)."""
+        found = ((e.engine, e.settings_toggle()) for e in (*self.providers.values(), *self.switches.values()))
         return [(engine, toggle) for engine, toggle in found if toggle is not None]
 
     def _toggle_engine(self, engine: str) -> None:
-        """A Settings engine row was tapped: the provider switches, the browser
+        """A Settings engine row was tapped: the engine switches, the browser
         shows what it answers."""
-        toggle = self.providers[engine].settings_toggle()
+        toggle = {**self.providers, **self.switches}[engine].settings_toggle()
         if toggle is None:
             return
         self._show_toggle(toggle.toggle())
@@ -240,15 +238,3 @@ class TouchBrowserEngineSlotsMixin:
         if result.load is not None:
             self._begin_engine_load(result.load)
         self._engine_slot_key = None
-
-    # --- looper switch -----------------------------------------------------------
-
-    def _toggle_looper_engine(self) -> None:
-        """Settings > Looper. Persisted and applied by `engine_slots.set_looper`."""
-        turning_on = self.looper_off
-        if not slots.set_looper(turning_on):
-            self._toast("Could not switch the looper", 3.0)
-            return
-        self.looper_off = not turning_on
-        self._engine_slot_key = None
-        self._toast("Looper on" if turning_on else "Looper off", 1.5)

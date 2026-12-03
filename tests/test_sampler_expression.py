@@ -683,30 +683,30 @@ class LooperToggle(BarCase):
 
     def test_the_settings_row_toggles_it_and_the_ui_reads_the_saved_state_at_start(self):
         b = self.browser()
-        self.assertTrue(b.looper_off, "no owner choice: the looper is opt-in")
+        self.assertTrue(b.switches["looper"].off, "no owner choice: the looper is opt-in")
         b._layout_settings_content()
-        self.assertGreater(b.looper_engine_toggle_rect.h, 0)
+        self.assertGreater(b.engine_toggle_rects["looper"].h, 0)
         with mock.patch.object(es.threading, "Thread"):
-            b._toggle_looper_engine()
-        self.assertFalse(b.looper_off)
+            b._toggle_engine("looper")
+        self.assertFalse(b.switches["looper"].off)
         self.assertFalse(sw.is_off("looper"))
         with mock.patch.object(es.threading, "Thread"):
-            b._toggle_looper_engine()
-        self.assertTrue(b.looper_off)
+            b._toggle_engine("looper")
+        self.assertTrue(b.switches["looper"].off)
         self.assertTrue(sw.is_off("looper"))
-        self.assertTrue(self.browser().looper_off, "a new UI process: off from the first frame")
+        self.assertTrue(self.browser().switches["looper"].off, "a new UI process: off from the first frame")
         b._open_settings_panel()
-        screen_rect = b._panel_local_to_screen(b.looper_engine_toggle_rect, scrolled=True)
+        screen_rect = b._panel_local_to_screen(b.engine_toggle_rects["looper"], scrolled=True)
         self.assertEqual(
             b._settings_hit_at((screen_rect.x + screen_rect.w // 2, screen_rect.y + screen_rect.h // 2)),
-            "looper_engine",
+            "engine:looper",
         )
 
     def test_a_failed_switch_changes_nothing(self):
         b = self.browser()
         with mock.patch.object(es, "set_looper", return_value=False), mock.patch.object(b, "_toast") as toast:
-            b._toggle_looper_engine()
-        self.assertTrue(b.looper_off)
+            b._toggle_engine("looper")
+        self.assertTrue(b.switches["looper"].off)
         toast.assert_called_once()
 
     def test_the_router_is_not_touched_by_the_toggle(self):
@@ -1016,3 +1016,23 @@ class SamplerEffectsPanel(BarCase):
     def test_the_surge_wheel_switch_is_unchanged_with_the_surge_slot_active(self):
         b = self.with_sampler()
         self.assertEqual(b.mod_wheel_switch_rect.w, 0, "the FX host is off in this fixture")
+
+
+class TheLooperSwitchIsDeclaredLikeTheProvidersAre(BarCase):
+    """Q4: one mechanism for an engine's Settings switch, not a second beside it."""
+
+    def test_the_looper_row_comes_from_the_same_list_as_the_samplers(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        self.assertEqual([engine for engine, _toggle in b._engine_toggles()], ["sampler", "looper"])
+        self.assertEqual(b.switches["looper"].settings_toggle().label, "Looper")
+
+    def test_no_looper_branch_is_left_in_the_browser(self):
+        for name in ("_toggle_looper_engine", "looper_off", "looper_engine_toggle_rect"):
+            self.assertFalse(hasattr(self.browser(), name), name)
+
+    def test_the_looper_is_seen_turned_off_by_another_writer(self):
+        b = self.browser()
+        sw.set_off("looper", False)
+        b._refresh_engine_slots(force=True)
+        self.assertFalse(b.switches["looper"].off)

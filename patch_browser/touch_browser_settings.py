@@ -105,17 +105,13 @@ class TouchBrowserSettingsMixin:
             self.mod_wheel_row_rect = Rect(pad, y, inner_w, wheel_h)
             y += wheel_h + SETTINGS_ROW_GAP
 
-        # An engine's own switch (the Sampler's), declared by its provider, sits
-        # just above the Looper's.
+        # Each engine's own switch (the Sampler's, the Looper's), as declared.
         self.engine_toggle_rects = {}
         for engine, toggle in self._engine_toggles():
             engine_h = self._settings_row_height(toggle.label, inner_w, toggle=True)
             self.engine_toggle_rects[engine] = Rect(pad, y, inner_w, engine_h)
             y += engine_h + SETTINGS_ROW_GAP
 
-        looper_engine_h = self._settings_row_height("Looper", inner_w, toggle=True)
-        self.looper_engine_toggle_rect = Rect(pad, y, inner_w, looper_engine_h)
-        y += looper_engine_h + SETTINGS_ROW_GAP
 
         y = self._layout_settings_section_header(pad, inner_w, y, "Display")
         brightness_h = self._settings_chevron_row_height(
@@ -189,7 +185,6 @@ class TouchBrowserSettingsMixin:
         self._settings_section_headers = []
         self.settings_audio_drill_rect = Rect(pad, y, 0, 0)
         self.midi_routing_row_rect = Rect(pad, y, 0, 0)
-        self.looper_engine_toggle_rect = Rect(pad, y, 0, 0)
         self.engine_toggle_rects = {}
         self.mod_wheel_row_rect = Rect(pad, y, 0, 0)
         self.settings_advanced_header_rect = Rect(pad, y, 0, 0)
@@ -542,12 +537,6 @@ class TouchBrowserSettingsMixin:
                     has_gain=True,
                     label=toggle.label,
                 )
-            self._draw_normalize_toggle(
-                self._panel_local_to_screen(self.looper_engine_toggle_rect, scrolled=True),
-                not self.looper_off,
-                has_gain=True,
-                label="Looper",
-            )
 
             wheel_rect = getattr(self, "mod_wheel_row_rect", None)
             if wheel_rect is not None and wheel_rect.h > 0:

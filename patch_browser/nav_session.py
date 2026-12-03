@@ -90,6 +90,8 @@ class NavSessionsMixin:
         #: Every registered engine, in tab order; Surge's catalog joins when
         #: `surge_scanner` is set (the scanner is built after this).
         self.providers: dict[str, object] = engine_registry.build_providers(self)
+        #: Settings switches of engines with no tab (the Looper).
+        self.switches: dict[str, object] = engine_registry.build_switches(self)
         self.sessions: dict[str, NavSession] = {engine: p.session for engine, p in self.providers.items()}
         self.active_engine = next(iter(self.providers))
 

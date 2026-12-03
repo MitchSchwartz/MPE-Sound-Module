@@ -233,7 +233,7 @@ class AThirdEngineIsOneProviderAndOneLine(ProviderCase):
         rect = b.engine_toggle_rects["third"]
         self.assertGreater(rect.h, 0)
         self.assertLess(b.engine_toggle_rects["sampler"].y, rect.y)
-        self.assertLess(rect.y, b.looper_engine_toggle_rect.y)
+        self.assertLess(rect.y, b.engine_toggle_rects["looper"].y)
         b._open_settings_panel()
         # (the row may sit below the fold of the scrolled panel: hit-test its own coordinates)
         with mock.patch.object(b, "_settings_local_pos", return_value=(rect.x + rect.w // 2, rect.y + rect.h // 2)):

@@ -331,8 +331,6 @@ class TouchBrowserInputMixin:
         for engine, rect in self.engine_toggle_rects.items():
             if self._settings_rect_hit(rect, local_pos):
                 return f"engine:{engine}"
-        if self._settings_rect_hit(self.looper_engine_toggle_rect, local_pos):
-            return "looper_engine"
         wheel_rect = getattr(self, "mod_wheel_row_rect", None)
         if wheel_rect is not None and self._settings_rect_hit(wheel_rect, local_pos):
             return "mod_wheel"
@@ -405,8 +403,6 @@ class TouchBrowserInputMixin:
             self._open_midi_routing_modal()
         elif hit.startswith("engine:"):
             self._toggle_engine(hit.removeprefix("engine:"))
-        elif hit == "looper_engine":
-            self._toggle_looper_engine()
         elif hit == "wifi":
             if not getattr(self, "_wifi_busy", False):
                 self._open_wifi_modal()

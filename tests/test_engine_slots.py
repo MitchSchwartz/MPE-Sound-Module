@@ -436,8 +436,8 @@ class SamplerOff(BarCase):
         b._layout_settings_content()
         sampler_rect = b.engine_toggle_rects["sampler"]
         self.assertGreater(sampler_rect.h, 0)
-        self.assertLess(sampler_rect.y, b.looper_engine_toggle_rect.y)
-        self.assertLess(b.looper_engine_toggle_rect.y - (sampler_rect.y + sampler_rect.h), 2 * sampler_rect.h,
+        self.assertLess(sampler_rect.y, b.engine_toggle_rects["looper"].y)
+        self.assertLess(b.engine_toggle_rects["looper"].y - (sampler_rect.y + sampler_rect.h), 2 * sampler_rect.h,
                         "next to the Looper switch, nothing between")
         b._open_settings_panel()
         rect = b._panel_local_to_screen(sampler_rect, scrolled=True)
@@ -448,7 +448,7 @@ class SamplerOff(BarCase):
         self.publish(ROW_LUMI, sampler=False, provisioned=False)
         b = self.browser()
         b._layout_settings_content()
-        self.assertEqual(b.engine_toggle_rects, {})
+        self.assertEqual(list(b.engine_toggle_rects), ["looper"])
 
     def test_a_unit_that_has_no_sampler_still_has_no_slot(self):
         engine_switch.set_off("sampler", True)
