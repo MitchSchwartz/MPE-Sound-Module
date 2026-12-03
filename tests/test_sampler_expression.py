@@ -754,6 +754,24 @@ class SendsAreDepthTimesLevel(unittest.TestCase):
         self.assertEqual(fx.volume_cc(0.0, 30.0), 127, "clamped")
         self.assertEqual(fx.volume_cc(-120.0, 0.0), 0)
 
+    def test_tail_timecents_are_1200_per_doubling(self):
+        self.assertEqual([fx.tail_timecents(m) for m in (0.25, 0.5, 1.0, 2.0, 4.0)], [-2400, -1200, 0, 1200, 2400])
+
+    def test_the_nrpn_data_is_centred_at_8192_two_timecents_a_step(self):
+        # 8192 + 1200/2 = 8792 = 68 * 128 + 88
+        msgs = fx.tail_messages(1200, 0)
+        self.assertEqual([m[2] for m in msgs if m[1] == 6], [68, 68])
+        self.assertEqual([m[2] for m in msgs if m[1] == 38], [88, 88])
+        zero = fx.tail_messages(0, 0)
+        self.assertEqual((zero[2][2], zero[5][2]), (0, 64))
+        self.assertEqual([m[2] for m in fx.tail_messages(-2400, 0) if m[1] == 6][0], (8192 - 1200) >> 7)
+
+    def test_each_generator_deactivates_the_nrpn_first_and_applies_with_the_msb_last(self):
+        msgs = fx.tail_messages(300, 3)
+        for part in (msgs[:6], msgs[6:]):
+            self.assertEqual([m[1] for m in part], [101, 100, 38, 99, 98, 6])
+        self.assertTrue(all(m[0] == 0xB3 for m in msgs))
+
     def test_fx_messages_go_to_the_one_sampler_channel(self):
         self.assertEqual(mr.sampler_fx_messages(10, 20, 0), [[0xB0, 91, 10], [0xB0, 93, 20]])
         self.assertEqual(mr.sampler_fx_messages(None, 20, 0), [[0xB0, 93, 20]])
@@ -931,6 +949,27 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.connect_sampler()
         self.tick()
         self.assertIn([0xB9, 7, 70], self.out.sent)
+
+    def test_the_tail_is_sent_as_a_soundfont_nrpn_on_decay_and_release(self):
+        self.tick()
+        self.out.sent.clear()
+        atomic_write_json(self.voice, {"cc7": 100, "tail_tc": 1200})  # 2x
+        self.tick()
+        self.assertEqual([m for m in self.out.sent if m[1] != 7][:6], [
+            [0xB9, 101, 127], [0xB9, 100, 127], [0xB9, 38, 88], [0xB9, 99, 120], [0xB9, 98, 36], [0xB9, 6, 68]])
+        self.assertEqual([m[2] for m in self.out.sent if m[1] == 98], [36, 38])
+        self.out.sent.clear()
+        self.tick()
+        self.assertEqual(self.out.sent, [])
+
+    def test_a_restarted_engine_is_given_the_tail_again(self):
+        atomic_write_json(self.voice, {"cc7": 100, "tail_tc": -600})
+        self.tick()
+        self.out.sent.clear()
+        self.daemon._sampler_outage("engine restarted")
+        self.connect_sampler()
+        self.tick()
+        self.assertEqual([m[2] for m in self.out.sent if m[1] == 98], [36, 38])
 
     def test_a_bad_level_is_ignored(self):
         for bad in ({"cc7": 200}, {"cc7": "x"}, {"cc7": True}, {}):

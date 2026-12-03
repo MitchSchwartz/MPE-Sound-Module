@@ -157,11 +157,12 @@ class SamplerProvider:
             return
         kw = sidecar_kwargs_from_patch(patch)
         cc7 = sampler_fx.volume_cc(self._trim_db, self.stores.norm.get_trim_db(patch["name"], **kw))
-        state = (cc7,)
+        tail = sampler_fx.tail_timecents(self.stores.hold.get_effective_hold_mult(patch["name"], **kw))
+        state = (cc7, tail)
         if state == self._voice_sent:
             return
         try:
-            atomic_write_json(sampler_fx.voice_path(), {"cc7": cc7})
+            atomic_write_json(sampler_fx.voice_path(), {"cc7": cc7, "tail_tc": tail})
         except OSError as exc:
             print(f"Warning: could not publish the sampler's level ({exc})")
             return

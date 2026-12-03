@@ -273,6 +273,18 @@ class VolAndNormAreOneCc7(Case):
         self.assertEqual(self.cc7(), sampler_fx.volume_cc(trim, -3.0))
         self.assertLess(self.cc7(), sampler_fx.volume_cc(0.0, -3.0))
 
+    def voice(self):
+        return json.loads((self.root / "sampler-voice.json").read_text())
+
+    def test_tail_is_published_as_timecents_and_is_per_preset(self):
+        b = self.on_sampler()
+        self.assertEqual(self.voice()["tail_tc"], 0)
+        b._set_mixer_value(self.channel(b, "tail"), mc.HOLD_OFFSET_MAX, persist=True)
+        self.assertGreater(self.voice()["tail_tc"], 0)
+        with mock.patch.object(es, "restart_sampler", return_value=True):
+            b._select_nav_index(self.row(b, "Prog 2"))
+        self.assertEqual(self.voice()["tail_tc"], 0)
+
     def test_the_fader_at_mute_mutes_the_engine(self):
         from patch_browser.touch_ui_constants import VOLUME_MIN
 

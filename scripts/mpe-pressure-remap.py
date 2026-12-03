@@ -208,6 +208,8 @@ class PressureRemapDaemon:
         self._voice_ident: tuple | None = None
         self._voice_cc: int | None = None
         self._voice_sent: int | None = None
+        self._tail_tc: int | None = None
+        self._tail_sent: int | None = None
         self._next_voice_check = 0.0
         self._expression_dirty = True
 
@@ -738,6 +740,7 @@ class PressureRemapDaemon:
             self._sampler_fx_sender.forget()
             self._sampler_fx.reassert()
             self._voice_sent = None
+            self._tail_sent = None
         self._refresh_sampler_voice(now)
 
     def _refresh_sampler_voice(self, now: float) -> None:
@@ -755,12 +758,17 @@ class PressureRemapDaemon:
             ident = None
         if ident != self._voice_ident:
             self._voice_ident = ident
-            cc = read_json_dict(path).get("cc7") if ident is not None else None
+            data = read_json_dict(path) if ident is not None else {}
+            cc, tail = data.get("cc7"), data.get("tail_tc")
             self._voice_cc = cc if isinstance(cc, int) and not isinstance(cc, bool) and 0 <= cc <= 127 else None
-        if self._voice_cc is None or self._voice_cc == self._voice_sent:
-            return
-        if self._deliver_to_sampler([[0xB0 | self._sampler_cfg.channel, 7, self._voice_cc]]):
-            self._voice_sent = self._voice_cc
+            self._tail_tc = tail if isinstance(tail, int) and not isinstance(tail, bool) and abs(tail) <= 2400 else None
+        channel = self._sampler_cfg.channel
+        if self._voice_cc is not None and self._voice_cc != self._voice_sent:
+            if self._deliver_to_sampler([[0xB0 | channel, 7, self._voice_cc]]):
+                self._voice_sent = self._voice_cc
+        if self._tail_tc is not None and self._tail_tc != self._tail_sent:
+            if self._deliver_to_sampler(sampler_fx.tail_messages(self._tail_tc, channel)):
+                self._tail_sent = self._tail_tc
 
     def _preset_is_drum(self) -> bool:
         return self._preset is not None and is_drum_kit(self._preset.bank)
