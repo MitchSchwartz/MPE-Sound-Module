@@ -5,7 +5,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOOP_BIN="${MPE_SOOPERLOOPER_BIN:-${HOME}/src/sooperlooper-1.7.9/src/sooperlooper}"
-MPE_ENV="/etc/mpe/mpe.env"
+MPE_ENV="${MPE_ENV_FILE:-/etc/mpe/mpe.env}"
 
 log() { echo "bootstrap-pi5-looper: $*"; }
 

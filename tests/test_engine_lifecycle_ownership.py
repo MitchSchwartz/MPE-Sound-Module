@@ -127,6 +127,71 @@ class OffEngineIsNotStartedBypassingTheGateTests(unittest.TestCase):
             self.assertIn("mpe_measure_require_engine looper", (REPO / rel).read_text(), rel)
 
 
+class OffEngineScriptsRefuseOrSkipTests(unittest.TestCase):
+    """The other direct launchers, run for real against stubs with the looper
+    switched off: smoke-16 refuses, the bootstrap skips restart and health."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.calls = self.dir / "calls"
+        for name in ("sudo", "systemctl", "ldd"):
+            (self.bin / name).write_text(f'#!/bin/sh\necho "{name} $@" >> "{self.calls}"\nexit 0\n')
+            (self.bin / name).chmod(0o755)
+        self.off = self.dir / "engines"
+
+    def env(self, engines: str, **extra):
+        self.off.write_text(engines)
+        return {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "MPE_ENGINES_OFF_FILE": str(self.off),
+                "MPE_ENGINES_STATE_FILE": str(self.dir / "published"), **extra}
+
+    def test_smoke_16_refuses_when_off(self) -> None:
+        script = REPO / "scripts" / "sooperlooper" / "smoke-16-loops.sh"
+        r = subprocess.run(["bash", str(script)], env=self.env("looper=off\n", MPE_SOOPERLOOPER_BIN=str(self.dir / "absent")),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("switched off", r.stderr)
+
+    def test_smoke_16_gets_past_the_refusal_when_on(self) -> None:
+        script = REPO / "scripts" / "sooperlooper" / "smoke-16-loops.sh"
+        r = subprocess.run(["bash", str(script)], env=self.env("looper=on\n", MPE_SOOPERLOOPER_BIN=str(self.dir / "absent")),
+                           capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(r.returncode, 3, r.stdout + r.stderr)
+
+    def bootstrap(self, engines: str):
+        mpe_env = self.dir / "mpe.env"
+        mpe_env.write_text("")
+        fake_bin = self.dir / "sooperlooper"
+        fake_bin.write_text("#!/bin/sh\nexit 0\n")
+        fake_bin.chmod(0o755)
+        marker = self.dir / "launched"
+        # a throwaway repo copy so the restart and health scripts are recorders
+        root = self.dir / "repo"
+        shutil.copytree(REPO / "scripts", root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(REPO / "patch_browser", root / "patch_browser", ignore=shutil.ignore_patterns("__pycache__"))
+        for rel, body in (("scripts/install-idle-sink.sh", "exit 0\n"),
+                          ("scripts/sooperlooper/restart-sooperlooper.sh", f'echo restart >> "{marker}"\n'),
+                          ("scripts/sooperlooper/sl-health.py", f'open("{marker}", "a").write("health\\n")\n')):
+            (root / rel).write_text(("#!/bin/sh\n" if rel.endswith(".sh") else "") + body)
+        r = subprocess.run(["bash", str(root / "scripts" / "bootstrap-pi5-looper.sh")],
+                           env=self.env(engines, MPE_ENV_FILE=str(mpe_env), MPE_SOOPERLOOPER_BIN=str(fake_bin)),
+                           capture_output=True, text=True, timeout=60)
+        return r, (marker.read_text() if marker.exists() else "")
+
+    def test_bootstrap_skips_restart_and_health_when_off(self) -> None:
+        r, launched = self.bootstrap("looper=off\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(launched, "")
+        self.assertIn("switched off", r.stdout)
+
+    def test_bootstrap_restarts_and_checks_health_when_on(self) -> None:
+        r, launched = self.bootstrap("looper=on\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(launched.split(), ["restart", "health"])
+
+
 class RestartScriptRefusesWhenOffTests(unittest.TestCase):
     SCRIPT = REPO / "scripts" / "sooperlooper" / "restart-sooperlooper.sh"
 
