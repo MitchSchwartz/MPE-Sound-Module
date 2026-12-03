@@ -37,8 +37,11 @@ TARGETS = (TARGET_SURGE, TARGET_SAMPLER)
 ROUTING_FILE = Path.home() / ".patch_browser_midi_routing.json"
 LIVE_DEVICES_FILE = Path(os.environ.get("MPE_RUN_DIR") or "/run/mpe") / "midi-devices.state"
 
-#: Shown in the menu when the sampler engine is not enabled on this unit.
-SAMPLER_OFF_NOTE = "Sampler is off on this unit (MPE_SAMPLER)."
+#: Shown in the menu while the sampler is not running. Two causes, two notes:
+#: the owner switched it off (tap the Sampler slot to bring it back), or this
+#: unit has no sampler at all.
+SAMPLER_OFF_NOTE = "Sampler is switched off. Tap the Sampler slot to turn it on."
+SAMPLER_ABSENT_NOTE = "This unit has no sampler."
 
 # rtmidi names an ALSA port "<client>:<port name> <client id>:<port id>". The
 # trailing id pair is assigned at plug time and changes on every re-plug.
@@ -91,16 +94,30 @@ def set_route(key: str, target: str, path: Path | None = None) -> None:
 
 @dataclass(frozen=True)
 class LiveDevices:
+    """What the router daemon published. `sampler_enabled` is whether the
+    sampler is RUNNING (it can take a route); `sampler_provisioned` is whether
+    this unit has one at all, so an owner-off sampler keeps its slot and can
+    be switched back on. Both are the authority's answers, relayed."""
+
     sampler_enabled: bool
     devices: tuple[Mapping[str, object], ...]
+    sampler_provisioned: bool | None = None
+
+    def __post_init__(self) -> None:
+        if self.sampler_provisioned is None:
+            object.__setattr__(self, "sampler_provisioned", self.sampler_enabled)
 
 
 def write_live_devices(
-    devices: list[dict], *, sampler_enabled: bool, path: Path | None = None
+    devices: list[dict], *, sampler_enabled: bool, sampler_provisioned: bool | None = None,
+    path: Path | None = None,
 ) -> None:
+    if sampler_provisioned is None:
+        sampler_provisioned = sampler_enabled
     atomic_write_json(
         path or LIVE_DEVICES_FILE,
-        {"sampler_enabled": bool(sampler_enabled), "devices": devices},
+        {"sampler_enabled": bool(sampler_enabled), "sampler_provisioned": bool(sampler_provisioned),
+         "devices": devices},
         sort_keys=False,
     )
 
@@ -114,4 +131,9 @@ def read_live_devices(path: Path | None = None) -> LiveDevices:
         for row in (rows if isinstance(rows, list) else ())
         if isinstance(row, dict) and isinstance(row.get("key"), str) and row.get("target") in TARGETS
     )
-    return LiveDevices(sampler_enabled=bool(raw.get("sampler_enabled")), devices=devices)
+    provisioned = raw.get("sampler_provisioned")
+    return LiveDevices(
+        sampler_enabled=bool(raw.get("sampler_enabled")),
+        devices=devices,
+        sampler_provisioned=provisioned if isinstance(provisioned, bool) else None,
+    )

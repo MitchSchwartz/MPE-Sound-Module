@@ -96,7 +96,7 @@ class TouchBrowserEngineSlotsMixin:
         info, live, routes, sf, hint = self._engine_slot_inputs()
         old = [(s.title, s.subtitle) for s in self._engine_slot_list]
         self._engine_slot_list = slots.build_slots(info, live, routes, sf, hint, self.sampler_off)
-        if live.sampler_enabled:
+        if live.sampler_provisioned:
             self.sampler_fx.follow_font(sf.path)
         new = [(s.title, s.subtitle) for s in self._engine_slot_list]
         # Without a sampler the old bar is untouched: no relayout on a patch

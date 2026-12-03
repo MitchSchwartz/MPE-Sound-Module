@@ -353,11 +353,35 @@ class OwnerSwitchesSamplerOff(RoutingDaemon):
         self.tick()
         self.assertTrue(self.binding(LUMI).targets_sampler)
 
+    def test_a_route_already_in_force_survives_off_and_on(self):
+        """The saved route is loaded and live BEFORE the switch moves, then off,
+        then on: the routes file never changes, so nothing reloads it. A switch
+        that dropped the loaded routes would leave the controller on Surge."""
+        self.route(LUMI_KEY, "sampler")
+        self.tick()
+        self.assertTrue(self.binding(LUMI).targets_sampler)
+        self.flip(True)
+        self.tick()
+        self.assertFalse(self.binding(LUMI).targets_sampler)
+        self.flip(False)
+        self.tick()
+        self.assertTrue(self.binding(LUMI).targets_sampler, "returns without any change to the routes file")
+
     def test_the_menu_is_told_when_the_sampler_is_off(self):
         self.tick()
         self.flip(True)
         self.tick()
         self.assertFalse(json.loads(self.live.read_text()).get("sampler_enabled", True))
+
+    def test_an_owner_off_sampler_is_still_published_as_present(self):
+        """The touch UI keeps the Sampler slot (it reads Off) while the unit has
+        a sampler, so the owner can switch it back on."""
+        self.tick()
+        self.flip(True)
+        self.tick()
+        published = json.loads(self.live.read_text())
+        self.assertFalse(published["sampler_enabled"])
+        self.assertTrue(published["sampler_provisioned"])
 
 
 class StartupAndNegativeControl(RoutingDaemon):
@@ -530,6 +554,10 @@ class SamplerOffDaemon(RoutingDaemon):
     def test_the_live_state_says_the_sampler_is_off(self):
         self.tick()
         self.assertFalse(json.loads(self.live.read_text())["sampler_enabled"])
+
+    def test_a_unit_without_a_sampler_publishes_it_as_absent(self):
+        self.tick()
+        self.assertFalse(json.loads(self.live.read_text())["sampler_provisioned"])
 
 
 class LiveState(RoutingDaemon):

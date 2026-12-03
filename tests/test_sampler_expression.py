@@ -232,6 +232,27 @@ class RouterAppliesThePreset(RoutingDaemon):
         self.tick()
         self.assertEqual([m for m in out.sent if m[0] & 0xF0 == 0xC0], [[0xC0, 24]])
 
+    def test_an_engine_that_returns_after_the_owner_switch_is_sent_it_again(self):
+        """Off then on, with the engine reappearing under the SAME ALSA name: the
+        name looks unchanged, yet a restarted engine is back on program 0."""
+        self.pick(0, 24)
+        switch_file = Path(self._tmp.name) / "engines-switch"
+        self.daemon._sampler_switch = sw.CachedDecision("sampler", switch_file)
+
+        def flip(off):
+            sw.set_off("sampler", off, switch_file)
+            self._bump += 1
+            os.utime(switch_file, (1_800_100_000 + self._bump, 1_800_100_000 + self._bump))
+
+        self.tick()
+        out = self.daemon._sampler_out
+        flip(True)
+        self.tick()
+        out.sent.clear()
+        flip(False)
+        self.tick()
+        self.assertEqual([m for m in out.sent if m[0] & 0xF0 == 0xC0], [[0xC0, 24]])
+
     def test_a_changed_choice_is_applied_without_any_restart(self):
         self.pick(0, 0)
         self.tick()

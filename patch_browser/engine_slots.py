@@ -5,8 +5,10 @@ looks for SoundFonts. Nothing here draws.
 
 Decisions that live elsewhere and are only read here:
 
-  whether the sampler exists    `midi_routing.read_live_devices().sampler_enabled`
-                                (the router daemon's own view of MPE_SAMPLER)
+  whether the sampler exists    `midi_routing.read_live_devices().sampler_provisioned`
+                                (the router relays `engine_switch.provisioned`).
+                                An owner-off sampler still exists: its slot
+                                stays and reads Off, and the picker turns it on
   which controller feeds it     the live device row's `target`, overridden by
                                 the saved route (`midi_routing.load_routes`),
                                 which the daemon has not republished yet
@@ -261,9 +263,10 @@ def build_slots(
     subtitle_override: str | None = None,
     sampler_off: bool = False,
 ) -> list[Slot]:
-    """Surge always; the sampler only when the daemon says it is enabled."""
+    """Surge always; the sampler whenever this unit has one, switched off or
+    not: the Off slot is how the owner turns it back on."""
     slots = [surge_slot(info, subtitle_override)]
-    if live.sampler_enabled:
+    if live.sampler_provisioned:
         slots.append(sampler_slot(live, routes, sf, sampler_off))
     return slots
 

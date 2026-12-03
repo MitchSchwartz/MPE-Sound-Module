@@ -231,8 +231,13 @@ class BarCase(_BrowserCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def publish(self, *rows, sampler=True):
-        self.live.write_text(json.dumps({"sampler_enabled": sampler, "devices": list(rows)}))
+    def publish(self, *rows, sampler=True, provisioned=None):
+        """`sampler` is whether the router says the sampler is RUNNING;
+        `provisioned` (default: same) is whether the unit has one at all."""
+        self.live.write_text(json.dumps({
+            "sampler_enabled": sampler,
+            "sampler_provisioned": sampler if provisioned is None else provisioned,
+            "devices": list(rows)}))
 
     def browser(self):
         b = self._make_browser(fx_enabled=False)
@@ -445,6 +450,35 @@ class SamplerOff(BarCase):
         self.assertEqual(b._engine_slot_list[1].title, "Off")
         self.assertEqual(b.screen_state, Screen.BROWSER)
         self.assertFalse(self.choice.exists(), "Off must not persist anything")
+
+    def owner_off_as_the_router_publishes_it(self):
+        """What the daemon writes once the owner has switched the sampler off:
+        not running, still provisioned. The old tests fed `running` together
+        with `off`, a pair the real router never publishes."""
+        engine_switch.set_off("sampler", True)
+        self.publish(ROW_LUMI, sampler=False, provisioned=True)
+        return self.browser()
+
+    def test_an_owner_off_sampler_keeps_a_reachable_slot_that_reads_off(self):
+        b = self.owner_off_as_the_router_publishes_it()
+        self.assertIn("sampler", b.engine_slot_rects)
+        self.assertEqual(b._engine_slot_list[1].title, "Off")
+        pos = self.center(b.engine_slot_rects["sampler"])
+        self.assertTrue(b._engine_slot_tap(pos))
+        self.assertEqual(b.screen_state, Screen.SOUNDFONT_MODAL)
+
+    def test_the_way_back_on_from_the_off_slot_is_picking_a_font(self):
+        b = self.owner_off_as_the_router_publishes_it()
+        self.open_picker(b)
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            self.tap(b, b._soundfont_row_rects[1][1])
+        restart.assert_called_once()
+        self.assertFalse(b.sampler_off)
+
+    def test_a_unit_that_has_no_sampler_still_has_no_slot(self):
+        engine_switch.set_off("sampler", True)
+        self.publish(ROW_LUMI, sampler=False, provisioned=False)
+        self.assertEqual(self.browser().engine_slot_rects, {})
 
     def test_tapping_off_when_already_off_does_not_stop_again(self):
         self.publish(ROW_LUMI)

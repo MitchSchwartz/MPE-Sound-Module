@@ -26,8 +26,8 @@ def _center(rect: Rect) -> tuple[int, int]:
     return rect.x + rect.w // 2, rect.y + rect.h // 2
 
 
-def _live(*rows, sampler_enabled=True):
-    return {"sampler_enabled": sampler_enabled, "devices": list(rows)}
+def _live(*rows, sampler_enabled=True, sampler_provisioned=True):
+    return {"sampler_enabled": sampler_enabled, "sampler_provisioned": sampler_provisioned, "devices": list(rows)}
 
 
 ROW_LUMI = {"key": LUMI_KEY, "name": "LUMI Keys BLOCK MIDI 1", "kind": "mpe",
@@ -48,8 +48,9 @@ class ModalCase(_BrowserCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def publish(self, *rows, sampler_enabled=True):
-        self.live.write_text(json.dumps(_live(*rows, sampler_enabled=sampler_enabled)))
+    def publish(self, *rows, sampler_enabled=True, sampler_provisioned=True):
+        self.live.write_text(json.dumps(_live(*rows, sampler_enabled=sampler_enabled,
+                                              sampler_provisioned=sampler_provisioned)))
 
     def open_modal(self):
         browser = self._make_browser(fx_enabled=False)
@@ -200,6 +201,12 @@ class ModalSamplerOff(ModalCase):
         self.assertIn("LUMI Keys BLOCK MIDI 1", texts)
         self.assertIn(routing.SAMPLER_OFF_NOTE, texts)
         self.assertLessEqual(len(routing.SAMPLER_OFF_NOTE), 60)
+
+    def test_a_unit_without_a_sampler_says_so_instead_of_blaming_a_switch(self):
+        self.publish(ROW_LUMI, sampler_enabled=False, sampler_provisioned=False)
+        texts = self.texts(self.open_modal())
+        self.assertIn(routing.SAMPLER_ABSENT_NOTE, texts)
+        self.assertNotIn(routing.SAMPLER_OFF_NOTE, texts)
 
     def test_the_sampler_segment_is_not_tappable(self):
         self.publish(ROW_LUMI, sampler_enabled=False)

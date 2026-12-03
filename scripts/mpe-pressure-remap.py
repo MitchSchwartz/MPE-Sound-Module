@@ -154,8 +154,9 @@ class PressureRemapDaemon:
         # (patch_browser/pedal_fade.py) and pedal-held notes end on a deadline.
         self._pedal = PedalFade.from_env()
         self._clock = time.monotonic
-        # Sampler engine (FluidSynth). Off unless MPE_SAMPLER is set; while off
-        # no second MidiOut is ever created and nothing below changes.
+        # Sampler engine (FluidSynth). While `engine_switch` says it is not
+        # running no second MidiOut is opened and every route plays Surge; this
+        # daemon runs either way and follows the switch (a stat per check).
         # Env first, then the routes saved from the touch menu on top
         # (patch_browser.midi_routing): saved route > env list > Surge.
         self._routes_stamp = store_stamp()
@@ -657,6 +658,13 @@ class PressureRemapDaemon:
             return False
         self._sampler_cfg = replace(self._sampler_cfg, enabled=running)
         print(f"Sampler switched {'on' if running else 'off'} by owner", flush=True)
+        if running:
+            # The engine came back, maybe with the same ALSA name and id, and a
+            # restarted engine is on program 0 with dry effects: reopen its port
+            # and re-assert the preset and the effects whatever its name says.
+            self._sampler_port_name = None
+            self._preset_dirty = True
+            self._fx_dirty = True
         return True
 
     def _refresh_routes(self) -> bool:
@@ -803,7 +811,11 @@ class PressureRemapDaemon:
         if snapshot == self._published_devices:
             return
         try:
-            write_live_devices(rows, sampler_enabled=self._sampler_cfg.enabled)
+            write_live_devices(
+                rows,
+                sampler_enabled=self._sampler_cfg.enabled,
+                sampler_provisioned=engine_switch.provisioned(engine_switch.ENGINE_SAMPLER),
+            )
         except OSError as exc:
             if not self._publish_warned:
                 self._publish_warned = True
@@ -876,7 +888,7 @@ class PressureRemapDaemon:
         # show up, so nothing is gained by blocking here. Measured on the
         # appliance 2026-08-28: with no ROLI attached this wait ran here AND
         # in the wrapper, delaying a classic-only startup by 32 s.
-        if not ROUTE_CLASSIC and not self._sampler_cfg.enabled:
+        if not ROUTE_CLASSIC and not engine_switch.provisioned(engine_switch.ENGINE_SAMPLER):
             wait_script = REPO_ROOT / "scripts" / "wait-for-usb-midi.sh"
             if wait_script.is_file():
                 subprocess.run(["bash", str(wait_script)], check=False)

@@ -52,6 +52,7 @@ class TouchBrowserMidiRoutingModalMixin:
         live = midi_routing.read_live_devices()
         self._midi_routing_rows = list(live.devices)
         self._midi_routing_sampler_on = live.sampler_enabled
+        self._midi_routing_sampler_present = live.sampler_provisioned
 
     def _refresh_midi_routing_rows(self) -> None:
         stamp = midi_routing.store_stamp(midi_routing.LIVE_DEVICES_FILE)
@@ -119,7 +120,12 @@ class TouchBrowserMidiRoutingModalMixin:
         y = panel.y + inner_pad
         self.screen.blit(self.font_md.render("MIDI routing", True, self.theme.text), (inner_x, y))
         y += title_h
-        note = HINT_TEXT if sampler_on else midi_routing.SAMPLER_OFF_NOTE
+        if sampler_on:
+            note = HINT_TEXT
+        elif self._midi_routing_sampler_present:
+            note = midi_routing.SAMPLER_OFF_NOTE
+        else:
+            note = midi_routing.SAMPLER_ABSENT_NOTE
         self.screen.blit(self.font_sm.render(note, True, self.theme.muted), (inner_x, y))
         y += hint_h + 4
 
