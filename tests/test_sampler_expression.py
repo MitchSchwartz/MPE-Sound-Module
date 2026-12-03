@@ -381,7 +381,7 @@ class GateScript(unittest.TestCase):
 
     def test_the_watchdog_prefilter_does_not_fork_python_for_a_switched_off_looper(self):
         text = (REPO / "scripts" / "surge-watchdog.sh").read_text()
-        self.assertIn("mpe_engine_off looper && return 0", text)
+        self.assertIn("mpe_engine_off looper || units+=(mpe-sooperlooper.service)", text)
         sw.set_off("looper", True, self.file)
         script = (f'source "{REPO}/scripts/lib/audio-engine.sh"; '
                   f'MPE_ENGINES_OFF_FILE="{self.file}"; mpe_engine_off looper && echo off')
@@ -393,7 +393,8 @@ class GateScript(unittest.TestCase):
 class LooperReconcile(unittest.TestCase):
     def test_the_python_reconciler_leaves_a_switched_off_looper_alone(self):
         with mock.patch.object(ct, "maintenance_mode_active", return_value=False), \
-                mock.patch.object(sw, "is_off", return_value=True), \
+                mock.patch.object(sw, "decide", return_value=sw.Decision.OFF_OWNER), \
+                mock.patch.object(ct, "systemd_unit_active", return_value=True), \
                 mock.patch.object(ct, "_systemctl") as systemctl:
             ct.ensure_looper_units_running()
         systemctl.assert_not_called()
@@ -410,9 +411,9 @@ class LooperToggle(BarCase):
         with mock.patch.object(es.subprocess, "run") as sub:
             thread.call_args.kwargs["target"]()
         argv = sub.call_args.args[0]
-        self.assertEqual(argv[:3], ["sudo", "systemctl", "stop"])
-        self.assertEqual(set(argv[3:]), {"mpe-sooperlooper.service", "mpe-looper-session.service",
-                                         "sl-watchdog.service"})
+        self.assertEqual(argv[:4], ["sudo", "-n", "systemctl", "stop"])
+        self.assertEqual(argv[4:], ["mpe-looper-session.service", "mpe-sooperlooper.service"],
+                         "stop in reverse start order; the watchdog always runs and is not stopped")
 
     def test_on_clears_it_and_starts_the_stack(self):
         sw.set_off("looper", True)
@@ -421,7 +422,7 @@ class LooperToggle(BarCase):
         self.assertFalse(sw.is_off("looper"))
         with mock.patch.object(es.subprocess, "run") as sub:
             thread.call_args.kwargs["target"]()
-        self.assertEqual(sub.call_args.args[0][:3], ["sudo", "systemctl", "start"])
+        self.assertEqual(sub.call_args.args[0][:4], ["sudo", "-n", "systemctl", "start"])
 
     def test_the_settings_row_toggles_it_and_the_ui_reads_the_saved_state_at_start(self):
         b = self.browser()

@@ -276,7 +276,7 @@ class ReconcileRespectsAbsenceTests(unittest.TestCase):
 
     def _started(self, presence) -> list[str]:
         with mock.patch.object(ct, "maintenance_mode_active", return_value=False), \
-             mock.patch.object(ct, "systemd_unit_enabled", return_value=True), \
+             mock.patch.object(ct.engine_switch, "decide", return_value=ct.engine_switch.Decision.RUN), \
              mock.patch.object(ct, "systemd_unit_active", return_value=False), \
              mock.patch.object(ct, "apc_present", return_value=presence), \
              mock.patch.object(ct, "_systemctl") as sc:
@@ -297,6 +297,7 @@ class ReconcileRespectsAbsenceTests(unittest.TestCase):
 
     def test_calibration_restore_skips_the_session_without_an_apc(self) -> None:
         with mock.patch.object(ct, "apc_present", return_value=False), \
+             mock.patch.object(ct.engine_switch, "decide", return_value=ct.engine_switch.Decision.RUN), \
              mock.patch.object(ct, "clear_maintenance_flag"), \
              mock.patch.object(ct, "emit_event"), \
              mock.patch.object(ct, "unload_snd_aloop_if_idle"), \
@@ -313,7 +314,9 @@ class ReconcileRespectsAbsenceTests(unittest.TestCase):
         text = WATCHDOG.read_text(encoding="utf-8")
         fn = text.split("_reconcile_looper_units_if_needed() {", 1)[1].split("\n}", 1)[0]
         units = fn.split("units=(", 1)[1].split(")", 1)[0].split()
-        self.assertEqual(units, ["mpe-sooperlooper.service", "sl-watchdog.service"])
+        self.assertEqual(units, ["sl-watchdog.service"])
+        self.assertIn("units+=(mpe-sooperlooper.service)", fn)
+        self.assertNotIn("mpe-looper-session", fn)
 
 
 FAKE_SYSTEMCTL = """#!/usr/bin/env bash

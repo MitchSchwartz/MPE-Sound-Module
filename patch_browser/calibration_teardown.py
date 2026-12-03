@@ -32,21 +32,19 @@ from patch_browser.session_snapshot import (
     maintenance_mode_active,
     set_maintenance_flag,
     systemd_unit_active,
-    systemd_unit_enabled,
 )
 
-# Looper eval stack — Restart=always units (spec Phase 0 / Appendix A).
-# Stop in reverse dependency order; start after Surge is back.
-LOOPER_UNITS_STOP_ORDER = (
-    "mpe-looper-session",
-    "sl-watchdog",
-    "mpe-sooperlooper",
-)
-LOOPER_UNITS_START_ORDER = (
-    "mpe-sooperlooper",
-    "mpe-looper-session",
-    "sl-watchdog",
-)
+# The looper's units and their order come from the authority. sl-watchdog is not
+# the looper's: it always runs (it also supervises Surge's live path), so
+# calibration stops and restores it on its own line, whatever the looper's state.
+LOOPER_UNITS_STOP_ORDER = engine_switch.stop_order(engine_switch.ENGINE_LOOPER)
+LOOPER_UNITS_START_ORDER = engine_switch.start_order(engine_switch.ENGINE_LOOPER)
+WATCHDOG_UNIT = "sl-watchdog"
+
+
+def _looper_should_run() -> bool:
+    return engine_switch.decide(engine_switch.ENGINE_LOOPER) is engine_switch.Decision.RUN
+
 
 # Units that exist only to drive a piece of optional hardware. udev starts them
 # when the device appears (config/99-apc-looper.rules), and nothing else may
@@ -80,20 +78,20 @@ def _safe_emit_event(name: str, **kwargs: object) -> None:
 
 
 def ensure_looper_units_running() -> None:
-    """Start looper units left stopped by an aborted calibration (no maintenance flag).
+    """Start units left stopped by an aborted calibration (no maintenance flag).
 
-    Only units that are **enabled**. A disabled unit is an explicit operator decision —
-    since 2026-08-18 the looper stack is opt-in (measured xrun cost), and without this
-    check the reconcile restarted it within 30 s, making ``systemctl disable`` a silent
-    no-op. Recovering an aborted calibration must not override a deliberate off.
+    The watchdog always runs, so it is always recovered. The looper's units are
+    recovered only while the authority (engine_switch) says the looper should
+    run: off, whether chosen or by default, is stopped on purpose, and a
+    reconcile that overrode it would make the switch a silent no-op.
     """
     if maintenance_mode_active():
         return
-    if engine_switch.is_off(engine_switch.ENGINE_LOOPER):
-        return  # switched off from the touch UI: stopped on purpose
+    if systemd_unit_active(WATCHDOG_UNIT) is False:
+        _systemctl(WATCHDOG_UNIT, "start")
+    if not _looper_should_run():
+        return
     for unit in LOOPER_UNITS_START_ORDER:
-        if systemd_unit_enabled(unit) is False:
-            continue
         if not _device_allows_start(unit):
             continue
         if systemd_unit_active(unit) is False:
@@ -122,13 +120,14 @@ def stop_mpe_audio_services() -> None:
         units.append("touch-patch-browser")
     units.extend(["mpe-pressure-remap", "surge-poly-governor", "surge-xt-cli"])
     units.extend(LOOPER_UNITS_STOP_ORDER)
+    units.append(WATCHDOG_UNIT)
     for unit in units:
         _systemctl(unit, "stop")
     _safe_emit_event(
         "looper.units.stopped",
         detail="calibration",
         source="calibration_teardown.py",
-        fields={"units": ",".join(LOOPER_UNITS_STOP_ORDER)},
+        fields={"units": ",".join((*LOOPER_UNITS_STOP_ORDER, WATCHDOG_UNIT))},
     )
     _safe_emit_event("mode.changed", detail="calibration-stop", source="calibration_teardown.py")
     time.sleep(1)
@@ -165,16 +164,18 @@ def restore_mpe_audio_services(*, restart_browser: bool = True) -> None:
     _systemctl("surge-poly-governor", "start")
     _systemctl("surge-xt-cli", "start")
     time.sleep(1)
-    for unit in LOOPER_UNITS_START_ORDER:
-        if not _device_allows_start(unit):
-            continue
+    run_looper = _looper_should_run()
+    started = [unit for unit in LOOPER_UNITS_START_ORDER if run_looper and _device_allows_start(unit)]
+    for unit in started:
         _systemctl(unit, "start")
-    _safe_emit_event(
-        "looper.units.started",
-        detail="calibration-restore",
-        source="calibration_teardown.py",
-        fields={"units": ",".join(LOOPER_UNITS_START_ORDER)},
-    )
+    _systemctl(WATCHDOG_UNIT, "start")
+    if started:
+        _safe_emit_event(
+            "looper.units.started",
+            detail="calibration-restore",
+            source="calibration_teardown.py",
+            fields={"units": ",".join((*started, WATCHDOG_UNIT))},
+        )
     _safe_emit_event("mode.changed", detail="calibration-restore", source="calibration_teardown.py")
     if restart_browser and not calibration_from_browser():
         _systemctl("touch-patch-browser", "start")

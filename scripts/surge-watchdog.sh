@@ -151,14 +151,12 @@ _last_jack_probe=0
 # It checks apc_present() first.
 _reconcile_looper_units_if_needed() {
     local script need=0 state
-    local -a units=(
-        mpe-sooperlooper.service
-        sl-watchdog.service
-    )
+    # sl-watchdog always runs (it also supervises Surge's live path), so it is
+    # always checked. The engine is checked only while the authority says the
+    # looper should run: a looper switched off is stopped on purpose.
+    local -a units=(sl-watchdog.service)
     script="${MPE_MODULE_REPO}/scripts/ensure-looper-units-running.py"
-
-    # Switched off from the touch UI: stopped on purpose, nothing to repair.
-    mpe_engine_off looper && return 0
+    mpe_engine_off looper || units+=(mpe-sooperlooper.service)
 
     while IFS= read -r state; do
         if [ "$state" != "active" ]; then

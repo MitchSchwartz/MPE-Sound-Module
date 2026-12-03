@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from patch_browser import calibration_teardown as ct
+from patch_browser import engine_switch
 from patch_browser.calibration_constants import (
     CALIBRATION_LOADER_SCRIPT,
     CALIBRATE_WITH_LOADER_SCRIPT,
@@ -31,6 +32,11 @@ if not isinstance(sys.modules.get("pygame"), mock.MagicMock):
 from patch_browser.touch_browser_normalization import TouchBrowserNormalizationMixin
 
 
+def looper_decision(decision: engine_switch.Decision) -> mock._patch:
+    """The authority's answer for the looper, whatever the host's own file says."""
+    return mock.patch.object(ct.engine_switch, "decide", return_value=decision)
+
+
 def _systemctl_calls(run_mock: mock.Mock, verb: str) -> list[str]:
     units: list[str] = []
     for call in run_mock.call_args_list:
@@ -44,6 +50,9 @@ def _systemctl_calls(run_mock: mock.Mock, verb: str) -> list[str]:
 
 
 class LooperReconcileTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(looper_decision(engine_switch.Decision.RUN))
+
     # APC present: these tests are about recovering stopped units. The no-APC
     # case is tests/test_looper_session_apc_absent.py.
     @mock.patch("patch_browser.calibration_teardown.apc_present", return_value=True)
@@ -56,7 +65,7 @@ class LooperReconcileTests(unittest.TestCase):
     ) -> None:
         ct.ensure_looper_units_running()
         started = [c.args[0] for c in systemctl_mock.call_args_list if c.args[1] == "start"]
-        self.assertEqual(started, list(ct.LOOPER_UNITS_START_ORDER))
+        self.assertEqual(started, [ct.WATCHDOG_UNIT, *ct.LOOPER_UNITS_START_ORDER])
 
     @mock.patch("patch_browser.calibration_teardown._systemctl")
     @mock.patch("patch_browser.calibration_teardown.maintenance_mode_active", return_value=True)
@@ -101,6 +110,7 @@ class CalibrationMaintenanceFlagTests(unittest.TestCase):
 
 class CalibrationHandoffTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(looper_decision(engine_switch.Decision.RUN))
         self._env = mock.patch.dict(os.environ, {}, clear=False)
         self._env.start()
         os.environ.pop(MPE_CALIB_FROM_BROWSER, None)
@@ -235,44 +245,62 @@ class CalibrationLoaderLaunchTests(unittest.TestCase):
         exit_mock.assert_called_once_with(1)
 
 
-class LooperReconcileRespectsDisabledTests(unittest.TestCase):
-    """`systemctl disable` must actually disable (2026-08-18).
+class LooperReconcileRespectsTheAuthorityTests(unittest.TestCase):
+    """The switch must actually switch (2026-08-18, reshaped 2026-12-02).
 
-    The looper stack became opt-in after it was measured at 24-35 xruns/min against
-    2-10 without it. But ensure_looper_units_running() started any unit that was not
-    active, regardless of enabled state — so surge-watchdog's 30 s reconcile restarted
-    the whole stack within half a minute of an operator disabling it. Observed live:
-    all three units restarted at the moment surge-watchdog was restarted.
+    ensure_looper_units_running() once started any unit that was not active, so
+    surge-watchdog's 30 s reconcile restarted the whole stack within half a minute
+    of an operator turning it off. The looper's units now follow the authority
+    (engine_switch); the watchdog is not the looper's and always runs.
     """
 
     @mock.patch("patch_browser.calibration_teardown.maintenance_mode_active", return_value=False)
     @mock.patch("patch_browser.calibration_teardown.systemd_unit_active", return_value=False)
-    @mock.patch("patch_browser.calibration_teardown.systemd_unit_enabled", return_value=False)
     @mock.patch("patch_browser.calibration_teardown.subprocess.run")
-    def test_disabled_units_are_not_started(
-        self, run_mock: mock.Mock, _enabled: mock.Mock, _active: mock.Mock, _maint: mock.Mock
+    def test_an_off_looper_is_not_started_but_the_watchdog_is(
+        self, run_mock: mock.Mock, _active: mock.Mock, _maint: mock.Mock
     ) -> None:
-        ct.ensure_looper_units_running()
-        self.assertEqual(
-            _systemctl_calls(run_mock, "start"),
-            [],
-            "a disabled unit must never be auto-started — disable would be a silent no-op",
-        )
+        for decision in (engine_switch.Decision.OFF_OWNER, engine_switch.Decision.OFF_UNPROVISIONED):
+            run_mock.reset_mock()
+            with looper_decision(decision):
+                ct.ensure_looper_units_running()
+            self.assertEqual(_systemctl_calls(run_mock, "start"), [ct.WATCHDOG_UNIT], decision)
 
     @mock.patch("patch_browser.calibration_teardown.maintenance_mode_active", return_value=False)
     @mock.patch("patch_browser.calibration_teardown.systemd_unit_active", return_value=False)
-    @mock.patch("patch_browser.calibration_teardown.systemd_unit_enabled", return_value=True)
     @mock.patch("patch_browser.calibration_teardown.subprocess.run")
     @mock.patch("patch_browser.calibration_teardown.apc_present", return_value=True)
-    def test_enabled_but_stopped_units_are_still_recovered(
-        self, _apc: mock.Mock, run_mock: mock.Mock, _enabled: mock.Mock, _active: mock.Mock,
-        _maint: mock.Mock,
+    def test_a_looper_that_should_run_is_still_recovered(
+        self, _apc: mock.Mock, run_mock: mock.Mock, _active: mock.Mock, _maint: mock.Mock,
     ) -> None:
         """The aborted-calibration recovery this function exists for must still work."""
-        ct.ensure_looper_units_running()
+        with looper_decision(engine_switch.Decision.RUN):
+            ct.ensure_looper_units_running()
         started = _systemctl_calls(run_mock, "start")
         for unit in ct.LOOPER_UNITS_START_ORDER:
             self.assertIn(unit, started)
+
+    @mock.patch("patch_browser.calibration_teardown.emit_event")
+    @mock.patch("patch_browser.calibration_teardown.time.sleep")
+    @mock.patch("patch_browser.calibration_teardown.subprocess.run")
+    @mock.patch("patch_browser.calibration_teardown.apc_present", return_value=True)
+    def test_restore_announces_started_only_when_the_looper_was_started(
+        self, _apc: mock.Mock, run_mock: mock.Mock, _sleep: mock.Mock, emit: mock.Mock
+    ) -> None:
+        with looper_decision(engine_switch.Decision.OFF_OWNER):
+            ct.restore_mpe_audio_services(restart_browser=False)
+        names = [c.args[0] for c in emit.call_args_list]
+        self.assertNotIn("looper.units.started", names, "nothing was started: the event would be false")
+        started = _systemctl_calls(run_mock, "start")
+        self.assertNotIn("mpe-sooperlooper", started)
+        self.assertIn(ct.WATCHDOG_UNIT, started, "the watchdog always runs")
+        emit.reset_mock()
+        with looper_decision(engine_switch.Decision.RUN):
+            ct.restore_mpe_audio_services(restart_browser=False)
+        self.assertIn("looper.units.started", [c.args[0] for c in emit.call_args_list])
+
+    def test_the_watchdog_is_not_in_the_looper_stack(self) -> None:
+        self.assertNotIn(ct.WATCHDOG_UNIT, engine_switch.UNITS["looper"])
 
 
 if __name__ == "__main__":

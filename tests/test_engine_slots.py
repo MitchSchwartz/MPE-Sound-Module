@@ -208,7 +208,7 @@ class Listing(unittest.TestCase):
         run = thread.call_args.kwargs["target"]
         with mock.patch.object(es.subprocess, "run") as sub:
             run()
-        self.assertEqual(sub.call_args.args[0], ["sudo", "systemctl", "restart", "mpe-sampler.service"])
+        self.assertEqual(sub.call_args.args[0], ["sudo", "-n", "systemctl", "restart", "mpe-sampler.service"])
 
 
 class BarCase(_BrowserCase):
@@ -489,7 +489,7 @@ class SamplerOff(BarCase):
         self.assertTrue(engine_switch.is_off("sampler"))
         with mock.patch.object(es.subprocess, "run") as sub:
             thread.call_args.kwargs["target"]()
-        self.assertEqual(sub.call_args.args[0], ["sudo", "systemctl", "stop", "mpe-sampler.service"])
+        self.assertEqual(sub.call_args.args[0], ["sudo", "-n", "systemctl", "stop", "mpe-sampler.service"])
 
     def test_off_is_saved_so_a_reboot_keeps_it_off(self):
         with mock.patch.object(es.threading, "Thread"):
@@ -510,7 +510,7 @@ class SamplerOff(BarCase):
         self.assertFalse(engine_switch.is_off("sampler"))
         with mock.patch.object(es.subprocess, "run") as sub:
             thread.call_args.kwargs["target"]()
-        self.assertEqual(sub.call_args.args[0][:3], ["sudo", "systemctl", "restart"])
+        self.assertEqual(sub.call_args.args[0][:4], ["sudo", "-n", "systemctl", "restart"])
 
     def test_the_unit_is_gated_by_the_saved_switch(self):
         unit = (REPO / "config" / "mpe-sampler.service").read_text()

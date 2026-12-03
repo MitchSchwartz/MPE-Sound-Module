@@ -45,7 +45,6 @@ DEFAULT_SF2 = "/usr/share/sounds/sf2/FluidR3_GM.sf2"
 #: The system SoundFont directories: the one list the picker scans.
 SYSTEM_SF_DIRS = (Path("/usr/share/sounds/sf2"), Path("/usr/share/sounds/sf3"))
 SF_SUFFIXES = (".sf2", ".sf3")
-SAMPLER_UNIT = "mpe-sampler.service"
 MAX_LISTED = 300
 
 CHOICE_FILE = Path.home() / ".patch_browser_sampler_soundfont"
@@ -295,22 +294,22 @@ def slot_widths(available: int, naturals: list[int], *, reserve: int) -> list[in
 
 # --- switching ----------------------------------------------------------------
 
-def _systemctl_background(verb: str, units: tuple[str, ...]) -> bool:
-    """Run `sudo systemctl <verb> <units>` the way the UI runs its other
-    service commands (the touch UI's sudoers line covers systemctl). Returns
-    False only when it could not be started; it runs in the background because
-    a unit's stop can take seconds."""
+def _apply_background(engine: str, on: bool, verb: str | None = None) -> bool:
+    """Run the authority's `sudo -n systemctl` batch for an engine, in the
+    background because a unit's stop can take seconds. Returns False only when
+    it could not be started. `-n`: a sudo password prompt must fail at once, not
+    hold this thread until the timeout."""
+    commands = engine_switch.apply_argv(engine, on, verb)
+
     def run() -> None:
-        try:
-            subprocess.run(
-                ["sudo", "systemctl", verb, *units],
-                check=False, capture_output=True, timeout=30,
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
+        for argv in commands:
+            try:
+                subprocess.run(argv, check=False, capture_output=True, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass
 
     try:
-        threading.Thread(target=run, name=f"engine-{verb}", daemon=True).start()
+        threading.Thread(target=run, name=f"engine-{engine}", daemon=True).start()
     except RuntimeError:
         return False
     return True
@@ -328,26 +327,21 @@ def _remember(engine: str, off: bool) -> bool:
 def restart_sampler() -> bool:
     """Switch the sampler on (if it was off) and restart it onto the saved
     SoundFont. `restart` also starts a stopped unit."""
-    return _remember(engine_switch.ENGINE_SAMPLER, False) and _systemctl_background(
-        "restart", (SAMPLER_UNIT,)
+    return _remember(engine_switch.ENGINE_SAMPLER, False) and _apply_background(
+        engine_switch.ENGINE_SAMPLER, True, "restart"
     )
 
 
 def stop_sampler() -> bool:
     """The picker's Off row: stop now and stay off through a reboot."""
-    return _remember(engine_switch.ENGINE_SAMPLER, True) and _systemctl_background(
-        "stop", (SAMPLER_UNIT,)
+    return _remember(engine_switch.ENGINE_SAMPLER, True) and _apply_background(
+        engine_switch.ENGINE_SAMPLER, False
     )
 
 
 def set_looper(on: bool) -> bool:
     """The Settings toggle. Off stops the whole looper stack and keeps it off
     through a reboot, a udev APC start and the watchdog's reconcile; on starts
-    it the way `mpe looper on` does. The router is untouched: it keeps the
+    it, as `mpe looper on` does. The router is untouched: it keeps the
     `mpe-looper` port bound for clock, which only exists while the looper runs."""
-    from patch_browser.calibration_teardown import LOOPER_UNITS_START_ORDER, LOOPER_UNITS_STOP_ORDER
-
-    units = tuple(f"{u}.service" for u in (LOOPER_UNITS_START_ORDER if on else LOOPER_UNITS_STOP_ORDER))
-    return _remember(engine_switch.ENGINE_LOOPER, not on) and _systemctl_background(
-        "start" if on else "stop", units
-    )
+    return _remember(engine_switch.ENGINE_LOOPER, not on) and _apply_background(engine_switch.ENGINE_LOOPER, on)
