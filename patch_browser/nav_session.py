@@ -42,6 +42,20 @@ class NavSession:
     #: The list's scroll position, saved when the tab is left.
     scroll_pixels: float = 0.0
 
+    def mark_loaded(self, item: dict) -> None:
+        """Record that the engine now plays this row: what the top bar and the
+        panel title show, the row selected, and the folder it is in. Every
+        engine says it this one way (a tap, a restore, a change from outside)."""
+        self.loaded_patch_info = {key: item.get(key) for key in ("name", "category", "path", "stable_key")} | {
+            key: item[key] for key in ("bank", "program", "engine") if key in item
+        } | {"inner_segments": list(item.get("inner_segments") or ())}
+        self.detail_patch = dict(self.loaded_patch_info)
+        try:
+            self.loaded_folder_index = self.categories.index(item["category"])
+        except ValueError:
+            pass
+        self.loaded_inner_segments = tuple(item.get("inner_segments") or ())
+
     def open_on(self, item: dict) -> None:
         """Open on a row: its folder, with the row selected. How an engine's
         session starts (Surge's boot restore, the Sampler's first visit). Needs
@@ -127,7 +141,7 @@ class NavSessionsMixin:
             item = provider.current_item()
             if item is not None:
                 session.open_on(item)
-                session.loaded_patch_info = dict(item)
+                session.mark_loaded(item)
 
     categories = _delegated("categories")
     browse_folder_index = _delegated("browse_folder_index")

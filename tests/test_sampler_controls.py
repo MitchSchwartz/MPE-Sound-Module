@@ -22,6 +22,7 @@ from patch_browser.sampler_fx_policy import SamplerFxPolicy  # noqa: E402
 from patch_browser.sampler_stores import NORM_MAX_DB, NORM_MIN_DB, SamplerStores  # noqa: E402
 from patch_browser.touch_ui_enums import LeftNavMode, Screen  # noqa: E402
 from tests.test_engine_provider import ProviderCase  # noqa: E402
+from tests.test_engine_slots import ROW_LUMI  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 SURGE_IDS = ["volume", "tail", "touch", "norm", "patch_mod", "effect"]
@@ -670,3 +671,48 @@ class StateFiles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WhatIsPlayingIsFollowedNotOnlyTapped(Case):
+    """Q2 and Q10: the playing preset's setup and the session follow a change
+    that did not come from a tap (boot after a late scan, the choice file)."""
+
+    def voice(self):
+        return json.loads((self.root / "sampler-voice.json").read_text())
+
+    def test_boot_with_a_scan_that_finishes_late_still_takes_the_playing_presets_setup(self):
+        from patch_browser.soundfont_catalog import SoundfontCatalog
+        from patch_browser.soundfont_presets import Preset
+
+        es.set_choice(self.big, preset=Preset(0, 32, "Deep Bass"))
+        self.publish(ROW_LUMI)
+        b = self._make_browser(fx_enabled=False)
+        catalog = SoundfontCatalog(
+            roots=lambda: [("system", self.fonts)],
+            favorites_path=self.root / "sampler-fav.json",
+            metadata_path=self.root / "sampler-meta.json",
+        )
+        b.providers["sampler"].catalog = catalog
+        b.providers["surge"].flat_patch_list = lambda: ([], {})  # the test's Surge scanner is a mock
+        b._refresh_engine_slots(force=True)  # the first refresh, before the scan is done
+        self.assertFalse((self.root / "sampler-voice.json").exists())
+        catalog.scan()  # the background scan finishes
+        b._apply_scan_results()
+        self.assertTrue((self.root / "sampler-voice.json").exists(), "no later stamp change is needed")
+        self.assertTrue(b.providers["sampler"].fx.preset_key.startswith("sf:"))
+
+    def test_the_choice_file_changing_moves_the_selection_and_what_norm_edits(self):
+        from patch_browser.soundfont_presets import Preset
+
+        b = self.on_sampler()
+        self.assertEqual(b.detail_patch["name"], "Deep Bass")
+        es.set_choice(self.big, preset=Preset(0, 2, "Prog 2"))  # another writer, not a tap
+        b._refresh_engine_slots(force=True)
+        self.assertEqual(b.detail_patch["name"], "Prog 2")
+        self.assertEqual(b.loaded_patch_info["name"], "Prog 2")
+        b.device_volume = mock.Mock(active=True)
+        b._set_mixer_value(self.channel(b, "norm"), -6.0, persist=True)
+        store = b.providers["sampler"].stores.norm
+        self.assertEqual(self.voice()["cc7"], sampler_fx.volume_cc(0.0, -6.0))
+        old = b.providers["sampler"].catalog.item_for(self.big, 0, 32)
+        self.assertEqual(store.get_trim_db(old["name"], stable_key=old["stable_key"]), 0.0, "Deep Bass untouched")

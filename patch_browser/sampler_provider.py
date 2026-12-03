@@ -119,11 +119,15 @@ class SamplerProvider:
 
     def follow(self, sf) -> None:
         """The engine's preset changed outside a tap (boot, the choice file):
-        take that preset's own setup."""
+        take that preset's own setup, and the selection with it, so Norm and
+        Tail edit the preset that plays."""
         item = self.current_item(sf)
-        if item is not None and item.get("stable_key") != self.fx.preset_key:
-            self.fx.on_preset_loaded(item)
-            self.voice_changed(item)
+        if item is None or item.get("stable_key") == self.fx.preset_key:
+            return
+        self.fx.on_preset_loaded(item)
+        self.voice_changed(item)
+        if self.session.categories:  # before the first sync the session opens on this row itself
+            self.session.mark_loaded(item)
 
     # --- a tap -----------------------------------------------------------------
 
@@ -153,17 +157,7 @@ class SamplerProvider:
         self.fx.on_preset_loaded(patch)
         self.voice_changed(patch)
         self.off = False
-        session = self.session
-        session.loaded_patch_info = {
-            key: patch.get(key)
-            for key in ("name", "category", "path", "stable_key", "bank", "program", "engine")
-        } | {"inner_segments": list(patch.get("inner_segments") or ())}
-        session.detail_patch = dict(session.loaded_patch_info)
-        try:
-            session.loaded_folder_index = session.categories.index(patch["category"])
-        except ValueError:
-            pass
-        session.loaded_inner_segments = ()
+        self.session.mark_loaded(patch)
         load = self.load_watch(font, requested_at) if applied and loads_font else None
         return Activation(True, load=load, needs_layout=True)
 

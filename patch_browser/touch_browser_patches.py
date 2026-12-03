@@ -199,6 +199,9 @@ class TouchBrowserPatchesMixin:
                     self._sync_session_catalog(engine)
                     session = self.sessions[engine]
                     session.all_patches_flat, session.all_patches_letter_index = provider.flat_patch_list()
+        # A scan that finishes after the first refresh: the playing preset's
+        # setup waits on the catalog (`EngineProvider.refresh`).
+        self._refresh_engine_slots(force=True)
         surge = self.surge_session
         self._refresh_lists()
         if not surge.categories:
@@ -506,22 +509,10 @@ class TouchBrowserPatchesMixin:
             stable_key=patch.get("stable_key"),
         ):
             surge = self.surge_session
-            surge.loaded_patch_info = {
-                "name": patch["name"],
-                "category": patch["category"],
-                "path": patch["path"],
-                "stable_key": patch.get("stable_key"),
-                "inner_segments": list(self._patch_inner_segments(patch)),
-            }
-            surge.detail_patch = dict(surge.loaded_patch_info)
+            surge.mark_loaded(patch)
             self._pending_last_patch = None
             self.surge_scanner.save_last_patch(patch["category"], patch["path"])
             self._note_surge_patch_load_success()
-            try:
-                surge.loaded_folder_index = surge.categories.index(patch["category"])
-            except ValueError:
-                pass
-            surge.loaded_inner_segments = self._patch_inner_segments(patch)
             self._apply_volume(self.volume_level, persist=False)
             self._sync_pressure_live()
             self._layout()

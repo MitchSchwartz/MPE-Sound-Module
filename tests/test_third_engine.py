@@ -137,8 +137,7 @@ class ThirdProvider:
 
     def activate(self, patch):
         self.activated.append(patch["name"])
-        self.session.loaded_patch_info = dict(patch)
-        self.session.detail_patch = dict(patch)
+        self.session.mark_loaded(patch)
         return Activation(True, needs_layout=True)
 
     def current_item(self):

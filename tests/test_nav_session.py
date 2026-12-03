@@ -176,5 +176,34 @@ class SurgeRefusesSoundfonts(SessionCase):
         loader.osc_client.send_message.assert_not_called()
 
 
+class RowNowLoadedIsOneCall(unittest.TestCase):
+    """Q5: "the engine now plays this row" is `NavSession.mark_loaded`, said the
+    same way by every provider."""
+
+    def test_it_records_the_row_the_selection_and_the_folder(self):
+        from patch_browser.nav_session import NavSession
+
+        s = NavSession(categories=["A", "Big Font"])
+        s.mark_loaded(PRESET)
+        self.assertEqual(s.loaded_patch_info["stable_key"], PRESET["stable_key"])
+        self.assertEqual((s.loaded_patch_info["bank"], s.loaded_patch_info["program"]), (0, 0))
+        self.assertEqual(s.detail_patch, s.loaded_patch_info)
+        self.assertEqual(s.loaded_folder_index, 1)
+        s.mark_loaded(KICK)
+        self.assertNotIn("bank", s.loaded_patch_info)
+        self.assertEqual(s.loaded_folder_index, 1, "a folder this session does not list leaves the index alone")
+
+    def test_no_provider_writes_the_loaded_row_by_hand(self):
+        import inspect
+
+        from patch_browser import sampler_provider
+        from patch_browser.touch_browser_patches import TouchBrowserPatchesMixin
+
+        for source in (inspect.getsource(sampler_provider), inspect.getsource(TouchBrowserPatchesMixin._load_surge_patch)):
+            self.assertIn(".mark_loaded(", source)
+            self.assertNotIn("loaded_patch_info =", source)
+            self.assertNotIn("loaded_folder_index =", source)
+
+
 if __name__ == "__main__":
     unittest.main()
