@@ -40,6 +40,10 @@ ENABLED=(
     # The trunk's level stage (start-mpe-fx-host.sh): every patch's
     # normalization and the trim-mode Vol fader live in it.
     mpe-fx-host
+    # The sample player beside Surge. Enabled on the appliance since the sampler
+    # landed (2026-12-02); start-sampler.sh exits 0 when MPE_SAMPLER is off, and
+    # engine-gate.sh skips it while switched off from the touch UI.
+    mpe-sampler
 )
 
 # Installed but deliberately NOT enabled. Present so the file exists for manual
