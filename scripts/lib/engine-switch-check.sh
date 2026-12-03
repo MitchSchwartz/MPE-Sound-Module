@@ -17,6 +17,15 @@ mpe_engine_switched_off() {
     [ "$rc" -eq 10 ]
 }
 
+# mpe_engine_publish   ask the authority to publish its answer now. For anything
+# that writes the owner's switch file by another route (a restore): the shell
+# loops read the published answer, so a file changed behind the authority's back
+# leaves them on the old one until an engine unit next starts.
+mpe_engine_publish() {
+    [ -f "$_MPE_ENGINE_SWITCH_PY" ] || return 0
+    python3 -I "$_MPE_ENGINE_SWITCH_PY" publish || echo "WARNING: the engine switch's published answer could not be refreshed" >&2
+}
+
 # mpe_engine_decision <engine>   the authority's decision word (run, off-owner,
 # off-unprovisioned), empty when it cannot be asked. For messages and records:
 # which way an engine is off is the authority's answer, never inferred here.

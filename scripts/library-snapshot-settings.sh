@@ -185,9 +185,16 @@ while IFS= read -r entry; do
             echo "  kept old: $BACKUP_DIR/$LIVE"
         fi
         _copy "$src" "$dest"
+        [ "$NAME" = patch_browser_engines_off ] && ENGINES_RESTORED=1
     fi
     count=$((count + 1))
 done < <(_entries)
+
+if [ "${ENGINES_RESTORED:-0}" = 1 ] && [ "$DRY" = 0 ] && [ "$DEST_IS_LIVE" = 1 ]; then
+    # shellcheck source=lib/engine-switch-check.sh
+    source "$SCRIPT_DIR/lib/engine-switch-check.sh"
+    mpe_engine_publish
+fi
 
 if [ "$DIRECTION" = out ] && [ "$DRY" = 0 ] && [ -d "$SETTINGS" ]; then
     _credential_scan_tree "$SETTINGS"
