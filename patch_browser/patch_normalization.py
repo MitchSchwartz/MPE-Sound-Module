@@ -326,6 +326,20 @@ def stage_db(
     return norm + min(0.0, float(headroom_db)) + min(0.0, float(vol_db))
 
 
+def norm_fader_top_db(entry: dict[str, Any] | None, *, stale: bool = False) -> float:
+    """The highest Norm fader position that still acts, in stage dB: the trim at
+    which gain_db + user_trim_db meets the peak ceiling (a stale entry's boost is
+    dropped, so its norm stops at 0). NORM_TRIM_DB_MAX where nothing holds it: an
+    uncalibrated entry, or no measured peak. Never above NORM_TRIM_DB_MAX."""
+    if not is_calibrated(entry):
+        return NORM_TRIM_DB_MAX
+    gain = float(entry["gain_db"])
+    limit = 0.0 if stale else norm_ceiling_db(entry)
+    if limit is None:
+        return NORM_TRIM_DB_MAX
+    return min(NORM_TRIM_DB_MAX, float(limit) - gain)
+
+
 def norm_at_ceiling(norm_db: float, ceiling_db: float | None) -> bool:
     """True when the ceiling is holding the norm part down (the fader has stopped acting)."""
     return ceiling_db is not None and float(norm_db) > float(ceiling_db) + 1e-9
@@ -787,6 +801,19 @@ class PatchNormalizationStore(SidecarKeyMixin):
             patch_name, patch_path=patch_path, stable_key=stable_key
         )
         return norm_fader_db(entry, authored_volume, authored_volume_b)
+
+    def get_norm_fader_top_db(
+        self,
+        patch_name: str,
+        *,
+        patch_path: str | None = None,
+        stable_key: str | None = None,
+        authored_volume: float | None = None,
+        authored_volume_b: float | None = None,
+    ) -> float:
+        """The Norm fader's top for this patch (`norm_fader_top_db`)."""
+        entry = self.get_entry(patch_name, patch_path=patch_path, stable_key=stable_key)
+        return norm_fader_top_db(entry, stale=is_stale(entry, authored_volume, authored_volume_b))
 
     def get_effective_gain_db(
         self,

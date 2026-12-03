@@ -11,7 +11,7 @@ Surge's files.
 from __future__ import annotations
 
 from patch_browser import mixer_controls as mc
-from patch_browser.mixer_controls import MixerControl, MixerControlSpec
+from patch_browser.mixer_controls import MixerControl, MixerControlSpec, split_ratio, split_value
 from patch_browser.patch_sidecar_key import sidecar_kwargs_from_patch
 from patch_browser.sampler_items import is_sampler_item
 from patch_browser.sampler_stores import NORM_MAX_DB, NORM_MIN_DB
@@ -53,6 +53,13 @@ class SamplerNormControl:
 
     def visible(self, browser) -> bool:
         return bool(_preset(self.provider))
+
+    def to_ratio(self, browser, value: float) -> float:
+        """0 dB in the middle, as Surge's Norm; each half linear in dB."""
+        return split_ratio(value, self.spec.min_value, self.spec.max_value)
+
+    def from_ratio(self, browser, ratio: float) -> float:
+        return split_value(ratio, self.spec.min_value, self.spec.max_value)
 
     def read(self, browser) -> float:
         patch = _preset(self.provider)

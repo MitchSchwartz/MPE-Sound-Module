@@ -58,8 +58,13 @@ class TouchBrowserMixerMixin:
         return self._mixer_levels.get(channel.channel_id, self._mixer_default_value(channel))
 
     def _value_to_handle_y(self, channel: MixerChannel, value: float) -> int:
-        span = channel.max_value - channel.min_value
-        ratio = 0.0 if span <= 0 else (value - channel.min_value) / span
+        control = self._mixer_control(channel.channel_id)
+        to_ratio = getattr(control, "to_ratio", None)
+        if to_ratio is not None:
+            ratio = to_ratio(self, value)
+        else:
+            span = channel.max_value - channel.min_value
+            ratio = 0.0 if span <= 0 else (value - channel.min_value) / span
         ratio = max(0.0, min(1.0, ratio))
         travel = channel.track_rect.h - FADER_HANDLE_H
         return int(channel.track_rect.y + travel * (1.0 - ratio))
@@ -68,6 +73,10 @@ class TouchBrowserMixerMixin:
         travel = max(1, channel.track_rect.h - FADER_HANDLE_H)
         local = y - channel.track_rect.y - FADER_HANDLE_H // 2
         ratio = 1.0 - max(0.0, min(1.0, local / travel))
+        control = self._mixer_control(channel.channel_id)
+        from_ratio = getattr(control, "from_ratio", None)
+        if from_ratio is not None:
+            return from_ratio(self, ratio)
         return channel.min_value + ratio * (channel.max_value - channel.min_value)
 
     def _set_mixer_value(self, channel: MixerChannel, value: float, *, persist: bool = True) -> None:

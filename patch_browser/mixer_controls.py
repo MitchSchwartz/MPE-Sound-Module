@@ -33,6 +33,25 @@ from patch_browser.patch_identity import is_surge_patch
 from patch_browser.touch_ui_constants import DEFAULT_VOLUME, VOLUME_MAX, VOLUME_MIN
 
 
+def split_ratio(value: float, bottom: float, top: float) -> float:
+    """Fader position (0..1) for a value on a split scale: `bottom`..0 fills the
+    lower half and 0..`top` the upper half, each linear in the value (dB)."""
+    v = float(value)
+    if v <= 0.0:
+        return 0.5 * max(0.0, 1.0 - v / bottom) if bottom < 0 else 0.5
+    if top <= 0.0:
+        return 0.5
+    return min(1.0, 0.5 + 0.5 * v / top)
+
+
+def split_value(ratio: float, bottom: float, top: float) -> float:
+    """The value at a fader position on the split scale (`split_ratio`'s inverse)."""
+    r = max(0.0, min(1.0, float(ratio)))
+    if r <= 0.5:
+        return bottom * (1.0 - r / 0.5)
+    return max(0.0, top) * (r - 0.5) / 0.5
+
+
 @dataclass(frozen=True)
 class MixerControlSpec:
     channel_id: str
@@ -206,6 +225,36 @@ class NormControl:
             return False
         kw = sidecar_kwargs_from_patch(_surge_patch(browser))
         return store.is_enabled(_surge_patch(browser)["name"], **kw)
+
+    @staticmethod
+    def _authored(browser) -> tuple[float | None, float | None]:
+        """The loader's authored volumes while the detail patch is the one
+        loaded; otherwise unknown."""
+        patch = _surge_patch(browser)
+        loaded = browser.loaded_patch_info
+        if loaded and browser.loader.normalization.refs_match(loaded, patch):
+            return (getattr(browser.loader, "_authored_volume", None),
+                    getattr(browser.loader, "_authored_volume_b", None))
+        return None, None
+
+    def _top(self, browser) -> float:
+        """The top of the travel: the trim at the patch's peak ceiling, so the
+        fader never goes on past the point it stops acting."""
+        patch = _surge_patch(browser)
+        if not patch:
+            return self.spec.max_value
+        authored, authored_b = self._authored(browser)
+        return browser.loader.normalization.get_norm_fader_top_db(
+            patch["name"], authored_volume=authored, authored_volume_b=authored_b,
+            **sidecar_kwargs_from_patch(patch),
+        )
+
+    def to_ratio(self, browser, value: float) -> float:
+        """0 dB in the middle; each half linear in dB (`mixer.split_ratio`)."""
+        return split_ratio(value, self.spec.min_value, self._top(browser))
+
+    def from_ratio(self, browser, ratio: float) -> float:
+        return split_value(ratio, self.spec.min_value, self._top(browser))
 
     @staticmethod
     def _position(browser) -> float:
