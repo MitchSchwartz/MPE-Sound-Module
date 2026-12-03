@@ -40,6 +40,36 @@ class CatalogCase(unittest.TestCase):
         return cat
 
 
+class TwoSystemDirectories(CatalogCase):
+    """P12: sf2 and sf3 both used the key root "system", so a same-named font in
+    each collided: one preset vanished and the two shared a favourite."""
+
+    def test_a_same_named_font_in_each_system_directory_keeps_both_presets(self):
+        from unittest import mock
+
+        from patch_browser import engine_slots
+
+        sf2, sf3 = self.dir / "sf2", self.dir / "sf3"
+        sf2.mkdir()
+        sf3.mkdir()
+        make_sf2(sf2 / "Same.sf2", [(0, 0, "Piano A")])
+        make_sf2(sf3 / "Same.sf2", [(0, 0, "Organ B")])
+        roots = tuple((label, d) for (label, _real), d in zip(engine_slots.SYSTEM_SF_ROOTS, (sf2, sf3)))
+        with mock.patch.object(engine_slots, "SYSTEM_SF_ROOTS", roots), \
+                mock.patch.object(engine_slots, "resolve_personal_repo", return_value=None):
+            cat = SoundfontCatalog(favorites_path=self.fav, metadata_path=self.meta)
+            cat.scan()
+        rows = cat.get_patches_in_folder(ALL_LABEL, ())
+        self.assertEqual(sorted(r["name"] for r in rows), ["Organ B", "Piano A"])
+        self.assertEqual(len({r["stable_key"] for r in rows}), 2)
+
+    def test_the_system_root_labels_are_unique(self):
+        from patch_browser import engine_slots
+
+        labels = [label for label, _dir in engine_slots.SYSTEM_SF_ROOTS]
+        self.assertEqual(len(labels), len(set(labels)))
+
+
 class Folders(CatalogCase):
     def test_favourites_then_all_then_one_per_font(self):
         gm(self.fonts / "Zeta.sf2")

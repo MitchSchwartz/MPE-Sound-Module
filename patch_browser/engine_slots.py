@@ -44,8 +44,15 @@ ENGINE_SAMPLER = "sampler"
 #: The one Python owner (the router imports it); `start-sampler.sh` spells it
 #: once more, because a unit start has no Python to ask, and a test holds the two.
 DEFAULT_SF2 = "/usr/share/sounds/sf2/FluidR3_GM.sf2"
-#: The system SoundFont directories: the one list the picker scans.
-SYSTEM_SF_DIRS = (Path("/usr/share/sounds/sf2"), Path("/usr/share/sounds/sf3"))
+#: The system SoundFont directories, each with the label its presets' keys
+#: carry. The labels differ: two files of one name, one in each directory,
+#: must not share a key (and so a favourite, an FX setup and a Norm trim).
+SYSTEM_SF_ROOTS = (
+    ("system", Path("/usr/share/sounds/sf2")),
+    ("system-sf3", Path("/usr/share/sounds/sf3")),
+)
+#: The directories alone: the one list the picker scans.
+SYSTEM_SF_DIRS = tuple(directory for _label, directory in SYSTEM_SF_ROOTS)
 SF_SUFFIXES = (".sf2", ".sf3")
 MAX_LISTED = 300
 
@@ -162,7 +169,7 @@ def soundfont_roots(module_repo: Path | None = None) -> list[tuple[str, Path]]:
     carry (`sampler_items.preset_key`): the system directories and the personal
     library checkout's `assets/soundfonts` (the checkout is found the way the
     patch scanner finds it)."""
-    roots = [("system", d) for d in SYSTEM_SF_DIRS]
+    roots = list(SYSTEM_SF_ROOTS)
     personal = resolve_personal_repo(module_repo)
     if personal is not None:
         roots.append(("library", personal / "assets" / "soundfonts"))
