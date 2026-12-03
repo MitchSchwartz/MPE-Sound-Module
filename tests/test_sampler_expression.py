@@ -937,10 +937,17 @@ class SamplerEffectsPanel(BarCase):
         b._set_active_engine("surge")
         self.assertEqual(self.ids(b), before)
 
-    def test_sampler_slot_active_shows_volume_reverb_and_chorus(self):
+    def test_sampler_slot_active_shows_volume_only_where_it_reaches_the_sampler(self):
+        """The sampler bypasses the FX host, so trim mode's stage gain cannot move
+        it: the fader is offered only in device mode (the DAC's own level)."""
         b = self.with_sampler()
         b._set_active_engine("sampler")
+        b.device_volume = mock.Mock(active=True)
+        b._layout()
         self.assertEqual(self.ids(b), ["volume", "sampler_reverb", "sampler_chorus"])
+        b.device_volume = mock.Mock(active=False)
+        b._layout()
+        self.assertEqual(self.ids(b), ["sampler_reverb", "sampler_chorus"])
 
     def test_without_a_sampler_the_sampler_strip_can_never_show(self):
         self.publish(ROW_LUMI, sampler=False)

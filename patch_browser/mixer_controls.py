@@ -508,10 +508,20 @@ _MIXER_CONTROLS: list[MixerControl] = [
     EffectControl(),
 ]
 
-#: Shown instead of the Surge list while the Sampler slot is active. Volume is
-#: the output stage, common to both engines.
+class SamplerVolumeControl(VolumeControl):
+    """The same fader, offered on the Sampler screen only where it reaches the
+    sampler. The sampler goes straight to the playback ports, past the FX host,
+    so the fader's trim mode (the host's stage gain) never touches it; only the
+    DAC's own level, device mode, does."""
+
+    def visible(self, browser) -> bool:
+        device = getattr(browser, "device_volume", None)
+        return bool(device is not None and device.active)
+
+
+#: Shown instead of the Surge list while the Sampler slot is active.
 _SAMPLER_CONTROLS: list[MixerControl] = [
-    VolumeControl(),
+    SamplerVolumeControl(),
     SamplerFxControl(FX_REVERB, FX_LABELS[FX_REVERB]),
     SamplerFxControl(FX_CHORUS, FX_LABELS[FX_CHORUS]),
 ]
