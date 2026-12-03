@@ -142,11 +142,39 @@ class SurgeRefusesSoundfonts(SessionCase):
         self.assertFalse(b._try_load_patch_path(PRESET["path"], "Big Font", stable_key=PRESET["stable_key"]))
         b.loader.load_patch.assert_not_called()
 
-    def test_the_loader_itself_refuses(self):
-        loader = PatchLoader.__new__(PatchLoader)
+    def _loader(self):
+        """A real loader with a recording OSC client, set up so that a Surge
+        patch load goes all the way to `/patch/load`: the refusal is then the
+        only thing between a SoundFont and Surge."""
+        from pathlib import Path
+
+        loader = PatchLoader(fx_policy=mock.Mock(enabled=False), fx_store=mock.Mock())
+        loader.osc_client = mock.Mock()
         loader.osc_enabled = True
-        self.assertFalse(loader.load_patch("/x/Big Font.sf2"))
-        self.assertFalse(loader.load_patch("/x/a.fxp", stable_key="sf:system/a.sf2@0:0"))
+        patches = (
+            mock.patch("patch_browser.patch_loader.ensure_reuse_single_patch", side_effect=lambda p: Path(p)),
+            mock.patch("patch_browser.patch_loader.time.sleep"),
+            mock.patch.object(loader, "_capture_hold_baseline", return_value=True),
+            mock.patch.object(loader, "_send_hold_osc", return_value=True),
+            mock.patch.object(loader, "_apply_playback_policy"),
+            mock.patch.object(loader, "_confirm_patch_loaded", return_value=True),
+        )
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return loader
+
+    def test_the_loader_sends_a_surge_patch_to_surge(self):
+        loader = self._loader()
+        self.assertTrue(loader.load_patch("/x/a.fxp", apply_normalization=False))
+        sent = [c.args[0] for c in loader.osc_client.send_message.call_args_list]
+        self.assertIn("/patch/load", sent)
+
+    def test_the_loader_itself_refuses_and_sends_nothing(self):
+        loader = self._loader()
+        self.assertFalse(loader.load_patch("/x/Big Font.sf2", apply_normalization=False))
+        self.assertFalse(loader.load_patch("/x/a.fxp", stable_key="sf:system/a.sf2@0:0", apply_normalization=False))
+        loader.osc_client.send_message.assert_not_called()
 
 
 if __name__ == "__main__":
