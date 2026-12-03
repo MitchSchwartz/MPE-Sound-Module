@@ -13,7 +13,6 @@ from patch_browser.context_menu import (
     build_context_actions,
     folder_picker_actions,
     instrument_picker_actions,
-    is_qa_browse,
     qa_folder_display_name,
 )
 from patch_browser.favorites_index import qa_folder_key_for_library, qa_folder_key_from_target_inner
@@ -87,7 +86,7 @@ class TouchBrowserContextMixin:
             if index < 0 or index >= len(self.categories):
                 return None
             category = self.categories[index]
-            if is_qa_browse(category):
+            if self.provider.is_favorites_folder(category):
                 return ContextTarget(kind="qa_folder", category=category, inner_segments=())
             return ContextTarget(kind="library_folder", category=category, inner_segments=())
         if self.left_nav_mode == LeftNavMode.PATCHES:
@@ -100,7 +99,7 @@ class TouchBrowserContextMixin:
             inner = self._browse_inner_segments()
             if entry["kind"] == "folder":
                 name = entry["name"]
-                if is_qa_browse(category):
+                if self.provider.is_favorites_folder(category):
                     return ContextTarget(
                         kind="qa_folder",
                         category=category,
@@ -482,16 +481,25 @@ class TouchBrowserContextMixin:
             index.enrich_patch(canonical)
         # A favorite's section and chips come from the patch: rebuild the views.
         self.scanner.invalidate_favorite_cache()
-        path = patch.get("path")
         # A favorites row is a view of the patch: the fresh fields (instrument)
         # come from the patch, where it is listed stays what it was.
         where = ("category", "folder_segments", "inner_segments", "favorite_view")
         for attr in ("detail_patch", "loaded_patch_info"):
             held = getattr(self, attr)
-            if held and held.get("path") == path:
+            # By identity, never by path: a SoundFont's path is shared by all its presets.
+            if held and self._stable_key_of(held) == stable_key:
                 fresh = dict(patch)
                 fresh.update({k: held[k] for k in where if k in held})
                 setattr(self, attr, fresh)
+
+    def _stable_key_of(self, held: dict) -> str | None:
+        """A held patch's key. A boot-restored Surge patch carries only its
+        path, which the scanner resolves to the key."""
+        key = held.get("stable_key")
+        if key:
+            return key
+        found = self.scanner.get_patch_by_path(held["path"]) if held.get("path") else None
+        return (found or {}).get("stable_key")
 
     def _undo_set_instrument(self, undo: InstrumentUndo) -> None:
         """The toast's Undo: the patch's previous instrument (or none), back

@@ -109,6 +109,18 @@ class _BrowserCase(unittest.TestCase):
             patcher = mock.patch(target, self.prefs)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # The Sampler's per-preset stores and effect files: never the real home or run dir.
+        for target, value in (
+            ("patch_browser.sampler_stores.fx_path", lambda: self.root / "sampler-preset-fx.json"),
+            ("patch_browser.sampler_stores.hold_path", lambda: self.root / "sampler-preset-hold.json"),
+            ("patch_browser.sampler_stores.norm_path", lambda: self.root / "sampler-preset-norm.json"),
+            ("patch_browser.sampler_fx.fx_route_path", lambda: self.root / "sampler-fx-route.json"),
+            ("patch_browser.sampler_fx.fx_levels_path", lambda: self.root / "sampler-fx-levels.json"),
+            ("patch_browser.sampler_fx.voice_path", lambda: self.root / "sampler-voice.json"),
+        ):
+            patcher = mock.patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def _make_browser(self, *, fx_enabled: bool) -> TouchPatchBrowser:
         scanner = mock.Mock()

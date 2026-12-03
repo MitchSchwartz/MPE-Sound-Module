@@ -7,6 +7,9 @@
 set -euo pipefail
 
 UNIT=mpe-looper-session.service
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/engine-switch-check.sh
+source "$here/lib/engine-switch-check.sh"
 WAIT_S="${MPE_LOOPER_SESSION_STOP_WAIT_S:-20}"
 SETTLE_S="${MPE_LOOPER_SESSION_ALSA_SETTLE_S:-4}"
 
@@ -40,6 +43,15 @@ sudo systemctl start "$UNIT"
 sleep 6
 
 if ! systemctl is-active --quiet "$UNIT"; then
+    # Switched off by the owner: the unit's gate skipped the start (Result
+    # exec-condition) and the authority agrees. No session, so nothing is
+    # running old code. Both must hold: a gate that skipped for another reason,
+    # or an off switch with a unit that failed some other way, is still a FAIL.
+    if [ "$(systemctl show -p Result --value "$UNIT" 2>/dev/null)" = exec-condition ] \
+        && mpe_engine_switched_off looper; then
+        echo "restart-looper-session: looper switched off by owner. Nothing is running old code."
+        exit 0
+    fi
     # 69 = no APC connected (patch_browser/apc_presence.py APC_ABSENT_EXIT).
     # The session checked the card list and stopped on purpose. udev starts it
     # when an APC is plugged in. That is a correct state, not a failed restart.
@@ -59,7 +71,6 @@ if [ -r "${MPE_SEQ_CLIENTS:-/proc/asound/seq/clients}" ]; then
     # The bench names its ALSA clients with its pid; systemd knows the pid.
     # The parser lives in midi_subscription.py so there is one of it.
     bench_pid="$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null || echo 0)"
-    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     if [ "${bench_pid:-0}" != 0 ] && python3 "$here/sooperlooper/midi_subscription.py" \
         --pid "$bench_pid" --device APC; then
         echo "restart-looper-session: PASS — session pid $bench_pid holds the APC"

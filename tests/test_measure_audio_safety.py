@@ -163,9 +163,15 @@ class TestPatchLoadKeepsDeviceTrim(unittest.TestCase):
 
     def test_the_script_routes_through_the_ui_volume_path(self):
         module = _load_script("load-patch-osc.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            patch_file = Path(tmp) / "Lead.fxp"  # Surge's loader takes only a Surge patch (`is_surge_patch`)
+            patch_file.write_text("x")
+            self._run_script_routes(module, patch_file)
+
+    def _run_script_routes(self, module, patch_file):
         with (
             mock.patch.object(module, "ui_running", return_value=None),
-            mock.patch.object(sys, "argv", ["load-patch-osc.py", __file__]),
+            mock.patch.object(sys, "argv", ["load-patch-osc.py", str(patch_file)]),
             mock.patch("patch_browser.patch_loader.PatchLoader", return_value=self.loader),
             mock.patch.object(measure_patch, "device_mode_active", return_value=True),
             mock.patch("patch_browser.ui_prefs.load_volume_level", return_value=0.2),

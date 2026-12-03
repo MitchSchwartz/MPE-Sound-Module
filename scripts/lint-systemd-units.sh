@@ -59,4 +59,23 @@ require_not_in "$jackd" "ExecCondition=" "jackd must not gate on engine conditio
 cond_script="${ROOT}/scripts/jackd-engine-condition.sh"
 [ ! -f "$cond_script" ] || fail "retired jackd-engine-condition.sh must stay deleted"
 
+[ -x "${ROOT}/scripts/engine-gate.sh" ] || fail "scripts/engine-gate.sh must exist and be executable: a missing gate skips every engine unit silently"
+
+# Engine units carry exactly the gate for their engine (authority: engine_switch.UNITS),
+# and no other unit does. sl-watchdog is deliberately not one of them: it always runs.
+gated=""
+for engine in sampler looper; do
+    while IFS= read -r unit; do
+        [ -n "$unit" ] || continue
+        gated="$gated $unit"
+        require_in "${CONFIG}/${unit}.service" \
+            "ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh ${engine}" "${unit}: engine gate"
+    done < <(python3 -I "${ROOT}/patch_browser/engine_switch.py" units "$engine")
+done
+for f in "${CONFIG}"/*.service; do
+    unit="$(basename "$f" .service)"
+    case " $gated " in *" $unit "*) continue ;; esac
+    require_not_in "$f" "engine-gate.sh" "only engine units may carry the engine gate"
+done
+
 ok "unit invariants"

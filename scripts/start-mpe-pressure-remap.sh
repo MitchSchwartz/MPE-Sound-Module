@@ -18,12 +18,20 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && 
 source "$SCRIPT_DIR/lib/paths.sh"
 
 ROUTE_CLASSIC="${MPE_ROUTE_CLASSIC:-0}"
-SAMPLER="${MPE_SAMPLER:-0}"
+# shellcheck source=lib/audio-engine.sh
+source "$SCRIPT_DIR/lib/audio-engine.sh"
+# shellcheck source=lib/engine-switch-check.sh
+source "$SCRIPT_DIR/lib/engine-switch-check.sh"
 
 # A sampler source is as good a reason to run as a classic keyboard: the
 # daemon waits for the device and routes it to FluidSynth, with no ROLI needed.
+# The question is whether this unit HAS a sampler, never whether the owner has
+# it switched on: the daemon follows that switch while it runs (a route to an
+# off sampler plays Surge and returns when the sampler comes back), and this
+# unit has Restart=no, so exiting here would leave controllers unrouted until
+# the next reboot.
 if { [ "$ROUTE_CLASSIC" != "0" ] && [ -n "$ROUTE_CLASSIC" ]; } \
-        || { [ "$SAMPLER" != "0" ] && [ -n "$SAMPLER" ]; }; then
+        || ! mpe_engine_unprovisioned sampler; then
     # Any controller will do, and the daemon waits for one rather than
     # exiting -- so blocking 15 s here for a ROLI that may never appear buys
     # nothing and delays a classic-only startup.

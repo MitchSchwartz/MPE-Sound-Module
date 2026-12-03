@@ -3,11 +3,10 @@ Description=MPE sample player (FluidSynth as a JACK client beside Surge XT)
 After=mpe-jackd.service surge-xt-cli.service
 Wants=mpe-jackd.service
 PartOf=mpe-jackd.service
-# Opt-in, and in NEITHER list in install-units.sh — same reasoning as
-# mpe-live-monitor: start-sampler.sh gates on MPE_SAMPLER and exits 0 when off
-# (or when the soundfont is missing), so leaving it enabled is safe, while
-# listing it in DISABLED would `systemctl disable` it on every deploy with the
-# flag still set. Enable only after MPE_SAMPLER=1 in /etc/mpe/mpe.env.
+# Enabled constantly (install-units.sh ENABLED, mpe_enable_core_services). Whether
+# it runs is the owner's switch: engine-gate.sh below asks
+# patch_browser/engine_switch.py, which also answers "not provisioned" while
+# MPE_SAMPLER is unset or 0 in /etc/mpe/mpe.env.
 
 [Service]
 Type=simple
@@ -18,6 +17,8 @@ RuntimeDirectory=mpe
 RuntimeDirectoryPreserve=yes
 LimitRTPRIO=95
 LimitMEMLOCK=infinity
+# Skipped, not failed, while switched off from the touch UI (engine_switch.py).
+ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh sampler
 ExecStart=@MPE_MODULE_REPO@/scripts/start-sampler.sh
 # Wiring the engine's outputs is the routing authority's job, done by the
 # script below (also run once at start by start-sampler.sh). Running it on stop

@@ -40,7 +40,28 @@ ENABLED=(
     # The trunk's level stage (start-mpe-fx-host.sh): every patch's
     # normalization and the trim-mode Vol fader live in it.
     mpe-fx-host
+    # The engine units (mpe-sampler, mpe-sooperlooper) are added below, from the
+    # authority's list. They are enabled CONSTANTLY: whether an engine runs is the
+    # owner's switch, not systemd's enable state (patch_browser/engine_switch.py is
+    # the one authority, asked by scripts/engine-gate.sh as each unit's
+    # ExecCondition). With no owner choice an engine takes
+    # its default from engine_switch.DEFAULTS. `mpe looper on` (or the touch UI
+    # toggle) survives a reboot, and enable state is no longer a second switch
+    # that can disagree with the first.
+    # The always-on watchdog is appended below with the engine units: both are
+    # the authority's to name (engine_switch.WATCHDOG_UNIT, UNITS).
+    # mpe-looper-session is not here: udev starts it when an APC is plugged in
+    # (config/99-apc-looper.rules), and it has no [Install] section. See DISABLED.
 )
+
+# shellcheck source=lib/engine-switch-check.sh
+source "$ROOT/scripts/lib/engine-switch-check.sh"
+mapfile -t _ENGINE_ENABLE < <(mpe_engine_enable_units "$ROOT/config")
+if [ "${#_ENGINE_ENABLE[@]}" -eq 0 ]; then
+    echo "ERROR: patch_browser/engine_switch.py listed no engine units to enable." >&2
+    exit 1
+fi
+ENABLED+=("${_ENGINE_ENABLE[@]}" "$(mpe_engine_watchdog_unit)")
 
 # Installed but deliberately NOT enabled. Present so the file exists for manual
 # start or for a future profile that turns them on.
@@ -68,26 +89,6 @@ DISABLED=(
     # Phase 3M 2026-08-18: bench + HUD merged into mpe-looper-session.service.
     mpe-apc-bench
     sl-hud-monitor
-    # The looper stack — installed, supervised, but NOT started at boot as of
-    # 2026-08-18.
-    #
-    # CAVEAT: the measurement that motivated this is VOID. It was taken while
-    # surge-watchdog's jack_lsp probe was the real xrun source (35/min); the run that
-    # blamed the looper had stopped the looper AND both watchdogs together. With the
-    # probe fixed (0f9875c) the appliance measures 0 xruns/min. The looper's own cost
-    # has NOT been re-measured and may be negligible.
-    #
-    # Left opt-in deliberately: it is the state Mitch gigged on, and re-enabling it is
-    # one command. Re-measure with scripts/midi-load.py before this counts against the
-    # SooperLooper adopt/kill verdict (D15).
-    # See docs/measurements/crackle-root-cause-2026-08-18.md.
-    #
-    # They still exist, still have Restart=always, and still self-repair once started
-    # (the 2026-08-17 six-hour outage stays fixed). They simply do not come up on their
-    # own, so the instrument boots clean and looping is an explicit choice:
-    #   mpe looper on   ->  systemctl start mpe-sooperlooper mpe-looper-session sl-watchdog
-    # See Documents/DECISIONS.md 2026-08-18 and DIRECTION.md D15 (adopt/kill verdict).
-    mpe-sooperlooper
     # mpe-looper-session has no [Install] section since 2026-10-11. udev
     # starts it when an APC is plugged in (config/99-apc-looper.rules). It
     # stays in this list because `systemctl disable` removes the leftover
@@ -95,7 +96,6 @@ DISABLED=(
     # Without that, the unit would still start at boot with no APC (one
     # clean exit 69, no restart loop, but a start for nothing).
     mpe-looper-session
-    sl-watchdog
     # Phase 1 snapshot publisher. Installed, not started: measured at 0.39% of a
     # core at 1 Hz — see docs/measurements/systemd-liveness-cost-2026-08-19.md —
     # which clears criterion 7 comfortably. But it is a new always-on poll on an
@@ -209,14 +209,18 @@ fi
 # shape, so the guard was blind on the unit it was written alongside.
 echo "Checking ExecStart targets of units about to be enabled ..."
 missing_exec=0
-for u in "${ENABLED[@]}"; do
+# mpe-looper-session is udev-started, not enabled, but it carries the engine
+# gate like the rest, so a missing gate must warn for it too.
+for u in "${ENABLED[@]}" mpe-looper-session; do
     # The RENDERED copy — the template's @MPE_MODULE_REPO@ is not a path on disk,
     # so checking the template would warn on every unit and mean nothing.
-    # Every Exec* line, not just ExecStart. An ExecStartPre pointing at a missing
+    # Every Exec* line, not just ExecStart. ExecCondition counts: a gate that is
+    # missing or not executable makes systemd skip the unit with nothing failed
+    # (the ghost-unit pattern), so engine-gate.sh is checked like any start path. An ExecStartPre pointing at a missing
     # script fails the unit exactly as hard as a missing ExecStart, and this guard
     # was blind to it -- which is how a `-`-less ExecStartPre could have thrashed
     # mpe-jackd forever with nothing reporting it.
-    exec_lines="$(sed -n 's/^Exec\(Start\|StartPre\|StartPost\|Stop\|StopPost\|Reload\)=//p' \
+    exec_lines="$(sed -n 's/^Exec\(Condition\|Start\|StartPre\|StartPost\|Stop\|StopPost\|Reload\)=//p' \
         "$RENDER_TMP/$u.service")"
     [ -n "$exec_lines" ] || continue
   while IFS= read -r exec_line; do
@@ -286,5 +290,6 @@ done
 echo ""
 echo "Done. Units installed but NOT started — this script does not restart audio."
 echo "Start the graph deliberately:"
-echo "  sudo systemctl start mpe-jackd surge-xt-cli sl-watchdog"
+echo "  sudo systemctl start mpe-jackd surge-xt-cli"
+echo "The looper is the owner's switch, not an enable state: mpe looper on|off."
 echo "Verify:  mpe jack status   (expect xruns: 0)"

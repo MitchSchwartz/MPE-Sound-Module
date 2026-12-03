@@ -22,7 +22,6 @@ LOOPER_GUARD_MESSAGE = (
 
 ENGINE_NAME = "jack"
 VALID_ENGINE_STATES = frozenset({"ok", "recovering", "failed"})
-VALID_LOOPER_LABELS = frozenset({"guarded", "enabled", "off"})
 
 ENGINE_STATE_FILE = Path("/run/mpe/engine.state")
 RECONCILE_STATE_FILE = Path("/run/mpe/engine-reconcile.state")
@@ -437,7 +436,7 @@ def engine_hud_should_show(state: dict[str, str] | None) -> bool:
     """Header badge when runtime state is published or looper is guarded."""
     if not state:
         return False
-    if state.get("looper") == "guarded":
+    if state.get("guard") == "on":
         return True
     engine = state.get("engine") or state.get("active")
     status = state.get("state")
@@ -457,7 +456,7 @@ def engine_hud_label(state: dict[str, str] | None) -> str:
         parts.append(str(active)[:4].upper())
     if status in VALID_ENGINE_STATES and status != "ok":
         parts.append(status[:3])
-    if state.get("looper") == "guarded":
+    if state.get("guard") == "on":
         parts.append("L⛔")
     return "·".join(parts) if parts else ""
 
@@ -471,6 +470,6 @@ def engine_hud_semantic(state: dict[str, str] | None) -> str:
         return "danger"
     if status == "recovering":
         return "accent"
-    if state.get("looper") == "guarded":
+    if state.get("guard") == "on":
         return "accent"
     return "muted"

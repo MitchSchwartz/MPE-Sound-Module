@@ -1,6 +1,9 @@
 #!/bin/bash
 # Enable/restart the correct patch browser UI based on MPE_UI_MODE (oled | touch).
 
+# shellcheck source=engine-switch-check.sh
+source "${BASH_SOURCE[0]%/*}/engine-switch-check.sh"
+
 _mpe_ui_mode_normalized() {
     case "${MPE_UI_MODE:-oled}" in
         touch) echo touch ;;
@@ -129,6 +132,19 @@ mpe_enable_core_services() {
     sudo systemctl enable --now surge-poly-governor.service 2>/dev/null || true
     sudo systemctl enable --now surge-xt-cli.service 2>/dev/null || true
     sudo systemctl enable surge-watchdog.service 2>/dev/null || true
+    # The engine units are enabled constantly, as install-units.sh does, from the
+    # same list (the authority's): the owner's switch (engine_switch.py, asked by
+    # engine-gate.sh) decides whether they run. mpe-looper-session is udev-started
+    # and has no [Install], so the list leaves it out.
+    local engine_units=() _eu
+    while IFS= read -r _eu; do engine_units+=("$_eu.service"); done \
+        < <(mpe_engine_enable_units "$MPE_MODULE_REPO/config")
+    if [ "${#engine_units[@]}" -eq 0 ]; then
+        echo "WARNING: no engine units to enable (patch_browser/engine_switch.py all-units gave none)" >&2
+    fi
+    engine_units+=("$(mpe_engine_watchdog_unit).service")
+    sudo systemctl enable "${engine_units[@]}" 2>/dev/null || true
+    mpe_engine_gate_present "$MPE_MODULE_REPO" || true
     mpe_enable_patch_browser_ui
 }
 

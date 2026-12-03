@@ -21,6 +21,10 @@ UNIT = "mpe-restart-bench.service"
 
 RESULT_MAX_BYTES = 8192
 
+# "off" is a unit the owner switched off (engine_switch): deliberately not
+# restarted, so not a failure and not something to toast about.
+OK_STATUSES = frozenset({"ok", "off"})
+
 # How recently the sequence must have finished for its outcome to be worth
 # showing on startup. Longer than the sequence takes (~11 s measured), short
 # enough that an ordinary reboot hours later does not resurrect a stale toast.
@@ -53,7 +57,7 @@ class RestartBenchResult:
 
     @property
     def failed_units(self) -> list[str]:
-        return sorted(name for name, status in self.units.items() if status != "ok")
+        return sorted(name for name, status in self.units.items() if status not in OK_STATUSES)
 
     def is_fresh(self, now: float) -> bool:
         return self.complete and 0 <= (now - self.finished) <= FRESH_WINDOW_S

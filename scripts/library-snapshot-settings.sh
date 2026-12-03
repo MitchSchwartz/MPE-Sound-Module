@@ -73,11 +73,13 @@ _classify() {
     case "$1" in
         .patch_browser_favorites.json|.patch_browser_fx.json|.patch_browser_hold.json|\
 .patch_browser_metadata.json|.patch_browser_normalization.json|.patch_browser_pressure.json|\
+.patch_browser_sampler_favorites.json|.patch_browser_sampler_metadata.json|\
+.patch_browser_sampler_preset_fx.json|.patch_browser_sampler_preset_hold.json|.patch_browser_sampler_preset_norm.json|\
 .patch_browser_ui.json|.patch_browser_volume.json|.mpe_sl_hud_state.json)
             KIND=synced NAME="${1#.}" ;;
         ".local/share/Surge XT")
             KIND=synced NAME=SurgeXTUserDefaults.xml LIVE="$1/SurgeXTUserDefaults.xml" ;;
-        .patch_browser_device_volume.json|.patch_browser_brightness.json)
+        .patch_browser_device_volume.json|.patch_browser_brightness.json|.patch_browser_midi_routing.json|.patch_browser_sampler_soundfont|.patch_browser_engines_off)
             KIND=device NAME="${1#.}" ;;
         /etc/mpe/mpe.env)
             KIND=device NAME=mpe.env ;;
@@ -93,6 +95,11 @@ _live_override() {
         .patch_browser_pressure.json) v="${MPE_PRESSURE_FILE:-}" ;;
         .patch_browser_normalization.json) v="${MPE_NORMALIZATION_FILE:-}" ;;
         .patch_browser_favorites.json) v="${MPE_FAVORITES_INDEX_FILE:-}" ;;
+        .patch_browser_sampler_favorites.json) v="${MPE_SAMPLER_FAVORITES_FILE:-}" ;;
+        .patch_browser_sampler_metadata.json) v="${MPE_SAMPLER_METADATA_FILE:-}" ;;
+        .patch_browser_sampler_preset_fx.json) v="${MPE_SAMPLER_PRESET_FX_FILE:-}" ;;
+        .patch_browser_sampler_preset_hold.json) v="${MPE_SAMPLER_PRESET_HOLD_FILE:-}" ;;
+        .patch_browser_sampler_preset_norm.json) v="${MPE_SAMPLER_PRESET_NORM_FILE:-}" ;;
     esac
     [ -n "$v" ] && printf '%s' "${v/#\~/$HOME}"
     return 0
@@ -185,9 +192,16 @@ while IFS= read -r entry; do
             echo "  kept old: $BACKUP_DIR/$LIVE"
         fi
         _copy "$src" "$dest"
+        [ "$NAME" = patch_browser_engines_off ] && ENGINES_RESTORED=1
     fi
     count=$((count + 1))
 done < <(_entries)
+
+if [ "${ENGINES_RESTORED:-0}" = 1 ] && [ "$DRY" = 0 ] && [ "$DEST_IS_LIVE" = 1 ]; then
+    # shellcheck source=lib/engine-switch-check.sh
+    source "$SCRIPT_DIR/lib/engine-switch-check.sh"
+    mpe_engine_publish
+fi
 
 if [ "$DIRECTION" = out ] && [ "$DRY" = 0 ] && [ -d "$SETTINGS" ]; then
     _credential_scan_tree "$SETTINGS"

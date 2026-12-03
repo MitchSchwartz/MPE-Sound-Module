@@ -11,11 +11,13 @@ from unittest import mock
 if "pygame" not in __import__("sys").modules:
     __import__("sys").modules["pygame"] = mock.MagicMock()
 
+from patch_browser.nav_session import NavSessionsMixin
 from patch_browser.touch_browser_prefs import TouchBrowserPrefsMixin
 
 
-class _AudioHost(TouchBrowserPrefsMixin):
+class _AudioHost(NavSessionsMixin, TouchBrowserPrefsMixin):
     def __init__(self) -> None:
+        self._init_nav_sessions()
         self._audio_profile_switching = False
         self._audio_profile_switch_target = None
         self._audio_profile_switch_started = 0.0
@@ -28,7 +30,7 @@ class _AudioHost(TouchBrowserPrefsMixin):
         self._surge_liveness_initialized = False
         self.surge_monitor = mock.Mock()
         self.surge_monitor.last_check_time = 0.0
-        self.scanner = mock.Mock()
+        self.surge_scanner = mock.Mock()
         self.loaded_patch_info = None
         self.toast_message = ""
         self.toast_until = 0.0

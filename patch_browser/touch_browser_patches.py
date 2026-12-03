@@ -8,14 +8,14 @@ from pathlib import Path
 
 import pygame
 
-from patch_browser.all_patches_index import build_flat_patch_list
 from patch_browser.dsi_splash import boot_animation_phase
 from patch_browser.favorites_sections import HEADER_KIND, favorite_row_key, section_starts, sectioned_entries
 from patch_browser.instrument_filter import (
     filter_patches_by_instrument,
     patches_in_browse_subtree,
 )
-from patch_browser.patch_scanner import favorites_display_name, favorites_folder_matches
+from patch_browser.patch_identity import is_surge_patch
+from patch_browser.patch_scanner import favorites_display_name
 from patch_browser.patch_sidecar_key import clear_path_caches
 from patch_browser.touch_ui_constants import (
     ALL_PATCHES_ROW_HEIGHT,
@@ -27,6 +27,19 @@ from patch_browser.touch_ui_constants import (
 from patch_browser.jump_strip import scrub_fraction, section_cell_at
 from patch_browser.touch_ui_enums import LeftNavMode
 
+
+
+def _same_item(a: dict, b: dict) -> bool | None:
+    """Whether two rows are the same item: by stable key when both have one
+    (a SoundFont's presets share one file, so the path cannot tell them
+    apart), else by path. None when neither says."""
+    ka, kb = a.get("stable_key"), b.get("stable_key")
+    if ka and kb:
+        return ka == kb
+    pa, pb = a.get("path"), b.get("path")
+    if pa and pb:
+        return pa == pb
+    return None
 
 class TouchBrowserPatchesMixin:
     """Mixin — expects TouchPatchBrowser host attributes."""
@@ -91,34 +104,34 @@ class TouchBrowserPatchesMixin:
         if not (pid_changed or recovered):
             return
 
-        patch = self.loaded_patch_info or self._pending_last_patch
+        patch = self.surge_session.loaded_patch_info or self._pending_last_patch
         if patch:
             self._queue_patch_reload(patch, delay_s=1.0, toast=False)
 
     def _bootstrap_patches(self) -> None:
-        last = self.scanner.load_last_patch()
+        """Boot restore: Surge's last patch, into Surge's session."""
+        session = self.surge_session
+        scanner = self.surge_scanner
+        last = scanner.load_last_patch()
         if last:
             category_path = Path(last["patch_path"]).parent
-            quick = self.scanner.quick_scan_category(category_path)
+            quick = scanner.quick_scan_category(category_path)
             if quick:
-                self.scanner.patches[last["category"]] = quick
-                self.categories = [last["category"]]
-                self.browse_folder_index = 0
-                self.loaded_folder_index = 0
-                self.left_nav_mode = LeftNavMode.PATCHES
-                self.detail_patch = {
+                scanner.patches[last["category"]] = quick
+                session.categories = [last["category"]]
+                session.open_on({
                     "name": Path(last["patch_path"]).stem,
                     "category": last["category"],
                     "path": last["patch_path"],
-                }
+                })
                 if self._try_load_patch_path(last["patch_path"], last["category"]):
-                    self.loaded_patch_info = dict(self.detail_patch)
+                    session.loaded_patch_info = dict(session.detail_patch)
                     self._apply_volume(self.volume_level, persist=False)
                     self._sync_pressure_live()
                     self._note_surge_patch_load_success()
                     self._layout()
                 else:
-                    self._queue_patch_reload(self.detail_patch)
+                    self._queue_patch_reload(session.detail_patch)
                     self._layout()
         self._refresh_lists(scroll_to_selection=True)
 
@@ -129,13 +142,13 @@ class TouchBrowserPatchesMixin:
         *,
         stable_key: str | None = None,
     ) -> bool:
-        if not self._surge_ready_for_patch_load():
+        if not self._surge_ready_for_patch_load() or not is_surge_patch(patch_path, stable_key):
             return False
         return bool(self.loader.load_patch(patch_path, stable_key=stable_key))
 
     def _reload_loaded_patch_after_norm_change(self) -> bool:
         """Re-load the current patch so Surge + normalization baseline stay in sync."""
-        loaded = self.loaded_patch_info
+        loaded = self.surge_session.loaded_patch_info
         if not loaded or not self.loader.osc_enabled:
             return False
         if not self._try_load_patch_path(
@@ -159,8 +172,9 @@ class TouchBrowserPatchesMixin:
             patch["category"],
             stable_key=patch.get("stable_key"),
         ):
-            self.loaded_patch_info = dict(patch)
-            self.detail_patch = dict(patch)
+            surge = self.surge_session
+            surge.loaded_patch_info = dict(patch)
+            surge.detail_patch = dict(patch)
             if getattr(self, "_profile_switch_reload_active", False):
                 if not getattr(self, "_profile_switch_sent_once", False):
                     self._profile_switch_sent_once = True
@@ -175,7 +189,8 @@ class TouchBrowserPatchesMixin:
             self._pending_last_patch = None
             self._apply_volume(self.volume_level, persist=False)
             self._sync_pressure_live()
-            self._refresh_lists(scroll_to_selection=True)
+            if self.session is surge:  # another tab's list is not scrolled to Surge's patch
+                self._refresh_lists(scroll_to_selection=True)
             self._layout()
             self._note_surge_patch_load_success()
             if getattr(self, "_pending_load_toast", True):
@@ -184,46 +199,45 @@ class TouchBrowserPatchesMixin:
         else:
             self._pending_load_next = time.time() + 2.0
     def _rebuild_all_patches_index(self) -> None:
-        self.all_patches_flat, self.all_patches_letter_index = build_flat_patch_list(
-            self.scanner
-        )
+        self.all_patches_flat, self.all_patches_letter_index = self.provider.flat_patch_list()
 
     def _apply_scan_results(self) -> None:
         # Sidecar key lookup memoises resolved patch paths for the frame loop; a rescan
         # is the point where those paths may have changed (see patch_sidecar_key).
         clear_path_caches()
         with self._scan_lock:
-            self.categories = self.scanner.get_categories()
-            if self.loaded_patch_info:
-                try:
-                    self.loaded_folder_index = self.categories.index(
-                        self.loaded_patch_info["category"]
-                    )
-                except ValueError:
-                    pass
-                self.loaded_inner_segments = self._patch_inner_segments(
-                    self.loaded_patch_info
-                )
-            self._rebuild_all_patches_index()
+            for engine, provider in self.providers.items():
+                # A catalog still scanning is taken when it finishes (`_scan_dirty` again).
+                if provider.catalog.scan_complete.is_set():
+                    self._sync_session_catalog(engine)
+                    session = self.sessions[engine]
+                    session.all_patches_flat, session.all_patches_letter_index = provider.flat_patch_list()
+        # A scan that finishes after the first refresh: the playing preset's
+        # setup waits on the catalog (`EngineProvider.refresh`).
+        self._refresh_engine_slots(force=True)
+        surge = self.surge_session
         self._refresh_lists()
-        if not self.categories:
+        if not surge.categories:
             self._toast("No patches found — check Surge patch symlinks", 4.0)
     def _start_background_scan(self) -> None:
-        def worker() -> None:
-            self.scanner.scan_patches_background()
-            self.scanner.wait_for_scan(timeout=120)
+        def worker(provider) -> None:
+            provider.start_scan()
+            provider.catalog.wait_for_scan(timeout=120)
             self._scan_dirty = True
 
-        threading.Thread(target=worker, daemon=True, name="TouchScanSync").start()
+        for engine, provider in self.providers.items():
+            threading.Thread(
+                target=worker, args=(provider,), daemon=True, name=f"TouchScanSync-{engine}"
+            ).start()
     def _wait_for_initial_scan(self) -> None:
-        if self.scanner.scan_complete.is_set():
+        if self.surge_scanner.scan_complete.is_set():
             self._apply_scan_results()
             return
 
         start = time.monotonic()
         clock = pygame.time.Clock()
         max_wait = 8.0
-        while not self.scanner.scan_complete.is_set():
+        while not self.surge_scanner.scan_complete.is_set():
             elapsed = time.monotonic() - start
             boot_elapsed = time.monotonic() - getattr(
                 self, "_boot_splash_started", start
@@ -233,11 +247,11 @@ class TouchBrowserPatchesMixin:
             )
             if elapsed >= max_wait:
                 break
-            if self.scanner.wait_for_scan(timeout=0.15):
+            if self.surge_scanner.wait_for_scan(timeout=0.15):
                 break
             clock.tick(30)
 
-        if self.scanner.scan_complete.is_set():
+        if self.surge_scanner.scan_complete.is_set():
             self._apply_scan_results()
         else:
             print("Patch scan still running — list will update when complete")
@@ -306,13 +320,17 @@ class TouchBrowserPatchesMixin:
             if not self._patch_passes_instrument_filter(patch):
                 continue
             patch_entries.append({"kind": "patch", "patch": patch, "label": patch["name"]})
-        if not favorites_folder_matches(category):
+        if not self.provider.sectioned(category):
             return entries + patch_entries
-        # Favorites: instrument sections under header rows, in the one list.
+        # Sectioned folders: instrument sections under header rows, in the one list.
         sections = self.scanner.favorite_sections([e["patch"] for e in patch_entries])
         for entry in patch_entries:
-            # The header names the instrument; the row drops its subtitle line.
+            # The header names the instrument; the row drops its subtitle line,
+            # except where the provider has one to tell two rows apart.
             entry["sectioned"] = True
+            subtitle = self.provider.row_subtitle(entry["patch"])
+            if subtitle:
+                entry["subtitle"] = subtitle
         return entries + sectioned_entries(
             patch_entries,
             lambda patch: sections[favorite_row_key(patch)],
@@ -361,14 +379,11 @@ class TouchBrowserPatchesMixin:
     def _patch_list_index(self, patches: list[dict], patch: dict | None) -> int | None:
         if not patch:
             return None
-        target_path = patch.get("path")
-        target_key = patch.get("stable_key")
         for i, candidate in enumerate(patches):
-            if target_path and candidate.get("path") == target_path:
+            same = _same_item(candidate, patch)
+            if same:
                 return i
-            if target_key and candidate.get("stable_key") == target_key:
-                return i
-            if (
+            if same is None and (
                 candidate.get("name") == patch.get("name")
                 and candidate.get("category") == patch.get("category")
                 and self._patch_inner_segments(candidate) == self._patch_inner_segments(patch)
@@ -382,10 +397,7 @@ class TouchBrowserPatchesMixin:
         for i, entry in enumerate(self._browse_nav_entries):
             if entry["kind"] != "patch":
                 continue
-            candidate = entry["patch"]
-            if candidate.get("path") and candidate.get("path") == patch.get("path"):
-                return i
-            if candidate.get("stable_key") and candidate.get("stable_key") == patch.get("stable_key"):
+            if _same_item(entry["patch"], patch):
                 return i
         return None
 
@@ -476,34 +488,44 @@ class TouchBrowserPatchesMixin:
         self._layout_jump_strip()
         self._refresh_instrument_chips()
     def _load_patch(self, patch: dict) -> None:
+        """What tapping a row does: the active tab's provider decides, and the
+        browser shows what it answers."""
+        self._show_activation(self.provider.activate(patch))
+
+    def _show_activation(self, result) -> None:
+        """What a provider answered to a tap: its toast, its loader, and a fresh
+        layout when it changed its own session."""
+        if result.message:
+            self._toast(result.message, 3.0)
+        if result.load is not None:
+            self._begin_engine_load(result.load)
+        if result.needs_layout:
+            self._refresh_engine_slots(force=True)
+            self._layout()
+
+    def _load_surge_patch(self, patch: dict) -> bool:
+        """SurgeProvider.activate: load a Surge patch."""
+        if not is_surge_patch(item=patch):
+            self._toast("Not a Surge patch", 3)  # the backstop: Surge never gets a SoundFont preset
+            return False
         if not self.loader.osc_enabled:
             self._toast("OSC unavailable", 3)
-            return
+            return False
         if self.loader.load_patch(
             patch["path"],
             stable_key=patch.get("stable_key"),
         ):
-            self.loaded_patch_info = {
-                "name": patch["name"],
-                "category": patch["category"],
-                "path": patch["path"],
-                "stable_key": patch.get("stable_key"),
-                "inner_segments": list(self._patch_inner_segments(patch)),
-            }
-            self.detail_patch = dict(self.loaded_patch_info)
+            surge = self.surge_session
+            surge.mark_loaded(patch)
             self._pending_last_patch = None
-            self.scanner.save_last_patch(patch["category"], patch["path"])
+            self.surge_scanner.save_last_patch(patch["category"], patch["path"])
             self._note_surge_patch_load_success()
-            try:
-                self.loaded_folder_index = self.categories.index(patch["category"])
-            except ValueError:
-                pass
-            self.loaded_inner_segments = self._patch_inner_segments(patch)
             self._apply_volume(self.volume_level, persist=False)
             self._sync_pressure_live()
             self._layout()
-        else:
-            self._toast("Load failed", 3)
+            return True
+        self._toast("Load failed", 3)
+        return False
     def _enter_folder(self, index: int) -> None:
         if not self.categories:
             return
@@ -522,7 +544,30 @@ class TouchBrowserPatchesMixin:
             reset_list_scroll=True,
         )
 
+    def _all_is_open(self) -> bool:
+        """The nav header's All button is the open view: the A-Z list, or the
+        provider's All folder (the Sampler's "All presets")."""
+        if self.left_nav_mode == LeftNavMode.ALL_PATCHES:
+            return True
+        folder = self.provider.all_category()
+        return (
+            folder is not None
+            and self.left_nav_mode == LeftNavMode.PATCHES
+            and self._browse_category_name() == folder
+        )
+
     def _enter_all_patches(self) -> None:
+        folder = self.provider.all_category()
+        if folder is not None and folder in self.categories:
+            # An engine whose All is a folder (sectioned like favourites), not the A-Z list.
+            self._enter_nav_mode(
+                LeftNavMode.PATCHES,
+                browse_folder_index=self.categories.index(folder),
+                browse_inner_segments=(),
+                left_nav_collapsed=False,
+                reset_list_scroll=True,
+            )
+            return
         self._enter_nav_mode(
             LeftNavMode.ALL_PATCHES,
             left_nav_collapsed=False,

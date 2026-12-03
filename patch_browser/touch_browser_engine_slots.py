@@ -1,0 +1,240 @@
+"""The top bar's engine slots: one per registered engine the unit has.
+
+`engine_slots` decides how wide they are and each provider what its slot says;
+this mixin reads the small state files on change (an mtime stamp, no forks),
+lays the slots out beside the looper HUD, draws them, takes the taps, and shows
+what a provider answers to a tap or a Settings switch (its toast, its loader).
+
+With no second engine the bar is exactly the old single title block: no slot chrome,
+no rects, no tap targets.
+"""
+
+from __future__ import annotations
+
+import time
+
+import pygame
+
+from patch_browser import engine_slots as slots
+from patch_browser import engine_switch
+from patch_browser import midi_routing
+from patch_browser.engine_provider import LoadWatch, ToggleResult
+from patch_browser.geometry import Rect
+from patch_browser.touch_ui_constants import (
+    LOOPER_HUD_MIN_W,
+    LOOPER_HUD_TITLE_GAP,
+)
+from patch_browser.ui_text import wrap_text_lines
+
+ACTIVE_BG = (0x2A, 0x13, 0x40)
+ACTIVE_EDGE = (0xA4, 0x3B, 0xE6)
+DIM_BG = (0x1C, 0x1C, 0x1C)
+EDGE_W = 2  # drawn inset; 1.5 px rounds up so it reads on the 800x480 panel
+SLOT_PAD_X = 8
+STAT_INTERVAL_S = 0.5
+
+
+class TouchBrowserEngineSlotsMixin:
+    """Mixin — expects TouchPatchBrowser host attributes."""
+
+    def _init_engine_slots(self) -> None:
+        self.engine_slot_rects: dict[str, Rect] = {}
+        self._engine_slot_list: list[slots.Slot] = []
+        self._engine_slot_key = None
+        self._engine_slot_checked_at = -1e9
+        #: What each engine that opts in (`EngineProvider.playing`) played last.
+        self._engine_playing: dict[str, tuple] = {}
+        #: The Settings rows engines declare, by engine; laid out by the settings panel.
+        self.engine_toggle_rects: dict[str, Rect] = {}
+        #: (what is loading, deadline) while an engine loads what a tap asked for.
+        self._engine_load: tuple[LoadWatch, float] | None = None
+
+    # --- state -------------------------------------------------------------
+
+    def _refresh_engine_slots(self, *, force: bool = False, relayout: bool = True) -> None:
+        """Rebuild the slot text when something it shows changed. The stat calls
+        are throttled; the JSON reads happen only after a stamp moved."""
+        now = time.monotonic()
+        if not force and now - self._engine_slot_checked_at < STAT_INTERVAL_S:
+            return
+        self._engine_slot_checked_at = now
+        failure = slots.take_failure()
+        if failure:
+            self._toast(f"Engine switch failed ({failure})", 4.0)
+        from patch_browser.usb_audio_recovery import status_subtitle
+
+        providers = list(self.providers.values())
+        off_stamp = engine_switch.off_stamp()
+        key = (
+            midi_routing.store_stamp(),
+            midi_routing.store_stamp(midi_routing.LIVE_DEVICES_FILE),
+            status_subtitle() or None,
+            off_stamp,
+            tuple(p.slot_stamp() for p in providers),
+        )
+        if key == self._engine_slot_key and not force:
+            return
+        self._engine_slot_key = key
+        for provider in providers:
+            seen = provider.playing()
+            if seen is None:
+                continue
+            if seen != self._engine_playing.get(provider.engine, seen):
+                # A patch loaded (or restored at boot): that engine is what is being played.
+                self._set_active_engine(provider.engine)
+            self._engine_playing[provider.engine] = seen
+        live = midi_routing.read_live_devices()
+        hint = status_subtitle() or None
+        for switch in self.switches.values():
+            switch.refresh(live)
+        old = [(s.title, s.subtitle) for s in self._engine_slot_list]
+        for provider in providers:
+            provider.refresh(live)
+        self._engine_slot_list = slots.build_slots(providers, live, hint)
+        new = [(s.title, s.subtitle) for s in self._engine_slot_list]
+        if self.active_engine not in {s.engine for s in self._engine_slot_list}:
+            self._set_active_engine(providers[0].engine)  # this tab's slot is gone: leave it
+        # With one engine the old bar is untouched: no relayout on a patch
+        # change. With more, slot text sets the slot widths, so it relays out.
+        if relayout and old != new and (len(old) != len(new) or len(new) > 1):
+            self._layout()
+
+    def _set_active_engine(self, engine: str) -> None:
+        """The play screen and the navigator follow the engine: the tab's own
+        session (folder, selection, scroll) comes back as it was left, and the
+        mixer strip and the mod-wheel switch are laid out for it."""
+        if engine == self.active_engine:
+            return
+        self.session.scroll_pixels = float(self.nav_list.scroll_pixels)
+        self.active_engine = engine
+        first_visit = not self.session.categories
+        if first_visit:
+            self._sync_session_catalog(engine)
+        self._layout()
+        # Opening a tab for the first time scrolls to its playing row, as the boot restore does.
+        self._refresh_lists(scroll_to_selection=first_visit)
+        if not first_visit:
+            self.nav_list.set_scroll_pixels(self.session.scroll_pixels)
+
+    # --- loading feedback ------------------------------------------------------
+
+    def _begin_engine_load(self, watch: LoadWatch) -> None:
+        """The existing loader toast, "Loading <font>" with its dots; the right
+        panel is untouched and nothing waits on it."""
+        self._engine_load = (watch, time.monotonic() + watch.timeout_s)
+        self._start_loader_toast(watch.label)
+
+    def _poll_engine_load(self) -> None:
+        """One check a frame while an engine loads; the toast becomes a short
+        "Ready" when the engine says it has what was asked (`LoadWatch.ready`)."""
+        if self._engine_load is None:
+            return
+        watch, deadline = self._engine_load
+        if watch.ready():
+            self._engine_load = None
+            self._stop_loader_toast()
+            self._toast("Ready", 1.2)
+        elif time.monotonic() > deadline:
+            self._engine_load = None
+            self._stop_loader_toast()
+            self._toast(watch.timeout_message, 3.0)
+
+    # --- layout --------------------------------------------------------------
+
+    def _layout_engine_slots(self, right_cursor: int) -> int | None:
+        """Place the slots left of `right_cursor`. Returns the x where the
+        slots end (the looper HUD starts after it), or None with only one engine."""
+        self._refresh_engine_slots(force=True, relayout=False)
+        self.engine_slot_rects = {}
+        if len(self._engine_slot_list) < 2:
+            return None
+        x = self.status_title_x
+        hud_on = getattr(self, "show_looper_hud", True)
+        reserve = (LOOPER_HUD_MIN_W + LOOPER_HUD_TITLE_GAP) if hud_on else 0
+        naturals = [
+            max(self.font_md.size(s.title)[0], self.font_xs.size(s.subtitle)[0]) + SLOT_PAD_X * 2
+            for s in self._engine_slot_list
+        ]
+        widths = slots.slot_widths(right_cursor - x, naturals, reserve=reserve)
+        for slot, w in zip(self._engine_slot_list, widths):
+            self.engine_slot_rects[slot.engine] = Rect(
+                x, self.status_rect.y + 2, w, self.status_rect.h - 4
+            )
+            x += w + slots.SLOT_GAP
+        return x - slots.SLOT_GAP
+
+    # --- draw ------------------------------------------------------------------
+
+    def _engine_slots_visible(self) -> bool:
+        return bool(self.engine_slot_rects)
+
+    def _draw_engine_slots(self) -> None:
+        for slot in self._engine_slot_list:
+            rect = self.engine_slot_rects.get(slot.engine)
+            if rect is None:
+                continue
+            active = slot.engine == self.active_engine
+            pygame.draw.rect(
+                self.screen, ACTIVE_BG if active else DIM_BG, rect.pygame_rect, border_radius=8
+            )
+            if active:
+                pygame.draw.rect(
+                    self.screen, ACTIVE_EDGE,
+                    Rect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2).pygame_rect,
+                    width=EDGE_W, border_radius=7,
+                )
+            inner_w = max(1, rect.w - SLOT_PAD_X * 2)
+            title_color = self.theme.text if active else self.theme.muted
+            title = wrap_text_lines(self.font_md, slot.title, inner_w, max_lines=1)[0]
+            title_surf = self.font_md.render(title, True, title_color)
+            self.screen.blit(title_surf, (rect.x + SLOT_PAD_X, rect.y + 1))
+            sub = wrap_text_lines(self.font_xs, slot.subtitle, inner_w, max_lines=1)[0]
+            self.screen.blit(
+                self.font_xs.render(sub, True, self.theme.muted),
+                (rect.x + SLOT_PAD_X, rect.y + rect.h - self.font_xs.get_height() - 1),
+            )
+            label = self.font_xs.render(slot.label, True, ACTIVE_EDGE if active else self.theme.muted)
+            if title_surf.get_width() + label.get_width() + SLOT_PAD_X * 3 <= rect.w:
+                self.screen.blit(label, (rect.right - SLOT_PAD_X - label.get_width(), rect.y + 3))
+
+    # --- taps ------------------------------------------------------------------
+
+    def _engine_slot_hit(self, pos: tuple[int, int]) -> str | None:
+        for engine, rect in self.engine_slot_rects.items():
+            if rect.contains(*pos):
+                return engine
+        return None
+
+    def _engine_slot_tap(self, pos: tuple[int, int]) -> bool:
+        """True when the tap landed on a slot (and was handled)."""
+        engine = self._engine_slot_hit(pos)
+        if engine is None:
+            return False
+        self._set_active_engine(engine)
+        return True
+
+    # --- engine switches (Settings) -----------------------------------------------
+
+    def _engine_toggles(self) -> list:
+        """(engine, SettingsToggle) for each engine that has a Settings row: the
+        providers', then the tabless switches' (the Looper)."""
+        found = ((e.engine, e.settings_toggle()) for e in (*self.providers.values(), *self.switches.values()))
+        return [(engine, toggle) for engine, toggle in found if toggle is not None]
+
+    def _toggle_engine(self, engine: str) -> None:
+        """A Settings engine row was tapped: the engine switches, the browser
+        shows what it answers."""
+        toggle = {**self.providers, **self.switches}[engine].settings_toggle()
+        if toggle is None:
+            return
+        self._show_toggle(toggle.toggle())
+
+    def _show_toggle(self, result: ToggleResult) -> None:
+        if result.message:
+            self._toast(result.message, 3.0 if result.failed else 1.5)
+        if result.cancel_load:
+            self._engine_load = None
+            self._stop_loader_toast()
+        if result.load is not None:
+            self._begin_engine_load(result.load)
+        self._engine_slot_key = None

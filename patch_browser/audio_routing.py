@@ -38,8 +38,10 @@ THE RULES
     instrument this rule was first written to catch.
   * **The sampler** (FluidSynth, `mpe-sampler`) is not Surge's signal and is
     not part of the trunk. When its client is on the graph its two outputs go
-    straight to `system:playback_N`: not through the FX host, not through the
-    live monitor, not into the loop inputs, not metered. It is invisible to
+    straight to `system:playback_N`, and to the OUT meter's inputs (summed
+    there with the trunk the meter taps itself, so the meter reads what leaves
+    the box): not through the FX host, not through the live monitor, not into
+    the loop inputs. It is invisible to
     every rule above -- `surge_paths`, `fanout_source` and the monitor/trunk
     "carrying" tests only ever look at Surge's and the inserts' ports.
   * **Exactly one path** from Surge to each destination. Two -- direct and
@@ -91,6 +93,9 @@ MONITOR_INSERT = "mpe-live-monitor"
 SAMPLER_CLIENT = "mpe-sampler"
 #: FluidSynth's stereo pair, named by the driver, not by us.
 SAMPLER_PORTS = {1: "left", 2: "right"}
+#: The OUT meter (native/mpe-peak-meter, a JACK leaf). It taps the trunk itself;
+#: the sampler is added to its inputs here, where JACK sums it with that tap.
+METER_CLIENT = "mpe-peak-meter"
 #: 15 usable max -- see scripts/sooperlooper/sl_limits.py.
 LOOPS_DEFAULT = 15
 
@@ -127,6 +132,10 @@ class Topology:
 
 def sampler_out(ch: int) -> str:
     return f"{SAMPLER_CLIENT}:{SAMPLER_PORTS[ch]}"
+
+
+def meter_in(ch: int) -> str:
+    return f"{METER_CLIENT}:in_{ch}"
 
 
 def insert_in(client: str, ch: int) -> str:
@@ -315,20 +324,27 @@ def plan(graph: Graph, topo: Topology, *, scope: str = "fanout") -> list[tuple[s
 
 
 def sampler_edges(graph: Graph) -> list[tuple[str, str]]:
-    """The sampler's own edges: its outputs onto playback, once.
+    """The sampler's own edges: its outputs onto playback, and onto the OUT
+    meter's inputs, each once.
 
     Only when its client is on the graph (an empty, unknown graph is not
     evidence of one), and never beside an edge already there. The sampler is
     summed with Surge at the DAC on purpose -- different instruments, so this
-    is not the doubled-signal fault `plan` guards Surge against.
+    is not the doubled-signal fault `plan` guards Surge against. The meter is
+    a leaf that reads what leaves the box, so it gets the same sum; it chooses
+    its own trunk tap and never disconnects the sampler.
     """
     if not graph.client_present(SAMPLER_CLIENT):
         return []
-    return [
-        (sampler_out(ch), playback(ch))
-        for ch in CHANNELS
-        if graph.has(sampler_out(ch)) and not graph.connected(sampler_out(ch), playback(ch))
-    ]
+    edges = []
+    for ch in CHANNELS:
+        src = sampler_out(ch)
+        if not graph.has(src):
+            continue
+        for dest in (playback(ch), meter_in(ch)):
+            if graph.has(dest) and not graph.connected(src, dest):
+                edges.append((src, dest))
+    return edges
 
 
 def doubled(graph: Graph, topo: Topology) -> list[str]:

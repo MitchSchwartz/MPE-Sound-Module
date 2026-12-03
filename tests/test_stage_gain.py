@@ -468,6 +468,7 @@ class NormFaderLabel(unittest.TestCase):
 
         patch = {"name": "Lead", "path": "/p/Lead.fxp"}
         browser = mock.Mock(detail_patch=patch, loaded_patch_info=patch)
+        browser.surge_session = browser  # Surge's controls read Surge's own session
         browser.loader.normalization.refs_match.return_value = True
         browser.loader.norm_at_ceiling = True
         self.assertEqual(NormControl().format_for(browser, 6.0), "max")
@@ -486,6 +487,7 @@ class NormFaderLabel(unittest.TestCase):
             store = write_store(tmp, {"Lead": {"gain_db": 2.0, "user_trim_db": -52.3, "cal_path": CAL}})
             patch = {"name": "Lead", "path": "/p/Lead.fxp"}
             browser = mock.Mock(detail_patch=patch, loaded_patch_info=patch)
+            browser.surge_session = browser  # Surge's controls read Surge's own session
             browser.loader.normalization = store
             browser.loader.norm_at_ceiling = False
             self.assertEqual(NormControl().format_for(browser, NormControl.spec.min_value), "min")
@@ -508,6 +510,7 @@ class NormFaderLaw(unittest.TestCase):
 
         patch = {"name": name, "path": f"/p/{name}.fxp"}
         browser = mock.Mock(detail_patch=patch, loaded_patch_info=patch)
+        browser.surge_session = browser  # Surge's controls read Surge's own session
         browser.loader.normalization = store
         browser.loader.osc_enabled = False
         browser.loader.norm_at_ceiling = False

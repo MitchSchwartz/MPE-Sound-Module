@@ -225,7 +225,7 @@ class TouchBrowserDrawMixin:
 
         if self.left_nav_mode in (LeftNavMode.PATCHES, LeftNavMode.ALL_PATCHES):
             self._draw_icon_button(self.nav_back_btn, "back", muted=True)
-        all_selected = self.left_nav_mode == LeftNavMode.ALL_PATCHES
+        all_selected = self._all_is_open()
         current_selected = (
             self.left_nav_mode == LeftNavMode.PATCHES
             and self.loaded_patch_info is not None
@@ -676,6 +676,11 @@ class TouchBrowserDrawMixin:
         if recovery_hint:
             subtitle = recovery_hint
 
+        self._refresh_engine_slots()
+        if self._engine_slots_visible():
+            self._draw_engine_slots()
+            self._draw_status_bar_widgets()
+            return
         title_x = getattr(self, "status_title_x", self.status_rect.x + 12)
         widget_left = getattr(self, "looper_hud_rect", self.audio_profile_badge_rect).x
         if widget_left <= title_x or getattr(self, "looper_hud_rect", Rect(0, 0, 0, 0)).w <= 0:
@@ -694,6 +699,9 @@ class TouchBrowserDrawMixin:
             self.font_sm.render(sub_lines[0], True, sub_color),
             (title_x, self.status_rect.y + 26),
         )
+        self._draw_status_bar_widgets()
+
+    def _draw_status_bar_widgets(self) -> None:
         if getattr(self, "show_looper_hud", True):
             self._draw_looper_hud(self.looper_hud_rect)
         self._draw_audio_profile_badge(self.audio_profile_badge_rect)
@@ -827,7 +835,8 @@ class TouchBrowserDrawMixin:
                     # Under a section header the instrument line would repeat
                     # the header (Mitch, 2026-10-13): the name alone, centred
                     # in the unchanged 58 px row so the tap target stays put.
-                    subtitle = ""
+                    # A provider may name one to tell repeated rows apart.
+                    subtitle = entry.get("subtitle", "")
                 elif self._instrument_filter_active():
                     subtitle = patch_browse_subtitle(patch)
                 else:
@@ -1024,12 +1033,13 @@ class TouchBrowserDrawMixin:
         )
 
         self._draw_mixer_strip()
-        self._draw_normalize_toggle(
-            self.normalize_btn,
-            self._normalization_enabled_for_detail(),
-            has_gain=self._normalization_has_gain(),
-            disabled=not self.loader.normalization.is_globally_enabled(),
-        )
+        if self._normalize_toggle_shown():
+            self._draw_normalize_toggle(
+                self.normalize_btn,
+                self._normalization_enabled_for_detail(),
+                has_gain=self._normalization_has_gain(),
+                disabled=not self.loader.normalization.is_globally_enabled(),
+            )
         self._draw_heart_icon(self.favorites_btn, self._patch_is_favorited(self.detail_patch))
         self._draw_mod_wheel_row()
     def _draw_mod_wheel_row(self) -> None:
@@ -1040,7 +1050,7 @@ class TouchBrowserDrawMixin:
             return
         self._draw_normalize_toggle(
             self.mod_wheel_switch_rect,
-            self.fx_policy.target == MOD_WHEEL_EFFECT,
+            self.fx_model.target == MOD_WHEEL_EFFECT,
             has_gain=True,
             label=self._mod_knob_switch_label(),
         )

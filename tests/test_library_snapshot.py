@@ -96,6 +96,34 @@ class SnapshotTests(unittest.TestCase):
         self.assertFalse((dest / ".patch_browser_poly_state.json").exists())
         self.assertFalse((dest / ".patch_browser_fx.json").is_symlink())
 
+    def test_restoring_the_engine_switch_publishes_the_authoritys_answer(self) -> None:
+        """The owner file is written by a plain copy; the shell loops read the
+        published answer, so the restore must tell the authority to publish."""
+        (self.capture / "home" / ".patch_browser_engines_off").write_text("looper=on\n")
+        self.run_script("--from", str(self.capture), "--device-id", "dev1")
+        live = self.root / "livehome"
+        published = self.root / "run" / "engines.state"
+        proc = self.run_script("--in", "--device-id", "dev1", "--force",
+                               extra_env={"MPE_HOME": str(live), "MPE_ENGINES_STATE_FILE": str(published)})
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertEqual((live / ".patch_browser_engines_off").read_text(), "looper=on\n")
+        self.assertIn("looper=run", published.read_text())
+
+    def test_a_restore_that_did_not_touch_the_switch_publishes_nothing(self) -> None:
+        self.run_script("--from", str(self.capture), "--device-id", "dev1")
+        published = self.root / "run" / "engines.state"
+        self.run_script("--in", "--device-id", "dev1", "--force",
+                        extra_env={"MPE_HOME": str(self.root / "h2"), "MPE_ENGINES_STATE_FILE": str(published)})
+        self.assertFalse(published.exists())
+
+    def test_the_capture_restore_also_publishes(self) -> None:
+        """apply-external-state.sh copies the same file and needs a whole
+        appliance (sudo, the parity script) to run here, so this only pins that
+        it hands the publish to the authority's helper, once, after the copies."""
+        text = (SCRIPT.parent / "provision" / "apply-external-state.sh").read_text()
+        self.assertEqual(text.count("mpe_engine_publish"), 1)
+        self.assertLess(text.index("daemon-reload"), text.index("mpe_engine_publish"))
+
     def fake_systemctl(self, active: str) -> dict:
         d = self.root / "fakebin"
         d.mkdir(exist_ok=True)

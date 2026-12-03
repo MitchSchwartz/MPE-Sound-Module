@@ -1,0 +1,652 @@
+"""Per-device routing: which input goes to Surge and which to the sampler.
+
+The decision is `midi_router.is_sampler_source`, and there is still exactly one.
+What changed is its input: a saved routing (`patch_browser.midi_routing`) now
+outranks the `MPE_SAMPLER_SOURCES` env list, which outranks the default (Surge).
+Exclusions and `MPE_SAMPLER=0` still beat everything.
+
+Layers, each tested where its decision is made:
+
+1. the store: key, atomic write, corrupt-file fallback
+2. the decision: precedence and the overrides that beat it
+3. the daemon: detects a change by mtime, rebinds only what changed, releases
+   notes on the old target, publishes what is connected
+
+The touch modal that writes the store is tested in test_midi_routing_modal.py.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.fake_pygame import install_fake_pygame
+
+install_fake_pygame()
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(0, str(REPO))
+
+import midi_router as mr  # noqa: E402
+from midi_device import KIND_CLASSIC, KIND_MPE, Classification, classify_port  # noqa: E402
+from patch_browser import midi_routing as routing  # noqa: E402
+from tests.test_sampler import SAMPLER_PORT, DaemonCase, FakeMidiOut  # noqa: E402
+
+LUMI = "LUMI Keys BLOCK:LUMI Keys BLOCK MIDI 1 32:0"
+LUMI_KEY = "LUMI Keys BLOCK:LUMI Keys BLOCK MIDI 1"
+KEYS = "Keystation 61:Keystation 61 MIDI 1 24:0"
+KEYS_KEY = "Keystation 61:Keystation 61 MIDI 1"
+LOOPER = "mpe-looper:sooperlooper 130:0"
+THROUGH = "Midi Through:Midi Through Port-0 14:0"
+APC_MK1 = "APC MINI:APC MINI MIDI 1 16:0"
+
+CLASSIC = Classification(kind=KIND_CLASSIC, reason="test", member_channels=())
+
+
+def cfg(*, routes=None, sources=(), enabled=True):
+    base = mr.SamplerConfig(enabled=enabled, sources=tuple(sources))
+    return base.with_routes(routes or {})
+
+
+# --- 1. the store --------------------------------------------------------------
+
+class DeviceKey(unittest.TestCase):
+    def test_alsa_client_and_port_numbers_are_stripped(self):
+        self.assertEqual(routing.device_key(LUMI), LUMI_KEY)
+
+    def test_the_number_inside_the_name_survives(self):
+        self.assertEqual(routing.device_key(KEYS), KEYS_KEY)
+        self.assertEqual(routing.device_key("Port 2 MIDI 1 128:3"), "Port 2 MIDI 1")
+
+    def test_a_replug_on_another_client_number_is_the_same_device(self):
+        self.assertEqual(
+            routing.device_key("LUMI Keys BLOCK:LUMI Keys BLOCK MIDI 1 32:0"),
+            routing.device_key("LUMI Keys BLOCK:LUMI Keys BLOCK MIDI 1 44:0"),
+        )
+
+    def test_a_name_with_no_numbers_is_unchanged(self):
+        self.assertEqual(routing.device_key("Virtual Thing"), "Virtual Thing")
+
+
+class StoreCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "routing.json"
+
+
+class StoreIO(StoreCase):
+    def test_missing_file_is_no_routes(self):
+        self.assertEqual(routing.load_routes(self.path), {})
+
+    def test_set_route_round_trips(self):
+        routing.set_route(LUMI_KEY, "sampler", self.path)
+        routing.set_route(KEYS_KEY, "surge", self.path)
+        self.assertEqual(
+            routing.load_routes(self.path),
+            {LUMI_KEY: "sampler", KEYS_KEY: "surge"},
+        )
+
+    def test_set_route_keeps_the_other_devices(self):
+        routing.set_route(LUMI_KEY, "sampler", self.path)
+        routing.set_route(KEYS_KEY, "sampler", self.path)
+        routing.set_route(LUMI_KEY, "surge", self.path)
+        self.assertEqual(
+            routing.load_routes(self.path),
+            {LUMI_KEY: "surge", KEYS_KEY: "sampler"},
+        )
+
+    def test_an_unknown_target_is_refused_not_stored(self):
+        with self.assertRaises(ValueError):
+            routing.set_route(LUMI_KEY, "fluidsynth", self.path)
+        self.assertFalse(self.path.exists())
+
+    def test_a_corrupt_file_reads_as_no_routes(self):
+        self.path.write_text("{not json")
+        self.assertEqual(routing.load_routes(self.path), {})
+
+    def test_a_wrong_shape_reads_as_no_routes(self):
+        for body in ('[]', '{"routes": []}', '{"routes": {"a": 3}}', '"x"'):
+            self.path.write_text(body)
+            self.assertEqual(routing.load_routes(self.path), {}, body)
+
+    def test_one_bad_entry_does_not_discard_the_good_ones(self):
+        self.path.write_text(json.dumps({"routes": {LUMI_KEY: "sampler", "x": "bogus"}}))
+        self.assertEqual(routing.load_routes(self.path), {LUMI_KEY: "sampler"})
+
+    def test_a_failed_write_leaves_the_old_file_and_no_temp_file(self):
+        routing.set_route(LUMI_KEY, "sampler", self.path)
+        before = self.path.read_text()
+        with mock.patch("patch_browser.json_store.os.replace", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                routing.set_route(KEYS_KEY, "sampler", self.path)
+        self.assertEqual(self.path.read_text(), before)
+        self.assertEqual([p.name for p in self.path.parent.iterdir()], [self.path.name])
+
+    def test_the_write_goes_through_a_temp_file_and_rename(self):
+        with mock.patch("patch_browser.json_store.os.replace", wraps=os.replace) as replace:
+            routing.set_route(LUMI_KEY, "sampler", self.path)
+        (src, dst), _ = replace.call_args
+        self.assertEqual(Path(dst), self.path)
+        self.assertNotEqual(Path(src), self.path)
+
+    def test_stamp_is_none_without_a_file_and_changes_with_it(self):
+        self.assertIsNone(routing.store_stamp(self.path))
+        routing.set_route(LUMI_KEY, "sampler", self.path)
+        self.assertIsNotNone(routing.store_stamp(self.path))
+
+    def test_the_persistent_file_is_in_home_not_on_tmpfs(self):
+        """It must survive a reboot: the gig depends on routing staying put."""
+        self.assertEqual(routing.ROUTING_FILE.parent, Path.home())
+        self.assertFalse(str(routing.ROUTING_FILE).startswith("/run"))
+        self.assertTrue(str(routing.LIVE_DEVICES_FILE).startswith("/run/mpe"))
+
+
+# --- 2. the decision -----------------------------------------------------------
+
+class Precedence(unittest.TestCase):
+    def test_store_beats_env_in_both_directions(self):
+        c = cfg(sources=("lumi",), routes={LUMI_KEY: "surge", KEYS_KEY: "sampler"})
+        self.assertFalse(mr.is_sampler_source(LUMI, c), "store says surge; env says sampler")
+        self.assertTrue(mr.is_sampler_source(KEYS, c), "store says sampler; env is silent")
+
+    def test_env_applies_where_the_store_is_silent(self):
+        c = cfg(sources=("lumi",), routes={KEYS_KEY: "surge"})
+        self.assertTrue(mr.is_sampler_source(LUMI, c))
+
+    def test_default_is_surge(self):
+        self.assertFalse(mr.is_sampler_source(LUMI, cfg()))
+
+    def test_exclusion_beats_a_stored_sampler_route(self):
+        for port in (THROUGH, APC_MK1, LOOPER):
+            c = cfg(routes={routing.device_key(port): "sampler"})
+            self.assertFalse(mr.is_sampler_source(port, c), port)
+        c = cfg(routes={LUMI_KEY: "sampler"})
+        self.assertFalse(mr.is_sampler_source(LUMI, c, extra_exclusions=("lumi",)))
+
+    def test_sampler_off_forces_surge_whatever_the_store_says(self):
+        c = cfg(enabled=False, routes={LUMI_KEY: "sampler"}, sources=("lumi",))
+        self.assertFalse(mr.is_sampler_source(LUMI, c))
+        self.assertEqual(mr.bind_source(LUMI, CLASSIC, sampler=c).target, mr.TARGET_SURGE)
+
+    def test_from_env_never_reads_the_store(self):
+        self.assertEqual(dict(mr.SamplerConfig.from_env({"MPE_SAMPLER": "1"}).routes), {})
+
+    def test_the_target_constants_have_one_home(self):
+        self.assertIs(mr.TARGET_SAMPLER, routing.TARGET_SAMPLER)
+        self.assertIs(mr.TARGET_SURGE, routing.TARGET_SURGE)
+
+    def test_bind_and_select_follow_the_store(self):
+        c = cfg(routes={KEYS_KEY: "sampler"})
+        self.assertEqual(mr.bind_source(KEYS, CLASSIC, sampler=c).target, mr.TARGET_SAMPLER)
+        picked = mr.select_router_ports(
+            [LUMI, KEYS], route_classic=False, is_mpe_port=lambda n: "lumi" in n.lower(), sampler=c
+        )
+        self.assertEqual(picked, [LUMI, KEYS])
+
+    def test_negative_control_no_store_is_todays_behaviour(self):
+        env_only = mr.SamplerConfig(enabled=True, sources=("drum pad",))
+        with_empty_store = env_only.with_routes({})
+        for port in (LUMI, KEYS, "Drum Pad MIDI 1", THROUGH, LOOPER):
+            self.assertEqual(
+                mr.is_sampler_source(port, env_only),
+                mr.is_sampler_source(port, with_empty_store),
+            )
+        self.assertTrue(mr.is_sampler_source("Drum Pad MIDI 1", with_empty_store))
+        self.assertFalse(mr.is_sampler_source(KEYS, with_empty_store))
+
+
+class RoutableDevices(unittest.TestCase):
+    def rows(self, ports, bound=None, **kw):
+        return mr.routable_devices(
+            ports,
+            bound or {},
+            sampler=kw.pop("sampler", cfg()),
+            extra_exclusions=(),
+            classify=lambda name: classify_port(name),
+        )
+
+    def test_a_row_carries_key_name_kind_target_and_bound(self):
+        rows = self.rows([LUMI, KEYS], sampler=cfg(routes={KEYS_KEY: "sampler"}))
+        self.assertEqual(rows[0], {
+            "key": LUMI_KEY, "name": "LUMI Keys BLOCK MIDI 1",
+            "kind": KIND_MPE, "target": "surge", "bound": False,
+        })
+        self.assertEqual(rows[1]["target"], "sampler")
+        self.assertEqual(rows[1]["kind"], KIND_CLASSIC)
+
+    def test_the_looper_and_other_excluded_ports_are_not_listed(self):
+        rows = self.rows([LUMI, LOOPER, THROUGH, APC_MK1])
+        self.assertEqual([r["key"] for r in rows], [LUMI_KEY])
+
+    def test_the_looper_stays_bound_by_the_router_and_is_only_hidden_from_the_menu(self):
+        """Hiding the looper from the menu must not change what the live router
+        binds: its port still reaches Surge as it did before the menu existed."""
+        import midi_device
+        self.assertFalse(midi_device.is_router_excluded(LOOPER))
+        self.assertFalse(midi_device.is_routable_controller(LOOPER))
+        self.assertEqual(mr.select_router_ports(
+            [LUMI, LOOPER], route_classic=True, is_mpe_port=lambda n: False), [LUMI, LOOPER])
+
+    def test_two_identical_controllers_are_one_row(self):
+        rows = self.rows([LUMI, LUMI.replace("32:0", "33:0")])
+        self.assertEqual(len(rows), 1)
+
+    def test_a_bound_row_reports_the_bindings_target_and_kind(self):
+        binding = mr.bind_source(KEYS, CLASSIC, sampler=cfg(routes={KEYS_KEY: "sampler"}))
+        rows = self.rows([KEYS], bound={KEYS: binding})
+        self.assertTrue(rows[0]["bound"])
+        self.assertEqual(rows[0]["target"], "sampler")
+        self.assertEqual(rows[0]["kind"], KIND_CLASSIC, "the controller's kind, not 'sampler'")
+
+
+# --- 3. the daemon -------------------------------------------------------------
+
+class FakeMidiIn:
+    instances: list["FakeMidiIn"] = []
+
+    def __init__(self):
+        self.callback = None
+        self.set_calls = 0
+        self.cancelled = 0
+        self.closed = 0
+        self.deleted = 0
+        self.opened = None
+        FakeMidiIn.instances.append(self)
+
+    def open_port(self, index):
+        self.opened = index
+
+    def set_callback(self, fn, data=None):
+        self.callback = fn
+        self.set_calls += 1
+
+    def cancel_callback(self):
+        self.cancelled += 1
+
+    def close_port(self):
+        self.closed += 1
+
+    def delete(self):
+        self.deleted += 1
+
+
+class RoutingDaemon(DaemonCase):
+    env = {"MPE_SAMPLER": "1"}
+
+    def setUp(self):
+        FakeMidiIn.instances = []
+        super().setUp()
+        self.store = self.routing_file
+        self.live = self.live_devices_file
+        self.module.ROUTE_CLASSIC = True
+        FakeMidiOut.ports = [SAMPLER_PORT]
+        fake = types.SimpleNamespace(MidiOut=FakeMidiOut, MidiIn=FakeMidiIn)
+        p = mock.patch.dict(sys.modules, {"rtmidi": fake})
+        p.start()
+        self.addCleanup(p.stop)
+        self.ports = [LUMI, KEYS]
+        self.probe = mock.Mock(get_ports=lambda: list(self.ports))
+        self._bump = 0
+
+    # helpers
+    def tick(self):
+        self.daemon._next_reconnect_check = 0.0
+        self.daemon._maybe_reconnect_inputs(self.probe)
+
+    def route(self, key, target):
+        routing.set_route(key, target, self.store)
+        # Distinct mtime even on a coarse-clock filesystem.
+        self._bump += 1
+        stamp = 1_700_000_000 + self._bump
+        os.utime(self.store, (stamp, stamp))
+
+    def live_rows(self):
+        return json.loads(self.live.read_text())["devices"]
+
+    def binding(self, port):
+        return next(b for b in self.daemon._bindings if b.port_name == port)
+
+    def midi_in(self, port):
+        return self.daemon._inputs[[b.port_name for b in self.daemon._bindings].index(port)]
+
+
+class OwnerSwitchesSamplerOff(RoutingDaemon):
+    """D-4: the owner's switch turns the sampler off without losing routing choices."""
+
+    def setUp(self):
+        super().setUp()
+        from patch_browser import engine_switch
+
+        self.sw = engine_switch
+        self.switch_file = self.live.parent / "engines-switch"
+        self.daemon._sampler_switch = engine_switch.CachedDecision("sampler", self.switch_file)
+
+    def flip(self, off):
+        self.sw.set_off("sampler", off, self.switch_file)
+        self._bump += 1
+        stamp = 1_800_000_000 + self._bump
+        os.utime(self.switch_file, (stamp, stamp))
+
+    def test_owner_off_sends_sampler_routes_to_surge_and_keeps_the_choice(self):
+        self.route(LUMI_KEY, "sampler")
+        self.tick()
+        self.assertTrue(self.binding(LUMI).targets_sampler)
+        self.flip(True)
+        self.tick()
+        self.assertFalse(self.binding(LUMI).targets_sampler, "falls back to Surge")
+        self.assertEqual(routing.load_routes().get(LUMI_KEY), "sampler", "the choice is kept")
+
+    def test_switching_back_on_returns_the_route(self):
+        self.route(LUMI_KEY, "sampler")
+        self.flip(True)
+        self.tick()
+        self.assertFalse(self.binding(LUMI).targets_sampler)
+        self.flip(False)
+        self.tick()
+        self.assertTrue(self.binding(LUMI).targets_sampler)
+
+    def test_a_route_already_in_force_survives_off_and_on(self):
+        """The saved route is loaded and live BEFORE the switch moves, then off,
+        then on: the routes file never changes, so nothing reloads it. A switch
+        that dropped the loaded routes would leave the controller on Surge."""
+        self.route(LUMI_KEY, "sampler")
+        self.tick()
+        self.assertTrue(self.binding(LUMI).targets_sampler)
+        self.flip(True)
+        self.tick()
+        self.assertFalse(self.binding(LUMI).targets_sampler)
+        self.flip(False)
+        self.tick()
+        self.assertTrue(self.binding(LUMI).targets_sampler, "returns without any change to the routes file")
+
+    def test_the_menu_is_told_when_the_sampler_is_off(self):
+        self.tick()
+        self.flip(True)
+        self.tick()
+        self.assertFalse(json.loads(self.live.read_text()).get("sampler_enabled", True))
+
+    def test_an_owner_off_sampler_is_still_published_as_present(self):
+        """The touch UI keeps the Sampler slot (it reads Off) while the unit has
+        a sampler, so the owner can switch it back on."""
+        self.tick()
+        self.flip(True)
+        self.tick()
+        published = json.loads(self.live.read_text())
+        self.assertFalse(published["sampler_enabled"])
+        self.assertTrue(published["sampler_provisioned"])
+
+
+class StartupAndNegativeControl(RoutingDaemon):
+    env = {"MPE_SAMPLER": "1", "MPE_SAMPLER_SOURCES": "keystation"}
+
+    def test_no_store_file_means_env_then_surge_exactly_as_before(self):
+        self.tick()
+        self.assertFalse(self.binding(LUMI).targets_sampler)
+        self.assertTrue(self.binding(KEYS).targets_sampler)
+
+    def test_a_store_present_at_startup_is_applied_on_the_first_bind(self):
+        self.route(LUMI_KEY, "sampler")
+        self.route(KEYS_KEY, "surge")
+        self.daemon = self.module.PressureRemapDaemon()
+        self.daemon._out = mock.Mock(send_message=lambda m: self.surge.append(list(m)))
+        self.tick()
+        self.assertTrue(self.binding(LUMI).targets_sampler)
+        self.assertFalse(self.binding(KEYS).targets_sampler)
+
+    def test_a_corrupt_store_falls_back_to_env(self):
+        self.store.write_text("{broken")
+        self.daemon = self.module.PressureRemapDaemon()
+        self.daemon._out = mock.Mock(send_message=lambda m: self.surge.append(list(m)))
+        self.tick()
+        self.assertTrue(self.binding(KEYS).targets_sampler)
+        self.assertFalse(self.binding(LUMI).targets_sampler)
+
+    def test_deleting_the_store_returns_to_env(self):
+        self.route(KEYS_KEY, "surge")
+        self.daemon = self.module.PressureRemapDaemon()
+        self.daemon._out = mock.Mock(send_message=lambda m: self.surge.append(list(m)))
+        self.tick()
+        self.assertFalse(self.binding(KEYS).targets_sampler)
+        self.store.unlink()
+        self.tick()
+        self.assertTrue(self.binding(KEYS).targets_sampler)
+
+
+class RebindOnChange(RoutingDaemon):
+    def test_only_the_changed_device_is_rebound(self):
+        self.tick()
+        lumi_in, keys_in = self.midi_in(LUMI), self.midi_in(KEYS)
+        keys_binding = self.binding(KEYS)
+        lumi_calls = lumi_in.set_calls
+        self.route(LUMI_KEY, "sampler")
+        self.tick()
+        self.assertTrue(self.binding(LUMI).targets_sampler)
+        self.assertEqual(lumi_in.set_calls, lumi_calls + 1, "its callback moved to a new binding")
+        self.assertEqual(lumi_in.closed, 0, "and its port stayed open")
+        self.assertIs(self.binding(KEYS), keys_binding, "the other device was not touched")
+        self.assertEqual((keys_in.set_calls, keys_in.cancelled, keys_in.closed), (1, 0, 0))
+        self.assertEqual(len(FakeMidiIn.instances), 2, "no port was reopened")
+
+    def test_the_new_binding_is_what_the_devices_messages_now_use(self):
+        self.tick()
+        self.route(LUMI_KEY, "sampler")
+        self.tick()
+        self.midi_in(LUMI).callback([0x91, 60, 100])
+        binding, raw = self.daemon._queue.get_nowait()
+        self.assertTrue(binding.targets_sampler)
+        self.assertEqual(raw, [0x91, 60, 100])
+
+    def test_moving_off_surge_releases_the_held_notes_there_first(self):
+        self.tick()
+        keys = self.binding(KEYS)
+        keys.apply([0x90, 60, 100], 0.0)   # a held classic note on Surge
+        held = keys.translator.all_notes_off()
+        self.assertEqual(len(held), 1)
+        keys.apply([0x90, 60, 100], 0.0)
+        self.surge.clear()
+        out = self.daemon._sampler_out
+        out.sent.clear()
+        self.route(KEYS_KEY, "sampler")
+        self.tick()
+        self.assertTrue(any(m[0] & 0xF0 == 0x80 and m[2] == 0 for m in self.surge), self.surge)
+        self.assertEqual(out.sent, [], "nothing is sent to the sampler for a Surge release")
+
+    def test_moving_off_the_sampler_ends_only_that_devices_notes(self):
+        self.route(KEYS_KEY, "sampler")
+        self.route(LUMI_KEY, "sampler")
+        self.tick()
+        keys, lumi = self.binding(KEYS), self.binding(LUMI)
+        keys.apply([0x90, 60, 100], 0.0)
+        lumi.apply([0x90, 72, 100], 0.0)
+        out = self.daemon._sampler_out
+        out.sent.clear()
+        self.route(KEYS_KEY, "surge")
+        self.tick()
+        note_offs = [m for m in out.sent if m[0] & 0xF0 == 0x80]
+        self.assertEqual([m[1] for m in note_offs], [60], out.sent)
+        self.assertNotIn(mr.sampler_all_notes_off_messages()[0], out.sent)
+        self.assertFalse(self.binding(KEYS).targets_sampler)
+        out.sent.clear()
+        lumi.apply([0x80, 72, 0], 0.0)  # the other device still owns its note
+        self.assertEqual(self.daemon._sampler_cfg.swell._held, set())
+
+    def test_a_move_or_an_input_close_never_resets_expression_under_ringing_tails(self):
+        self.route(KEYS_KEY, "sampler")
+        self.tick()
+        keys = self.binding(KEYS)
+        self.daemon._emit_to_sampler(keys, [0x90, 60, 100])
+        self.daemon._emit_to_sampler(keys, [0xD0, 20])
+        out = self.daemon._sampler_out
+        out.sent.clear()
+        self.route(KEYS_KEY, "surge")
+        self.tick()
+        full = [m for m in out.sent if m[0] & 0xF0 == 0xB0 and m[1] == 11 and m[2] == 127]
+        self.assertEqual(full, [], out.sent)
+        self.route(KEYS_KEY, "sampler")
+        self.tick()
+        self.daemon._emit_to_sampler(self.binding(KEYS), [0x90, 62, 100])
+        out.sent.clear()
+        self.daemon._close_inputs()
+        self.assertEqual([m for m in out.sent if m[1] == 11], [], "closing the inputs ends notes, it does not lift the tails")
+        self.assertIn([0xB0, 123, 0], out.sent)
+
+    def test_moving_a_device_with_nothing_held_sends_nothing_to_the_sampler(self):
+        self.route(KEYS_KEY, "sampler")
+        self.tick()
+        out = self.daemon._sampler_out
+        out.sent.clear()
+        self.route(KEYS_KEY, "surge")
+        self.tick()
+        self.assertEqual(out.sent, [])
+
+    def test_moving_to_surge_resets_the_zone_as_a_fresh_bind_does(self):
+        self.route(KEYS_KEY, "sampler")
+        self.tick()
+        self.surge.clear()
+        self.route(KEYS_KEY, "surge")
+        self.tick()
+        self.assertEqual(self.surge, self.binding(KEYS).translator.zone_reset())
+        self.assertTrue(self.surge)
+
+    def test_an_mpe_device_moving_off_surge_ends_its_voices_there(self):
+        """No translator tracks an MPE device's notes, so a held one would ring
+        on in Surge after the move. All-notes-off on every channel ends it."""
+        self.tick()
+        self.surge.clear()
+        self.route(LUMI_KEY, "sampler")
+        self.tick()
+        self.assertEqual(self.surge, mr.all_notes_off_messages())
+
+    def test_an_unchanged_store_is_not_even_read(self):
+        self.tick()
+        self.route(LUMI_KEY, "sampler")
+        self.tick()
+        with mock.patch.object(self.module, "load_routes", wraps=routing.load_routes) as load:
+            self.tick()
+            self.tick()
+        load.assert_not_called()
+
+    def test_a_rewrite_that_changes_no_target_rebinds_nothing(self):
+        self.tick()
+        self.route(LUMI_KEY, "surge")        # explicit, but the same as the default
+        before = list(self.daemon._bindings)
+        calls = [i.set_calls for i in self.daemon._inputs]
+        self.tick()
+        self.assertTrue(all(a is b for a, b in zip(before, self.daemon._bindings)))
+        self.assertEqual([i.set_calls for i in self.daemon._inputs], calls)
+
+    def test_a_change_costs_no_subprocess_and_no_thread(self):
+        self.tick()
+        self.route(LUMI_KEY, "sampler")
+        with mock.patch("subprocess.run") as run, mock.patch("subprocess.Popen") as popen, \
+                mock.patch("threading.Thread") as thread:
+            self.tick()
+        run.assert_not_called()
+        popen.assert_not_called()
+        thread.assert_not_called()
+
+    def test_the_stat_sits_inside_the_existing_reconnect_throttle(self):
+        self.tick()
+        self.route(LUMI_KEY, "sampler")
+        self.daemon._next_reconnect_check = float("inf")
+        self.daemon._maybe_reconnect_inputs(self.probe)
+        self.assertFalse(self.binding(LUMI).targets_sampler, "not looked at until the next poll")
+
+    def test_an_excluded_port_never_follows_a_store_route(self):
+        self.ports = [LUMI, KEYS, LOOPER]
+        self.route(routing.device_key(LOOPER), "sampler")
+        self.tick()
+        self.assertEqual(sorted(b.port_name for b in self.daemon._bindings), sorted([LUMI, KEYS, LOOPER]))
+        self.assertFalse(self.binding(LOOPER).targets_sampler, "the looper is not routable")
+
+    def test_a_route_to_an_unselected_port_binds_it(self):
+        """Classic routing off: a keyboard is not bound until it is sent to the sampler."""
+        self.module.ROUTE_CLASSIC = False
+        self.tick()
+        self.assertEqual([b.port_name for b in self.daemon._bindings], [LUMI])
+        self.route(KEYS_KEY, "sampler")
+        self.tick()
+        self.assertTrue(self.binding(KEYS).targets_sampler)
+
+
+class SamplerOffDaemon(RoutingDaemon):
+    env = {"MPE_SAMPLER": "0"}
+
+    def test_a_stored_sampler_route_is_ignored(self):
+        self.route(KEYS_KEY, "sampler")
+        self.daemon = self.module.PressureRemapDaemon()
+        self.daemon._out = mock.Mock(send_message=lambda m: self.surge.append(list(m)))
+        self.tick()
+        self.assertFalse(self.binding(KEYS).targets_sampler)
+        self.assertEqual(FakeMidiOut.instances, [])
+
+    def test_the_live_state_says_the_sampler_is_off(self):
+        self.tick()
+        self.assertFalse(json.loads(self.live.read_text())["sampler_enabled"])
+
+    def test_a_unit_without_a_sampler_publishes_it_as_absent(self):
+        self.tick()
+        self.assertFalse(json.loads(self.live.read_text())["sampler_provisioned"])
+
+
+class LiveState(RoutingDaemon):
+    def test_published_once_the_inputs_are_bound(self):
+        self.tick()
+        self.assertEqual(self.live_rows(), [
+            {"key": LUMI_KEY, "name": "LUMI Keys BLOCK MIDI 1",
+             "kind": "mpe", "target": "surge", "bound": True},
+            {"key": KEYS_KEY, "name": "Keystation 61 MIDI 1",
+             "kind": "classic", "target": "surge", "bound": True},
+        ])
+        self.assertTrue(json.loads(self.live.read_text())["sampler_enabled"])
+
+    def test_the_looper_and_through_ports_are_never_published(self):
+        self.ports = [LUMI, LOOPER, THROUGH]
+        self.tick()
+        self.assertEqual([r["key"] for r in self.live_rows()], [LUMI_KEY])
+
+    def test_a_route_change_republishes_the_target(self):
+        self.tick()
+        self.route(KEYS_KEY, "sampler")
+        self.tick()
+        targets = {r["key"]: r["target"] for r in self.live_rows()}
+        self.assertEqual(targets, {LUMI_KEY: "surge", KEYS_KEY: "sampler"})
+
+    def test_an_unplug_republishes_the_list(self):
+        self.tick()
+        self.ports = [LUMI]
+        self.tick()
+        self.assertEqual([r["key"] for r in self.live_rows()], [LUMI_KEY])
+
+    def test_an_unbound_controller_is_listed_and_marked_unbound(self):
+        self.module.ROUTE_CLASSIC = False
+        self.tick()
+        rows = {r["key"]: r for r in self.live_rows()}
+        self.assertTrue(rows[LUMI_KEY]["bound"])
+        self.assertFalse(rows[KEYS_KEY]["bound"])
+
+    def test_an_unchanged_bus_does_not_rewrite_the_file(self):
+        self.tick()
+        stamp = self.live.stat().st_mtime_ns
+        with mock.patch.object(self.module, "write_live_devices") as write:
+            self.tick()
+            self.tick()
+        write.assert_not_called()
+        self.assertEqual(self.live.stat().st_mtime_ns, stamp)
+
+    def test_no_inputs_publishes_an_empty_list(self):
+        self.ports = []
+        self.tick()
+        self.assertEqual(self.live_rows(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

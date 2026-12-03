@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Mapping
 
@@ -39,6 +39,7 @@ from midi_device import (  # noqa: E402
     KIND_MPE,
     BehaviouralMpeDetector,
     Classification,
+    is_routable_controller,
     is_router_excluded,
     parse_extra_exclusions,
 )
@@ -47,16 +48,26 @@ from midi_translate import ClassicToMpe  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+from patch_browser.midi_routing import (  # noqa: E402
+    TARGET_SAMPLER,
+    TARGET_SURGE,
+    device_display_name,
+    device_key,
+)
+from patch_browser import engine_switch  # noqa: E402
+from patch_browser.engine_slots import DEFAULT_SF2 as DEFAULT_SAMPLER_SF2  # noqa: E402
 from patch_browser.pressure_midi import remap_midi_message  # noqa: E402
+from patch_browser import sampler_fx  # noqa: E402
+from patch_browser.sampler_fx import CC_CHORUS, CC_REVERB  # noqa: E402
 
 
 # --- the sampler target -------------------------------------------------------
 
-TARGET_SURGE = "surge"
-TARGET_SAMPLER = "sampler"
 KIND_SAMPLER = "sampler"
 
-DEFAULT_SAMPLER_SF2 = "/usr/share/sounds/sf2/FluidR3_GM.sf2"
+#: Zero-based: channel 1 as a player counts. The one channel sampler sources
+#: play on unless `MPE_SAMPLER_CHANNEL` says otherwise.
+DEFAULT_SAMPLER_CHANNEL = 0
 
 #: The ALSA sequencer client the engine unit registers (`midi.alsa_seq.id` in
 #: scripts/start-sampler.sh). Matched as a substring of the output port name.
@@ -67,34 +78,71 @@ SAMPLER_CLIENT_NAME = "mpe-sampler"
 class SamplerConfig:
     """The sampler's settings, parsed once from the environment.
 
-    Off by default, and while off nothing in this module or the daemon
+    Whether it is on is `engine_switch`'s answer (the owner's switch and the
+    unit's provisioning), never decided here. While off nothing in this module or the daemon
     behaves differently: `is_sampler_source` is False for every port.
-    `channel` is zero-based here (the env is 1-16, as a player counts).
+    `channel` is zero-based here (the env is 1-16, as a player counts): every
+    sampler source is rewritten onto it, and which sound plays there is the
+    preset's business (`sampler_preset_messages`), never the channel's.
+
+    `routes` are the per-device choices saved from the touch menu
+    ({device key: target}, `patch_browser.midi_routing`). They are not in the
+    environment: `from_env` leaves them empty and the daemon adds them with
+    `with_routes` whenever the saved file changes.
     """
 
     enabled: bool = False
     sources: tuple[str, ...] = ()
-    channel: int | None = None
+    channel: int = DEFAULT_SAMPLER_CHANNEL
     soundfont: str = DEFAULT_SAMPLER_SF2
+    #: The selected preset is a drum kit (`soundfont_presets.is_drum_kit`), so
+    #: no swell. Set by the daemon when the choice file changes, like routes.
+    drum: bool = field(default=False, compare=False)
+    #: The mod wheel's router (`fx_policy.Cc1Router`, shared like `swell`): CC 1
+    #: from a sampler source goes through it, so the wheel is Patch mod (CC 1 to
+    #: the engine) or the overall effect depth exactly as on Surge. None: CC 1
+    #: reaches the engine untouched.
+    wheel: object = field(default=None, compare=False, repr=False)
+    routes: Mapping[str, str] = field(default_factory=dict, compare=False)
+    #: One swell tracker for every controller on the sampler. `replace` copies
+    #: the reference, so the daemon's updated configs all share it.
+    swell: "SamplerSwell" = field(default_factory=lambda: SamplerSwell(), compare=False, repr=False)
+
+    def with_routes(self, routes: Mapping[str, str]) -> "SamplerConfig":
+        return replace(self, routes=dict(routes))
+
+    def with_wheel(self, wheel) -> "SamplerConfig":
+        return replace(self, wheel=wheel)
+
+    def with_drum(self, drum: bool) -> "SamplerConfig":
+        return replace(self, drum=drum)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "SamplerConfig":
         env = os.environ if env is None else env
         return cls(
-            enabled=env.get("MPE_SAMPLER", "0").strip() not in ("", "0"),
+            enabled=engine_switch.decide(engine_switch.ENGINE_SAMPLER, env=env) is engine_switch.Decision.RUN,
             sources=parse_extra_exclusions(env.get("MPE_SAMPLER_SOURCES")),
             channel=_parse_channel(env.get("MPE_SAMPLER_CHANNEL")),
             soundfont=(env.get("MPE_SAMPLER_SF2") or "").strip() or DEFAULT_SAMPLER_SF2,
         )
 
 
-def _parse_channel(spec: str | None) -> int | None:
-    """1-16 -> 0-15. Anything else is "no rewrite", never a guess."""
+def _parse_channel(spec: str | None) -> int:
+    """1-16 -> 0-15; unset, empty or invalid is the default channel. Never "no
+    rewrite": a controller's own member channels would land on the engine's
+    percussion channel, and the sound is chosen by preset, not by channel."""
+    if not (spec or "").strip():
+        return DEFAULT_SAMPLER_CHANNEL
     try:
-        value = int((spec or "").strip())
+        value = int(spec.strip())
     except ValueError:
-        return None
-    return value - 1 if 1 <= value <= 16 else None
+        value = 0
+    if 1 <= value <= 16:
+        return value - 1
+    print(f"midi_router: MPE_SAMPLER_CHANNEL={spec!r} is not 1-16; using the default channel",
+          file=sys.stderr, flush=True)
+    return DEFAULT_SAMPLER_CHANNEL
 
 
 def is_sampler_source(
@@ -104,14 +152,22 @@ def is_sampler_source(
 ) -> bool:
     """THE decision: does everything this input port plays go to FluidSynth?
 
-    The only place the question is answered. Port selection and binding both
-    ask here, so they cannot disagree. An excluded port is never a source
-    (exclusion beats the match), and with the sampler off nothing is.
+    The only place the question is answered. Port selection, binding and the
+    menu's rows all ask here, so they cannot disagree. In order:
+
+      1. the sampler off: nothing is a source
+      2. an excluded port: never a source
+      3. a saved route for this device (the touch menu): that route
+      4. the `MPE_SAMPLER_SOURCES` list: a match is a source
+      5. otherwise Surge
     """
     if sampler is None or not sampler.enabled:
         return False
-    if is_router_excluded(port_name, extra_exclusions):
+    if not is_routable_controller(port_name, extra_exclusions):
         return False
+    saved = sampler.routes.get(device_key(port_name))
+    if saved is not None:
+        return saved == TARGET_SAMPLER
     lowered = port_name.lower()
     return any(token in lowered for token in sampler.sources)
 
@@ -130,6 +186,257 @@ def find_sampler_port_index(output_ports) -> int | None:
     return None
 
 
+#: CC 11 (expression) is the sampler's volume swell; CC 123 ends held notes.
+CC_EXPRESSION = 11
+CC_ALL_NOTES_OFF = 123
+#: Expression with no pressure on a held note. Pressure raises it to 127, so a
+#: resting finger is quieter rather than silent. One number to tune by ear.
+SWELL_FLOOR = 64
+#: Pressure as the sampler's volume swell (`SamplerSwell`). Off (owner,
+#: 2026-12-03): it coupled the level to how hard a key was pressed and left
+#: controllers without pressure 12 dB down at the floor. Pressure reaches
+#: FluidSynth as it is (vibrato) until the Touch slider sets a swell amount.
+PRESSURE_SWELL = False
+#: Bank select is MSB (CC 0) and LSB (CC 32). scripts/start-sampler.sh runs the
+#: engine with synth.midi-bank-select=mma, where bank = MSB * 128 + LSB: the only
+#: style that reaches bank 128 (drum kits) on a melodic channel AND returns from
+#: it (measured on FluidSynth 2.4.8; see the comment there).
+BANK_SELECT_STYLE = "mma"
+CC_BANK_MSB = 0
+CC_BANK_LSB = 32
+
+
+def sampler_preset_messages(bank: int, program: int, channel: int) -> list[list[int]]:
+    """Bank select then program change on the sampler's one channel."""
+    return [
+        [0xB0 | channel, CC_BANK_MSB, min(bank >> 7, 127)],
+        [0xB0 | channel, CC_BANK_LSB, bank & 127],
+        [0xC0 | channel, program & 127],
+    ]
+
+
+def sampler_fx_messages(reverb: int | None, chorus: int | None, channel: int) -> list[list[int]]:
+    """The reverb and chorus sends on the sampler's channel. An amount of None
+    is an effect the mod wheel owns: nothing is sent for it."""
+    out: list[list[int]] = []
+    if reverb is not None:
+        out.append([0xB0 | channel, CC_REVERB, reverb])
+    if chorus is not None:
+        out.append([0xB0 | channel, CC_CHORUS, chorus])
+    return out
+
+
+class SamplerFxSender:
+    """What `fx_policy.Cc1Router` sends to, for the sampler: the same `send(mask,
+    depth, levels, bass_hz)` as the FX host's sender, the effect sends as CC 91
+    and CC 93 on the sampler's channel.
+
+    `deliver(messages)` returns True when they went out (the engine is there).
+    A send is skipped when it is what the engine was last given; `forget` drops
+    that memory, for a restarted engine that holds its own defaults again."""
+
+    def __init__(self, deliver: Callable[[list[list[int]]], bool], channel: Callable[[], int]) -> None:
+        self._deliver = deliver
+        self._channel = channel
+        self._last: tuple[int, int] | None = None
+
+    def send(self, mask: int, depth: float, levels=None, bass_hz=None) -> bool:
+        reverb, chorus = sampler_fx.sends(mask, depth, levels)
+        if (reverb, chorus) == self._last:
+            return False
+        if not self._deliver(sampler_fx_messages(reverb, chorus, self._channel())):
+            return False
+        self._last = (reverb, chorus)
+        return True
+
+    def forget(self) -> None:
+        self._last = None
+
+
+def sampler_all_notes_off_messages(*, reset_expression: bool = False) -> list[list[int]]:
+    """What the sampler is sent when inputs close: end every note. Expression is
+    left alone by default, because the notes' release tails are still ringing at
+    the level they were played at and a reset to full would make them jump up;
+    the next phrase's first note sets the level itself. A preset or drum change
+    asks for the reset (`reset_expression`): its notes have ended for good."""
+    out: list[list[int]] = []
+    for channel in range(16):
+        out.append([0xB0 | channel, CC_ALL_NOTES_OFF, 0])
+        if reset_expression:
+            out.append([0xB0 | channel, CC_EXPRESSION, 127])
+    return out
+
+
+def sampler_expression_reset_messages(channel: int) -> list[list[int]]:
+    """Expression back to full on the sampler's channel. A (re)connected engine
+    may still hold the last swell level, and a drum kit never sends CC 11 to
+    correct it."""
+    return [[0xB0 | channel, CC_EXPRESSION, 127]]
+
+
+class SamplerSwell:
+    """Channel and key pressure from sampler sources, as CC 11.
+
+    FluidSynth's default modulators send channel pressure to vibrato depth,
+    which is the warble a pressure-sensitive controller makes on a SoundFont.
+    So pressure never reaches the engine: this turns it into expression.
+
+    ONE tracker serves every controller routed to the sampler (the config owns
+    it, `SamplerConfig.swell`): expression is a single value per OUTPUT channel
+    on the engine, so two controllers that each kept their own state would
+    overwrite each other's level. Held notes are keyed by (owner, source
+    channel, note), where the owner is the binding's port, so two devices that
+    both play note 60 on channel 1 are two notes.
+
+    The value is the max of the pressure on the notes held on that output
+    channel, so held notes do not fight: an MPE source sends each note's
+    pressure on its own member channel, and a source forced onto one channel
+    (`MPE_SAMPLER_CHANNEL`, or its default) has all of them land on that one.
+
+    A channel's first note sets expression to the floor BEFORE the note
+    sounds, so the attack is not loud-then-dip when pressure arrives a moment
+    later. That also lowers a release tail still ringing from the last note:
+    expression is one value per channel, so the new note's attack and the old
+    tail cannot have different levels, and the attack is the audible, deliberate
+    one. The last release leaves expression where it was, so release tails
+    decay at the level they were played at instead of jumping up. Pressure
+    with no note held on its channel changes nothing: it is stored for the next
+    note and sends no CC 11, so a trailing pressure message after a release
+    cannot lift a tail. A drum kit takes no swell: while `drum` is set (the
+    selected preset is bank 128, the daemon's call) pressure is simply dropped.
+    """
+
+    def __init__(self) -> None:
+        self.drum = False
+        self._held: set[tuple[str, int, int]] = set()  # (owner, source channel, note)
+        self._channel_pressure: dict[tuple[str, int], int] = {}
+        self._key_pressure: dict[tuple[str, int, int], int] = {}
+        self._sent: dict[int, int] = {}  # output channel -> last CC 11 value
+
+    @staticmethod
+    def is_pressure(raw: list[int]) -> bool:
+        return bool(raw) and (raw[0] & 0xF0) in (0xA0, 0xD0)
+
+    def clear(self) -> None:
+        self._held.clear()
+        self._channel_pressure.clear()
+        self._key_pressure.clear()
+        self._sent.clear()
+
+    def set_drum(self, drum: bool) -> bool:
+        """The selected preset became (or stopped being) a drum kit: forget what
+        was held (the caller ends the notes on the engine). True when it changed."""
+        if drum == self.drum:
+            return False
+        self.drum = drum
+        self.clear()
+        return True
+
+    def _out_channel(self, source_channel: int, forced: int | None) -> int:
+        return source_channel if forced is None else forced
+
+    def _held_on(self, out_channel: int, forced: int | None) -> list[tuple[str, int, int]]:
+        return [n for n in self._held if self._out_channel(n[1], forced) == out_channel]
+
+    def _value(self, notes: list[tuple[str, int, int]]) -> int:
+        best = max(
+            max(self._channel_pressure.get((owner, ch), 0), self._key_pressure.get((owner, ch, note), 0))
+            for owner, ch, note in notes
+        )
+        return SWELL_FLOOR + best * (127 - SWELL_FLOOR) // 127
+
+    def _expression(self, out_channel: int, value: int) -> list[list[int]]:
+        if not PRESSURE_SWELL:
+            return []  # expression stays at full: the level is not pressure's
+        if self._sent.get(out_channel, 127) == value:
+            return []
+        self._sent[out_channel] = value
+        return [[0xB0 | out_channel, CC_EXPRESSION, value]]
+
+    def _swell_for(self, out_channel: int, forced: int | None) -> list[list[int]]:
+        notes = self._held_on(out_channel, forced)
+        if not notes:
+            return []
+        return self._expression(out_channel, self._value(notes))
+
+    def pressure(self, raw: list[int], forced: int | None, owner: str = "") -> list[list[int]]:
+        """CC 11 for a pressure message ([] while nothing is held there)."""
+        status, source = raw[0] & 0xF0, raw[0] & 0x0F
+        if status == 0xD0 and len(raw) >= 2:
+            self._channel_pressure[(owner, source)] = raw[1]
+        elif status == 0xA0 and len(raw) >= 3:
+            self._key_pressure[(owner, source, raw[1])] = raw[2]
+        else:
+            return []
+        if self.drum:
+            return []
+        return self._swell_for(self._out_channel(source, forced), forced)
+
+    def track(self, raw: list[int], forced: int | None, owner: str = "") -> tuple[list[list[int]], list[list[int]]]:
+        """Note bookkeeping. Returns (before, after): CC 11 messages to send
+        before the note message and after it."""
+        if not raw:
+            return [], []
+        status, source = raw[0] & 0xF0, raw[0] & 0x0F
+        out = self._out_channel(source, forced)
+        if status == 0x90 and len(raw) >= 3 and raw[2] > 0:
+            first_here = not self._held_on(out, forced)
+            mine = (owner, source, raw[1])
+            self._held.add(mine)
+            # A new note starts with no pressure of its own.
+            self._key_pressure.pop(mine, None)
+            if not any(n[:2] == (owner, source) and n != mine for n in self._held):
+                self._channel_pressure.pop((owner, source), None)
+            if first_here and not self.drum:
+                return self._expression(out, SWELL_FLOOR), []
+            return [], []
+        if status == 0x80 or (status == 0x90 and len(raw) >= 3):
+            self._held.discard((owner, source, raw[1]))
+            self._key_pressure.pop((owner, source, raw[1]), None)
+            if self.drum or not self._held_on(out, forced):
+                return [], []
+            return [], self._swell_for(out, forced)
+        if status == 0xB0 and len(raw) >= 3 and raw[1] == CC_ALL_NOTES_OFF:
+            return [], self.release_all()
+        return [], []
+
+    def release_owner(self, owner: str, forced: int | None) -> list[list[int]]:
+        """End one device's held notes and forget its pressure, leaving every
+        other device's notes and swell alone. Returns the note-offs for the
+        engine, then expression re-derived where another device still holds a
+        note on the channel. Where nothing does, expression is left where it
+        was: the release tails decay at the level they were played at, and the
+        next first note sets the level."""
+        mine = sorted(n for n in self._held if n[0] == owner)
+        pressured = {k for k in self._channel_pressure if k[0] == owner}
+        out: list[list[int]] = []
+        channels: list[int] = []
+        for _, source, note in mine:
+            ch = self._out_channel(source, forced)
+            out.append([0x80 | ch, note, 0])
+            if ch not in channels:
+                channels.append(ch)
+            self._held.discard((owner, source, note))
+        for key in pressured:
+            self._channel_pressure.pop(key, None)
+        for key in [k for k in self._key_pressure if k[0] == owner]:
+            self._key_pressure.pop(key, None)
+        for ch in channels:
+            if self.drum:
+                continue
+            if self._held_on(ch, forced):
+                out.extend(self._swell_for(ch, forced))
+            else:
+                self._sent.pop(ch, None)
+        return out
+
+    def release_all(self) -> list[list[int]]:
+        """CC 123 from a controller: forget what is held. No expression is sent,
+        so the tails the panic leaves ringing do not jump to full."""
+        self.clear()
+        return []
+
+
 @dataclass
 class SourceBinding:
     """One open input port plus the transform its messages take."""
@@ -142,6 +449,11 @@ class SourceBinding:
     target: str = TARGET_SURGE
     #: Zero-based channel to rewrite channel-voice messages to; sampler only.
     channel: int | None = None
+    #: Sampler only: the config's wheel router (`SamplerConfig.wheel`).
+    wheel: object = None
+    #: Sampler only: the config's shared tracker (`SamplerConfig.swell`), never
+    #: one per binding.
+    _swell: SamplerSwell = field(default_factory=SamplerSwell, repr=False)
     _seen: int = field(default=0, repr=False)
     _promoted: bool = field(default=False, repr=False)
 
@@ -165,7 +477,7 @@ class SourceBinding:
         """Transform one inbound message into zero or more outbound ones."""
         self._seen += 1
         if self.target == TARGET_SAMPLER:
-            return [self._to_sampler(raw)]
+            return self._sampler_messages(raw)
         if self.translator is None:
             # MPE path: byte-identical to the pre-router daemon.
             out = remap_midi_message(raw, floor)
@@ -179,16 +491,40 @@ class SourceBinding:
 
         return self.translator.translate(raw)
 
+    def _sampler_messages(self, raw: list[int]) -> list[list[int]]:
+        """The controller's own stream with the optional channel rewrite.
+        Pressure goes through as it is (FluidSynth's default modulators make it
+        vibrato, which leaves the level alone), or, with PRESSURE_SWELL on,
+        becomes expression (`SamplerSwell`)."""
+        if PRESSURE_SWELL and SamplerSwell.is_pressure(raw):
+            return self._swell.pressure(raw, self.channel, self.port_name)
+        if self.wheel is not None and len(raw) >= 3 and (raw[0] & 0xF0) == 0xB0 and raw[1] == 1:
+            # The router's pickup works on the master channel's CC 1; the value
+            # it leaves in `probe` is what the engine is sent when it is not the
+            # effect's.
+            probe = [0xB0, 1, raw[2]]
+            if self.wheel.consume(probe, self.port_name):
+                return []
+            raw = [raw[0], 1, probe[2]]
+        # Always tracked: the held notes are also what ends one device's notes
+        # when it moves off the sampler. With the swell off it sends nothing.
+        before, after = self._swell.track(raw, self.channel, self.port_name)
+        return [*before, self._to_sampler(raw), *after]
+
     def _to_sampler(self, raw: list[int]) -> list[int]:
         """Bytes in, bytes out. No remap, no translation, no promotion: the
         sampler wants the controller's own stream. The one edit is the
-        optional channel rewrite (e.g. 10 for General MIDI drums), and it
-        touches channel-voice messages only -- system messages carry no
+        channel rewrite, and it touches channel-voice messages only -- system messages carry no
         channel."""
         out = list(raw)
         if self.channel is not None and out and 0x80 <= out[0] < 0xF0:
             out[0] = (out[0] & 0xF0) | self.channel
         return out
+
+    def set_sampler_drum(self, drum: bool) -> None:
+        """The selected preset became (or stopped being) a drum kit: forget what
+        was held (the caller ends the notes on the engine)."""
+        self._swell.set_drum(drum)
 
     def _promote(self, raw: list[int], floor: float) -> list[list[int]]:
         """Switch to the MPE path mid-stream.
@@ -223,12 +559,16 @@ def bind_source(
     extra_exclusions=(),
 ) -> SourceBinding:
     if is_sampler_source(port_name, sampler, extra_exclusions):
-        return SourceBinding(
+        binding = SourceBinding(
             port_name=port_name,
             kind=KIND_SAMPLER,
             target=TARGET_SAMPLER,
             channel=sampler.channel,
+            wheel=sampler.wheel,
+            _swell=sampler.swell,
         )
+        binding.set_sampler_drum(sampler.drum)
+        return binding
     if classification.kind == KIND_CLASSIC:
         return SourceBinding(
             port_name=port_name,
@@ -266,6 +606,54 @@ def select_router_ports(
             continue
         selected.append(name)
     return selected
+
+
+def routable_devices(
+    port_names,
+    bound: Mapping[str, SourceBinding],
+    *,
+    sampler: SamplerConfig | None,
+    extra_exclusions=(),
+    classify: Callable[[str], Classification],
+) -> list[dict]:
+    """The rows of the routing menu: every connected controller, once.
+
+    A controller is any input port the router does not exclude, so the menu and
+    the binding share one exclusion list. `bound` maps port name to the open
+    binding; a port nobody bound (classic routing off) is still listed, marked
+    `bound: False`, with the target it would take. The kind is the controller's
+    (mpe/classic), never "sampler".
+    """
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for name in port_names:
+        if not is_routable_controller(name, extra_exclusions):
+            continue
+        key = device_key(name)
+        if key in seen:
+            continue
+        seen.add(key)
+        binding = bound.get(name)
+        if binding is not None:
+            target = binding.target
+            kind = binding.kind if binding.kind != KIND_SAMPLER else classify(name).kind
+        else:
+            target = (
+                TARGET_SAMPLER
+                if is_sampler_source(name, sampler, extra_exclusions)
+                else TARGET_SURGE
+            )
+            kind = classify(name).kind
+        rows.append(
+            {
+                "key": key,
+                "name": device_display_name(name),
+                "kind": kind,
+                "target": target,
+                "bound": binding is not None,
+            }
+        )
+    return rows
 
 
 # Reconnect outcomes.

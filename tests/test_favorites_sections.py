@@ -74,7 +74,7 @@ class FavoriteGroupAuthority(unittest.TestCase):
         self.assertEqual(section_label("bass"), "Bass")
 
     def test_one_decision_site(self) -> None:
-        """Only favorites_sections decides a group; only the scanner asks it.
+        """Only favorites_sections decides a group; only the favourites mixin asks it.
         (The order's guard is in test_instrument_order.)"""
         definers, callers = [], []
         for path in sorted((REPO / "patch_browser").rglob("*.py")):
@@ -85,7 +85,7 @@ class FavoriteGroupAuthority(unittest.TestCase):
             if re.search(r"(?<!def )\bfavorite_group\(", text):
                 callers.append(rel)
         self.assertEqual(definers, ["patch_browser/favorites_sections.py"])
-        self.assertEqual(callers, ["patch_browser/patch_scanner.py"])
+        self.assertEqual(callers, ["patch_browser/catalog_favorites.py"])
 
 
 def _entry(name: str) -> dict:

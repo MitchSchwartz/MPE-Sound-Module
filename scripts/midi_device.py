@@ -185,6 +185,22 @@ ROUTER_PORT_EXCLUSIONS = (
     "apc mini midi",
 )
 
+# Ports the router binds but that are not instruments a player routes: the
+# looper's own ALSA client (`mpe-looper:sooperlooper`, `mpe-looper-apc-*`).
+# Kept bound -- what it sends today still reaches Surge (realtime clock bytes
+# pass through when MPE_MIDI_CLOCK_THROUGH is on) -- and only hidden from the
+# MIDI routing menu. Moving one into ROUTER_PORT_EXCLUSIONS is a behaviour
+# change to the live router and needs its own evidence.
+NOT_ROUTABLE_PORTS = ("mpe-looper",)
+
+
+def is_routable_controller(port_name: str, extra=()) -> bool:
+    """Should this port get a row in the MIDI routing menu?"""
+    if is_router_excluded(port_name, extra):
+        return False
+    lowered = port_name.lower()
+    return not any(token in lowered for token in NOT_ROUTABLE_PORTS)
+
 
 def is_router_excluded(port_name: str, extra=()) -> bool:
     lowered = port_name.lower()

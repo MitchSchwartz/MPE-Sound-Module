@@ -559,6 +559,12 @@ class PatchLoader:
             print(f"OSC disabled, cannot load: {patch_path}")
             return False
 
+        from patch_browser.patch_identity import is_surge_patch
+
+        if not is_surge_patch(patch_path, stable_key):
+            print(f"Refusing to load a patch that is not Surge's: {patch_path}")
+            return False
+
         try:
             load_path = ensure_reuse_single_patch(Path(patch_path))
             path_no_ext = str(load_path)

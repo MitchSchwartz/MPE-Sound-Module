@@ -5,7 +5,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOOP_BIN="${MPE_SOOPERLOOPER_BIN:-${HOME}/src/sooperlooper-1.7.9/src/sooperlooper}"
-MPE_ENV="/etc/mpe/mpe.env"
+MPE_ENV="${MPE_ENV_FILE:-/etc/mpe/mpe.env}"
 
 log() { echo "bootstrap-pi5-looper: $*"; }
 
@@ -110,6 +110,16 @@ fi
 # Audio Class spec the HOST enables the stream. snd-aloop free-runs instead.
 log "idle sink"
 bash "$REPO_ROOT/scripts/install-idle-sink.sh"
+
+# The engine restart and health gate are only meaningful while the looper is
+# meant to run. Switched off by the owner, a deploy has nothing to restart and
+# must not fail for it (restart-sooperlooper.sh refuses, rightly, to start one).
+# shellcheck source=lib/engine-switch-check.sh
+source "$REPO_ROOT/scripts/lib/engine-switch-check.sh"
+if mpe_engine_switched_off looper; then
+    log "looper switched off by owner: engine restart and health gate skipped"
+    exit 0
+fi
 
 log "restarting SooperLooper + JACK graph"
 bash "$REPO_ROOT/scripts/sooperlooper/restart-sooperlooper.sh"

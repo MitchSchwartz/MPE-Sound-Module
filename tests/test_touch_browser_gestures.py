@@ -26,6 +26,7 @@ from patch_browser.touch_ui_constants import (
     BROWSE_PATCH_W,
     LEFT_NAV_WIDTH,
 )
+from patch_browser.nav_session import NavSessionsMixin
 from patch_browser.touch_ui_enums import LeftNavMode, Screen
 
 
@@ -131,8 +132,9 @@ class _BrowseTrackLayoutTestCase(unittest.TestCase):
         return TouchPatchBrowser()
 
 
-class _NestedBrowseHost(TouchBrowserPatchesMixin):
+class _NestedBrowseHost(NavSessionsMixin, TouchBrowserPatchesMixin):
     def __init__(self) -> None:
+        self._init_nav_sessions()
         self.categories = ["!Quick Access", "Bass"]
         self.browse_folder_index = 0
         self.browse_inner_segments: tuple[str, ...] = ()
@@ -159,7 +161,7 @@ class _NestedBrowseHost(TouchBrowserPatchesMixin):
         self.loader.osc_enabled = True
         self.loader.load_patch.return_value = True
         self.volume_level = 1.0
-        self.scanner = mock.Mock()
+        self.surge_scanner = mock.Mock()
         self._layout_calls = 0
         self._relayout_calls = 0
         self._enter_nav_calls: list[dict] = []
@@ -317,12 +319,13 @@ class _NormHost(TouchBrowserPatchesMixin, TouchBrowserNormalizationMixin):
         self.layout_calls += 1
 
 
-class _PatchHost(TouchBrowserPatchesMixin):
+class _PatchHost(NavSessionsMixin, TouchBrowserPatchesMixin):
     def __init__(self) -> None:
+        self._init_nav_sessions()
         self.loader = mock.Mock()
         self.loader.osc_enabled = True
         self.surge_monitor = mock.Mock()
-        self.scanner = mock.Mock()
+        self.surge_scanner = mock.Mock()
         self.categories: list[str] = []
         self.browse_folder_index = 0
         self.loaded_folder_index = 0
@@ -668,7 +671,7 @@ class TouchBrowserNavTransitionTests(unittest.TestCase):
 
         browser = TouchPatchBrowser()
         browser.categories = categories
-        browser.scanner = scanner
+        browser.surge_scanner = scanner
         browser._layout()
         return browser
 
