@@ -363,6 +363,15 @@ class TouchBrowserDrawMixin:
         # of the fader reads as a full level, the opposite of 0.
         track_color = self.theme.surface_alt if enabled else self.theme.surface
         pygame.draw.rect(self.screen, track_color, channel.track_rect.pygame_rect, border_radius=5)
+        limit_y = self._mixer_limit_y(channel) if enabled else None
+        if limit_y is not None:
+            # The part of the scale this patch can't reach, in the disabled
+            # track's colour: the handle stops at its lower edge.
+            track = channel.track_rect
+            pygame.draw.rect(
+                self.screen, self.theme.surface,
+                pygame.Rect(track.x, track.y, track.w, limit_y - track.y), border_radius=5,
+            )
 
         # Tick marks for mixing-board feel
         for tick in range(5):

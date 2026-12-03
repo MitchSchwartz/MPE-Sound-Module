@@ -149,9 +149,13 @@ class InstrumentFor(unittest.TestCase):
             with self.subTest(program=program):
                 self.assertEqual(sp.instrument_for(sp.Preset(0, program, "x"), self.GM), want)
 
-    def test_a_variation_bank_follows_its_program_and_bank_128_is_percussion(self):
+    def test_a_variation_bank_follows_its_program_and_bank_128_is_a_kit(self):
+        """Full kits sit apart from the single percussion sounds (Mitch, 2026-12-03)."""
         self.assertEqual(sp.instrument_for(sp.Preset(8, 33, "x"), self.GM), "bass")
-        self.assertEqual(sp.instrument_for(sp.Preset(128, 0, "Standard"), self.GM), "percussion")
+        self.assertEqual(sp.instrument_for(sp.Preset(128, 0, "Standard"), self.GM), "kits")
+        self.assertEqual(sp.instrument_for(sp.Preset(8, 115, "Castanets"), self.GM), "percussion")
+        small = (sp.Preset(0, 0, "Warm Pad"), sp.Preset(128, 0, "Standard"))
+        self.assertEqual(sp.instrument_for(small[1], small), "kits")
 
     def test_a_font_that_is_not_gm_shaped_uses_the_name_heuristic(self):
         small = (sp.Preset(0, 0, "Warm Pad"), sp.Preset(0, 1, "Kick Drum"), sp.Preset(0, 2, "Zzz"))

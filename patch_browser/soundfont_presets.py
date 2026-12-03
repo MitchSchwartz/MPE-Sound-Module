@@ -159,12 +159,13 @@ def is_gm_shaped(presets: tuple[Preset, ...]) -> bool:
 def instrument_for(preset: Preset, font_presets: tuple[Preset, ...]) -> str:
     """The instrument a preset is filed under, from the font's own list.
 
-    Bank 128 is a drum kit in any font. In a General MIDI-shaped font the
+    Bank 128 is a drum kit in any font, filed under "kits" so full kits sit
+    apart from the single percussion sounds. In a General MIDI-shaped font the
     program number decides. Any other font falls back to the name heuristic
     Surge patches use (`classify_patch_instruments`), because its numbers carry
     no meaning."""
     if is_drum_kit(preset.bank):
-        return "percussion"
+        return "kits"
     if is_gm_shaped(tuple(font_presets)):
         program = preset.program % 128
         return _PROGRAM_INSTRUMENT.get(program) or _FAMILY_INSTRUMENT[program // 8]

@@ -69,6 +69,17 @@ class TouchBrowserMixerMixin:
         travel = channel.track_rect.h - FADER_HANDLE_H
         return int(channel.track_rect.y + travel * (1.0 - ratio))
 
+    def _mixer_limit_y(self, channel: MixerChannel) -> int | None:
+        """Screen y where a control's reachable range ends (the handle's centre
+        at its highest), or None when the whole travel acts."""
+        control = self._mixer_control(channel.channel_id)
+        limit_ratio = getattr(control, "limit_ratio", None)
+        ratio = limit_ratio(self) if limit_ratio is not None else None
+        if ratio is None:
+            return None
+        travel = channel.track_rect.h - FADER_HANDLE_H
+        return int(channel.track_rect.y + travel * (1.0 - max(0.0, min(1.0, ratio))) + FADER_HANDLE_H // 2)
+
     def _value_from_track_y(self, channel: MixerChannel, y: int) -> float:
         travel = max(1, channel.track_rect.h - FADER_HANDLE_H)
         local = y - channel.track_rect.y - FADER_HANDLE_H // 2

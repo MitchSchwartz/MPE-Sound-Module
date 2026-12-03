@@ -54,5 +54,5 @@ class Item(unittest.TestCase):
 
     def test_the_instrument_is_the_gm_family(self):
         self.assertEqual(item()["instrument_primary"], "bass")
-        self.assertEqual(item(Preset(128, 0, "Kit"))["instrument_primary"], "percussion")
+        self.assertEqual(item(Preset(128, 0, "Kit"))["instrument_primary"], "kits")
         self.assertIn(item()["instrument_primary"], INSTRUMENT_DISPLAY_ORDER)

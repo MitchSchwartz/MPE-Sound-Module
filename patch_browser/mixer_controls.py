@@ -238,23 +238,33 @@ class NormControl:
         return None, None
 
     def _top(self, browser) -> float:
-        """The top of the travel: the trim at the patch's peak ceiling, so the
-        fader never goes on past the point it stops acting."""
+        """The highest trim that still acts: where the patch's peak ceiling
+        stops the boost (`norm_fader_top_db`)."""
         patch = _surge_patch(browser)
         if not patch:
             return self.spec.max_value
         authored, authored_b = self._authored(browser)
-        return browser.loader.normalization.get_norm_fader_top_db(
+        top = browser.loader.normalization.get_norm_fader_top_db(
             patch["name"], authored_volume=authored, authored_volume_b=authored_b,
             **sidecar_kwargs_from_patch(patch),
         )
+        return float(top) if isinstance(top, (int, float)) else self.spec.max_value
 
     def to_ratio(self, browser, value: float) -> float:
-        """0 dB in the middle; each half linear in dB (`mixer.split_ratio`)."""
-        return split_ratio(value, self.spec.min_value, self._top(browser))
+        """A fixed scale: 0 dB in the middle, each half linear in dB."""
+        return split_ratio(value, self.spec.min_value, self.spec.max_value)
 
     def from_ratio(self, browser, ratio: float) -> float:
-        return split_value(ratio, self.spec.min_value, self._top(browser))
+        """The handle stops where the boost stops (`_top`)."""
+        return min(split_value(ratio, self.spec.min_value, self.spec.max_value), self._top(browser))
+
+    def limit_ratio(self, browser) -> float | None:
+        """The fader position above which the scale is out of reach (drawn
+        greyed), or None when the whole travel acts."""
+        top = self._top(browser)
+        if top >= self.spec.max_value - 1e-9:
+            return None
+        return split_ratio(top, self.spec.min_value, self.spec.max_value)
 
     @staticmethod
     def _position(browser) -> float:

@@ -26,6 +26,7 @@ EXPECTED = (
     "brass",
     "fx",
     "keys",
+    "kits",
     "lead",
     "organ",
     "pad",
