@@ -96,6 +96,8 @@ class XrunCounterTests(unittest.TestCase):
 
 class GovernorTests(unittest.TestCase):
     def setUp(self) -> None:
+        mock.patch.object(sl, "LOOPER_SWITCH", mock.Mock(running=lambda: True)).start()
+        self.addCleanup(mock.patch.stopall)
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.alarm = self.tmp / "alarm.json"
         self.gov = self.tmp / "scaling_governor"

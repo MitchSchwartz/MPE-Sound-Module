@@ -20,8 +20,10 @@ Environment=PYTHONUNBUFFERED=1
 # Binds UDP MPE_SL_WATCHDOG_PORT (default 9961) to receive OSC replies. Only one
 # instance can hold it — `mpe looper sl-watchdog start` defers to this unit when
 # it is installed, rather than racing it for the port.
-# Skipped, not failed, while switched off from the touch UI (engine_switch.py).
-ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh looper
+# No engine gate, on purpose: this unit always runs. Besides the looper it
+# supervises the CPU governor and Surge's live path, which nothing else does.
+# With the looper switched off it skips the looper checks itself (it asks
+# patch_browser/engine_switch.py, the authority, once per cycle).
 ExecStart=/usr/bin/python3 @MPE_MODULE_REPO@/scripts/sooperlooper/sl-watchdog.py
 Restart=always
 RestartSec=10

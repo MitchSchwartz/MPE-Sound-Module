@@ -402,3 +402,27 @@ class ConsumersAskTheAuthority(unittest.TestCase):
             self.assertEqual(p.returncode, rc, p.stderr)
             if rc:
                 self.assertIn("switched off", p.stderr)
+
+
+class UnitsCarryTheGate(unittest.TestCase):
+    def gate_line(self, engine):
+        return f"ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh {engine}"
+
+    def test_every_engine_unit_carries_exactly_its_gate_and_no_other_unit_does(self):
+        gated = set()
+        for engine, units in sw.UNITS.items():
+            for unit in units:
+                text = (REPO / "config" / f"{unit}.service").read_text()
+                self.assertEqual(re.findall(r"^ExecCondition=.*$", text, re.M), [self.gate_line(engine)], unit)
+                gated.add(unit)
+        for path in sorted((REPO / "config").glob("*.service")):
+            if path.stem not in gated:
+                self.assertNotIn("engine-gate.sh", path.read_text(), f"{path.name} is not an engine unit")
+
+    def test_the_watchdog_is_not_gated(self):
+        text = (REPO / "config" / "sl-watchdog.service").read_text()
+        self.assertNotIn("ExecCondition", text)
+        self.assertNotIn("sl-watchdog", {u for units in sw.UNITS.values() for u in units})
+
+    def test_the_lint_script_mirrors_it(self):
+        self.assertIn("engine-gate.sh", (REPO / "scripts" / "lint-systemd-units.sh").read_text())
