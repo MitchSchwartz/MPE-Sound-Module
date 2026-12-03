@@ -29,9 +29,39 @@ class JsonStoreTests(unittest.TestCase):
             path.write_text("{not json", encoding="utf-8")
             self.assertEqual(read_json_dict(path), {})
 
+    def test_read_undecodable_bytes_returns_empty_dict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bytes.json"
+            path.write_bytes(b'{"a": "\xff\xfe"}')
+            self.assertEqual(read_json_dict(path), {})
 
-if __name__ == "__main__":
-    unittest.main()
+
+class AStateFileThatCannotBeDecodedDoesNotStopTheUi(unittest.TestCase):
+    """A non-UTF-8 byte in any sampler state file reads as empty, as a missing
+    file does: the catalog and the stores are built unconditionally at boot."""
+
+    ENV = (
+        "MPE_SAMPLER_FAVORITES_FILE", "MPE_SAMPLER_METADATA_FILE", "MPE_SAMPLER_PRESET_FX_FILE",
+        "MPE_SAMPLER_PRESET_HOLD_FILE", "MPE_SAMPLER_PRESET_NORM_FILE",
+    )
+
+    def test_every_sampler_state_file_degrades_to_default(self) -> None:
+        import os
+        from unittest import mock
+
+        from patch_browser.sampler_stores import SamplerStores
+        from patch_browser.soundfont_catalog import SoundfontCatalog
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {}
+            for name in self.ENV:
+                path = Path(tmp) / name
+                path.write_bytes(b"\xff\xfe not utf-8")
+                env[name] = str(path)
+            with mock.patch.dict(os.environ, env):
+                SoundfontCatalog().scan()
+                stores = SamplerStores.default()
+            self.assertEqual(stores.norm.get_trim_db("x", stable_key="sf:a/b.sf2@0:0"), 0.0)
 
 
 class MissingFileIsSilent(unittest.TestCase):
