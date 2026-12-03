@@ -28,6 +28,19 @@ from patch_browser.jump_strip import scrub_fraction, section_cell_at
 from patch_browser.touch_ui_enums import LeftNavMode
 
 
+
+def _same_item(a: dict, b: dict) -> bool | None:
+    """Whether two rows are the same item: by stable key when both have one
+    (a SoundFont's presets share one file, so the path cannot tell them
+    apart), else by path. None when neither says."""
+    ka, kb = a.get("stable_key"), b.get("stable_key")
+    if ka and kb:
+        return ka == kb
+    pa, pb = a.get("path"), b.get("path")
+    if pa and pb:
+        return pa == pb
+    return None
+
 class TouchBrowserPatchesMixin:
     """Mixin — expects TouchPatchBrowser host attributes."""
 
@@ -366,14 +379,11 @@ class TouchBrowserPatchesMixin:
     def _patch_list_index(self, patches: list[dict], patch: dict | None) -> int | None:
         if not patch:
             return None
-        target_path = patch.get("path")
-        target_key = patch.get("stable_key")
         for i, candidate in enumerate(patches):
-            if target_path and candidate.get("path") == target_path:
+            same = _same_item(candidate, patch)
+            if same:
                 return i
-            if target_key and candidate.get("stable_key") == target_key:
-                return i
-            if (
+            if same is None and (
                 candidate.get("name") == patch.get("name")
                 and candidate.get("category") == patch.get("category")
                 and self._patch_inner_segments(candidate) == self._patch_inner_segments(patch)
@@ -387,10 +397,7 @@ class TouchBrowserPatchesMixin:
         for i, entry in enumerate(self._browse_nav_entries):
             if entry["kind"] != "patch":
                 continue
-            candidate = entry["patch"]
-            if candidate.get("path") and candidate.get("path") == patch.get("path"):
-                return i
-            if candidate.get("stable_key") and candidate.get("stable_key") == patch.get("stable_key"):
+            if _same_item(entry["patch"], patch):
                 return i
         return None
 

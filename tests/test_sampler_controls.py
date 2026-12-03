@@ -72,6 +72,22 @@ class ListsComeFromTheProvider(Case):
         self.assertEqual(mc.mixer_controls_for_browser(b), mc._MIXER_CONTROLS)
 
 
+class TheNavigatorMarksTheTappedPreset(Case):
+    """Every preset in a font shares the font's path; the marker follows the
+    preset's own key (seen on the device 2026-12-03: it stayed on the first)."""
+
+    def test_the_highlight_and_loaded_marker_move_to_the_tapped_preset(self):
+        b = self.on_sampler("Big", "Deep Bass")
+        first = self.row(b, "Deep Bass")
+        self.assertEqual((b.nav_list.highlight_index, b.nav_list.loaded_marker_index), (first, first))
+        with mock.patch.object(es, "restart_sampler", return_value=True):
+            b._select_nav_index(self.row(b, "Grand"))
+        b._refresh_lists()
+        grand = self.row(b, "Grand")
+        self.assertNotEqual(grand, first)
+        self.assertEqual((b.nav_list.highlight_index, b.nav_list.loaded_marker_index), (grand, grand))
+
+
 class ASurgeControlNeverWritesASamplerPreset(Case):
     """The phase A hazard: `detail_patch` can be a Sampler item."""
 
