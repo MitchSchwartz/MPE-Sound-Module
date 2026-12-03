@@ -341,13 +341,48 @@ def _remember(engine: str, off: bool) -> bool:
     return True
 
 
+def font_running(path: Path, *, sampler_off: bool) -> bool:
+    """`path` is the font the engine has loaded (or is loading): selecting a
+    preset in it is a program change, instant, with nothing to wait for."""
+    current = effective_soundfont()
+    return not sampler_off and not current.fallback and current.path == path
+
+
+def ready_path() -> Path:
+    override = os.environ.get("MPE_SAMPLER_READY_FILE")
+    if override:
+        return Path(override)
+    from patch_browser.mpe_run_dir import run_dir
+
+    return run_dir() / "sampler-ready"
+
+
+def font_ready(path: Path, since: float) -> bool:
+    """The engine has `path` loaded, as of a request made at wall-clock `since`.
+
+    The signal is a marker file scripts/start-sampler.sh writes when the engine's
+    JACK ports appear. FluidSynth (fluidsynth.c, main()) loads the fonts it is
+    given on the command line, `fluid_synth_sfload`, before it creates the ALSA
+    sequencer port and before the JACK audio driver, so those ports mean the font
+    is in memory; the process existing does not. The script removes the marker
+    when it starts, so a marker for this font written after `since` is from the
+    engine that was started for this request."""
+    marker = ready_path()
+    try:
+        if marker.stat().st_mtime < since:
+            return False
+        return marker.read_text().strip() == str(path)
+    except OSError:
+        return False
+
+
 def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool) -> tuple[bool, str | None]:
     """Make a font (and preset) play: save the choice, and restart the unit only
     when the font is not the one already running (a preset on the running font is
     applied over MIDI by the router). Returns (applied, error): (False, None) means
     it was already playing."""
     current = effective_soundfont()
-    running = not sampler_off and not current.fallback and current.path == path
+    running = font_running(path, sampler_off=sampler_off)
     if running and (preset is None or preset == current.preset):
         return False, None
     try:

@@ -67,6 +67,18 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     exit 0
 fi
 
+# "The font is in memory" marker. fluidsynth.c main() (FluidSynth 2.4, the order
+# is the same in every 2.x) loads the command-line fonts (fluid_synth_sfload)
+# BEFORE it creates the MIDI driver (new_fluid_midi_driver, the ALSA sequencer
+# port) and BEFORE the audio driver (new_fluid_audio_driver, the JACK client
+# and its ports). So the `mpe-sampler:` JACK ports can only exist once the font
+# is loaded: the process merely existing, or its ALSA port, says nothing, and a
+# stale marker from the last run is removed here so only this run can write one.
+# The touch UI (engine_slots.font_ready) accepts it only for the font it asked
+# for and only if it was written after the request.
+READY_FILE="${MPE_SAMPLER_READY_FILE:-$(mpe_run_dir)/sampler-ready}"
+rm -f "$READY_FILE"
+
 # Put the engine's outputs on playback once they exist. The routing authority
 # decides the edge; this only asks it to run. Bounded and one-shot: it runs at
 # engine start, never on a timer. MPE_SAMPLER_WIRE=0 skips it (tests).
@@ -74,6 +86,8 @@ if [ "${MPE_SAMPLER_WIRE:-1}" != "0" ]; then
     (
         for _ in $(seq 1 40); do
             if mpe_jack_lsp 2>/dev/null | grep -q '^mpe-sampler:'; then
+                # The ports exist, so the font is loaded (see READY_FILE above).
+                printf '%s\n' "$SF2" > "$READY_FILE.tmp" && mv -f "$READY_FILE.tmp" "$READY_FILE" || true
                 "$SCRIPT_DIR/restore-direct-monitor-path.sh" || true
                 exit 0
             fi

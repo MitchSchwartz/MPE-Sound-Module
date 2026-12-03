@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -21,6 +23,7 @@ from patch_browser.sampler_stores import NORM_MAX_DB, NORM_MIN_DB, SamplerStores
 from patch_browser.touch_ui_enums import Screen  # noqa: E402
 from tests.test_engine_provider import ProviderCase  # noqa: E402
 
+REPO = Path(__file__).resolve().parents[1]
 SURGE_IDS = ["volume", "tail", "touch", "norm", "patch_mod", "effect"]
 SAMPLER_IDS = ["volume", "tail", "norm", "patch_mod", "effect"]
 
@@ -305,6 +308,86 @@ class VolAndNormAreOneCc7(Case):
         b = self.sampler_browser()
         self.assertIsNone(b.providers["surge"].volume_changed(-3.0))
         self.assertFalse((self.root / "sampler-voice.json").exists())
+
+
+class LoadReadiness(Case):
+    def setUp(self):
+        super().setUp()
+        self.marker = self.root / "sampler-ready"
+        patcher = mock.patch.object(es, "ready_path", return_value=self.marker)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def mark(self, font, mtime=None):
+        self.marker.write_text(f"{font}\n")
+        if mtime is not None:
+            os.utime(self.marker, (mtime, mtime))
+
+    def test_a_new_font_shows_loading_then_ready_when_the_engine_says_so(self):
+        b = self.on_sampler()
+        self.assertTrue(b._loader_toast_active)
+        self.assertEqual(b.toast_message, "Loading Big")
+        b._poll_font_load()
+        self.assertTrue(b._loader_toast_active, "no marker yet: still loading")
+        self.mark(self.fonts / "Big.sf2")
+        b._poll_font_load()
+        self.assertFalse(b._loader_toast_active)
+        self.assertEqual(b.toast_message, "Ready")
+
+    def test_the_right_panel_does_not_change_while_loading(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.open_folder(b, "Big")
+        with mock.patch.object(es, "restart_sampler", return_value=True):
+            b._select_nav_index(self.row(b, "Deep Bass"))
+        self.assertTrue(b._loader_toast_active)
+        loading = self.ids(b)
+        self.assertEqual(loading, SAMPLER_IDS, "the normal panel, not a loading one")
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+        self.mark(self.fonts / "Big.sf2")
+        b._poll_font_load()
+        self.assertEqual(self.ids(b), loading)
+
+    def test_a_marker_from_an_earlier_run_or_another_font_is_not_ready(self):
+        b = self.on_sampler()
+        self.mark(self.fonts / "Big.sf2", mtime=1.0)  # written before the request
+        b._poll_font_load()
+        self.assertTrue(b._loader_toast_active)
+        self.mark(self.fonts / "Other.sf2")  # another font
+        b._poll_font_load()
+        self.assertTrue(b._loader_toast_active)
+
+    def test_a_preset_in_the_font_that_is_loaded_is_instant_with_no_toast(self):
+        b = self.on_sampler()
+        self.mark(self.fonts / "Big.sf2")
+        b._poll_font_load()
+        b._clear_toast()
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            b._select_nav_index(self.row(b, "Prog 2"))
+        restart.assert_not_called()
+        self.assertIsNone(b._font_load)
+        self.assertFalse(b._loader_toast_active)
+        self.assertNotEqual(b.toast_message, "Loading Big")
+
+    def test_a_font_that_never_reports_ends_the_toast(self):
+        b = self.on_sampler()
+        font, since, _deadline = b._font_load
+        b._font_load = (font, since, 0.0)
+        b._poll_font_load()
+        self.assertFalse(b._loader_toast_active)
+        self.assertIsNone(b._font_load)
+
+    def test_the_recovery_poll_does_not_kill_a_loading_toast(self):
+        b = self.on_sampler()
+        b._poll_engine_recovery_toast()
+        self.assertTrue(b._loader_toast_active)
+
+    def test_the_start_script_marks_readiness_from_the_jack_ports_and_clears_it_first(self):
+        text = (REPO / "scripts" / "start-sampler.sh").read_text()
+        self.assertLess(text.index('rm -f "$READY_FILE"'), text.index("mpe_jack_lsp"))
+        self.assertLess(text.index("mpe_jack_lsp"), text.index('> "$READY_FILE.tmp"'))
+        self.assertIn("fluid_synth_sfload", text)
+        self.assertIn("new_fluid_audio_driver", text)
 
 
 class StateFiles(unittest.TestCase):

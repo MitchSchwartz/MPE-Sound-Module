@@ -47,6 +47,8 @@ class TouchBrowserEngineSlotsMixin:
         # The owner's Off switches, from the file the unit gates read: correct
         # from the first frame after boot or a UI restart.
         self.sampler_off = engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
+        #: (font, wall-clock request time, deadline) while a font is loading.
+        self._font_load: tuple[Path, float, float] | None = None
         self.looper_off = engine_switch.is_off(engine_switch.ENGINE_LOOPER)
         self._engine_off_stamp = engine_switch.off_stamp()
 
@@ -129,10 +131,15 @@ class TouchBrowserEngineSlotsMixin:
             self._toast("Not a sampler preset", 3.0)  # the backstop, as Surge's
             return False
         preset = Preset(int(patch["bank"]), int(patch["program"]), str(patch["name"]))
-        applied, error = slots.select_preset(Path(patch["path"]), preset, sampler_off=self.sampler_off)
+        font = Path(patch["path"])
+        loads_font = not slots.font_running(font, sampler_off=self.sampler_off)
+        requested_at = time.time()
+        applied, error = slots.select_preset(font, preset, sampler_off=self.sampler_off)
         if error:
             self._toast(error, 3.0)
             return False
+        if applied and loads_font:
+            self._begin_font_load(font, requested_at)
         self.sampler_off = False
         session = self.sessions[slots.ENGINE_SAMPLER]
         session.loaded_patch_info = {
@@ -148,6 +155,31 @@ class TouchBrowserEngineSlotsMixin:
         self._refresh_engine_slots(force=True)
         self._layout()
         return True
+
+    # --- loading feedback ------------------------------------------------------
+
+    FONT_LOAD_TIMEOUT_S = 90.0
+
+    def _begin_font_load(self, font: Path, requested_at: float) -> None:
+        """The existing loader toast, "Loading <font>" with its dots; the right
+        panel is untouched and nothing waits on it."""
+        self._font_load = (font, requested_at, time.monotonic() + self.FONT_LOAD_TIMEOUT_S)
+        self._start_loader_toast(f"Loading {slots.soundfont_display_name(font)}")
+
+    def _poll_font_load(self) -> None:
+        """One stat() a frame while a font loads; the toast becomes a short
+        "Ready" when the engine says the font is in memory (`slots.font_ready`)."""
+        if self._font_load is None:
+            return
+        font, since, deadline = self._font_load
+        if slots.font_ready(font, since):
+            self._font_load = None
+            self._stop_loader_toast()
+            self._toast("Ready", 1.2)
+        elif time.monotonic() > deadline:
+            self._font_load = None
+            self._stop_loader_toast()
+            self._toast("The sampler did not finish loading", 3.0)
 
     # --- layout --------------------------------------------------------------
 

@@ -399,8 +399,8 @@ class TouchBrowserPrefsMixin:
 
         if loader_base:
             self._start_loader_toast(loader_base)
-        elif getattr(self, "_loader_toast_active", False):
-            self._stop_loader_toast()
+        elif getattr(self, "_loader_toast_active", False) and getattr(self, "_font_load", None) is None:
+            self._stop_loader_toast()  # (a loading font owns its toast)
 
         self._last_engine_recovery_state = state
 
