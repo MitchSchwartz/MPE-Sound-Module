@@ -43,6 +43,12 @@ mpe_engine_all_units() {
     python3 -I "$_MPE_ENGINE_SWITCH_PY" all-units
 }
 
+# mpe_engine_watchdog_unit   the always-on watchdog's unit (not an engine's).
+mpe_engine_watchdog_unit() {
+    [ -f "$_MPE_ENGINE_SWITCH_PY" ] || return 1
+    python3 -I "$_MPE_ENGINE_SWITCH_PY" watchdog-unit
+}
+
 # mpe_engine_primary_unit <engine>   the engine's own unit (first in start order).
 mpe_engine_primary_unit() {
     [ -f "$_MPE_ENGINE_SWITCH_PY" ] || return 1

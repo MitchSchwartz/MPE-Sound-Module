@@ -41,8 +41,8 @@ from patch_browser.soundfont_presets import Preset, default_preset, find_preset,
 ENGINE_SURGE = "surge"
 ENGINE_SAMPLER = "sampler"
 
-#: Same value as `midi_router.DEFAULT_SAMPLER_SF2` and `start-sampler.sh`
-#: (a test holds the three together).
+#: The one Python owner (the router imports it); `start-sampler.sh` spells it
+#: once more, because a unit start has no Python to ask, and a test holds the two.
 DEFAULT_SF2 = "/usr/share/sounds/sf2/FluidR3_GM.sf2"
 #: The system SoundFont directories: the one list the picker scans.
 SYSTEM_SF_DIRS = (Path("/usr/share/sounds/sf2"), Path("/usr/share/sounds/sf3"))

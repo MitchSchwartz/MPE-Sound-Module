@@ -437,6 +437,21 @@ class FailOpenGate(unittest.TestCase):
         self.assertIn("Exec\\(Condition\\|", text)
 
 
+class WatchdogNamedOnce(unittest.TestCase):
+    def test_the_cli_and_the_teardown_agree_with_the_authority(self):
+        from patch_browser import calibration_teardown as ct
+
+        out = subprocess.run(["python3", "-I", str(REPO / "patch_browser" / "engine_switch.py"), "watchdog-unit"],
+                             capture_output=True, text=True, timeout=30).stdout.strip()
+        self.assertEqual(out, sw.WATCHDOG_UNIT)
+        self.assertEqual(ct.WATCHDOG_UNIT, sw.WATCHDOG_UNIT)
+
+    def test_no_installer_spells_the_watchdog_unit(self):
+        for rel in ("scripts/install-units.sh", "scripts/lib/mpe-services.sh"):
+            text = "\n".join(l for l in (REPO / rel).read_text().splitlines() if not l.lstrip().startswith("#"))
+            self.assertNotIn("sl-watchdog", text, rel)
+
+
 class OwnerFileWrites(unittest.TestCase):
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))

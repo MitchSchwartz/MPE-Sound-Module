@@ -39,7 +39,7 @@ from patch_browser.session_snapshot import (
 # calibration stops and restores it on its own line, whatever the looper's state.
 LOOPER_UNITS_STOP_ORDER = engine_switch.stop_order(engine_switch.ENGINE_LOOPER)
 LOOPER_UNITS_START_ORDER = engine_switch.start_order(engine_switch.ENGINE_LOOPER)
-WATCHDOG_UNIT = "sl-watchdog"
+WATCHDOG_UNIT = engine_switch.WATCHDOG_UNIT
 
 
 def _looper_should_run() -> bool:

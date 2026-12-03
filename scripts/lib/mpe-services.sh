@@ -142,7 +142,8 @@ mpe_enable_core_services() {
     if [ "${#engine_units[@]}" -eq 0 ]; then
         echo "WARNING: no engine units to enable (patch_browser/engine_switch.py all-units gave none)" >&2
     fi
-    sudo systemctl enable "${engine_units[@]}" sl-watchdog.service 2>/dev/null || true
+    engine_units+=("$(mpe_engine_watchdog_unit).service")
+    sudo systemctl enable "${engine_units[@]}" 2>/dev/null || true
     mpe_engine_gate_present "$MPE_MODULE_REPO" || true
     mpe_enable_patch_browser_ui
 }

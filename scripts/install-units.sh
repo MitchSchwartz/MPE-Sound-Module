@@ -44,14 +44,12 @@ ENABLED=(
     # authority's list. They are enabled CONSTANTLY: whether an engine runs is the
     # owner's switch, not systemd's enable state (patch_browser/engine_switch.py is
     # the one authority, asked by scripts/engine-gate.sh as each unit's
-    # ExecCondition). Defaults with no owner choice: sampler on, looper off. So
-    # `mpe looper on` (or the touch UI toggle) survives a reboot, and an owner who
-    # has never touched it boots without the looper. Enable state is no longer a
-    # second switch that can disagree with the first.
-    # sl-watchdog always runs: besides the looper it repairs the CPU governor and
-    # Surge's live path, which nothing else does. With the looper off it skips the
-    # looper checks itself.
-    sl-watchdog
+    # ExecCondition). With no owner choice an engine takes
+    # its default from engine_switch.DEFAULTS. `mpe looper on` (or the touch UI
+    # toggle) survives a reboot, and enable state is no longer a second switch
+    # that can disagree with the first.
+    # The always-on watchdog is appended below with the engine units: both are
+    # the authority's to name (engine_switch.WATCHDOG_UNIT, UNITS).
     # mpe-looper-session is not here: udev starts it when an APC is plugged in
     # (config/99-apc-looper.rules), and it has no [Install] section. See DISABLED.
 )
@@ -63,7 +61,7 @@ if [ "${#_ENGINE_ENABLE[@]}" -eq 0 ]; then
     echo "ERROR: patch_browser/engine_switch.py listed no engine units to enable." >&2
     exit 1
 fi
-ENABLED+=("${_ENGINE_ENABLE[@]}")
+ENABLED+=("${_ENGINE_ENABLE[@]}" "$(mpe_engine_watchdog_unit)")
 
 # Installed but deliberately NOT enabled. Present so the file exists for manual
 # start or for a future profile that turns them on.
@@ -293,5 +291,5 @@ echo ""
 echo "Done. Units installed but NOT started — this script does not restart audio."
 echo "Start the graph deliberately:"
 echo "  sudo systemctl start mpe-jackd surge-xt-cli"
-echo "The looper is the owner's switch, not an enable state: mpe looper on|off (default off)."
+echo "The looper is the owner's switch, not an enable state: mpe looper on|off."
 echo "Verify:  mpe jack status   (expect xruns: 0)"

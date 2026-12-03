@@ -138,12 +138,14 @@ no longer exists to start. Its ExecStart had been stripped on 2026-08-12
 (8e6759b) and never restored, so the unit only ever logged "skipped, unmet
 condition" — starting it looked like it worked and did nothing.
 
-The looper is the sooperlooper stack: `mpe-sooperlooper.service` and
-`mpe-looper-session.service`, enabled at boot like the sampler's unit. Whether an
-engine runs is the owner's switch, kept in the appliance user's home and read by
-each unit's start gate (`scripts/engine-gate.sh`). A restore brings back no switch
-file, so the defaults apply: the looper is **off**, the sampler on. Switch the
-looper on deliberately, then confirm the graph:
+The looper is the sooperlooper stack: `mpe-sooperlooper.service`, enabled at boot
+like the sampler's unit, and `mpe-looper-session.service`, which udev starts when
+an APC is plugged in. Whether an engine runs is the owner's switch, kept in the
+appliance user's home and read by each unit's start gate
+(`scripts/engine-gate.sh`). A capture/apply restore brings the switch file back
+(it is in `config/platform/external-state-paths.list`); a bare image restore has
+none, so each engine takes its default from `engine_switch.DEFAULTS`. Switch the
+looper on deliberately if it is off, then confirm the graph:
 
 ```bash
 mpe looper on                      # records the choice, starts the stack

@@ -166,8 +166,8 @@ class ChoiceFile(unittest.TestCase):
         self.choice.write_text("\n")
         self.assertIsNone(es.load_choice(self.choice))
 
-    def test_the_python_default_matches_the_router_and_the_script(self):
-        self.assertEqual(es.DEFAULT_SF2, midi_router.DEFAULT_SAMPLER_SF2)
+    def test_the_router_takes_its_default_font_from_here_and_the_script_spells_it_too(self):
+        self.assertIs(midi_router.DEFAULT_SAMPLER_SF2, es.DEFAULT_SF2)
         self.assertIn(es.DEFAULT_SF2, (REPO / "scripts" / "start-sampler.sh").read_text())
 
     def test_the_choice_file_is_per_device_state(self):

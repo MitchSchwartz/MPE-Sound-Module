@@ -55,6 +55,7 @@ from patch_browser.midi_routing import (  # noqa: E402
     device_key,
 )
 from patch_browser import engine_switch  # noqa: E402
+from patch_browser.engine_slots import DEFAULT_SF2 as DEFAULT_SAMPLER_SF2  # noqa: E402
 from patch_browser.pressure_midi import remap_midi_message  # noqa: E402
 from patch_browser.sampler_fx import CC_CHORUS, CC_REVERB  # noqa: E402
 
@@ -63,7 +64,6 @@ from patch_browser.sampler_fx import CC_CHORUS, CC_REVERB  # noqa: E402
 
 KIND_SAMPLER = "sampler"
 
-DEFAULT_SAMPLER_SF2 = "/usr/share/sounds/sf2/FluidR3_GM.sf2"
 #: Zero-based: channel 1 as a player counts. The one channel sampler sources
 #: play on unless `MPE_SAMPLER_CHANNEL` says otherwise.
 DEFAULT_SAMPLER_CHANNEL = 0

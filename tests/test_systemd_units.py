@@ -131,9 +131,10 @@ class LooperStackIsSupervisedTests(unittest.TestCase):
         from patch_browser import engine_switch
 
         enabled = _enabled_units()
-        self.assertIn("sl-watchdog", enabled, "sl-watchdog must be enabled at boot")
         text = INSTALL_UNITS.read_text(encoding="utf-8")
         self.assertIn("mpe_engine_enable_units", text)
+        self.assertIn("mpe_engine_watchdog_unit", text, "the watchdog is enabled at boot, named by the authority")
+        self.assertNotIn(engine_switch.WATCHDOG_UNIT, enabled, "not a hand-copied entry")
         for unit in (u for units in engine_switch.UNITS.values() for u in units):
             self.assertNotIn(unit, enabled, f"{unit} is the authority's to list, not a hand-copied entry")
         self.assertEqual(_engine_enable_units(), {"mpe-sampler", "mpe-sooperlooper"},

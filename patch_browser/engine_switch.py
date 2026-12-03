@@ -9,7 +9,7 @@ import, so a new engine or choice cannot ship half-decided.
 Inputs
   owner choice   the owner's switch file, `engine=on|off` lines. A legacy bare
                  `engine` line means off. An engine with no (valid) line takes
-                 `DEFAULTS`: no owner choice means looper off, sampler on.
+                 its entry in `DEFAULTS`.
   provisioned    whether the unit has what it needs. The sampler needs
                  `MPE_SAMPLER` (process environment, else the appliance env
                  file); the looper always has it.
@@ -83,6 +83,12 @@ UNITS: Mapping[str, tuple[str, ...]] = {
     ENGINE_SAMPLER: ("mpe-sampler",),
     ENGINE_LOOPER: ("mpe-sooperlooper", "mpe-looper-session"),
 }
+
+
+#: Always runs, whatever either engine's state: besides the looper it repairs the
+#: CPU governor and Surge's live path. It is not an engine, so no switch gates it;
+#: it is named here so no installer or caller spells it a second time.
+WATCHDOG_UNIT = "sl-watchdog"
 
 
 def _require_total() -> None:
@@ -342,7 +348,7 @@ def describe(engine: str, path: Path | None = None, env: Mapping[str, str] | Non
 
 
 def main(argv: list[str]) -> int:
-    usage = "usage: engine_switch (check <engine> | provisioned <engine> | show | set <engine> on|off | units <engine> | all-units | off-units | apply <engine> on|off)"
+    usage = "usage: engine_switch (check <engine> | provisioned <engine> | show | set <engine> on|off | units <engine> | all-units | watchdog-unit | off-units | apply <engine> on|off)"
     if not argv:
         print(usage, file=sys.stderr)
         return EXIT_ERROR
@@ -380,6 +386,9 @@ def main(argv: list[str]) -> int:
         if cmd == "off-units" and not rest:
             print("\n".join(f"{u}\t{describe(e)['reason']}" for e in ENGINES
                              if decide(e) is not Decision.RUN for u in start_order(e)))
+            return EXIT_RUN
+        if cmd == "watchdog-unit" and not rest:
+            print(WATCHDOG_UNIT)
             return EXIT_RUN
         if cmd == "all-units" and not rest:
             print("\n".join(u for e in ENGINES for u in start_order(e)))
