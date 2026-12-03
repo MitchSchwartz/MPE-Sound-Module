@@ -9,8 +9,9 @@
 # positive "off" answer. A broken library, a missing interpreter, a timeout or an
 # unknown engine all start the unit, because a gate that fails closed makes the
 # engine vanish with no failed unit. Never exit 255 (systemd: "not found").
-set -u
-trap 'exit 0' ERR
+# No errexit, nounset or ERR trap: every command that can fail is already in a `||`
+# context, so those would only add a way to exit non-zero by accident. The one
+# `exit 1` below is the positive off answer.
 
 engine="${1:-}"
 here="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" 2>/dev/null && pwd)" || here=""

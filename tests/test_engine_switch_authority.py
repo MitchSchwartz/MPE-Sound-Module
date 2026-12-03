@@ -424,9 +424,71 @@ class FailOpenGate(unittest.TestCase):
         self.assertEqual(self.gate("looper", gate=self.dir / "absent.sh").returncode, 127,
                          "control: a missing script is what systemd would report as 203")
 
+    def test_with_nothing_on_the_path_at_all_the_gate_still_starts_the_unit(self):
+        """No dirname, readlink, timeout or python: every failure inside the
+        gate is a failure to decide, never a skip."""
+        p = subprocess.run(["/bin/bash", str(GATE), "looper"], env={"PATH": ""}, capture_output=True,
+                           text=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("fail-open", p.stdout)
+
     def test_the_unit_files_still_name_the_gate_so_a_missing_one_warns(self):
         text = (REPO / "scripts" / "install-units.sh").read_text()
         self.assertIn("Exec\\(Condition\\|", text)
+
+
+class OneShotReaderFailOpen(unittest.TestCase):
+    """`mpe_engine_switched_off` (deploy, restart, bootstrap, smoke, measurement,
+    mpe-cli) is fail-open like the unit gate: only the authority's positive
+    off answer (exit 10) is "off"."""
+
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def reader(self, switch_source: str | None) -> bool:
+        root = self.dir / "repo"
+        (root / "scripts" / "lib").mkdir(parents=True, exist_ok=True)
+        (root / "patch_browser").mkdir(exist_ok=True)
+        lib = root / "scripts" / "lib" / "engine-switch-check.sh"
+        lib.write_text((REPO / "scripts" / "lib" / "engine-switch-check.sh").read_text())
+        authority = root / "patch_browser" / "engine_switch.py"
+        authority.unlink(missing_ok=True)
+        if switch_source is not None:
+            authority.write_text(switch_source)
+        p = subprocess.run(["bash", "-c", f'source "{lib}"; mpe_engine_switched_off looper'],
+                           env={"PATH": os.environ["PATH"]}, capture_output=True, timeout=30)
+        return p.returncode == 0
+
+    def test_only_exit_10_is_off(self):
+        self.assertTrue(self.reader("import sys; sys.exit(10)\n"))
+
+    def test_on_is_not_off(self):
+        self.assertFalse(self.reader("import sys; sys.exit(0)\n"))
+
+    def test_a_missing_authority_is_not_off(self):
+        self.assertFalse(self.reader(None))
+
+    def test_any_other_failure_is_not_off(self):
+        for body in ("import sys; sys.exit(2)\n", "import sys; sys.exit(1)\n", "import sys; sys.exit(255)\n",
+                     "raise RuntimeError('boom')\n", "this is not python\n"):
+            self.assertFalse(self.reader(body), body)
+
+    def test_the_real_authority_says_off_when_the_owner_did(self):
+        off = self.dir / "engines"
+        off.write_text("looper=off\n")
+        script = f'source "{REPO}/scripts/lib/engine-switch-check.sh"; mpe_engine_switched_off looper'
+        env = {"PATH": os.environ["PATH"], "MPE_ENGINES_OFF_FILE": str(off),
+               "MPE_ENGINES_STATE_FILE": str(self.dir / "published")}
+        self.assertEqual(subprocess.run(["bash", "-c", script], env=env, timeout=30).returncode, 0)
+        off.write_text("looper=on\n")
+        self.assertEqual(subprocess.run(["bash", "-c", script], env=env, timeout=30).returncode, 1)
+
+    def test_unprovisioned_is_asked_of_the_authority_too(self):
+        run = lambda sampler: subprocess.run(
+            ["bash", "-c", f'source "{REPO}/scripts/lib/engine-switch-check.sh"; mpe_engine_unprovisioned sampler'],
+            env={"PATH": os.environ["PATH"], "MPE_SAMPLER": sampler}, timeout=30).returncode
+        self.assertEqual(run(""), 0)
+        self.assertEqual(run("1"), 1)
 
 
 class ConsumersAskTheAuthority(unittest.TestCase):
