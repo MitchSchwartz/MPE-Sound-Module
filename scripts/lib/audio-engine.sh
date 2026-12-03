@@ -343,16 +343,77 @@ mpe_engine_state_get() {
     mpe_state_get "$(mpe_engine_state_file)" "${1:?key required}"
 }
 
-# True when the owner switched the named engine off from the touch UI
-# (patch_browser/engine_switch.py: one name per line). Bash builtins only, no
-# fork: the watchdog asks this on every reconcile tick.
+# True when the engine should NOT run now: the shell reader of
+# patch_browser/engine_switch.py, the one authority for that question. It
+# repeats the authority's inputs (the owner's `engine=on|off` file, a legacy
+# bare name meaning off, the defaults, the sampler's MPE_SAMPLER provisioning)
+# and tests/test_engine_switch_authority.py holds it to the Python reader over a
+# table of file contents. Bash builtins only, no fork: the watchdog asks this on
+# every reconcile tick. The path is resolved once per process, from the
+# appliance user's home rather than $HOME, so root units read the same file.
+_mpe_engines_off_path() {
+    if [ -n "${MPE_ENGINES_OFF_FILE:-}" ]; then
+        _MPE_EOF_PATH="$MPE_ENGINES_OFF_FILE"
+        return
+    fi
+    if [ -n "${_MPE_EOF_CACHED:-}" ]; then
+        _MPE_EOF_PATH="$_MPE_EOF_CACHED"
+        return
+    fi
+    local home="" user="${MPE_PI_USER:-}" line envf
+    if [ -n "${MPE_HOME:-}" ]; then
+        home="$MPE_HOME"
+    else
+        if [ -z "$user" ]; then
+            envf="${MPE_APPLIANCE_ENV_FILE:-/etc/mpe/mpe.env}"
+            if [ -r "$envf" ]; then
+                while IFS= read -r line || [ -n "$line" ]; do
+                    case "$line" in
+                        MPE_PI_USER=*) user="${line#MPE_PI_USER=}"; user="${user//[\"\']/}" ;;
+                    esac
+                done < "$envf"
+            fi
+        fi
+        if [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]]; then
+            eval "home=~$user" 2>/dev/null || home=""
+            case "$home" in "~"*) home="" ;; esac
+        fi
+        [ -n "$home" ] || home="${HOME:-/nonexistent}"
+    fi
+    _MPE_EOF_CACHED="$home/.patch_browser_engines_off"
+    _MPE_EOF_PATH="$_MPE_EOF_CACHED"
+}
+
 mpe_engine_off() {
-    local name="${1:?engine required}" line
-    local file="${MPE_ENGINES_OFF_FILE:-${HOME:-/nonexistent}/.patch_browser_engines_off}"
-    [ -r "$file" ] || return 1
-    while IFS= read -r line || [ -n "$line" ]; do
-        [ "$line" = "$name" ] && return 0
-    done < "$file"
+    local name="${1:?engine required}" choice line key val sampler
+    case "$name" in
+        sampler) choice=on ;;
+        looper) choice=off ;;
+        *) return 1 ;;
+    esac
+    _mpe_engines_off_path
+    if [ -r "$_MPE_EOF_PATH" ] && [ -f "$_MPE_EOF_PATH" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            line="${line#"${line%%[! $'\t']*}"}"
+            line="${line%"${line##*[! $'\t']}"}"
+            key="${line%%=*}"
+            if [ "$key" = "$line" ]; then val=off; else val="${line#*=}"; fi
+            key="${key#"${key%%[! $'\t']*}"}"
+            key="${key%"${key##*[! $'\t']}"}"
+            val="${val#"${val%%[! $'\t']*}"}"
+            val="${val%"${val##*[! $'\t']}"}"
+            [ "$key" = "$name" ] || continue
+            case "$val" in on | off) choice="$val" ;; esac
+        done < "$_MPE_EOF_PATH"
+    fi
+    [ "$choice" = off ] && return 0
+    if [ "$name" = sampler ]; then
+        sampler="${MPE_SAMPLER:-0}"
+        sampler="${sampler#"${sampler%%[! $'\t\n']*}"}"
+        sampler="${sampler%"${sampler##*[! $'\t\n']}"}"
+        case "$sampler" in "" | 0) return 0 ;; esac
+    fi
     return 1
 }
 
