@@ -478,6 +478,33 @@ class LongPressAndAllInTheSampler(Case):
         self.assertTrue(b._all_is_open())
 
 
+class SetInstrumentOnASiblingPreset(Case):
+    """A font's path is shared by all its presets; the held patches are matched
+    by `stable_key` (P1), so a sibling's Set instrument never takes over the
+    preset that is playing."""
+
+    def test_the_playing_preset_stays_the_detail_and_the_loaded_patch(self):
+        from patch_browser.context_menu import ContextTarget
+
+        b = self.on_sampler()
+        playing = b.detail_patch["stable_key"]
+        sibling = next(e["patch"] for e in b._browse_nav_entries if e["kind"] == "patch" and e["patch"]["name"] == "Prog 2")
+        b._context_target = ContextTarget(kind="patch", category=sibling["category"], patch=dict(sibling))
+        b._execute_context_action("pick_instrument:bass")
+        self.assertEqual(b.detail_patch["stable_key"], playing)
+        self.assertEqual(b.loaded_patch_info["stable_key"], playing)
+
+    def test_the_playing_preset_itself_does_take_the_new_instrument(self):
+        from patch_browser.context_menu import ContextTarget
+
+        b = self.on_sampler()
+        here = next(e["patch"] for e in b._browse_nav_entries if e["kind"] == "patch" and e["patch"]["name"] == "Deep Bass")
+        b._context_target = ContextTarget(kind="patch", category=here["category"], patch=dict(here))
+        b._execute_context_action("pick_instrument:pad")
+        self.assertEqual(b.detail_patch["instrument_primary"], "pad")
+        self.assertEqual(b.loaded_patch_info["instrument_primary"], "pad")
+
+
 class StateFiles(unittest.TestCase):
     def test_the_per_preset_files_are_device_state_the_snapshot_knows(self):
         from pathlib import Path

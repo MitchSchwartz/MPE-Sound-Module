@@ -481,16 +481,25 @@ class TouchBrowserContextMixin:
             index.enrich_patch(canonical)
         # A favorite's section and chips come from the patch: rebuild the views.
         self.scanner.invalidate_favorite_cache()
-        path = patch.get("path")
         # A favorites row is a view of the patch: the fresh fields (instrument)
         # come from the patch, where it is listed stays what it was.
         where = ("category", "folder_segments", "inner_segments", "favorite_view")
         for attr in ("detail_patch", "loaded_patch_info"):
             held = getattr(self, attr)
-            if held and held.get("path") == path:
+            # By identity, never by path: a SoundFont's path is shared by all its presets.
+            if held and self._stable_key_of(held) == stable_key:
                 fresh = dict(patch)
                 fresh.update({k: held[k] for k in where if k in held})
                 setattr(self, attr, fresh)
+
+    def _stable_key_of(self, held: dict) -> str | None:
+        """A held patch's key. A boot-restored Surge patch carries only its
+        path, which the scanner resolves to the key."""
+        key = held.get("stable_key")
+        if key:
+            return key
+        found = self.scanner.get_patch_by_path(held["path"]) if held.get("path") else None
+        return (found or {}).get("stable_key")
 
     def _undo_set_instrument(self, undo: InstrumentUndo) -> None:
         """The toast's Undo: the patch's previous instrument (or none), back
