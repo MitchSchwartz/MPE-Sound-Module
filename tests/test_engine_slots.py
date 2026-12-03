@@ -426,33 +426,6 @@ class SamplerOff(BarCase):
         self.assertEqual(built[1].title, "Off")
         self.assertEqual(built[1].subtitle, "LUMI")
 
-    def test_off_is_the_first_row_even_with_no_soundfonts(self):
-        self.publish(ROW_LUMI)
-        b = self.browser()
-        self.open_picker(b, files=[])
-        self.assertEqual([p for p, _r in b._soundfont_row_rects], [None])
-        self.assertEqual(b._soundfont_modal_hit_at(self.center(b._soundfont_row_rects[0][1])), "sf_off")
-
-    def test_off_is_above_the_soundfonts(self):
-        self.publish(ROW_LUMI)
-        b = self.browser()
-        self.open_picker(b)
-        self.assertEqual([p for p, _r in b._soundfont_row_rects], [None, self.font])
-
-    def test_tapping_off_stops_the_unit_and_relabels_the_slot(self):
-        self.publish(ROW_LUMI)
-        b = self.browser()
-        self.open_picker(b)
-        with mock.patch.object(es, "stop_sampler", return_value=True) as stop, \
-                mock.patch.object(es, "restart_sampler") as restart:
-            self.tap(b, b._soundfont_row_rects[0][1])
-        stop.assert_called_once()
-        restart.assert_not_called()
-        self.assertTrue(b.sampler_off)
-        self.assertEqual(b._engine_slot_list[1].title, "Off")
-        self.assertEqual(b.screen_state, Screen.BROWSER)
-        self.assertFalse(self.choice.exists(), "Off must not persist anything")
-
     def owner_off_as_the_router_publishes_it(self):
         """What the daemon writes once the owner has switched the sampler off:
         not running, still provisioned. The old tests fed `running` together
@@ -470,55 +443,65 @@ class SamplerOff(BarCase):
         self.assertEqual(b.screen_state, Screen.BROWSER)
         self.assertEqual(b.active_engine, "sampler")
 
-    def test_the_way_back_on_from_the_off_slot_is_picking_a_font(self):
+    def test_the_settings_switch_stops_the_unit_and_relabels_the_slot(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        with mock.patch.object(es, "stop_sampler", return_value=True) as stop, \
+                mock.patch.object(es, "restart_sampler") as restart:
+            b._toggle_sampler_engine()
+        stop.assert_called_once()
+        restart.assert_not_called()
+        self.assertTrue(b.sampler_off)
+        b._refresh_engine_slots(force=True)
+        self.assertEqual(b._engine_slot_list[1].title, "Off")
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+        self.assertFalse(self.choice.exists(), "Off must not persist anything")
+
+    def test_the_switch_when_off_starts_the_unit_again_with_the_loader_toast(self):
         b = self.owner_off_as_the_router_publishes_it()
-        self.open_picker(b)
         with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
-            self.tap(b, b._soundfont_row_rects[1][1])
+            b._toggle_sampler_engine()
         restart.assert_called_once()
         self.assertFalse(b.sampler_off)
+        self.assertTrue(b._loader_toast_active)
+        self.assertTrue(b.toast_message.startswith("Loading "))
+
+    def test_a_failed_stop_is_told_and_nothing_changes(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        with mock.patch.object(es, "stop_sampler", return_value=False), mock.patch.object(b, "_toast") as toast:
+            b._toggle_sampler_engine()
+        self.assertFalse(b.sampler_off)
+        toast.assert_called_once()
+
+    def test_a_failed_start_is_told_and_it_stays_off(self):
+        b = self.owner_off_as_the_router_publishes_it()
+        with mock.patch.object(es, "restart_sampler", return_value=False), mock.patch.object(b, "_toast") as toast:
+            b._toggle_sampler_engine()
+        self.assertTrue(b.sampler_off)
+        toast.assert_called_once()
+
+    def test_the_row_sits_in_settings_beside_the_looper_and_is_hit_testable(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        b._layout_settings_content()
+        self.assertGreater(b.sampler_engine_toggle_rect.h, 0)
+        self.assertLess(b.sampler_engine_toggle_rect.y, b.looper_engine_toggle_rect.y)
+        b._open_settings_panel()
+        rect = b._panel_local_to_screen(b.sampler_engine_toggle_rect, scrolled=True)
+        self.assertEqual(b._settings_hit_at(self.center(rect)), "sampler_engine")
+        b._draw_settings_panel() if hasattr(b, "_draw_settings_panel") else None
+
+    def test_a_unit_with_no_sampler_has_no_switch(self):
+        self.publish(ROW_LUMI, sampler=False, provisioned=False)
+        b = self.browser()
+        b._layout_settings_content()
+        self.assertEqual(b.sampler_engine_toggle_rect.h, 0)
 
     def test_a_unit_that_has_no_sampler_still_has_no_slot(self):
         engine_switch.set_off("sampler", True)
         self.publish(ROW_LUMI, sampler=False, provisioned=False)
         self.assertEqual(self.browser().engine_slot_rects, {})
-
-    def test_tapping_off_when_already_off_does_not_stop_again(self):
-        self.publish(ROW_LUMI)
-        b = self.browser()
-        b.sampler_off = True
-        with mock.patch.object(es, "stop_sampler") as stop:
-            b._select_sampler_off()
-        stop.assert_not_called()
-
-    def test_picking_a_soundfont_starts_it_again(self):
-        self.publish(ROW_LUMI)
-        b = self.browser()
-        b.sampler_off = True
-        b._refresh_engine_slots(force=True)
-        self.open_picker(b)
-        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
-            self.tap(b, b._soundfont_row_rects[1][1])
-        restart.assert_called_once()
-        self.assertFalse(b.sampler_off)
-        self.assertEqual(b._engine_slot_list[1].title, "Piano")
-
-    def test_the_same_soundfont_while_off_still_starts_it(self):
-        self.publish(ROW_LUMI)
-        es.set_choice(self.font, self.choice)
-        b = self.browser()
-        b.sampler_off = True
-        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
-            b._select_soundfont(self.font)
-        restart.assert_called_once()
-
-    def test_a_failed_stop_is_told_and_the_slot_stays(self):
-        self.publish(ROW_LUMI)
-        b = self.browser()
-        with mock.patch.object(es, "stop_sampler", return_value=False), mock.patch.object(b, "_toast") as toast:
-            b._select_sampler_off()
-        self.assertFalse(b.sampler_off)
-        toast.assert_called_once()
 
     def test_stop_runs_systemctl_stop_on_the_sampler_unit_and_remembers_it(self):
         with mock.patch.object(es.threading, "Thread") as thread:

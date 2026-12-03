@@ -47,6 +47,9 @@ class TouchBrowserEngineSlotsMixin:
         # The owner's Off switches, from the file the unit gates read: correct
         # from the first frame after boot or a UI restart.
         self.sampler_off = engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
+        #: The unit has a sampler at all (the router's published answer): Settings
+        #: shows its switch only then.
+        self.sampler_provisioned = False
         #: (font, wall-clock request time, deadline) while a font is loading.
         self._font_load: tuple[Path, float, float] | None = None
         self.looper_off = engine_switch.is_off(engine_switch.ENGINE_LOOPER)
@@ -99,6 +102,7 @@ class TouchBrowserEngineSlotsMixin:
                 self._set_active_engine(slots.ENGINE_SURGE)
         info, live, sf, hint = self._engine_slot_inputs()
         old = [(s.title, s.subtitle) for s in self._engine_slot_list]
+        self.sampler_provisioned = bool(live.sampler_provisioned)
         self._engine_slot_list = slots.build_slots(info, live, sf, hint, self.sampler_off)
         if live.sampler_provisioned:
             self.providers[slots.ENGINE_SAMPLER].follow(sf)
@@ -254,6 +258,31 @@ class TouchBrowserEngineSlotsMixin:
             return False
         self._set_active_engine(engine)
         return True
+
+    # --- sampler switch ----------------------------------------------------------
+
+    def _toggle_sampler_engine(self) -> None:
+        """Settings > Sampler, beside Looper. Off stops the unit and keeps it off
+        through a reboot (`engine_slots.stop_sampler`). On restarts it onto the
+        saved font, with the loader toast; tapping a preset while off does the
+        same, through `_load_sampler_item`."""
+        if self.sampler_off:
+            requested_at = time.time()
+            if not slots.restart_sampler():
+                self._toast("Could not start the sampler", 3.0)
+                return
+            self.sampler_off = False
+            self._engine_slot_key = None
+            self._begin_font_load(slots.effective_soundfont().path, requested_at)
+            return
+        if not slots.stop_sampler():
+            self._toast("Could not stop the sampler", 3.0)
+            return
+        self.sampler_off = True
+        self._font_load = None
+        self._stop_loader_toast()
+        self._engine_slot_key = None
+        self._toast("Sampler off", 1.5)
 
     # --- looper switch -----------------------------------------------------------
 

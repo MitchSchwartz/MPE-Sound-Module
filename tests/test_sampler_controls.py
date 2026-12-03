@@ -390,6 +390,27 @@ class LoadReadiness(Case):
         self.assertIn("new_fluid_audio_driver", text)
 
 
+class TappingAPresetWhileOffStartsIt(Case):
+    def test_it_starts_the_unit_with_the_loader_toast_and_clears_off(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.open_folder(b, "Big")
+        b.sampler_off = True
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            b._select_nav_index(self.row(b, "Deep Bass"))
+        restart.assert_called_once()
+        self.assertFalse(b.sampler_off)
+        self.assertEqual(b.toast_message, "Loading Big")
+
+    def test_the_same_font_while_off_still_starts_it(self):
+        b = self.on_sampler()
+        b.sampler_off = True
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            b._select_nav_index(self.row(b, "Prog 2"))
+        restart.assert_called_once()
+        self.assertFalse(b.sampler_off)
+
+
 class StateFiles(unittest.TestCase):
     def test_the_per_preset_files_are_device_state_the_snapshot_knows(self):
         from pathlib import Path

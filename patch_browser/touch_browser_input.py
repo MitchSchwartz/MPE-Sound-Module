@@ -334,6 +334,8 @@ class TouchBrowserInputMixin:
             return "audio_drill"
         if self._settings_rect_hit(self.midi_routing_row_rect, local_pos):
             return "midi_routing"
+        if self._settings_rect_hit(self.sampler_engine_toggle_rect, local_pos):
+            return "sampler_engine"
         if self._settings_rect_hit(self.looper_engine_toggle_rect, local_pos):
             return "looper_engine"
         wheel_rect = getattr(self, "mod_wheel_row_rect", None)
@@ -406,6 +408,8 @@ class TouchBrowserInputMixin:
                 self._open_audio_output_modal()
         elif hit == "midi_routing":
             self._open_midi_routing_modal()
+        elif hit == "sampler_engine":
+            self._toggle_sampler_engine()
         elif hit == "looper_engine":
             self._toggle_looper_engine()
         elif hit == "wifi":

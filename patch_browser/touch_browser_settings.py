@@ -105,6 +105,12 @@ class TouchBrowserSettingsMixin:
             self.mod_wheel_row_rect = Rect(pad, y, inner_w, wheel_h)
             y += wheel_h + SETTINGS_ROW_GAP
 
+        self.sampler_engine_toggle_rect = Rect(pad, y, 0, 0)
+        if getattr(self, "sampler_provisioned", False):
+            sampler_engine_h = self._settings_row_height("Sampler", inner_w, toggle=True)
+            self.sampler_engine_toggle_rect = Rect(pad, y, inner_w, sampler_engine_h)
+            y += sampler_engine_h + SETTINGS_ROW_GAP
+
         looper_engine_h = self._settings_row_height("Looper", inner_w, toggle=True)
         self.looper_engine_toggle_rect = Rect(pad, y, inner_w, looper_engine_h)
         y += looper_engine_h + SETTINGS_ROW_GAP
@@ -182,6 +188,7 @@ class TouchBrowserSettingsMixin:
         self.settings_audio_drill_rect = Rect(pad, y, 0, 0)
         self.midi_routing_row_rect = Rect(pad, y, 0, 0)
         self.looper_engine_toggle_rect = Rect(pad, y, 0, 0)
+        self.sampler_engine_toggle_rect = Rect(pad, y, 0, 0)
         self.mod_wheel_row_rect = Rect(pad, y, 0, 0)
         self.settings_advanced_header_rect = Rect(pad, y, 0, 0)
         self.brightness_row_rect = Rect(pad, y, 0, 0)
@@ -523,6 +530,13 @@ class TouchBrowserSettingsMixin:
                 pressed=self._pressed("settings:midi_routing"),
             )
 
+            if self.sampler_engine_toggle_rect.h > 0:
+                self._draw_normalize_toggle(
+                    self._panel_local_to_screen(self.sampler_engine_toggle_rect, scrolled=True),
+                    not self.sampler_off,
+                    has_gain=True,
+                    label="Sampler",
+                )
             self._draw_normalize_toggle(
                 self._panel_local_to_screen(self.looper_engine_toggle_rect, scrolled=True),
                 not self.looper_off,
