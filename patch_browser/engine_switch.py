@@ -258,7 +258,7 @@ def describe(engine: str, path: Path | None = None, env: Mapping[str, str] | Non
 
 
 def main(argv: list[str]) -> int:
-    usage = "usage: engine_switch (check <engine> | show | set <engine> on|off | units <engine> | apply <engine> on|off)"
+    usage = "usage: engine_switch (check <engine> | show | set <engine> on|off | units <engine> | off-units | apply <engine> on|off)"
     if not argv:
         print(usage, file=sys.stderr)
         return EXIT_ERROR
@@ -284,6 +284,9 @@ def main(argv: list[str]) -> int:
                     code = subprocess.run(command, check=False).returncode
                     if code:
                         return code
+            return EXIT_RUN
+        if cmd == "off-units" and not rest:
+            print("\n".join(u for e in ENGINES if decide(e) is not Decision.RUN for u in start_order(e)))
             return EXIT_RUN
         if cmd == "units" and len(rest) == 1 and rest[0] in ENGINES:
             print("\n".join(start_order(rest[0])))

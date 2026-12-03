@@ -426,3 +426,49 @@ class UnitsCarryTheGate(unittest.TestCase):
 
     def test_the_lint_script_mirrors_it(self):
         self.assertIn("engine-gate.sh", (REPO / "scripts" / "lint-systemd-units.sh").read_text())
+
+
+class DeployedVersionReadsTheAuthority(unittest.TestCase):
+    """An engine the owner switched off is not a mismatch (it printed `(not active)` and rc=1)."""
+
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        repo = self.dir / "repo"
+        (repo / "patch_browser").mkdir(parents=True)
+        (repo / "patch_browser" / "engine_switch.py").write_text(
+            (REPO / "patch_browser" / "engine_switch.py").read_text())
+        for cmd in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit",
+                                                    "-q", "-m", "x"]):
+            subprocess.run(["git", "-C", str(repo), *cmd], check=True, capture_output=True)
+        self.repo = repo
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        (self.bin / "systemctl").write_text(
+            '#!/bin/sh\ncase "$1" in is-active) echo inactive; exit 3;; show) echo "";; esac\nexit 0\n')
+        (self.bin / "systemctl").chmod(0o755)
+        self.file = self.dir / "engines"
+
+    def run_script(self, content):
+        self.file.write_text(content)
+        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "MPE_MODULE_REPO": str(self.repo),
+               "MPE_ENGINES_OFF_FILE": str(self.file), "MPE_SAMPLER": "1",
+               "MPE_UNITS": "mpe-sooperlooper mpe-looper-session mpe-sampler"}
+        return subprocess.run(["bash", str(REPO / "scripts" / "deployed-version.sh")], env=env,
+                              capture_output=True, text=True, timeout=30)
+
+    def test_units_of_an_off_engine_read_off_by_owner_and_are_not_a_mismatch(self):
+        p = self.run_script("looper=off\nsampler=on\n")
+        self.assertIn("(off by owner)", p.stdout)
+        self.assertEqual(p.stdout.count("(off by owner)"), 2, "engine and session")
+        self.assertIn("(not active)", p.stdout, "the sampler is on but inactive: that IS a mismatch")
+        self.assertEqual(p.returncode, 1)
+
+    def test_everything_off_is_clean(self):
+        p = self.run_script("looper=off\nsampler=off\n")
+        self.assertEqual(p.stdout.count("(off by owner)"), 3)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_an_engine_that_should_run_and_does_not_still_fails(self):
+        p = self.run_script("looper=on\nsampler=on\n")
+        self.assertEqual(p.returncode, 1)
+        self.assertNotIn("(off by owner)", p.stdout)

@@ -61,7 +61,7 @@ class SnapshotBuildTests(unittest.TestCase):
             )
             self.assertEqual(snap["schema"], SCHEMA_VERSION)
             self.assertEqual(snap["looper"]["policy"]["value"], "eval")
-            self.assertEqual(snap["looper"]["guard"]["value"], "guarded")
+            self.assertEqual(snap["looper"]["guard"]["value"], "on")
             self.assertFalse(snap["engine"]["stale"])
 
     def test_stale_engine_when_surge_inactive(self) -> None:
@@ -117,6 +117,83 @@ class SnapshotReadWriteTests(unittest.TestCase):
             self.assertEqual(read_seq(run=run), 2)
 
 
+class EngineStatusTests(unittest.TestCase):
+    """Owner-off must read differently from failed, and must cost no fork."""
+
+    def setUp(self) -> None:
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.owner = self.dir / "engines"
+        self.enterContext(mock.patch.dict(os.environ, {"MPE_SAMPLER": "1"}))
+
+    def services(self, content: str | None, **kw):
+        from patch_browser import engine_switch
+
+        if content is not None:
+            self.owner.write_text(content)
+        decisions = {n: engine_switch.decide(n, self.owner) for n in engine_switch.ENGINES}
+        with mock.patch.object(session_snapshot, "apc_present", return_value=kw.get("apc", True)):
+            return build_services(unit_active=lambda _u: False, unit_enabled=lambda _u: "enabled",
+                                  decisions=decisions)
+
+    def test_the_sampler_is_a_status_unit(self) -> None:
+        self.assertIn("mpe-sampler", session_snapshot.STATUS_SERVICE_UNITS)
+        self.assertIn("mpe-sampler", self.services(None))
+
+    def test_an_engine_unit_is_expected_off_when_the_owner_switched_it_off(self) -> None:
+        services = self.services("looper=off\nsampler=off\n")
+        for unit in ("mpe-sooperlooper", "mpe-looper-session", "mpe-sampler"):
+            self.assertEqual(services[unit]["expected"], "off", unit)
+        self.assertEqual(services["mpe-sooperlooper"]["active"], "inactive")
+
+    def test_an_engine_unit_is_expected_running_when_on(self) -> None:
+        services = self.services("looper=on\nsampler=on\n")
+        for unit in ("mpe-sooperlooper", "mpe-sampler"):
+            self.assertEqual(services[unit]["expected"], "running", unit)
+
+    def test_the_session_without_an_apc_is_idle_not_expected_running(self) -> None:
+        self.assertEqual(self.services("looper=on\n", apc=False)["mpe-looper-session"]["expected"], "idle")
+        self.assertEqual(self.services("looper=on\n", apc=True)["mpe-looper-session"]["expected"], "running")
+
+    def test_the_watchdog_is_always_expected_running(self) -> None:
+        self.assertEqual(self.services("looper=off\n")["sl-watchdog"]["expected"], "running")
+
+    def test_other_units_carry_no_expectation(self) -> None:
+        self.assertNotIn("expected", self.services(None)["mpe-jackd"])
+
+    def test_the_engines_block_says_what_the_authority_says_and_where(self) -> None:
+        self.owner.write_text("looper=on\nsampler=off\n")
+        block = session_snapshot.build_engines(path=self.owner)
+        self.assertEqual(block["looper"]["decision"], "run")
+        self.assertEqual(block["sampler"]["decision"], "off-owner")
+        self.assertEqual(block["looper"]["source"], str(self.owner))
+        self.assertFalse(block["looper"]["stale"])
+
+    def test_an_unreadable_owner_file_is_stale_and_falls_back_to_the_defaults(self) -> None:
+        self.owner.write_text("looper=on\n")
+        self.owner.chmod(0)
+        try:
+            block = session_snapshot.build_engines(path=self.owner)
+        finally:
+            self.owner.chmod(0o600)
+        self.assertTrue(block["looper"]["stale"])
+        self.assertEqual(block["looper"]["decision"], "off-owner", "the default: no readable choice")
+
+    def test_the_snapshot_carries_the_engines_block(self) -> None:
+        snap = build_snapshot(now=1000.0, run=self.dir, seq=1, unit_active=lambda _u: True,
+                              engines_path=self.owner)
+        self.assertEqual(set(snap["engines"]), {"sampler", "looper"})
+
+    def test_reading_the_engines_forks_nothing(self) -> None:
+        self.owner.write_text("looper=on\n")
+        with mock.patch.object(session_snapshot.subprocess, "run") as run, \
+                mock.patch.object(session_snapshot.subprocess, "Popen") as popen:
+            session_snapshot.build_engines()
+            session_snapshot.engine_decisions()
+            session_snapshot.build_engines(path=self.owner)
+        run.assert_not_called()
+        popen.assert_not_called()
+
+
 class LooperPolicyTests(unittest.TestCase):
     def test_default_eval(self) -> None:
         self.assertEqual(looper_policy(looper_policy_env=""), "eval")
@@ -125,7 +202,12 @@ class LooperPolicyTests(unittest.TestCase):
         self.assertEqual(looper_guard_label(looper_enabled="0"), "off")
 
     def test_guard_blocked_when_enabled(self) -> None:
-        self.assertEqual(looper_guard_label(looper_enabled="1"), "guarded")
+        self.assertEqual(looper_guard_label(looper_enabled="1"), "on")
+
+    def test_the_guard_is_never_labelled_with_the_owners_word_off_for_the_looper(self) -> None:
+        """`guard=off` is the stale D5 guard; the owner's switch is `engines.looper.decision`."""
+        for enabled in ("0", "1", ""):
+            self.assertIn(looper_guard_label(looper_enabled=enabled), ("on", "off"))
 
 
 

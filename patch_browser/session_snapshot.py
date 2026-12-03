@@ -20,6 +20,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from patch_browser import engine_switch
+from patch_browser.apc_presence import apc_present
 from patch_browser.audio_engine import read_engine_state
 from patch_browser.mpe_run_dir import run_dir
 from patch_browser.sl_hud_state import read_sl_hud_state
@@ -51,6 +53,7 @@ STATUS_SERVICE_UNITS = (
     "mpe-pressure-remap",
     "mpe-looper-session",
     "mpe-sooperlooper",
+    "mpe-sampler",
     "sl-watchdog",
 )
 
@@ -326,10 +329,51 @@ def _enabled_label(raw_enabled: str | None) -> str:
     return "unknown"
 
 
+# The authority's answers, cached on the owner file's mtime: a stat per build,
+# never a fork. Module-level so a long-lived publisher keeps its cache.
+_ENGINE_DECISIONS = {name: engine_switch.CachedDecision(name) for name in engine_switch.ENGINES}
+
+
+def engine_decisions(path: Path | None = None) -> dict[str, engine_switch.Decision]:
+    if path is not None:
+        return {name: engine_switch.decide(name, path) for name in engine_switch.ENGINES}
+    return {name: cached.decision() for name, cached in _ENGINE_DECISIONS.items()}
+
+
+def build_engines(*, path: Path | None = None) -> dict[str, Any]:
+    """What the authority says each engine should be doing, and where it said so."""
+    target = path or engine_switch.OFF_FILE
+    try:
+        stale = target.exists() and not os.access(target, os.R_OK)
+    except OSError:
+        stale = True
+    return {
+        name: {"decision": decision.value, "source": str(target), "stale": stale}
+        for name, decision in engine_decisions(path).items()
+    }
+
+
+def expected_state(unit: str, decisions: dict[str, engine_switch.Decision]) -> str | None:
+    """`running` or `off` for a unit an engine owns; None for every other unit.
+    `idle` for a device-gated unit whose device is absent: udev starts it with
+    the device, so it is not expected running without one."""
+    for engine, units in engine_switch.UNITS.items():
+        if unit in units:
+            if decisions[engine] is not engine_switch.Decision.RUN:
+                return "off"
+            if unit == "mpe-looper-session" and apc_present() is False:
+                return "idle"
+            return "running"
+    if unit == "sl-watchdog":
+        return "running"  # always on; it skips the looper checks itself
+    return None
+
+
 def build_services(
     *,
     unit_active: Callable[[str], bool | None] | None = None,
     unit_enabled: Callable[[str], str | None] | None = None,
+    decisions: dict[str, engine_switch.Decision] | None = None,
 ) -> dict[str, Any]:
     """Per-unit liveness. Every cached field carries the age of what it cached.
 
@@ -358,6 +402,7 @@ def build_services(
     else:
         check_active = _memoized_unit_active(unit_active)
 
+    decisions = decisions if decisions is not None else engine_decisions()
     services: dict[str, Any] = {}
     for unit in STATUS_SERVICE_UNITS:
         raw_enabled = check_enabled_raw(unit)
@@ -371,6 +416,9 @@ def build_services(
             "active_source": active_source,
             "enabled_source": enabled_source,
         }
+        expected = expected_state(unit, decisions)
+        if expected is not None:
+            entry["expected"] = expected
         if active_age is not None:
             entry["active_age_s"] = active_age
         if enabled_age is not None:
@@ -657,9 +705,13 @@ def looper_policy(*, looper_policy_env: str | None = None) -> str:
 
 
 def looper_guard_label(*, looper_enabled: str | None = None) -> str:
-    """D16 reflection — inverted ``MPE_LOOPER_ENABLED`` semantics."""
+    """The `MPE_LOOPER_ENABLED` guard (D5/D16), as `on` or `off`.
+
+    Shown as `guard=`, never as "looper off": that word belongs to the owner's
+    switch (engine_switch), and the two used to collide, so status said the
+    looper was off while SooperLooper ran."""
     enabled = looper_enabled if looper_enabled is not None else os.environ.get("MPE_LOOPER_ENABLED", "0")
-    return "guarded" if str(enabled).strip() == "1" else "off"
+    return "on" if str(enabled).strip() == "1" else "off"
 
 
 def _wrap_field(
@@ -709,6 +761,7 @@ def build_snapshot(
     unit_enabled: Callable[[str], str | None] | None = None,
     include_services: bool = True,
     include_runtime_probes: bool = False,
+    engines_path: Path | None = None,
 ) -> dict[str, Any]:
     """Aggregate existing truth into schema v1 document."""
     base = run or run_dir()
@@ -777,6 +830,7 @@ def build_snapshot(
             updated=_parse_epoch(reconcile_raw.get("last_restart")),
             stale=reconcile_stale,
         ),
+        "engines": build_engines(path=engines_path),
         "looper": {
             "policy": {"value": policy, "source": "env:MPE_LOOPER_POLICY|default:eval", "stale": False},
             "guard": {
@@ -803,6 +857,7 @@ def build_snapshot(
         snap["services"] = build_services(
             unit_active=check_unit if unit_active is not None else None,
             unit_enabled=check_enabled_raw if unit_enabled is not None else None,
+            decisions=engine_decisions(engines_path),
         )
     if include_runtime_probes:
         snap["processes"] = build_processes()

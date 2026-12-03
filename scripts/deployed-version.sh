@@ -13,7 +13,7 @@
 set -uo pipefail
 
 REPO="${MPE_MODULE_REPO:-/home/pi/MPE-Module}"
-UNITS="${MPE_UNITS:-mpe-jackd mpe-sooperlooper mpe-looper-session touch-patch-browser mpe-peak-meter}"
+UNITS="${MPE_UNITS:-mpe-jackd mpe-sooperlooper mpe-looper-session mpe-sampler touch-patch-browser mpe-peak-meter}"
 rc=0
 
 cd "$REPO" 2>/dev/null || { echo "deployed-version: FAIL — no repo at $REPO" >&2; exit 1; }
@@ -39,12 +39,21 @@ checkout_epoch=$(stat -c %Y .git/HEAD 2>/dev/null || echo 0)
 echo "checked out: $(date -d "@$checkout_epoch" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo unknown)"
 echo
 
+# Units of engines the owner switched off (patch_browser/engine_switch.py, the
+# authority): not running is correct for them, so they are not a mismatch.
+off_units=" "
+if [ -f "$REPO/patch_browser/engine_switch.py" ]; then
+    off_units=" $(python3 -I "$REPO/patch_browser/engine_switch.py" off-units 2>/dev/null | tr '\n' ' ') "
+fi
+
 printf '%-24s %-9s %-21s %s\n' UNIT STATE STARTED CODE
 for u in $UNITS; do
     state=$(systemctl is-active "$u" 2>/dev/null || true)
     ts=$(systemctl show "$u" -p ActiveEnterTimestamp --value 2>/dev/null)
     started_epoch=$(date -d "$ts" +%s 2>/dev/null || echo 0)
-    if [ "$state" != "active" ]; then
+    if [ "$state" != "active" ] && [[ "$off_units" == *" $u "* ]]; then
+        verdict="(off by owner)"
+    elif [ "$state" != "active" ]; then
         verdict="(not active)"; rc=1
     elif [ "$started_epoch" = "0" ] || [ "$checkout_epoch" = "0" ]; then
         verdict="unknown"
