@@ -14,7 +14,7 @@ from patch_browser.instrument_filter import (
     filter_patches_by_instrument,
     patches_in_browse_subtree,
 )
-from patch_browser.sampler_items import not_for_surge
+from patch_browser.patch_identity import is_surge_patch
 from patch_browser.patch_scanner import favorites_display_name
 from patch_browser.patch_sidecar_key import clear_path_caches
 from patch_browser.touch_ui_constants import (
@@ -129,7 +129,7 @@ class TouchBrowserPatchesMixin:
         *,
         stable_key: str | None = None,
     ) -> bool:
-        if not self._surge_ready_for_patch_load() or not_for_surge(patch_path, stable_key):
+        if not self._surge_ready_for_patch_load() or not is_surge_patch(patch_path, stable_key):
             return False
         return bool(self.loader.load_patch(patch_path, stable_key=stable_key))
 
@@ -498,7 +498,7 @@ class TouchBrowserPatchesMixin:
 
     def _load_surge_patch(self, patch: dict) -> bool:
         """SurgeProvider.activate: load a Surge patch."""
-        if not_for_surge(item=patch):
+        if not is_surge_patch(item=patch):
             self._toast("Not a Surge patch", 3)  # the backstop: Surge never gets a SoundFont preset
             return False
         if not self.loader.osc_enabled:

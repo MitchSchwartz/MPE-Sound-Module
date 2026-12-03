@@ -29,7 +29,7 @@ from patch_browser.patch_pressure import (
     touch_fader_value,
 )
 from patch_browser.patch_sidecar_key import sidecar_kwargs_from_patch
-from patch_browser.sampler_items import not_for_surge
+from patch_browser.patch_identity import is_surge_patch
 from patch_browser.touch_ui_constants import DEFAULT_VOLUME, VOLUME_MAX, VOLUME_MIN
 
 
@@ -66,7 +66,7 @@ def _surge_patch(browser) -> dict | None:
     is not a Surge patch comes back, so a SoundFont preset can never reach
     Surge's sidecar files under an `sf:` key."""
     patch = browser.surge_session.detail_patch
-    return None if not patch or not_for_surge(item=patch) else patch
+    return None if not patch or not is_surge_patch(item=patch) else patch
 
 
 def sync_pressure_live(browser, floor: float | None = None) -> None:

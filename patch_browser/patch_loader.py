@@ -559,10 +559,10 @@ class PatchLoader:
             print(f"OSC disabled, cannot load: {patch_path}")
             return False
 
-        from patch_browser.sampler_items import not_for_surge
+        from patch_browser.patch_identity import is_surge_patch
 
-        if not_for_surge(patch_path, stable_key):
-            print(f"Refusing to load a SoundFont preset into Surge: {patch_path}")
+        if not is_surge_patch(patch_path, stable_key):
+            print(f"Refusing to load a patch that is not Surge's: {patch_path}")
             return False
 
         try:

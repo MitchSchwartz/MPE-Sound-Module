@@ -12,7 +12,7 @@ install_fake_pygame()
 
 from patch_browser.nav_session import ENGINE_SAMPLER, ENGINE_SURGE  # noqa: E402
 from patch_browser.patch_loader import PatchLoader  # noqa: E402
-from patch_browser.sampler_items import not_for_surge  # noqa: E402
+from patch_browser.patch_identity import is_surge_patch  # noqa: E402
 from patch_browser.touch_ui_enums import LeftNavMode  # noqa: E402
 from tests.test_engine_slots import ROW_LUMI, BarCase  # noqa: E402
 
@@ -120,11 +120,23 @@ class SurgeLoopIgnoresTheTab(SessionCase):
 
 
 class SurgeRefusesSoundfonts(SessionCase):
-    def test_not_for_surge(self):
-        self.assertTrue(not_for_surge(item=PRESET))
-        self.assertTrue(not_for_surge("/x/f.SF3"))
-        self.assertTrue(not_for_surge(None, "sf:system/a.sf2@0:0"))
-        self.assertFalse(not_for_surge(KICK["path"], KICK["stable_key"]))
+    def test_only_a_surge_item_is_surges(self):
+        self.assertFalse(is_surge_patch(item=PRESET))
+        self.assertFalse(is_surge_patch("/x/f.SF3"))
+        self.assertFalse(is_surge_patch(None, "sf:system/a.sf2@0:0"))
+        self.assertTrue(is_surge_patch(KICK["path"], KICK["stable_key"]))
+        self.assertTrue(is_surge_patch(item=KICK), "Surge's rows name no engine")
+        self.assertTrue(is_surge_patch(item=dict(KICK, engine="surge")))
+
+    def test_a_third_engines_item_is_refused_without_naming_that_engine(self):
+        third = {"name": "A", "category": "T", "path": "/t/a", "stable_key": "third:a", "engine": "third"}
+        self.assertFalse(is_surge_patch(item=third))
+        self.assertFalse(is_surge_patch("/t/a", "third:a"))
+        self.assertFalse(is_surge_patch("/t/a"))
+        b = self.browser()
+        b.loader.osc_enabled = True
+        b._load_patch(third)
+        b.loader.load_patch.assert_not_called()
 
     def test_the_browsers_surge_activate_refuses_a_preset(self):
         b = self.browser()
