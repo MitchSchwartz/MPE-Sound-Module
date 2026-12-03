@@ -120,6 +120,22 @@ class HandlePlacement(unittest.TestCase):
         self.assertIsNone(host._mixer_limit_y(channel))
 
 
+class OutOfReachHatch(unittest.TestCase):
+    def test_both_diagonals_stay_inside_the_rectangle(self) -> None:
+        from patch_browser.touch_browser_draw import crosshatch_segments
+
+        x, y, w, h = 100, 40, 10, 57
+        segments = crosshatch_segments(x, y, w, h)
+        self.assertTrue(segments)
+        for (ax, ay), (bx, by) in segments:
+            for px, py in ((ax, ay), (bx, by)):
+                self.assertTrue(x <= px < x + w and y <= py < y + h, (px, py))
+            self.assertEqual(abs(bx - ax), abs(by - ay), "45-degree lines")
+        slopes = {(bx - ax) * (by - ay) > 0 for (ax, ay), (bx, by) in segments if bx != ax}
+        self.assertEqual(slopes, {True, False}, "both directions: a crosshatch")
+        self.assertEqual(crosshatch_segments(x, y, w, 0), [])
+
+
 class SamplerNormScale(unittest.TestCase):
     def test_zero_in_the_middle_and_plus_four_at_the_top(self) -> None:
         """-30..+4 on a straight span put 0 dB at 88% of the travel."""

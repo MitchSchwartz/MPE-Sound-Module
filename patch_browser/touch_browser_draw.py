@@ -91,9 +91,26 @@ from patch_browser.ui_theme import (
 
 
 
-#: The Norm track above the patch's ceiling: a neutral grey, so it reads as
-#: "not available" against the dark track and the purple theme.
-OUT_OF_REACH_TRACK = (64, 64, 70)
+#: The crosshatch on the Norm track above the patch's ceiling: a dim neutral
+#: grey, so it reads as "not available" without outshining the panel.
+OUT_OF_REACH_HATCH = (46, 46, 52)
+OUT_OF_REACH_HATCH_STEP = 6
+
+
+def crosshatch_segments(x: int, y: int, w: int, h: int,
+                        step: int = OUT_OF_REACH_HATCH_STEP) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """Both diagonals every `step` px, each line clipped to the rectangle."""
+    segments: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    if w <= 0 or h <= 0:
+        return segments
+    bottom = y + h - 1
+    for c in range(0, w + h, step):
+        # One "/" line (x + y = c) and its mirror about the middle row.
+        t0, t1 = max(0, c - (w - 1)), min(c, h - 1)
+        if t0 <= t1:
+            segments.append(((x + c - t0, y + t0), (x + c - t1, y + t1)))
+            segments.append(((x + c - t0, bottom - t0), (x + c - t1, bottom - t1)))
+    return segments
 
 class TouchBrowserDrawMixin:
     """Mixin — expects TouchPatchBrowser host attributes."""
@@ -370,12 +387,12 @@ class TouchBrowserDrawMixin:
         pygame.draw.rect(self.screen, track_color, channel.track_rect.pygame_rect, border_radius=5)
         limit_y = self._mixer_limit_y(channel) if enabled else None
         if limit_y is not None:
-            # The part of the scale this patch can't reach, filled grey (the
-            # disabled fill is too close to the track's own to read on the
+            # The part of the scale this patch can't reach: a dim crosshatch on
+            # the track (a solid grey fill was the brightest thing on the
             # panel). The handle stops at its lower edge.
             track = channel.track_rect
-            out_of_reach = pygame.Rect(track.x, track.y, track.w, limit_y - track.y)
-            pygame.draw.rect(self.screen, OUT_OF_REACH_TRACK, out_of_reach, border_radius=5)
+            for start, end in crosshatch_segments(track.x, track.y, track.w, limit_y - track.y):
+                pygame.draw.line(self.screen, OUT_OF_REACH_HATCH, start, end, 1)
 
         # Tick marks for mixing-board feel
         for tick in range(5):
