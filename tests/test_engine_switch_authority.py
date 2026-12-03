@@ -58,7 +58,7 @@ class TotalMapping(unittest.TestCase):
     def test_with_no_owner_choice_the_defaults_decide(self):
         absent = Path(tempfile.gettempdir()) / "no-such-engines-file"
         env = {"MPE_SAMPLER": "1"}
-        self.assertIs(sw.decide("looper", absent, env), D.OFF_OWNER)
+        self.assertIs(sw.decide("looper", absent, env), D.OFF_DEFAULT)
         self.assertIs(sw.decide("sampler", absent, env), D.RUN)
         self.assertIs(sw.decide("sampler", absent, {}), D.OFF_UNPROVISIONED)
 
@@ -138,7 +138,7 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(self.run_cli("check", "sampler").returncode, 0)
         off = self.run_cli("check", "looper")
         self.assertEqual(off.returncode, 10)
-        self.assertIn("decision=off-owner", off.stdout)
+        self.assertIn("decision=off-default", off.stdout)
         self.run_cli("set", "looper", "on")
         self.assertEqual(self.run_cli("check", "looper").returncode, 0)
 
@@ -149,7 +149,7 @@ class CommandLine(unittest.TestCase):
     def test_show_and_units(self):
         out = self.run_cli("show").stdout
         self.assertIn("sampler=run", out)
-        self.assertIn("looper=off-owner", out)
+        self.assertIn("looper=off-default", out)
         self.assertEqual(self.run_cli("units", "looper").stdout.split(), ["mpe-sooperlooper", "mpe-looper-session"])
 
     def test_apply_argv_is_one_batched_non_interactive_systemctl(self):
@@ -247,14 +247,55 @@ class PublishedAnswer(unittest.TestCase):
 
     def test_publish_writes_one_resolved_decision_per_engine(self):
         sw.set_off("looper", True, self.owner)
-        self.assertTrue(sw.publish(self.state, self.owner, {"MPE_SAMPLER": "1"}))
+        env_file = self.dir / "mpe.env"
+        env_file.write_text("MPE_SAMPLER=1\n")
+        self.assertTrue(sw.publish(self.state, self.owner, {"MPE_APPLIANCE_ENV_FILE": str(env_file)}))
         self.assertEqual(self.state.read_text().split(), ["sampler=run", "looper=off-owner"])
-        self.assertTrue(sw.publish(self.state, self.owner, {}))
+        env_file.write_text("")
+        self.assertTrue(sw.publish(self.state, self.owner, {"MPE_APPLIANCE_ENV_FILE": str(env_file)}))
         self.assertEqual(self.state.read_text().split(), ["sampler=off-unprovisioned", "looper=off-owner"])
+
+    def test_a_callers_own_sampler_flag_is_never_published(self):
+        env_file = self.dir / "mpe.env"
+        env_file.write_text("")
+        self.assertTrue(sw.publish(self.state, self.owner,
+                                   {"MPE_SAMPLER": "1", "MPE_APPLIANCE_ENV_FILE": str(env_file)}))
+        self.assertIn("sampler=off-unprovisioned", self.state.read_text())
+
+    def test_a_caller_that_redirects_the_inputs_but_not_the_output_publishes_nothing(self):
+        env = {"MPE_ENGINES_OFF_FILE": str(self.owner), "MPE_RUN_DIR": ""}
+        with mock.patch.object(sw, "resolve_published_file", return_value=self.state):
+            self.assertFalse(sw.publish(None, None, env))
+        self.assertFalse(self.state.exists())
+
+    def test_a_default_off_is_not_an_owner_off(self):
+        D = sw.Decision
+        self.assertIs(sw.decide("looper", self.owner, {}), D.OFF_DEFAULT)
+        sw.set_off("looper", True, self.owner)
+        self.assertIs(sw.decide("looper", self.owner, {}), D.OFF_OWNER)
+        self.assertEqual(sw.describe("looper", self.owner, {})["reason"], "switched off by owner")
+
+    def test_an_unreadable_owner_file_is_unknown_not_default(self):
+        self.owner.write_text("looper=off\n")
+        self.owner.chmod(0)
+        try:
+            if os.access(self.owner, os.R_OK):
+                self.skipTest("running as a user that ignores file modes")
+            self.assertEqual(sw.describe("looper", self.owner, {})["source"], "unknown")
+        finally:
+            self.owner.chmod(0o644)
+
+    def test_the_publish_verb_writes_the_authoritys_answer(self):
+        env = {"PATH": os.environ["PATH"], "MPE_ENGINES_OFF_FILE": str(self.owner),
+               "MPE_ENGINES_STATE_FILE": str(self.state)}
+        r = subprocess.run([sys.executable, "-I", str(REPO / "patch_browser" / "engine_switch.py"), "publish"],
+                           env=env, capture_output=True, timeout=30)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("looper=off-default", self.state.read_text())
 
     def test_setting_the_owner_choice_publishes(self):
         with mock.patch.object(sw, "OFF_FILE", self.owner), mock.patch.dict(
-                os.environ, {"MPE_ENGINES_STATE_FILE": str(self.state), "MPE_SAMPLER": "1"}):
+                os.environ, {"MPE_ENGINES_STATE_FILE": str(self.state)}):
             sw.set_off("looper", False)
             self.assertIn("looper=run", self.state.read_text())
             sw.set_off("looper", True)
@@ -265,7 +306,8 @@ class PublishedAnswer(unittest.TestCase):
                "MPE_ENGINES_STATE_FILE": str(self.state), "MPE_SAMPLER": "1"}
         subprocess.run([sys.executable, "-I", str(REPO / "patch_browser" / "engine_switch.py"), "check", "looper"],
                        env=env, capture_output=True, timeout=30)
-        self.assertIn("looper=off-owner", self.state.read_text())
+        self.assertIn("looper=off-default", self.state.read_text())
+        self.assertIn("sampler=off-unprovisioned", self.state.read_text(), "the caller's MPE_SAMPLER is not the appliance's")
 
     def test_an_unwritable_place_is_false_not_an_exception(self):
         blocker = self.dir / "file"

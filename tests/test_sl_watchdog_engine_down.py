@@ -40,7 +40,7 @@ class EngineDownTests(unittest.TestCase):
         self.meter = self.tmp / "meter.state"
         self.meter.write_text(
             f"xruns=0\nupdated={int(__import__('time').time())}\n", encoding="utf-8")
-        switch = mock.patch.object(sl_watchdog, "LOOPER_SWITCH", mock.Mock(running=lambda: True))
+        switch = mock.patch.object(sl_watchdog, "LOOPER_SWITCH", mock.Mock(decision=lambda: sl_watchdog.engine_switch.Decision.RUN))
         switch.start()
         self.addCleanup(switch.stop)
         patcher = mock.patch.object(sl_watchdog, "ALARM_FILE", self.alarm)
@@ -139,14 +139,20 @@ class LooperSwitchedOffTests(unittest.TestCase):
             rc = sl_watchdog.main(["--once", "--skip-source-check"])
         return rc, json.loads(self.alarm.read_text()), running, osc, repair, run
 
-    def test_no_owner_choice_defaults_to_off_and_says_off_by_owner_not_engine_down(self) -> None:
+    def test_no_owner_choice_defaults_to_off_and_says_off_default_not_engine_down(self) -> None:
         snap = sl_watchdog.GraphSnapshot(True, False, False, "meter", True)
         rc, alarm, running, osc, _repair, _run = self.run_once(snap)
-        self.assertEqual("off-by-owner", alarm["state"])
-        self.assertEqual("off-by-owner", alarm["looper"])
+        self.assertEqual("off-default", alarm["state"])
+        self.assertEqual("off-default", alarm["looper"])
         self.assertEqual(0, rc)
         running.assert_not_called()
         osc.return_value.start.return_value.get.assert_not_called()
+
+    def test_an_owner_switch_off_says_off_owner(self) -> None:
+        self.owner_file.write_text("looper=off\n")
+        snap = sl_watchdog.GraphSnapshot(True, False, False, "meter", True)
+        _rc, alarm, *_ = self.run_once(snap)
+        self.assertEqual(("off-owner", "off-owner"), (alarm["state"], alarm["looper"]))
 
     def test_an_orphan_or_engine_down_alarm_does_not_fire_for_a_switched_off_looper(self) -> None:
         snap = sl_watchdog.GraphSnapshot(True, False, False, "meter", True)
@@ -157,7 +163,7 @@ class LooperSwitchedOffTests(unittest.TestCase):
         snap = sl_watchdog.GraphSnapshot(True, False, False, "meter", True)
         _rc, alarm, _running, _osc, repair, _run = self.run_once(snap, governor="ondemand")
         repair.assert_called_once()
-        self.assertEqual("off-by-owner", alarm["looper"])
+        self.assertEqual("off-default", alarm["looper"])
 
     def test_surges_live_path_is_still_repaired(self) -> None:
         snap = sl_watchdog.GraphSnapshot(True, False, False, "meter", False)

@@ -24,7 +24,7 @@ so on stderr. Nothing here raises into a caller.
 Published answer
   Shell loops cannot afford a fork per cycle and must not carry the rules, so
   this module PUBLISHES its resolved decisions (`publish`): one
-  `engine=run|off-owner|off-unprovisioned` line per engine in
+  `engine=<decision>` line per engine (the `Decision` values) in
   `engines.state` under the run directory, written atomically whenever the
   owner's choice is set and whenever the authority is asked from the command
   line (the unit gate does that at every engine start and at boot). A reader of
@@ -62,6 +62,9 @@ DEFAULTS: Mapping[str, str] = {ENGINE_SAMPLER: ON, ENGINE_LOOPER: OFF}
 class Decision(str, enum.Enum):
     RUN = "run"
     OFF_OWNER = "off-owner"
+    #: Off because no owner choice exists and the engine's default is off. Not in
+    #: RULES: `decide` derives it from an OFF_OWNER row when the choice is a default.
+    OFF_DEFAULT = "off-default"
     OFF_UNPROVISIONED = "off-unprovisioned"
 
 
@@ -163,6 +166,9 @@ def resolve_published_file(env: Mapping[str, str] | None = None) -> Path:
     return Path(env.get("MPE_RUN_DIR") or "/run/mpe") / _PUBLISHED_NAME
 
 
+_warned_unreadable: set[str] = set()
+
+
 def _read_owner_file(path: Path | None) -> tuple[str, bool]:
     """(text, unreadable). Absent is ("", False): no choice made. A file that is
     there but cannot be read is ("", True): the owner may well have chosen."""
@@ -206,7 +212,9 @@ def owner_choice(engine: str, path: Path | None = None) -> str:
     if engine in choices:
         return choices[engine]
     if unreadable:
-        print(f"engine_switch: owner file unreadable, leaving {engine} on", file=sys.stderr)
+        if engine not in _warned_unreadable:
+            _warned_unreadable.add(engine)
+            print(f"engine_switch: owner file unreadable, leaving {engine} on", file=sys.stderr)
         return ON
     return DEFAULTS[engine]
 
@@ -221,7 +229,10 @@ def provisioned(engine: str, env: Mapping[str, str] | None = None) -> bool:
 def decide(engine: str, path: Path | None = None, env: Mapping[str, str] | None = None) -> Decision:
     if engine not in ENGINES:
         raise ValueError(f"unknown engine {engine!r}")
-    return RULES[(engine, owner_choice(engine, path), provisioned(engine, env))]
+    decision = RULES[(engine, owner_choice(engine, path), provisioned(engine, env))]
+    if decision is Decision.OFF_OWNER and engine not in owner_choices(path) and not _read_owner_file(path)[1]:
+        return Decision.OFF_DEFAULT
+    return decision
 
 
 def is_off(engine: str, path: Path | None = None) -> bool:
@@ -298,10 +309,22 @@ def publish(state_path: Path | None = None, owner_path: Path | None = None,
             env: Mapping[str, str] | None = None) -> bool:
     """Write every engine's resolved decision where shell readers look (atomic).
     False when it could not be written: a reader then finds the old file or
-    none, and fails open. Never raises."""
+    none, and fails open. Never raises.
+
+    What is published is the appliance's answer, never the caller's view of it:
+    a caller's own `MPE_SAMPLER` is ignored (provisioning comes from the
+    appliance env file), and a caller that redirects the inputs (another owner
+    file or env file) publishes nothing unless it also redirects the output,
+    so a test or a one-off run cannot overwrite what the shell loops read."""
+    env = os.environ if env is None else env
+    redirected_inputs = bool(owner_path or env.get("MPE_ENGINES_OFF_FILE") or env.get("MPE_APPLIANCE_ENV_FILE"))
+    redirected_output = bool(state_path or env.get("MPE_ENGINES_STATE_FILE") or env.get("MPE_RUN_DIR"))
+    if redirected_inputs and not redirected_output:
+        return False
     target = state_path or resolve_published_file(env)
+    canonical = {k: v for k, v in env.items() if k != "MPE_SAMPLER"}
     try:
-        body = "".join(f"{e}={decide(e, owner_path, env).value}\n" for e in ENGINES)
+        body = "".join(f"{e}={decide(e, owner_path, canonical).value}\n" for e in ENGINES)
         target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
         try:
@@ -336,19 +359,25 @@ def apply_argv(engine: str, on: bool, verb: str | None = None) -> list[list[str]
 def describe(engine: str, path: Path | None = None, env: Mapping[str, str] | None = None) -> dict[str, str]:
     choice = owner_choice(engine, path)
     explicit = engine in owner_choices(path)
+    unreadable = _read_owner_file(path)[1]
     decision = decide(engine, path, env)
+    source = "unknown" if unreadable else ("owner" if explicit else "default")
     if decision is Decision.OFF_UNPROVISIONED:
         reason = "not provisioned on this unit"
     elif decision is Decision.OFF_OWNER:
-        reason = "switched off by owner" if explicit else "off by default (no owner choice)"
+        reason = "switched off by owner"
+    elif decision is Decision.OFF_DEFAULT:
+        reason = "off by default (no owner choice)"
+    elif unreadable:
+        reason = "left on: owner file unreadable"
     else:
         reason = "switched on by owner" if explicit else "on by default (no owner choice)"
     return {"engine": engine, "decision": decision.value, "choice": choice,
-            "source": "owner" if explicit else "default", "reason": reason}
+            "source": source, "reason": reason}
 
 
 def main(argv: list[str]) -> int:
-    usage = "usage: engine_switch (check <engine> | provisioned <engine> | show | set <engine> on|off | units <engine> | all-units | watchdog-unit | off-units | apply <engine> on|off)"
+    usage = "usage: engine_switch (check <engine> | publish | provisioned <engine> | show | set <engine> on|off | units <engine> | all-units | watchdog-unit | off-units | apply <engine> on|off)"
     if not argv:
         print(usage, file=sys.stderr)
         return EXIT_ERROR
@@ -359,6 +388,8 @@ def main(argv: list[str]) -> int:
             publish()
             print(f"engine={info['engine']} decision={info['decision']} reason={info['reason']}")
             return EXIT_RUN if info["decision"] == Decision.RUN.value else EXIT_OFF
+        if cmd == "publish" and not rest:
+            return EXIT_RUN if publish() else EXIT_ERROR
         if cmd == "provisioned" and len(rest) == 1:
             return EXIT_RUN if provisioned(rest[0]) else EXIT_OFF
         if cmd == "show" and not rest:

@@ -150,7 +150,7 @@ looper on deliberately if it is off, then confirm the graph:
 ```bash
 mpe looper on                      # records the choice, starts the stack
 mpe looper status                  # what the switch says for the sampler and looper
-mpe looper sl-watchdog status      # unit running; alarm ok (off-by-owner while the looper is off)
+mpe looper sl-watchdog status      # unit running; alarm says off-default, or off-owner once the owner switched it, while the looper is off
 ```
 
 `mpe looper sl-restart` refuses (exit 3) while the looper is switched off.

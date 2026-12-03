@@ -53,7 +53,7 @@ STATUS_SERVICE_UNITS = (
     "mpe-pressure-remap",
     # The engines' units are the authority's list; the watchdog is always on.
     *(unit for units in engine_switch.UNITS.values() for unit in units),
-    "sl-watchdog",
+    engine_switch.WATCHDOG_UNIT,
 )
 
 MPE_ENV_PATH = Path("/etc/mpe/mpe.env")
@@ -365,7 +365,7 @@ def expected_state(unit: str, decisions: dict[str, engine_switch.Decision]) -> s
             if unit == "mpe-looper-session" and apc_present() is False:
                 return "idle"
             return "running"
-    if unit == "sl-watchdog":
+    if unit == engine_switch.WATCHDOG_UNIT:
         return "running"  # always on; it skips the looper checks itself
     return None
 

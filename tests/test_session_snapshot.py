@@ -145,6 +145,10 @@ class EngineStatusTests(unittest.TestCase):
             self.assertEqual(services[unit]["expected"], "off-owner", unit)
         self.assertEqual(services["mpe-sooperlooper"]["active"], "inactive")
 
+    def test_a_default_off_engine_is_not_expected_off_by_the_owner(self) -> None:
+        services = self.services(None)
+        self.assertEqual(services["mpe-sooperlooper"]["expected"], "off-default")
+
     def test_an_engine_the_unit_does_not_have_is_not_the_owners_choice(self) -> None:
         self.owner.write_text("sampler=on\n")
         decisions = {n: engine_switch.decide(n, self.owner, {}) for n in engine_switch.ENGINES}

@@ -518,8 +518,11 @@ def main(argv: list[str] | None = None) -> int:
         # skips every check about the looper (engine down, orphan, OSC, common_out)
         # and says so in the alarm file, rather than alarming about an engine the
         # owner stopped on purpose.
-        looper_off = not LOOPER_SWITCH.running()
-        CURRENT_METRICS["looper"] = "off-by-owner" if looper_off else "on"
+        looper_decision = LOOPER_SWITCH.decision()
+        looper_off = looper_decision is not engine_switch.Decision.RUN
+        # The authority's own word (off-owner, off-default, off-unprovisioned):
+        # the alarm says why the looper is off in the same vocabulary as status.
+        CURRENT_METRICS["looper"] = looper_decision.value if looper_off else "on"
         if xrun_err:
             CURRENT_METRICS["xrun_source"] = xrun_err
             problems.append(f"xrun counter blind: {xrun_err}")
@@ -733,8 +736,8 @@ def main(argv: list[str] | None = None) -> int:
             # has none. Looper switched off: say that, not "ok" (which would read
             # as a healthy looper) and not "engine-down" (which is a fault).
             if looper_off:
-                write_alarm("off-by-owner", {
-                    "detail": "looper switched off by owner: looper checks skipped; "
+                write_alarm(looper_decision.value, {
+                    "detail": "looper not running by the engine switch: looper checks skipped; "
                               "CPU governor and Surge live-path supervision still run",
                 })
             else:
