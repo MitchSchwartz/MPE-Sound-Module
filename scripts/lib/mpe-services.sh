@@ -129,6 +129,10 @@ mpe_enable_core_services() {
     sudo systemctl enable --now surge-poly-governor.service 2>/dev/null || true
     sudo systemctl enable --now surge-xt-cli.service 2>/dev/null || true
     sudo systemctl enable surge-watchdog.service 2>/dev/null || true
+    # The engine units are enabled constantly, as install-units.sh does: the
+    # owner's switch (engine_switch.py, asked by engine-gate.sh) decides whether
+    # they run. mpe-looper-session is udev-started and has no [Install].
+    sudo systemctl enable mpe-sampler.service mpe-sooperlooper.service sl-watchdog.service 2>/dev/null || true
     mpe_enable_patch_browser_ui
 }
 

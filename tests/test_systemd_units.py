@@ -31,10 +31,13 @@ LOOPER_UNITS = ("mpe-sooperlooper", "mpe-looper-session")
 def _enabled_units() -> list[str]:
     """Unit names from the ENABLED=( ... ) array in install-units.sh."""
     text = INSTALL_UNITS.read_text(encoding="utf-8")
-    block = text.split("ENABLED=(", 1)[1].split(")", 1)[0]
     names = []
-    for raw in block.splitlines():
+    # Comments are stripped before the closing paren is found: a ")" inside a
+    # comment would otherwise truncate the list and hide every entry after it.
+    for raw in text.split("ENABLED=(", 1)[1].splitlines():
         line = raw.split("#", 1)[0].strip()
+        if line.startswith(")"):
+            break
         if line:
             names.append(line)
     return names
@@ -96,30 +99,35 @@ class EnabledUnitsExistTests(unittest.TestCase):
 class LooperStackIsSupervisedTests(unittest.TestCase):
     """The looper must not go back to hand-started processes."""
 
-    def test_looper_units_are_not_started_at_boot(self) -> None:
-        """2026-08-18: the looper stack costs 24-31 xruns/min vs 2-6 without it.
+    def test_with_no_owner_choice_the_authority_says_the_looper_is_off(self) -> None:
+        """2026-08-18: the looper stack is opt-in. That default now lives in ONE place.
 
-        NOTE 2026-08-18 (same day): these numbers are VOID. They were taken while
-        surge-watchdog's jack_lsp probe was the dominant xrun source — the run that
-        produced them stopped the looper AND both watchdogs together, and credited the
-        looper. After the probe was fixed the appliance measures 0 xruns/min with the
-        looper off; the looper's own cost has not been re-measured and may be small.
-        See docs/measurements/crackle-root-cause-2026-08-18.md.
+        The measurement that motivated it (24-31 xruns/min against 2-6) is VOID: it was
+        taken while surge-watchdog's jack_lsp probe was the dominant xrun source, and the
+        run that produced it stopped the looper AND both watchdogs together. After the
+        probe was fixed the appliance measures 0 xruns/min with the looper off; the
+        looper's own cost has not been re-measured and may be small. See
+        docs/measurements/crackle-root-cause-2026-08-18.md.
 
-        The stack stays opt-in until it is re-measured — that is a deliberate default,
-        not a conclusion. Re-test with scripts/midi-load.py before D15 uses it.
-        They stay installed and supervised (Restart=always, so the 2026-08-17
-        six-hour outage stays fixed) but must not come up on their own: the
-        instrument boots clean and looping is an explicit choice.
+        So the stack stays opt-in until it is re-measured: a deliberate default, not a
+        conclusion. It used to be encoded by leaving the units out of ENABLED, which made
+        "Looper on" in the UI not survive a reboot and gave the owner two switches that
+        could disagree. The units are now enabled constantly and the authority
+        (patch_browser/engine_switch.py) says off until the owner chooses on.
         """
+        from patch_browser import engine_switch
+
+        absent = REPO / "no-such-owner-file"
+        self.assertEqual(engine_switch.DEFAULTS[engine_switch.ENGINE_LOOPER], engine_switch.OFF)
+        self.assertIs(engine_switch.decide("looper", absent, {}), engine_switch.Decision.OFF_OWNER)
+        self.assertIs(engine_switch.decide("sampler", absent, {"MPE_SAMPLER": "1"}), engine_switch.Decision.RUN)
+
+    def test_the_engine_units_are_enabled_constantly(self) -> None:
+        """Enable state is not a second switch: the owner's choice alone decides."""
         enabled = _enabled_units()
-        for name in LOOPER_UNITS:
-            self.assertNotIn(
-                name,
-                enabled,
-                f"{name} must not be in install-units.sh ENABLED — the looper stack is "
-                "opt-in since 2026-08-18 (measured xrun cost). Start it explicitly.",
-            )
+        for name in ("mpe-sampler", "mpe-sooperlooper", "sl-watchdog"):
+            self.assertIn(name, enabled, f"{name} must be enabled at boot; the gate decides whether it runs")
+        self.assertNotIn("mpe-looper-session", enabled, "udev starts the session; it has no [Install]")
 
     def test_looper_units_are_still_installed(self) -> None:
         """Opt-in, not deleted — the unit files must still ship and be startable."""
@@ -252,9 +260,10 @@ class SingleUnitSourceTests(unittest.TestCase):
                 break
             if line:
                 entries.append(line)
-        for name in ("mpe-apc-bench", "sl-hud-monitor", "mpe-sooperlooper",
-                     "mpe-looper-session", "sl-watchdog", "mpe-session-publisher"):
+        for name in ("mpe-apc-bench", "sl-hud-monitor", "mpe-looper-session", "mpe-session-publisher"):
             self.assertIn(name, entries, f"{name} must be in install-units DISABLED")
+        for name in ("mpe-sooperlooper", "sl-watchdog", "mpe-sampler"):
+            self.assertNotIn(name, entries, f"{name} is enabled constantly; the owner's switch decides")
 
     def test_retired_mpe_bench_is_gone_everywhere(self) -> None:
         """It could no longer free the APC — mpe-looper-session.service holds it now.
@@ -288,6 +297,39 @@ class EngineLauncherTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("mpe_wait_for_jack_server", text)
+
+
+class InstallersAgreeTests(unittest.TestCase):
+    """install-units.sh and configure-pi-paths.sh (lib/mpe-services.sh) enabled different
+    sets: the second never enabled mpe-sampler. Engine units are enabled the same way by both."""
+
+    def _core_enable_text(self) -> str:
+        text = (REPO / "scripts" / "lib" / "mpe-services.sh").read_text(encoding="utf-8")
+        return text.split("mpe_enable_core_services() {", 1)[1].split("\n}\n", 1)[0]
+
+    def test_every_enabled_engine_unit_is_enabled_by_both_installers(self) -> None:
+        from patch_browser import engine_switch
+
+        engine_units = {u for units in engine_switch.UNITS.values() for u in units} | {"sl-watchdog"}
+        constant = {u for u in engine_units if u != "mpe-looper-session"}
+        core = self._core_enable_text()
+        self.assertEqual(constant, constant & set(_enabled_units()))
+        for unit in sorted(constant):
+            self.assertIn(f"{unit}.service", core, f"configure-pi-paths never enables {unit}")
+
+    def test_neither_installer_enables_the_udev_started_session(self) -> None:
+        self.assertNotIn("mpe-looper-session", _enabled_units())
+        self.assertNotIn("mpe-looper-session.service", self._core_enable_text())
+
+    def test_the_two_installers_enable_the_same_engine_units(self) -> None:
+        """A unit enabled by one and not the other is exactly the 2026-12-02 mpe-sampler gap."""
+        from patch_browser import engine_switch
+
+        engine_units = {u for units in engine_switch.UNITS.values() for u in units} | {"sl-watchdog"}
+        core = self._core_enable_text()
+        by_install = {u for u in engine_units if u in _enabled_units()}
+        by_configure = {u for u in engine_units if f"{u}.service" in core}
+        self.assertEqual(by_install, by_configure)
 
 
 class RepoLintIntegrationTests(unittest.TestCase):
