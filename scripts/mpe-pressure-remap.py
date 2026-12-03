@@ -128,6 +128,14 @@ def lsusb_has_roli() -> bool:
     return "2af4:" in out.stdout.lower()
 
 
+def _mtime(path: Path) -> float | None:
+    """A file's mtime, or None when it is missing (one stat, no read)."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
 class PressureRemapDaemon:
     def __init__(self) -> None:
         self._floor = PatchPressureStore.read_live_floor()
@@ -186,6 +194,10 @@ class PressureRemapDaemon:
         self._publish_warned = False
         self._sampler_out = None
         self._sampler_port_name: str | None = None
+        # The ready marker's mtime when the port was last opened: a font change
+        # restarts the engine, and ALSA can hand it the same client id, so its
+        # port name does not change -- but start-sampler.sh rewrites the marker.
+        self._sampler_ready_mtime: float | None = None
         self._sampler_warned = False
         # The sampler's effects: the UI's route (sampler_fx.py), applied by the
         # router that applies Surge's (fx_policy.Cc1Router), sending CC 91 / 93
@@ -370,7 +382,8 @@ class PressureRemapDaemon:
             if self._sampler_connected or not self._sampler_warned:
                 self._sampler_outage("port not on the ALSA bus")
             return
-        if self._sampler_port_name == ports[index]:
+        ready_mtime = _mtime(engine_slots.ready_path())
+        if self._sampler_port_name == ports[index] and ready_mtime == self._sampler_ready_mtime:
             return
         try:
             self._sampler_out.close_port()
@@ -382,6 +395,7 @@ class PressureRemapDaemon:
             self._sampler_outage(f"open failed: {exc!r}")
             return
         self._sampler_port_name = ports[index]
+        self._sampler_ready_mtime = ready_mtime
         self._sampler_warned = False
         self._fx_dirty = True
         self._preset_dirty = True  # a restarted engine is back on program 0

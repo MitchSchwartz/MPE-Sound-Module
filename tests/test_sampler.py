@@ -285,7 +285,9 @@ class DaemonCase(unittest.TestCase):
         # dir: a test never reads the real home or writes /run/mpe.
         self.routing_file = tmp / "routing.json"
         self.live_devices_file = tmp / "devices.state"
-        env = {"MPE_PEDAL_FADE_S": "3", "MPE_PEDAL_RELEASE_FADE_S": "0"}
+        self.ready_file = tmp / "sampler-ready"
+        env = {"MPE_PEDAL_FADE_S": "3", "MPE_PEDAL_RELEASE_FADE_S": "0",
+               "MPE_SAMPLER_READY_FILE": str(self.ready_file)}
         env.update(self.env)
         self.module = _load_daemon()
         fake_rtmidi = types.SimpleNamespace(MidiOut=FakeMidiOut)
@@ -427,6 +429,25 @@ class SamplerOn(DaemonCase):
         FakeMidiOut.ports = ["mpe-sampler:mpe-sampler 140:0"]
         self.daemon._maintain_sampler_out()
         self.assertEqual(out.opened, "mpe-sampler:mpe-sampler 140:0")
+
+    def test_a_restart_that_keeps_the_client_id_is_reopened(self):
+        """A font change restarts FluidSynth; ALSA can give it the same client
+        id, so the port name is unchanged and the old subscription is gone
+        (12-03: jRhodes silent after a font switch). The ready marker's
+        rewrite is what tells the router."""
+        self.ready_file.write_text("first\n")
+        out = self.connect_sampler()
+        self.daemon._maintain_sampler_out()
+        opened = out.closed
+        os.utime(self.ready_file, (time.time() + 5, time.time() + 5))
+        self.daemon._preset_dirty = False
+        self.daemon._maintain_sampler_out()
+        self.assertGreater(out.closed, opened, "the port is reopened")
+        self.assertEqual(out.opened, SAMPLER_PORT)
+        self.assertTrue(self.daemon._preset_dirty, "the preset is sent again")
+        closed = out.closed
+        self.daemon._maintain_sampler_out()
+        self.assertEqual(out.closed, closed, "and only once")
 
     def test_the_steady_state_check_opens_nothing(self):
         out = self.connect_sampler()
