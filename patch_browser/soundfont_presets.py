@@ -1,15 +1,10 @@
-"""Which presets a SoundFont has and how they are grouped: the one decision.
+"""Which presets a SoundFont has, and which instrument each is.
 
 A SoundFont is a list of presets, each a (bank, program, name). The sampler
-plays one preset on one channel; the touch picker lists them. This module
-reads that list from the file and decides the picker's grouping:
+plays one preset on one channel; the navigator lists them. This module reads
+that list from the file.
 
-    a small font             presets flat, in bank/program order
-    a General MIDI-style one  by GM family (program // 8), a variation bank's
-                              preset inside its own family, and every bank-128
-                              preset under "Drum kits"
-
-It also owns "is this preset a drum kit" (`is_drum_kit`), which the router asks
+It owns "is this preset a drum kit" (`is_drum_kit`), which the router asks
 to decide the swell, and "which instrument is it" (`instrument_for`): the one
 answer the sampler's catalog, its favourites sections and the Set instrument
 menu all use. Only the `phdr` (preset header) chunk is read; the sample

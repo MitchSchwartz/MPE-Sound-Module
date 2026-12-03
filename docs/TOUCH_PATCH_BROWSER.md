@@ -42,7 +42,7 @@ See [`docs/POWER_BUTTON_SETUP.md`](POWER_BUTTON_SETUP.md) for the encoder Pi pat
 ## Design goals
 
 - **Browser is home:** patch list + detail on one screen; no separate playing mode
-- **One navigator for every engine:** the top-bar engine slots (Surge, Sampler) are tabs. A tab changes what the left navigator lists and what the main panel shows and controls; it never opens a second navigation system (pop-up pickers) or mixes one engine's controls under another engine's name
+- **One navigator for every engine:** the top-bar engine slots (Surge, Sampler) are tabs. A tab changes what the left navigator lists and what the main panel shows and controls; it never opens a second navigation system or mixes one engine's controls under another engine's name
 - **Non-disruptive:** dark theme, minimal chrome
 - **Every feature on-screen:** browse, settings, brightness, power (no encoder)
 - **Borrowed patterns:** `PatchScanner`, `PatchLoader`, `SurgeMonitor`, favorites folder, last-patch restore from `patch_browser_ui.py`

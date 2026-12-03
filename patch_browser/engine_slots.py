@@ -1,14 +1,15 @@
 """The now-playing slots in the top bar, and the Sampler's SoundFont state.
 
 What a slot says (each engine's provider asks for its own), which SoundFont the
-sampler plays, and where the picker looks for SoundFonts. Nothing here draws.
+sampler plays, and where the Sampler looks for SoundFonts. Nothing here draws.
 
 Decisions that live elsewhere and are only read here:
 
   whether the sampler exists    `midi_routing.read_live_devices().sampler_provisioned`
                                 (the router relays `engine_switch.provisioned`).
                                 An owner-off sampler still exists: its slot
-                                stays and reads Off, and the picker turns it on
+                                stays and reads Off, and its Settings switch (or a tap
+                                on a preset) turns it on
   which controller feeds it     the live device row's `target`, as the router
                                 published it; nothing here reads the saved routes
   which SoundFont is playing    CHOICE_FILE if it names a readable file, else
@@ -51,7 +52,7 @@ SYSTEM_SF_ROOTS = (
     ("system", Path("/usr/share/sounds/sf2")),
     ("system-sf3", Path("/usr/share/sounds/sf3")),
 )
-#: The directories alone: the one list the picker scans.
+#: The directories alone: the one list the catalog scans.
 SYSTEM_SF_DIRS = tuple(directory for _label, directory in SYSTEM_SF_ROOTS)
 SF_SUFFIXES = (".sf2", ".sf3")
 MAX_LISTED = 300
@@ -77,7 +78,7 @@ def _readable_file(path: Path) -> bool:
 
 @dataclass(frozen=True)
 class Choice:
-    """What the picker saved: a SoundFont and, once a preset was picked, its
+    """What a tap on a preset saved: a SoundFont and, once a preset was picked, its
     bank and program (both None for an old one-line file)."""
 
     font: Path
@@ -153,7 +154,7 @@ def effective_soundfont(choice_path: Path | None = None) -> EffectiveSoundfont:
 
 def sampler_preset(choice_path: Path | None = None) -> Preset | None:
     """The preset the engine should be playing, or None when the font cannot be
-    read. The router sends it; the picker and the slot show it."""
+    read. The router sends it; the navigator and the slot show it."""
     return effective_soundfont(choice_path).preset
 
 
@@ -162,7 +163,7 @@ def soundfont_display_name(path: Path) -> str:
     return " ".join(path.stem.replace("_", " ").replace("-", " ").split()) or path.name
 
 
-# --- the picker's list --------------------------------------------------------
+# --- the SoundFont list --------------------------------------------------------
 
 def soundfont_roots(module_repo: Path | None = None) -> list[tuple[str, Path]]:
     """Where SoundFonts are looked for, each with the label its presets' keys
@@ -177,13 +178,13 @@ def soundfont_roots(module_repo: Path | None = None) -> list[tuple[str, Path]]:
 
 
 def soundfont_dirs(module_repo: Path | None = None) -> list[Path]:
-    """The directories of `soundfont_roots`: the one list the picker scans."""
+    """The directories of `soundfont_roots`: the one list the catalog scans."""
     return [directory for _label, directory in soundfont_roots(module_repo)]
 
 
 def list_soundfonts(dirs: list[Path] | None = None) -> list[Path]:
     """Every .sf2/.sf3 under the directories, one entry per real file, sorted
-    by display name. Walks the disk: call when the picker opens, not per frame."""
+    by display name. Walks the disk: call when the catalog scans, not per frame."""
     seen: dict[Path, Path] = {}
     for root in dirs if dirs is not None else soundfont_dirs():
         if not root.is_dir():
@@ -409,7 +410,7 @@ def restart_sampler() -> bool:
 
 
 def stop_sampler() -> bool:
-    """The picker's Off row: stop now and stay off through a reboot."""
+    """Settings > Sampler, off: stop now and stay off through a reboot."""
     return _remember(engine_switch.ENGINE_SAMPLER, True) and _apply_background(
         engine_switch.ENGINE_SAMPLER, False
     )

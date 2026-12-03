@@ -7,7 +7,7 @@
 #   Whether it runs is not decided here: the unit's gate asks patch_browser/engine_switch.py.
 #   MPE_SAMPLER_SF2  soundfont path (default: Debian's fluid-soundfont-gm).
 #
-# The touch UI's SoundFont picker saves its choice in
+# The touch UI saves the SoundFont and preset a tap chose in
 # ~/.patch_browser_sampler_soundfont (MPE_SAMPLER_SF2_CHOICE overrides the
 # location). Line 1 is the font's path, the only line read here; line 2, the
 # preset, is the router's (it sends bank select + program change). A font
@@ -114,8 +114,9 @@ exec 3<>"$STDIN_FIFO"
 rm -f "$STDIN_FIFO"
 
 # Reverb and chorus are ON (the touch UI's Reverb and Chorus sliders are MIDI
-# CC 91/93 sends into them, applied by the router, which sends 0 whenever the
-# engine appears, so the sound stays dry until a slider moves). Polyphony 16:
+# CC 91/93 sends into them, applied by the router, which sends the stored
+# depth and levels again whenever the engine appears; dry only when none was
+# ever set). Polyphony 16:
 # the CPU is spoken for (see AGENTS.md).
 # synth.midi-bank-select=mma: bank = CC0 * 128 + CC32, so bank 128 (a drum kit)
 # is selectable on channel 1 and a melodic bank returns. MEASURED 2026-12-02,

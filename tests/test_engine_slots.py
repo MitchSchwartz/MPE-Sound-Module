@@ -349,7 +349,7 @@ class SlotTaps(BarCase):
         self.assertEqual(b.active_engine, "surge")
 
     def test_tapping_sampler_switches_the_tab_and_opens_no_modal(self):
-        """The slots are tabs over one navigator (phase A); the picker is gone from the tap."""
+        """The slots are tabs over one navigator (phase A); there is no modal."""
         self.publish(ROW_LUMI)
         b = self.browser()
         b._handle_browser_tap(self.center(b.engine_slot_rects["sampler"]))
@@ -359,16 +359,6 @@ class SlotTaps(BarCase):
 class SamplerOff(BarCase):
     def center(self, rect: Rect):
         return rect.x + rect.w // 2, rect.y + rect.h // 2
-
-    def open_picker(self, b, files=None):
-        with mock.patch.object(es, "list_soundfonts", return_value=files if files is not None else [self.font]):
-            b._open_soundfont_modal()
-        b._draw_soundfont_modal()
-
-    def tap(self, b, rect):
-        pos = self.center(rect)
-        b._handle_soundfont_modal_pointer_down(pos)
-        b._handle_soundfont_modal_pointer_up(pos)
 
     def test_the_slot_label_is_off_when_off(self):
         built = slots_for(None, live(ROW_LUMI), sf(), off=True)
@@ -589,6 +579,30 @@ class StartSamplerChoice(unittest.TestCase):
         self.assertEqual(self.run_script()[0], str(self.chosen))
 
 
+
+
+
+
+class NoWordsForTheDeletedPicker(unittest.TestCase):
+    """Q7: the SoundFont pop-up picker and its grouping are gone; the text that
+    explains the code does not send the next reader looking for them."""
+
+    def read(self, *parts):
+        return (Path(__file__).resolve().parents[1].joinpath(*parts)).read_text()
+
+    def test_the_sampler_modules_and_script_do_not_mention_a_picker(self):
+        for parts in (("patch_browser", "engine_slots.py"), ("patch_browser", "soundfont_presets.py"),
+                      ("scripts", "start-sampler.sh")):
+            with self.subTest(file=parts[-1]):
+                self.assertNotIn("picker", self.read(*parts).lower())
+
+    def test_the_docs_do_not_describe_the_grouping_or_pop_up_pickers(self):
+        text = self.read("docs", "TOUCH_PATCH_BROWSER.md")
+        self.assertNotIn("pop-up picker", text)
+        self.assertNotIn("Drum kits", text)
+
+    def test_the_start_script_does_not_say_the_sound_stays_dry(self):
+        self.assertNotIn("stays dry", self.read("scripts", "start-sampler.sh"))
 
 
 if __name__ == "__main__":

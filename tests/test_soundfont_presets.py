@@ -1,4 +1,4 @@
-"""Which presets a SoundFont has, how the picker groups them, and the picker's
+"""Which presets a SoundFont has, which instrument each is, and the navigator's
 two levels (font, then its presets) and what each tap does to the engine."""
 
 from __future__ import annotations
