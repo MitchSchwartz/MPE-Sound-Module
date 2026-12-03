@@ -124,6 +124,84 @@ class SwellFromPressure(unittest.TestCase):
         self.assertEqual(out, [[0x80, 60, 0]])
 
 
+class SwellEdges(unittest.TestCase):
+    def test_pressure_after_the_last_release_cannot_lift_a_ringing_tail(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        b.apply([0xD0, 80], 0.0)
+        b.apply([0x80, 60, 0], 0.0)
+        for raw in ([0xD0, 0], [0xD0, 127], [0xA0, 60, 127]):
+            self.assertEqual(b.apply(list(raw), 0.0), [], f"{raw}: nothing is held, nothing is sent")
+
+    def test_pressure_before_a_note_is_stored_for_nothing_and_sends_nothing(self):
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        b.apply([0xD0, 100], 0.0)
+        b.apply([0x80, 60, 0], 0.0)
+        self.assertEqual(b.apply([0xD0, 100], 0.0), [])
+        self.assertEqual(b.apply([0x90, 62, 90], 0.0), [cc11(0, mr.SWELL_FLOOR), [0x90, 62, 90]],
+                         "a new note starts at the floor, not at the stray pressure")
+
+    def test_the_first_note_while_a_tail_rings_takes_the_floor_by_design(self):
+        """One expression value per channel: the new note's attack and the old
+        tail cannot differ, and the attack is the deliberate one. Pinned so the
+        trade-off changes on purpose, not by accident."""
+        b = binding()
+        b.apply([0x90, 60, 90], 0.0)
+        b.apply([0xD0, 127], 0.0)
+        b.apply([0x80, 60, 0], 0.0)
+        self.assertEqual(b.apply([0x90, 62, 90], 0.0)[0], cc11(0, mr.SWELL_FLOOR))
+
+    def test_a_drum_kit_gets_no_swell_from_either_kind_of_pressure_at_any_level(self):
+        for channel in (0, 9):
+            b = binding(channel=channel, drum=True)
+            b.apply([0x90, 36, 90], 0.0)
+            for raw in ([0xD0, 0], [0xD0, 60], [0xA0, 36, 0], [0xA0, 36, 60]):
+                self.assertEqual(b.apply(list(raw), 0.0), [], f"channel {channel} {raw}")
+
+    def test_the_loudest_of_two_held_notes_sets_the_level_not_their_sum(self):
+        b = binding(channel=0, mpe=True)
+        b.apply([0x91, 60, 90], 0.0)
+        b.apply([0x92, 64, 90], 0.0)
+        b.apply([0xD1, 40], 0.0)
+        out = b.apply([0xD2, 50], 0.0)
+        self.assertEqual(out, [cc11(0, mr.SWELL_FLOOR + 50 * (127 - mr.SWELL_FLOOR) // 127)])
+        self.assertEqual(b.apply([0xD1, 127], 0.0), [cc11(0, 127)])
+
+    def test_two_controllers_on_the_sampler_share_one_level(self):
+        cfg = mr.SamplerConfig(enabled=True, sources=("pad", "keys"), channel=0)
+        a = mr.bind_source("Pads MIDI 1", CLASSIC, sampler=cfg)
+        k = mr.bind_source("Keys MIDI 1", CLASSIC, sampler=cfg)
+        a.apply([0x90, 60, 90], 0.0)
+        self.assertEqual(a.apply([0xD0, 127], 0.0), [cc11(0, 127)])
+        self.assertEqual(k.apply([0x90, 60, 90], 0.0), [[0x90, 60, 90]],
+                         "a note is already held on the channel: the second controller adds no floor")
+        self.assertEqual(k.apply([0xD0, 0], 0.0), [], "A is still at full pressure")
+        self.assertEqual(a.apply([0x80, 60, 0], 0.0), [[0x80, 60, 0], cc11(0, mr.SWELL_FLOOR)],
+                         "A's release leaves K's note holding, at K's own pressure")
+        self.assertEqual(k.apply([0xD0, 127], 0.0), [cc11(0, 127)])
+
+    def test_the_same_note_number_on_two_controllers_is_two_notes(self):
+        cfg = mr.SamplerConfig(enabled=True, sources=("pad", "keys"), channel=0)
+        a = mr.bind_source("Pads MIDI 1", CLASSIC, sampler=cfg)
+        k = mr.bind_source("Keys MIDI 1", CLASSIC, sampler=cfg)
+        a.apply([0x90, 60, 90], 0.0)
+        k.apply([0x90, 60, 90], 0.0)
+        a.apply([0x80, 60, 0], 0.0)
+        self.assertEqual(k.apply([0xD0, 127], 0.0), [cc11(0, 127)], "K's note 60 is still held")
+
+    def test_a_config_replaced_by_the_daemon_keeps_the_one_tracker(self):
+        cfg = mr.SamplerConfig(enabled=True, channel=0)
+        self.assertIs(cfg.with_routes({}).swell, cfg.swell)
+        self.assertIs(cfg.with_drum(True).swell, cfg.swell)
+        self.assertIs(dataclasses.replace(cfg, enabled=False).swell, cfg.swell)
+
+    def test_the_drum_bank_boundary(self):
+        from patch_browser import soundfont_presets as sp
+
+        self.assertEqual([sp.is_drum_kit(b) for b in (0, 127, 128, 129)], [False, False, True, False])
+
+
 class SwellForMpe(unittest.TestCase):
     """MPE: each held note's pressure arrives on its own member channel."""
 
@@ -206,6 +284,21 @@ class RouterAppliesThePreset(RoutingDaemon):
         self.tick()
         self.assertEqual(self.binding(KEYS).channel, 0)
 
+    def test_the_channel_never_depends_on_the_font_or_the_preset(self):
+        """Guessing the channel from the SoundFont (a font named 'drums' on
+        channel 10, say) was rejected: the preset decides the sound, never the
+        channel. Whatever the font env names and whatever preset is saved, the
+        channel is the env's own."""
+        names = ("", "FluidR3_GM.sf2", "/x/Drum Kit.sf2", "/x/drums.sf3", "/x/GM_Percussion.sf2", "/x/piano.sf2")
+        for env_channel, wanted in ((None, mr.DEFAULT_SAMPLER_CHANNEL), ("3", 2), ("10", 9), ("bogus", None)):
+            for name in names:
+                for bank, program in ((0, 0), (128, 0), (128, 40)):
+                    self.pick(bank, program)
+                    env = {"MPE_SAMPLER": "1", "MPE_SAMPLER_SF2": name}
+                    if env_channel is not None:
+                        env["MPE_SAMPLER_CHANNEL"] = env_channel
+                    self.assertEqual(mr.SamplerConfig.from_env(env).channel, wanted, (env, bank))
+
     def test_the_env_channel_still_overrides(self):
         self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "10"}).channel, 9)
 
@@ -214,14 +307,14 @@ class RouterAppliesThePreset(RoutingDaemon):
         self.tick()
         out = self.daemon._sampler_out
         self.assertEqual([m for m in out.sent if m[0] & 0xF0 in (0xC0,)], [[0xC0, 24]])
-        self.assertEqual(out.sent[:3], self.preset(8, 24))
+        self.assertEqual(out.sent[len(mr.sampler_expression_reset_messages(0)):][:3], self.preset(8, 24))
 
     def test_with_no_saved_preset_the_fonts_first_is_sent(self):
         with mock.patch.dict(os.environ, {"MPE_SAMPLER_SF2": str(self.font)}):
             self.daemon = self.module.PressureRemapDaemon()
             self.daemon._out = mock.Mock(send_message=lambda m: self.surge.append(list(m)))
             self.tick()
-        self.assertEqual(self.daemon._sampler_out.sent[:3], self.preset(0, 0))
+        self.assertEqual(self.daemon._sampler_out.sent[1:4], self.preset(0, 0))
 
     def test_a_restarted_engine_is_sent_it_again(self):
         self.pick(0, 24)
@@ -291,7 +384,7 @@ class RouterAppliesThePreset(RoutingDaemon):
         self.assertEqual(sent, [])
         FakeMidiOut.ports = [SAMPLER_PORT]
         self.tick()
-        self.assertEqual(sent, self.preset(0, 0))
+        self.assertEqual(sent, mr.sampler_expression_reset_messages(0) + self.preset(0, 0))
 
     def test_a_drum_kit_turns_the_swell_off_and_a_melodic_preset_turns_it_on(self):
         self.pick(0, 0)
@@ -307,6 +400,41 @@ class RouterAppliesThePreset(RoutingDaemon):
         self.pick(0, 24)
         self.tick()
         self.assertEqual(keys.apply([0x90, 62, 90], 0.0), [cc11(0, mr.SWELL_FLOOR), [0x90, 62, 90]])
+
+    def test_switching_to_a_drum_kit_with_notes_held_ends_them_and_restores_expression(self):
+        self.pick(0, 0)
+        self.tick()
+        keys = self.binding(KEYS)
+        self.daemon._emit_to_sampler(keys, [0x90, 60, 90])
+        self.daemon._emit_to_sampler(keys, [0xD0, 0])
+        out = self.daemon._sampler_out
+        out.sent.clear()
+        self.pick(128, 0)
+        self.tick()
+        self.assertIn([0xB0, 123, 0], out.sent, "the held note is ended on the engine")
+        self.assertIn(cc11(0, 127), out.sent, "and the swell level does not stay at the floor")
+
+    def test_a_drum_kit_at_router_start_does_not_inherit_a_stale_swell_level(self):
+        """The engine may still hold the last CC 11 from before a router restart,
+        and a drum kit never sends one to correct it."""
+        self.pick(128, 0)
+        self.daemon = self.module.PressureRemapDaemon()
+        self.daemon._out = mock.Mock(send_message=lambda m: self.surge.append(list(m)))
+        self.tick()
+        self.assertEqual(self.daemon._sampler_out.sent[0], cc11(0, 127))
+
+    def test_a_reconnecting_engine_is_told_to_forget_its_swell_level(self):
+        from tests.test_sampler import SAMPLER_PORT, FakeMidiOut
+
+        self.tick()
+        keys = self.binding(KEYS)
+        self.daemon._emit_to_sampler(keys, [0x90, 60, 90])
+        FakeMidiOut.ports = []
+        self.tick()
+        FakeMidiOut.ports = [SAMPLER_PORT]
+        out_before = len(self.daemon._sampler_out.sent)
+        self.tick()
+        self.assertIn(cc11(0, 127), self.daemon._sampler_out.sent[out_before:])
 
     def test_a_drum_kit_chosen_before_start_is_drum_from_the_first_binding(self):
         self.pick(128, 0)
@@ -327,8 +455,12 @@ class RouterAppliesThePreset(RoutingDaemon):
         self.assertEqual(mr.sampler_preset_messages(128, 5, 0), [[0xB0, 0, 1], [0xB0, 32, 0], [0xC0, 5]])
         self.assertEqual(mr.sampler_preset_messages(8, 24, 2), [[0xB2, 0, 0], [0xB2, 32, 8], [0xC2, 24]])
         self.assertEqual(len(mr.sampler_preset_messages(0, 0, None)), 48, "all sixteen channels")
-        script = (REPO / "scripts" / "start-sampler.sh").read_text()
-        self.assertIn(f"synth.midi-bank-select={mr.BANK_SELECT_STYLE}", script)
+        # The flag on the command line itself: the comment above it names the
+        # style too, and a comment cannot keep the engine in step with the router.
+        code = [ln for ln in (REPO / "scripts" / "start-sampler.sh").read_text().splitlines()
+                if not ln.lstrip().startswith("#")]
+        self.assertEqual([ln.strip() for ln in code if "synth.midi-bank-select" in ln],
+                         [f"-o synth.midi-bank-select={mr.BANK_SELECT_STYLE} \\"])
 
     def test_there_is_one_place_that_decides_a_drum_kit(self):
         for path in [*(REPO / "scripts").glob("*.py"), *(REPO / "patch_browser").glob("*.py")]:

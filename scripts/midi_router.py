@@ -101,6 +101,9 @@ class SamplerConfig:
     #: None: the wheel reaches the engine as CC 1. Set from the UI's file.
     wheel_cc: int | None = field(default=None, compare=False)
     routes: Mapping[str, str] = field(default_factory=dict, compare=False)
+    #: One swell tracker for every controller on the sampler. `replace` copies
+    #: the reference, so the daemon's updated configs all share it.
+    swell: "SamplerSwell" = field(default_factory=lambda: SamplerSwell(), compare=False, repr=False)
 
     def with_routes(self, routes: Mapping[str, str]) -> "SamplerConfig":
         return replace(self, routes=dict(routes))
@@ -223,31 +226,51 @@ def sampler_all_notes_off_messages() -> list[list[int]]:
     return out
 
 
+def sampler_expression_reset_messages(channel: int | None) -> list[list[int]]:
+    """Expression back to full on the sampler's channel (every channel when
+    sources keep their own). A (re)connected engine may still hold the last
+    swell level, and a drum kit never sends CC 11 to correct it."""
+    channels = range(16) if channel is None else (channel,)
+    return [[0xB0 | ch, CC_EXPRESSION, 127] for ch in channels]
+
+
 class SamplerSwell:
-    """Channel and key pressure from a sampler source, as CC 11.
+    """Channel and key pressure from sampler sources, as CC 11.
 
     FluidSynth's default modulators send channel pressure to vibrato depth,
     which is the warble a pressure-sensitive controller makes on a SoundFont.
     So pressure never reaches the engine: this turns it into expression.
 
-    One value per OUTPUT channel, the max of the pressure on the notes held
-    there, so held notes do not fight: an MPE source sends each note's
+    ONE tracker serves every controller routed to the sampler (the config owns
+    it, `SamplerConfig.swell`): expression is a single value per OUTPUT channel
+    on the engine, so two controllers that each kept their own state would
+    overwrite each other's level. Held notes are keyed by (owner, source
+    channel, note), where the owner is the binding's port, so two devices that
+    both play note 60 on channel 1 are two notes.
+
+    The value is the max of the pressure on the notes held on that output
+    channel, so held notes do not fight: an MPE source sends each note's
     pressure on its own member channel, and a source forced onto one channel
     (`MPE_SAMPLER_CHANNEL`, or its default) has all of them land on that one.
 
     A channel's first note sets expression to the floor BEFORE the note
     sounds, so the attack is not loud-then-dip when pressure arrives a moment
-    later. The last release leaves expression where it was, so release tails
-    decay at the level they were played at instead of jumping up. A drum kit
-    takes no swell: while `drum` is set (the selected preset is bank 128, the
-    daemon's call) pressure is simply dropped.
+    later. That also lowers a release tail still ringing from the last note:
+    expression is one value per channel, so the new note's attack and the old
+    tail cannot have different levels, and the attack is the audible, deliberate
+    one. The last release leaves expression where it was, so release tails
+    decay at the level they were played at instead of jumping up. Pressure
+    with no note held on its channel changes nothing: it is stored for the next
+    note and sends no CC 11, so a trailing pressure message after a release
+    cannot lift a tail. A drum kit takes no swell: while `drum` is set (the
+    selected preset is bank 128, the daemon's call) pressure is simply dropped.
     """
 
     def __init__(self) -> None:
         self.drum = False
-        self._held: set[tuple[int, int]] = set()  # (source channel, note)
-        self._channel_pressure: dict[int, int] = {}
-        self._key_pressure: dict[tuple[int, int], int] = {}
+        self._held: set[tuple[str, int, int]] = set()  # (owner, source channel, note)
+        self._channel_pressure: dict[tuple[str, int], int] = {}
+        self._key_pressure: dict[tuple[str, int, int], int] = {}
         self._sent: dict[int, int] = {}  # output channel -> last CC 11 value
 
     @staticmethod
@@ -260,13 +283,25 @@ class SamplerSwell:
         self._key_pressure.clear()
         self._sent.clear()
 
+    def set_drum(self, drum: bool) -> bool:
+        """The selected preset became (or stopped being) a drum kit: forget what
+        was held (the caller ends the notes on the engine). True when it changed."""
+        if drum == self.drum:
+            return False
+        self.drum = drum
+        self.clear()
+        return True
+
     def _out_channel(self, source_channel: int, forced: int | None) -> int:
         return source_channel if forced is None else forced
 
-    def _value(self, notes: list[tuple[int, int]]) -> int:
+    def _held_on(self, out_channel: int, forced: int | None) -> list[tuple[str, int, int]]:
+        return [n for n in self._held if self._out_channel(n[1], forced) == out_channel]
+
+    def _value(self, notes: list[tuple[str, int, int]]) -> int:
         best = max(
-            max(self._channel_pressure.get(ch, 0), self._key_pressure.get((ch, note), 0))
-            for ch, note in notes
+            max(self._channel_pressure.get((owner, ch), 0), self._key_pressure.get((owner, ch, note), 0))
+            for owner, ch, note in notes
         )
         return SWELL_FLOOR + best * (127 - SWELL_FLOOR) // 127
 
@@ -277,25 +312,25 @@ class SamplerSwell:
         return [[0xB0 | out_channel, CC_EXPRESSION, value]]
 
     def _swell_for(self, out_channel: int, forced: int | None) -> list[list[int]]:
-        notes = [n for n in self._held if self._out_channel(n[0], forced) == out_channel]
+        notes = self._held_on(out_channel, forced)
         if not notes:
-            return self._expression(out_channel, 127)
+            return []
         return self._expression(out_channel, self._value(notes))
 
-    def pressure(self, raw: list[int], forced: int | None) -> list[list[int]]:
+    def pressure(self, raw: list[int], forced: int | None, owner: str = "") -> list[list[int]]:
         """CC 11 for a pressure message ([] while nothing is held there)."""
         status, source = raw[0] & 0xF0, raw[0] & 0x0F
         if status == 0xD0 and len(raw) >= 2:
-            self._channel_pressure[source] = raw[1]
+            self._channel_pressure[(owner, source)] = raw[1]
         elif status == 0xA0 and len(raw) >= 3:
-            self._key_pressure[(source, raw[1])] = raw[2]
+            self._key_pressure[(owner, source, raw[1])] = raw[2]
         else:
             return []
         if self.drum:
             return []
         return self._swell_for(self._out_channel(source, forced), forced)
 
-    def track(self, raw: list[int], forced: int | None) -> tuple[list[list[int]], list[list[int]]]:
+    def track(self, raw: list[int], forced: int | None, owner: str = "") -> tuple[list[list[int]], list[list[int]]]:
         """Note bookkeeping. Returns (before, after): CC 11 messages to send
         before the note message and after it."""
         if not raw:
@@ -303,19 +338,20 @@ class SamplerSwell:
         status, source = raw[0] & 0xF0, raw[0] & 0x0F
         out = self._out_channel(source, forced)
         if status == 0x90 and len(raw) >= 3 and raw[2] > 0:
-            first_here = not any(self._out_channel(n[0], forced) == out for n in self._held)
-            self._held.add((source, raw[1]))
+            first_here = not self._held_on(out, forced)
+            mine = (owner, source, raw[1])
+            self._held.add(mine)
             # A new note starts with no pressure of its own.
-            self._key_pressure.pop((source, raw[1]), None)
-            if not any(n[0] == source and n != (source, raw[1]) for n in self._held):
-                self._channel_pressure.pop(source, None)
+            self._key_pressure.pop(mine, None)
+            if not any(n[:2] == (owner, source) and n != mine for n in self._held):
+                self._channel_pressure.pop((owner, source), None)
             if first_here and not self.drum:
                 return self._expression(out, SWELL_FLOOR), []
             return [], []
         if status == 0x80 or (status == 0x90 and len(raw) >= 3):
-            self._held.discard((source, raw[1]))
-            self._key_pressure.pop((source, raw[1]), None)
-            if self.drum or not any(self._out_channel(n[0], forced) == out for n in self._held):
+            self._held.discard((owner, source, raw[1]))
+            self._key_pressure.pop((owner, source, raw[1]), None)
+            if self.drum or not self._held_on(out, forced):
                 return [], []
             return [], self._swell_for(out, forced)
         if status == 0xB0 and len(raw) >= 3 and raw[1] == CC_ALL_NOTES_OFF:
@@ -342,6 +378,8 @@ class SourceBinding:
     channel: int | None = None
     #: Sampler only: the CC a CC 1 becomes (`SamplerConfig.wheel_cc`).
     wheel_cc: int | None = None
+    #: Sampler only: the config's shared tracker (`SamplerConfig.swell`), never
+    #: one per binding.
     _swell: SamplerSwell = field(default_factory=SamplerSwell, repr=False)
     _seen: int = field(default=0, repr=False)
     _promoted: bool = field(default=False, repr=False)
@@ -384,11 +422,11 @@ class SourceBinding:
         """Pressure becomes expression (`SamplerSwell`); everything else is the
         controller's own stream with the optional channel rewrite."""
         if SamplerSwell.is_pressure(raw):
-            return self._swell.pressure(raw, self.channel)
+            return self._swell.pressure(raw, self.channel, self.port_name)
         if self.wheel_cc is not None and len(raw) >= 3 and (raw[0] & 0xF0) == 0xB0 and raw[1] == 1:
             # The wheel drives an effect send instead of the engine's vibrato.
             return [[(raw[0] & 0xF0) | (raw[0] & 0x0F if self.channel is None else self.channel), self.wheel_cc, raw[2]]]
-        before, after = self._swell.track(raw, self.channel)
+        before, after = self._swell.track(raw, self.channel, self.port_name)
         return [*before, self._to_sampler(raw), *after]
 
     def _to_sampler(self, raw: list[int]) -> list[int]:
@@ -404,9 +442,7 @@ class SourceBinding:
     def set_sampler_drum(self, drum: bool) -> None:
         """The selected preset became (or stopped being) a drum kit: forget what
         was held (the caller ends the notes on the engine)."""
-        if drum != self._swell.drum:
-            self._swell.drum = drum
-            self._swell.clear()
+        self._swell.set_drum(drum)
 
     def _promote(self, raw: list[int], floor: float) -> list[list[int]]:
         """Switch to the MPE path mid-stream.
@@ -447,6 +483,7 @@ def bind_source(
             target=TARGET_SAMPLER,
             channel=sampler.channel,
             wheel_cc=sampler.wheel_cc,
+            _swell=sampler.swell,
         )
         binding.set_sampler_drum(sampler.drum)
         return binding

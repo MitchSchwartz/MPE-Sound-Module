@@ -73,6 +73,7 @@ from midi_router import (  # noqa: E402
     reconnect_decision,
     routable_devices,
     sampler_all_notes_off_messages,
+    sampler_expression_reset_messages,
     sampler_fx_messages,
     sampler_preset_messages,
     select_router_ports,
@@ -182,6 +183,7 @@ class PressureRemapDaemon:
         # port appears or its channel changes (a restarted engine is dry-default).
         self._fx_stamp: int | None = None
         self._fx_dirty = True
+        self._expression_dirty = True
         self._next_fx_check = 0.0
 
     @property
@@ -356,6 +358,7 @@ class PressureRemapDaemon:
         self._sampler_warned = False
         self._fx_dirty = True
         self._preset_dirty = True  # a restarted engine is back on program 0
+        self._expression_dirty = True  # ... and may hold the last swell level
         print(f"Sampler: output → {ports[index]!r}", flush=True)
 
     def _emit_to_sampler(self, binding: SourceBinding, message: list[int]) -> None:
@@ -377,6 +380,9 @@ class PressureRemapDaemon:
                 return
 
     def _sampler_all_notes_off(self) -> None:
+        # The messages put expression back to full on every channel, so what the
+        # shared swell remembers of the engine is true again only if it forgets.
+        self._sampler_cfg.swell.clear()
         if not self._sampler_connected:
             return
         for msg in sampler_all_notes_off_messages():
@@ -665,6 +671,7 @@ class PressureRemapDaemon:
             self._sampler_port_name = None
             self._preset_dirty = True
             self._fx_dirty = True
+            self._expression_dirty = True
         return True
 
     def _refresh_routes(self) -> bool:
@@ -726,15 +733,22 @@ class PressureRemapDaemon:
             return
         self._sampler_cfg = self._sampler_cfg.with_drum(drum)
         self._sampler_all_notes_off()
-        for binding in self._bindings:
-            if binding.targets_sampler:
-                binding.set_sampler_drum(drum)
+        self._sampler_cfg.swell.set_drum(drum)
 
     def _apply_preset(self) -> None:
         """Send bank select and program change when the engine just appeared or
         the choice changed; otherwise nothing."""
         if not self._sampler_connected or not self._preset_dirty:
             return
+        if self._expression_dirty:
+            for msg in sampler_expression_reset_messages(self._sampler_cfg.channel):
+                try:
+                    self._sampler_out.send_message(msg)
+                except Exception as exc:
+                    self._sampler_outage(f"send failed: {exc!r}")
+                    return
+            self._sampler_cfg.swell.clear()
+            self._expression_dirty = False
         if self._preset is not None:
             for msg in sampler_preset_messages(
                 self._preset.bank, self._preset.program, self._sampler_cfg.channel

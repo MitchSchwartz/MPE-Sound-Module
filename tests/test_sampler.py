@@ -450,9 +450,33 @@ class SamplerOn(DaemonCase):
 class SamplerOnlyStartup(DaemonCase):
     env = {"MPE_SAMPLER": "1", "MPE_SAMPLER_SOURCES": "drum pad"}
 
-    def test_the_roli_settle_wait_is_skipped_like_classic_routing(self):
-        src = (REPO / "scripts" / "mpe-pressure-remap.py").read_text()
-        self.assertIn("_sampler_cfg.enabled", src.split("def run(self)")[1].split("probe =")[0])
+    def run_daemon(self, *, route_classic: bool, provisioned: bool) -> mock.Mock:
+        """Run the real `run()` up to its first loop turn and return the fake
+        `subprocess.run`, which is how the settle wait would be started."""
+        self.module.ROUTE_CLASSIC = route_classic
+        FakeMidiOut.ports = ["Midi Through Port-0 14:0", SAMPLER_PORT]
+        fake = types.SimpleNamespace(
+            MidiOut=FakeMidiOut, MidiIn=lambda: mock.Mock(get_ports=lambda: []))
+        with mock.patch.dict(sys.modules, {"rtmidi": fake}), \
+                mock.patch.object(self.module.subprocess, "run") as sub, \
+                mock.patch.object(self.module, "lsusb_has_roli", return_value=False), \
+                mock.patch.object(self.module.engine_switch, "provisioned", return_value=provisioned), \
+                mock.patch.object(self.module.time, "sleep", side_effect=KeyboardInterrupt):
+            self.assertEqual(self.daemon.run(), 0)
+        return sub
+
+    def test_the_roli_settle_wait_is_skipped_when_the_unit_has_a_sampler(self):
+        sub = self.run_daemon(route_classic=False, provisioned=True)
+        sub.assert_not_called()
+
+    def test_the_roli_settle_wait_runs_for_a_roli_only_unit(self):
+        sub = self.run_daemon(route_classic=False, provisioned=False)
+        self.assertEqual(sub.call_count, 1)
+        self.assertIn("wait-for-usb-midi.sh", sub.call_args.args[0][1])
+
+    def test_the_roli_settle_wait_is_skipped_for_classic_routing(self):
+        sub = self.run_daemon(route_classic=True, provisioned=False)
+        sub.assert_not_called()
 
 
 # --- 3. the JACK edge ----------------------------------------------------------
