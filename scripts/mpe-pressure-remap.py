@@ -28,6 +28,7 @@ from patch_browser.midi_sync import (  # noqa: E402
     should_schedule,
 )
 from patch_browser import engine_slots, sampler_fx  # noqa: E402
+from patch_browser.soundfont_presets import is_drum_kit  # noqa: E402
 from patch_browser.midi_routing import (  # noqa: E402
     load_routes,
     store_stamp,
@@ -72,6 +73,7 @@ from midi_router import (  # noqa: E402
     routable_devices,
     sampler_all_notes_off_messages,
     sampler_fx_messages,
+    sampler_preset_messages,
     select_router_ports,
     startup_report,
 )
@@ -156,11 +158,15 @@ class PressureRemapDaemon:
         # Env first, then the routes saved from the touch menu on top
         # (patch_browser.midi_routing): saved route > env list > Surge.
         self._routes_stamp = store_stamp()
-        self._font_stamp = engine_slots.choice_stamp()
+        # The preset the engine should be playing, from the same choice file the
+        # UI writes. Applied over MIDI on connect and when the file's mtime moves.
+        self._preset_stamp = engine_slots.choice_stamp()
+        self._preset = engine_slots.sampler_preset()
+        self._preset_dirty = True
         self._sampler_cfg = (
             SamplerConfig.from_env()
             .with_routes(load_routes())
-            .with_font_channel(engine_slots.sampler_channel())
+            .with_drum(self._preset_is_drum())
         )
         # What the menu was last told (None = never, or the write failed).
         self._published_devices: tuple | None = None
@@ -346,6 +352,7 @@ class PressureRemapDaemon:
         self._sampler_port_name = ports[index]
         self._sampler_warned = False
         self._fx_dirty = True
+        self._preset_dirty = True  # a restarted engine is back on program 0
         print(f"Sampler: output → {ports[index]!r}", flush=True)
 
     def _emit_to_sampler(self, binding: SourceBinding, message: list[int]) -> None:
@@ -673,33 +680,51 @@ class PressureRemapDaemon:
             if binding.targets_sampler:
                 binding.wheel_cc = cc
         for msg in sampler_fx_messages(
-            published.reverb, published.chorus, self._sampler_cfg.effective_channel
+            published.reverb, published.chorus, self._sampler_cfg.channel
         ):
             try:
                 self._sampler_out.send_message(msg)
             except Exception:
                 return
 
-    def _refresh_font_channel(self) -> None:
-        """The channel follows the chosen SoundFont: one stat() per reconnect
-        check, the font is read only when the choice file's mtime moved.
-        Held notes end first, since their note-offs would go to the new channel."""
+    def _preset_is_drum(self) -> bool:
+        return self._preset is not None and is_drum_kit(self._preset.bank)
+
+    def _refresh_preset(self) -> None:
+        """Follow the choice file: one stat() per reconnect check, the file is
+        read only when its mtime moved. Whether the preset is a drum kit moves
+        the swell; held notes end first, since their swell state is forgotten."""
         stamp = engine_slots.choice_stamp()
-        if stamp == self._font_stamp:
+        if stamp == self._preset_stamp:
             return
-        self._font_stamp = stamp
-        old = self._sampler_cfg.effective_channel
-        self._sampler_cfg = self._sampler_cfg.with_font_channel(engine_slots.sampler_channel())
-        new = self._sampler_cfg.effective_channel
-        if new == old:
+        self._preset_stamp = stamp
+        self._preset = engine_slots.sampler_preset()
+        self._preset_dirty = True
+        drum = self._preset_is_drum()
+        if drum == self._sampler_cfg.drum:
             return
+        self._sampler_cfg = self._sampler_cfg.with_drum(drum)
         self._sampler_all_notes_off()
-        self._fx_dirty = True
         for binding in self._bindings:
             if binding.targets_sampler:
-                binding.set_sampler_channel(new)
-        shown = "as the controller sends it" if new is None else new + 1
-        print(f"Sampler channel: {shown}", flush=True)
+                binding.set_sampler_drum(drum)
+
+    def _apply_preset(self) -> None:
+        """Send bank select and program change when the engine just appeared or
+        the choice changed; otherwise nothing."""
+        if not self._sampler_connected or not self._preset_dirty:
+            return
+        if self._preset is not None:
+            for msg in sampler_preset_messages(
+                self._preset.bank, self._preset.program, self._sampler_cfg.channel
+            ):
+                try:
+                    self._sampler_out.send_message(msg)
+                except Exception as exc:
+                    self._sampler_outage(f"send failed: {exc!r}")
+                    return
+            print(f"Sampler preset: {self._preset.bank}:{self._preset.program} {self._preset.name}", flush=True)
+        self._preset_dirty = False
 
     def _release_binding(self, binding: SourceBinding) -> None:
         """End whatever a device is holding on its OLD target, before its next
@@ -790,7 +815,8 @@ class PressureRemapDaemon:
         self._next_reconnect_check = now + RECONNECT_POLL_S
 
         self._maintain_sampler_out()
-        self._refresh_font_channel()
+        self._refresh_preset()
+        self._apply_preset()
         routes_changed = self._refresh_routes()
         ports = list(probe.get_ports())
         desired = tuple(sorted(self._selected_port_names(ports)))

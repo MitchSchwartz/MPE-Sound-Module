@@ -1,10 +1,10 @@
-"""Sampler: pressure as volume swell, the channel that follows the SoundFont,
+"""Sampler: pressure as volume swell, the preset the router applies over MIDI,
 and the switches (sampler Off, looper) that survive a reboot."""
 
 from __future__ import annotations
 
+import dataclasses
 import os
-import struct
 import subprocess
 import sys
 import tempfile
@@ -24,14 +24,14 @@ import midi_router as mr  # noqa: E402
 from patch_browser import calibration_teardown as ct  # noqa: E402
 from patch_browser import engine_slots as es  # noqa: E402
 from patch_browser import engine_switch as sw  # noqa: E402
-from patch_browser import soundfont_channel as sc  # noqa: E402
+from tests.sf2_builder import make_sf2  # noqa: E402
 from tests.test_engine_slots import BarCase  # noqa: E402
 from tests.test_midi_routing import KEYS, KEYS_KEY, RoutingDaemon  # noqa: E402
 from tests.test_sampler import MPE, CLASSIC, PADS  # noqa: E402
 
 
-def binding(channel=None, mpe=False):
-    cfg = mr.SamplerConfig(enabled=True, sources=("drum pad",), channel=channel)
+def binding(channel=None, mpe=False, drum=False):
+    cfg = mr.SamplerConfig(enabled=True, sources=("drum pad",), channel=channel, drum=drum)
     return mr.bind_source(PADS, MPE if mpe else CLASSIC, sampler=cfg)
 
 
@@ -69,12 +69,17 @@ class SwellFromPressure(unittest.TestCase):
         b.apply([0xA0, 60, 127], 0.0)
         self.assertEqual(b.apply([0xA0, 60, 0], 0.0), [cc11(0, mr.SWELL_FLOOR)])
 
-    def test_the_drum_channel_gets_no_swell_at_all(self):
-        b = binding(channel=mr.DRUM_CHANNEL)
-        self.assertEqual(b.apply([0x99, 36, 90], 0.0), [[0x99, 36, 90]])
-        for raw in ([0xD9, 127], [0xA9, 36, 127]):
-            self.assertEqual(b.apply(list(raw), 0.0), [], raw)
-        self.assertEqual(b.apply([0x89, 36, 0], 0.0), [[0x89, 36, 0]])
+    def test_a_drum_kit_gets_no_swell_at_all_on_any_channel(self):
+        for channel in (0, 9):
+            b = binding(channel=channel, drum=True)
+            self.assertEqual(b.apply([0x90, 36, 90], 0.0), [[0x90 | channel, 36, 90]])
+            for raw in ([0xD0, 127], [0xA0, 36, 127]):
+                self.assertEqual(b.apply(list(raw), 0.0), [], raw)
+            self.assertEqual(b.apply([0x80, 36, 0], 0.0), [[0x80 | channel, 36, 0]])
+
+    def test_channel_10_is_just_a_channel_the_preset_decides(self):
+        b = binding(channel=9)
+        self.assertEqual(b.apply([0x90, 36, 90], 0.0), [cc11(9, mr.SWELL_FLOOR), [0x99, 36, 90]])
 
     def test_pressure_with_nothing_held_sends_nothing(self):
         self.assertEqual(binding().apply([0xD0, 90], 0.0), [])
@@ -165,129 +170,152 @@ class SwellForMpe(unittest.TestCase):
         self.assertEqual(b.apply([0xA1, 62, 0], 0.0), [], "pressure restarted at zero: floor")
 
 
-class BindingChannelChange(unittest.TestCase):
-    def test_changing_the_channel_forgets_held_notes(self):
-        b = binding(channel=9)
-        b.apply([0x90, 36, 90], 0.0)
-        b.set_sampler_channel(0)
+class BindingDrumChange(unittest.TestCase):
+    def test_a_preset_change_forgets_held_notes_and_switches_the_swell(self):
+        b = binding(channel=0)
+        b.apply([0x90, 60, 90], 0.0)
+        b.set_sampler_drum(True)
+        self.assertEqual(b.apply([0x90, 36, 90], 0.0), [[0x90, 36, 90]])
+        b.set_sampler_drum(False)
         self.assertEqual(b.apply([0x90, 60, 90], 0.0), [cc11(0, mr.SWELL_FLOOR), [0x90, 60, 90]])
-        self.assertEqual(b.channel, 0)
+
+    def test_a_new_binding_takes_drum_from_the_config(self):
+        self.assertEqual(binding(channel=0, drum=True).apply([0xD0, 127], 0.0), [])
 
 
-def make_sf2(path: Path, banks: list[int], *, junk_before=b"") -> Path:
-    """A minimal SoundFont: INFO, a stub sdta, and a pdta holding just `phdr`."""
-    records = b""
-    for i, bank in enumerate(banks):
-        records += struct.pack("<20sHHHIII", f"P{i}".encode(), i, bank, 0, 0, 0, 0)
-    records += struct.pack("<20sHHHIII", b"EOP", 0, 0, 0, 0, 0, 0)
-    phdr = b"phdr" + struct.pack("<I", len(records)) + records
-    pdta = b"LIST" + struct.pack("<I", 4 + len(phdr)) + b"pdta" + phdr
-    sdta_body = b"smpl" + struct.pack("<I", 8) + b"\0" * 8
-    sdta = b"LIST" + struct.pack("<I", 4 + len(sdta_body)) + b"sdta" + sdta_body
-    info = b"LIST" + struct.pack("<I", 4 + len(junk_before)) + b"INFO" + junk_before
-    body = b"sfbk" + info + sdta + pdta
-    path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
-    return path
-
-
-class SoundfontChannel(unittest.TestCase):
-    def setUp(self):
-        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
-
-    def test_a_melodic_font_plays_on_channel_1(self):
-        self.assertEqual(sc.channel_for_soundfont(make_sf2(self.dir / "p.sf2", [0, 0, 1])), 1)
-
-    def test_a_drum_only_font_plays_on_channel_10(self):
-        self.assertEqual(sc.channel_for_soundfont(make_sf2(self.dir / "d.sf2", [128, 128])), 10)
-
-    def test_a_gm_font_with_a_drum_bank_is_melodic(self):
-        self.assertEqual(sc.channel_for_soundfont(make_sf2(self.dir / "g.sf2", [0, 0, 128])), 1)
-
-    def test_odd_sized_chunks_are_walked_correctly(self):
-        f = make_sf2(self.dir / "o.sf2", [128], junk_before=b"ifil\x01\x00\x00\x00X\x00")
-        self.assertEqual(sc.channel_for_soundfont(f), 10)
-
-    def test_not_a_soundfont_or_missing_is_none(self):
-        (self.dir / "x.sf2").write_bytes(b"not a soundfont at all")
-        self.assertIsNone(sc.channel_for_soundfont(self.dir / "x.sf2"))
-        self.assertIsNone(sc.channel_for_soundfont(self.dir / "absent.sf2"))
-        (self.dir / "t.sf2").write_bytes(b"RIFF\x04\x00\x00\x00sfbk")
-        self.assertIsNone(sc.channel_for_soundfont(self.dir / "t.sf2"))
-
-    def test_the_choice_decides_and_no_choice_leaves_the_fallback(self):
-        choice = self.dir / "choice"
-        self.assertIsNone(es.sampler_channel(choice))
-        es.set_choice(make_sf2(self.dir / "d.sf2", [128]), choice)
-        self.assertEqual(es.sampler_channel(choice), 10)
-        es.set_choice(self.dir / "gone.sf2", choice)
-        self.assertIsNone(es.sampler_channel(choice))
-
-    def test_the_config_prefers_the_font_and_falls_back_to_the_env_channel(self):
-        cfg = mr.SamplerConfig(enabled=True, channel=9)
-        self.assertEqual(cfg.effective_channel, 9)
-        self.assertEqual(cfg.with_font_channel(1).effective_channel, 0)
-        self.assertEqual(cfg.with_font_channel(1).with_font_channel(None).effective_channel, 9)
-
-
-class RouterFollowsTheFont(RoutingDaemon):
-    env = {"MPE_SAMPLER": "1", "MPE_SAMPLER_SOURCES": "keystation", "MPE_SAMPLER_CHANNEL": "10"}
+class RouterAppliesThePreset(RoutingDaemon):
+    env = {"MPE_SAMPLER": "1", "MPE_SAMPLER_SOURCES": "keystation"}
+    FONT = [(0, 0, "Grand Piano"), (0, 24, "Nylon Guitar"), (8, 24, "Steel Guitar"), (128, 0, "Standard Kit")]
 
     def setUp(self):
         super().setUp()
-        self.choice = Path(self._tmp.name) / "sf-choice"
+        self.choice = es.CHOICE_FILE
         self.fonts = Path(self._tmp.name)
+        self.font = make_sf2(self.fonts / "f.sf2", self.FONT)
 
-    def pick(self, banks, name="f.sf2"):
-        font = make_sf2(self.fonts / name, banks)
-        es.set_choice(font, self.choice)
+    def pick(self, bank, program, font=None):
+        es.set_choice(font or self.font, self.choice, preset=es.Preset(bank, program, "x"))
         # A distinct mtime on a coarse-clock filesystem.
         self._bump += 1
         os.utime(self.choice, (1_700_100_000 + self._bump, 1_700_100_000 + self._bump))
 
-    def test_with_no_choice_the_env_channel_stands(self):
-        self.tick()
-        self.assertEqual(self.binding(KEYS).channel, 9)
+    def preset(self, bank, program, channel=0):
+        return mr.sampler_preset_messages(bank, program, channel)
 
-    def test_picking_a_melodic_font_moves_sampler_bindings_to_channel_1(self):
+    def test_the_default_channel_is_channel_1(self):
+        self.tick()
+        self.assertEqual(self.binding(KEYS).channel, 0)
+
+    def test_the_env_channel_still_overrides(self):
+        self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "10"}).channel, 9)
+
+    def test_a_connecting_engine_is_sent_the_saved_preset_once(self):
+        self.pick(8, 24)
+        self.tick()
+        out = self.daemon._sampler_out
+        self.assertEqual([m for m in out.sent if m[0] & 0xF0 in (0xC0,)], [[0xC0, 24]])
+        self.assertEqual(out.sent[:3], self.preset(8, 24))
+
+    def test_with_no_saved_preset_the_fonts_first_is_sent(self):
+        with mock.patch.dict(os.environ, {"MPE_SAMPLER_SF2": str(self.font)}):
+            self.daemon = self.module.PressureRemapDaemon()
+            self.daemon._out = mock.Mock(send_message=lambda m: self.surge.append(list(m)))
+            self.tick()
+        self.assertEqual(self.daemon._sampler_out.sent[:3], self.preset(0, 0))
+
+    def test_a_restarted_engine_is_sent_it_again(self):
+        self.pick(0, 24)
         self.tick()
         out = self.daemon._sampler_out
         out.sent.clear()
-        self.pick([0, 0])
+        self.daemon._sampler_outage("engine restarted")
         self.tick()
-        self.assertEqual(self.binding(KEYS).channel, 0)
-        self.assertEqual(out.sent, mr.sampler_all_notes_off_messages(), "held notes end first")
-        self.assertEqual(self.binding(KEYS).apply([0x90, 60, 90], 0.0), [cc11(0, mr.SWELL_FLOOR), [0x90, 60, 90]])
+        self.assertEqual([m for m in out.sent if m[0] & 0xF0 == 0xC0], [[0xC0, 24]])
 
-    def test_a_drum_font_keeps_it_on_channel_10(self):
-        self.pick([0])
+    def test_a_changed_choice_is_applied_without_any_restart(self):
+        self.pick(0, 0)
         self.tick()
-        self.assertEqual(self.binding(KEYS).channel, 0)
-        self.pick([128], "d.sf2")
+        out = self.daemon._sampler_out
+        out.sent.clear()
+        self.pick(0, 24)
         self.tick()
-        self.assertEqual(self.binding(KEYS).channel, 9)
+        self.assertEqual(out.sent, self.preset(0, 24))
+
+    def test_unrelated_ticks_send_nothing(self):
+        self.pick(0, 0)
+        self.tick()
+        out = self.daemon._sampler_out
+        out.sent.clear()
+        for _ in range(3):
+            self.tick()
+        self.assertEqual(out.sent, [])
 
     def test_an_unchanged_choice_is_not_even_read(self):
-        self.pick([0])
+        self.pick(0, 0)
         self.tick()
-        with mock.patch.object(es, "sampler_channel") as read:
+        with mock.patch.object(es, "sampler_preset") as read:
             self.tick()
         read.assert_not_called()
 
-    def test_a_bad_choice_falls_back_to_the_env_channel(self):
-        self.pick([0])
+    def test_no_engine_means_nothing_is_sent_and_the_next_connect_sends_it(self):
+        from tests.test_sampler import SAMPLER_PORT, FakeMidiOut
+        self.pick(0, 24)
         self.tick()
-        es.set_choice(self.fonts / "gone.sf2", self.choice)
-        self._bump += 1
-        os.utime(self.choice, (1_700_200_000 + self._bump, 1_700_200_000 + self._bump))
+        sent = self.daemon._sampler_out.sent
+        FakeMidiOut.ports = []
         self.tick()
-        self.assertEqual(self.binding(KEYS).channel, 9)
+        sent.clear()
+        self.pick(0, 0)
+        self.tick()
+        self.assertEqual(sent, [])
+        FakeMidiOut.ports = [SAMPLER_PORT]
+        self.tick()
+        self.assertEqual(sent, self.preset(0, 0))
+
+    def test_a_drum_kit_turns_the_swell_off_and_a_melodic_preset_turns_it_on(self):
+        self.pick(0, 0)
+        self.tick()
+        self.assertEqual(self.binding(KEYS).apply([0xD0, 127], 0.0), [])
+        keys = self.binding(KEYS)
+        keys.apply([0x90, 60, 90], 0.0)
+        self.assertEqual(keys.apply([0xD0, 127], 0.0), [cc11(0, 127)])
+        self.pick(128, 0)
+        self.tick()
+        self.assertEqual(keys.apply([0xD0, 127], 0.0), [], "pressure dropped on a drum kit")
+        self.assertEqual(keys.apply([0x90, 36, 90], 0.0), [[0x90, 36, 90]])
+        self.pick(0, 24)
+        self.tick()
+        self.assertEqual(keys.apply([0x90, 62, 90], 0.0), [cc11(0, mr.SWELL_FLOOR), [0x90, 62, 90]])
+
+    def test_a_drum_kit_chosen_before_start_is_drum_from_the_first_binding(self):
+        self.pick(128, 0)
+        self.daemon = self.module.PressureRemapDaemon()
+        self.daemon._out = mock.Mock(send_message=lambda m: self.surge.append(list(m)))
+        self.tick()
+        self.assertEqual(self.binding(KEYS).apply([0xD0, 127], 0.0), [])
 
     def test_surge_bindings_are_untouched(self):
         self.tick()
         before = [b.channel for b in self.daemon._bindings if not b.targets_sampler]
-        self.pick([0])
+        self.pick(0, 24)
         self.tick()
         self.assertEqual([b.channel for b in self.daemon._bindings if not b.targets_sampler], before)
+
+    def test_the_message_encoding_matches_the_engines_bank_select_style(self):
+        # bank = MSB * 128 + LSB, the engine's `mma` style (start-sampler.sh).
+        self.assertEqual(mr.sampler_preset_messages(128, 5, 0), [[0xB0, 0, 1], [0xB0, 32, 0], [0xC0, 5]])
+        self.assertEqual(mr.sampler_preset_messages(8, 24, 2), [[0xB2, 0, 0], [0xB2, 32, 8], [0xC2, 24]])
+        self.assertEqual(len(mr.sampler_preset_messages(0, 0, None)), 48, "all sixteen channels")
+        script = (REPO / "scripts" / "start-sampler.sh").read_text()
+        self.assertIn(f"synth.midi-bank-select={mr.BANK_SELECT_STYLE}", script)
+
+    def test_there_is_one_place_that_decides_a_drum_kit(self):
+        for path in [*(REPO / "scripts").glob("*.py"), *(REPO / "patch_browser").glob("*.py")]:
+            text = path.read_text()
+            self.assertNotIn("DRUM_CHANNEL", text, path)
+            self.assertNotIn("soundfont_channel", text, path)
+            if path.name != "soundfont_presets.py":
+                self.assertNotRegex(text, r"\bDRUM_BANK\s*=", path)
 
 
 class EngineSwitchFile(unittest.TestCase):
@@ -618,7 +646,7 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.tick()
         self.out.sent.clear()
         self.daemon._fx_dirty = True
-        self.daemon._sampler_cfg = self.daemon._sampler_cfg.with_font_channel(1)
+        self.daemon._sampler_cfg = dataclasses.replace(self.daemon._sampler_cfg, channel=0)
         self.tick()
         self.assertEqual(self.out.sent, mr.sampler_fx_messages(0, 0, 0))
 

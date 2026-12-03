@@ -15,9 +15,11 @@ Decisions that live elsewhere and are only read here:
                                 applies the same rule at engine start; this file
                                 is how the touch UI hands it a choice.
 
-The choice file is one line, the path, plain text: a shell script reads it.
-Switching restarts `mpe-sampler.service`, because the engine's stdin is an
-unlinked FIFO and there is no command channel to change a font in place.
+The choice file is plain text a shell script reads: line 1 the font's path,
+optional line 2 `bank program`. Switching FONT restarts `mpe-sampler.service`,
+because the engine's stdin is an unlinked FIFO and there is no command channel
+to change a font in place. Switching only the PRESET restarts nothing: the
+router sees the file's mtime move and sends bank select + program change.
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from typing import Mapping
 
 from patch_browser import engine_switch, midi_routing
 from patch_browser.patch_scanner import resolve_personal_repo
-from patch_browser.soundfont_channel import channel_for_soundfont
+from patch_browser.soundfont_presets import Preset, default_preset, find_preset, read_presets
 
 ENGINE_SURGE = "surge"
 ENGINE_SAMPLER = "sampler"
@@ -64,13 +66,31 @@ def _readable_file(path: Path) -> bool:
     return path.is_file() and os.access(path, os.R_OK)
 
 
-def load_choice(path: Path | None = None) -> Path | None:
-    """The saved SoundFont path, or None when nothing is saved."""
+@dataclass(frozen=True)
+class Choice:
+    """What the picker saved: a SoundFont and, once a preset was picked, its
+    bank and program (both None for an old one-line file)."""
+
+    font: Path
+    bank: int | None = None
+    program: int | None = None
+
+
+def load_choice(path: Path | None = None) -> Choice | None:
+    """The saved choice, or None when nothing is saved. Line 1 is the font's
+    path (what `start-sampler.sh` reads); line 2, if any, is `bank program`."""
     try:
-        line = (path or CHOICE_FILE).read_text(encoding="utf-8").splitlines()[0].strip()
+        lines = (path or CHOICE_FILE).read_text(encoding="utf-8").splitlines()
+        font = lines[0].strip()
     except (OSError, IndexError, UnicodeDecodeError):
         return None
-    return Path(line) if line else None
+    if not font:
+        return None
+    try:
+        bank, program = (int(n) for n in lines[1].split())
+    except (IndexError, ValueError):
+        bank = program = None
+    return Choice(Path(font), bank, program)
 
 
 def choice_stamp(path: Path | None = None) -> int | None:
@@ -80,14 +100,16 @@ def choice_stamp(path: Path | None = None) -> int | None:
         return None
 
 
-def set_choice(sf: Path, path: Path | None = None) -> None:
-    """Save the chosen SoundFont (atomic: temp file + rename)."""
+def set_choice(sf: Path, path: Path | None = None, preset: Preset | None = None) -> None:
+    """Save the chosen SoundFont and preset (atomic: temp file + rename)."""
     target = path or CHOICE_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(f"{sf}\n")
+            if preset is not None:
+                handle.write(f"{preset.bank} {preset.program}\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, target)
@@ -101,27 +123,34 @@ class EffectiveSoundfont:
     path: Path
     #: True when a saved choice exists but cannot be used, so the default plays.
     fallback: bool
+    #: The preset in force: the saved one if the font has it, else the font's
+    #: first. None when the file's presets cannot be read.
+    preset: Preset | None = None
 
 
 def effective_soundfont(choice_path: Path | None = None) -> EffectiveSoundfont:
     chosen = load_choice(choice_path)
-    if chosen is not None and _readable_file(chosen):
-        return EffectiveSoundfont(chosen, fallback=False)
-    return EffectiveSoundfont(default_soundfont(), fallback=chosen is not None)
+    if chosen is not None and _readable_file(chosen.font):
+        font, fallback = chosen.font, False
+    else:
+        font, fallback = default_soundfont(), chosen is not None
+        chosen = None
+    presets = read_presets(font)
+    preset = default_preset(presets)
+    if chosen is not None:
+        preset = find_preset(presets, chosen.bank, chosen.program) or preset
+    return EffectiveSoundfont(font, fallback, preset)
+
+
+def sampler_preset(choice_path: Path | None = None) -> Preset | None:
+    """The preset the engine should be playing, or None when the font cannot be
+    read. The router sends it; the picker and the slot show it."""
+    return effective_soundfont(choice_path).preset
 
 
 def soundfont_display_name(path: Path) -> str:
     """`FluidR3_GM.sf2` -> `FluidR3 GM`."""
     return " ".join(path.stem.replace("_", " ").replace("-", " ").split()) or path.name
-
-
-def sampler_channel(choice_path: Path | None = None) -> int | None:
-    """The 1-based channel the chosen SoundFont is played on, or None when there
-    is no readable choice (the router then keeps `MPE_SAMPLER_CHANNEL`)."""
-    chosen = load_choice(choice_path)
-    if chosen is None or not _readable_file(chosen):
-        return None
-    return channel_for_soundfont(chosen)
 
 
 # --- the picker's list --------------------------------------------------------
@@ -214,9 +243,15 @@ def surge_slot(info: Mapping[str, object] | None, subtitle_override: str | None 
 def sampler_slot(
     live: midi_routing.LiveDevices, routes: Mapping[str, str], sf: EffectiveSoundfont, off: bool = False
 ) -> Slot:
-    title = OFF_TITLE if off else soundfont_display_name(sf.path) + (" (default)" if sf.fallback else "")
-    names = sampler_controllers(live.devices, routes)
-    return Slot(ENGINE_SAMPLER, SAMPLER_LABEL, title, controllers_text(names))
+    """Preset name big, `font · controllers` small. A font whose presets cannot
+    be read shows its own name big and just the controllers."""
+    controllers = controllers_text(sampler_controllers(live.devices, routes))
+    font = soundfont_display_name(sf.path) + (" (default)" if sf.fallback else "")
+    if off:
+        return Slot(ENGINE_SAMPLER, SAMPLER_LABEL, OFF_TITLE, controllers)
+    if sf.preset is None:
+        return Slot(ENGINE_SAMPLER, SAMPLER_LABEL, font, controllers)
+    return Slot(ENGINE_SAMPLER, SAMPLER_LABEL, sf.preset.name, f"{font} \u00b7 {controllers}")
 
 
 def build_slots(

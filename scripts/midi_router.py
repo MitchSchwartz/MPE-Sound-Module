@@ -63,6 +63,9 @@ from patch_browser.sampler_fx import CC_CHORUS, CC_REVERB  # noqa: E402
 KIND_SAMPLER = "sampler"
 
 DEFAULT_SAMPLER_SF2 = "/usr/share/sounds/sf2/FluidR3_GM.sf2"
+#: Zero-based: channel 1 as a player counts. The one channel sampler sources
+#: play on unless `MPE_SAMPLER_CHANNEL` says otherwise.
+DEFAULT_SAMPLER_CHANNEL = 0
 
 #: The ALSA sequencer client the engine unit registers (`midi.alsa_seq.id` in
 #: scripts/start-sampler.sh). Matched as a substring of the output port name.
@@ -75,7 +78,9 @@ class SamplerConfig:
 
     Off by default, and while off nothing in this module or the daemon
     behaves differently: `is_sampler_source` is False for every port.
-    `channel` is zero-based here (the env is 1-16, as a player counts).
+    `channel` is zero-based here (the env is 1-16, as a player counts): every
+    sampler source is rewritten onto it, and which sound plays there is the
+    preset's business (`sampler_preset_messages`), never the channel's.
 
     `routes` are the per-device choices saved from the touch menu
     ({device key: target}, `patch_browser.midi_routing`). They are not in the
@@ -85,12 +90,11 @@ class SamplerConfig:
 
     enabled: bool = False
     sources: tuple[str, ...] = ()
-    channel: int | None = None
+    channel: int | None = DEFAULT_SAMPLER_CHANNEL
     soundfont: str = DEFAULT_SAMPLER_SF2
-    #: Zero-based channel the chosen SoundFont is played on
-    #: (`patch_browser.engine_slots.sampler_channel`); beats `channel`, which
-    #: stays the fallback when there is no choice. Set by the daemon, like routes.
-    font_channel: int | None = field(default=None, compare=False)
+    #: The selected preset is a drum kit (`soundfont_presets.is_drum_kit`), so
+    #: no swell. Set by the daemon when the choice file changes, like routes.
+    drum: bool = field(default=False, compare=False)
     #: The CC a CC 1 from a sampler source becomes (91 reverb, 93 chorus), or
     #: None: the wheel reaches the engine as CC 1. Set from the UI's file.
     wheel_cc: int | None = field(default=None, compare=False)
@@ -99,15 +103,11 @@ class SamplerConfig:
     def with_routes(self, routes: Mapping[str, str]) -> "SamplerConfig":
         return replace(self, routes=dict(routes))
 
-    def with_font_channel(self, one_based: int | None) -> "SamplerConfig":
-        return replace(self, font_channel=None if one_based is None else one_based - 1)
+    def with_drum(self, drum: bool) -> "SamplerConfig":
+        return replace(self, drum=drum)
 
     def with_wheel_cc(self, cc: int | None) -> "SamplerConfig":
         return replace(self, wheel_cc=cc)
-
-    @property
-    def effective_channel(self) -> int | None:
-        return self.font_channel if self.font_channel is not None else self.channel
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "SamplerConfig":
@@ -121,9 +121,12 @@ class SamplerConfig:
 
 
 def _parse_channel(spec: str | None) -> int | None:
-    """1-16 -> 0-15. Anything else is "no rewrite", never a guess."""
+    """1-16 -> 0-15; unset or empty is the default channel. Anything else is
+    "no rewrite" (the controller's own channels), never a guess."""
+    if not (spec or "").strip():
+        return DEFAULT_SAMPLER_CHANNEL
     try:
-        value = int((spec or "").strip())
+        value = int(spec.strip())
     except ValueError:
         return None
     return value - 1 if 1 <= value <= 16 else None
@@ -176,8 +179,25 @@ CC_ALL_NOTES_OFF = 123
 #: Expression with no pressure on a held note. Pressure raises it to 127, so a
 #: resting finger is quieter rather than silent. One number to tune by ear.
 SWELL_FLOOR = 64
-#: General MIDI drums, zero-based channel 10. Drum kits take no swell.
-DRUM_CHANNEL = 9
+#: Bank select is MSB (CC 0) and LSB (CC 32). scripts/start-sampler.sh runs the
+#: engine with synth.midi-bank-select=mma, where bank = MSB * 128 + LSB: the only
+#: style that reaches bank 128 (drum kits) on a melodic channel AND returns from
+#: it (measured on FluidSynth 2.4.8; see the comment there).
+BANK_SELECT_STYLE = "mma"
+CC_BANK_MSB = 0
+CC_BANK_LSB = 32
+
+
+def sampler_preset_messages(bank: int, program: int, channel: int | None) -> list[list[int]]:
+    """Bank select then program change on the sampler's channel, or on all
+    sixteen when sources keep their own (MPE member channels)."""
+    channels = range(16) if channel is None else (channel,)
+    out: list[list[int]] = []
+    for ch in channels:
+        out.append([0xB0 | ch, CC_BANK_MSB, min(bank >> 7, 127)])
+        out.append([0xB0 | ch, CC_BANK_LSB, bank & 127])
+        out.append([0xC0 | ch, program & 127])
+    return out
 
 
 def sampler_fx_messages(reverb: int, chorus: int, channel: int | None) -> list[list[int]]:
@@ -211,17 +231,18 @@ class SamplerSwell:
     One value per OUTPUT channel, the max of the pressure on the notes held
     there, so held notes do not fight: an MPE source sends each note's
     pressure on its own member channel, and a source forced onto one channel
-    (`MPE_SAMPLER_CHANNEL`, or a SoundFont's channel) has all of them land on
-    that one.
+    (`MPE_SAMPLER_CHANNEL`, or its default) has all of them land on that one.
 
     A channel's first note sets expression to the floor BEFORE the note
     sounds, so the attack is not loud-then-dip when pressure arrives a moment
     later. The last release leaves expression where it was, so release tails
-    decay at the level they were played at instead of jumping up. The General
-    MIDI drum channel (10) takes no swell: its pressure is simply dropped.
+    decay at the level they were played at instead of jumping up. A drum kit
+    takes no swell: while `drum` is set (the selected preset is bank 128, the
+    daemon's call) pressure is simply dropped.
     """
 
     def __init__(self) -> None:
+        self.drum = False
         self._held: set[tuple[int, int]] = set()  # (source channel, note)
         self._channel_pressure: dict[int, int] = {}
         self._key_pressure: dict[tuple[int, int], int] = {}
@@ -268,10 +289,9 @@ class SamplerSwell:
             self._key_pressure[(source, raw[1])] = raw[2]
         else:
             return []
-        out = self._out_channel(source, forced)
-        if out == DRUM_CHANNEL:
+        if self.drum:
             return []
-        return self._swell_for(out, forced)
+        return self._swell_for(self._out_channel(source, forced), forced)
 
     def track(self, raw: list[int], forced: int | None) -> tuple[list[list[int]], list[list[int]]]:
         """Note bookkeeping. Returns (before, after): CC 11 messages to send
@@ -287,13 +307,13 @@ class SamplerSwell:
             self._key_pressure.pop((source, raw[1]), None)
             if not any(n[0] == source and n != (source, raw[1]) for n in self._held):
                 self._channel_pressure.pop(source, None)
-            if first_here and out != DRUM_CHANNEL:
+            if first_here and not self.drum:
                 return self._expression(out, SWELL_FLOOR), []
             return [], []
         if status == 0x80 or (status == 0x90 and len(raw) >= 3):
             self._held.discard((source, raw[1]))
             self._key_pressure.pop((source, raw[1]), None)
-            if out == DRUM_CHANNEL or not any(self._out_channel(n[0], forced) == out for n in self._held):
+            if self.drum or not any(self._out_channel(n[0], forced) == out for n in self._held):
                 return [], []
             return [], self._swell_for(out, forced)
         if status == 0xB0 and len(raw) >= 3 and raw[1] == CC_ALL_NOTES_OFF:
@@ -372,19 +392,19 @@ class SourceBinding:
     def _to_sampler(self, raw: list[int]) -> list[int]:
         """Bytes in, bytes out. No remap, no translation, no promotion: the
         sampler wants the controller's own stream. The one edit is the
-        optional channel rewrite (e.g. 10 for General MIDI drums), and it
-        touches channel-voice messages only -- system messages carry no
+        channel rewrite, and it touches channel-voice messages only -- system messages carry no
         channel."""
         out = list(raw)
         if self.channel is not None and out and 0x80 <= out[0] < 0xF0:
             out[0] = (out[0] & 0xF0) | self.channel
         return out
 
-    def set_sampler_channel(self, channel: int | None) -> None:
-        """The channel changed under a held note: forget what was held (the
-        caller ends the notes on the engine)."""
-        self.channel = channel
-        self._swell.clear()
+    def set_sampler_drum(self, drum: bool) -> None:
+        """The selected preset became (or stopped being) a drum kit: forget what
+        was held (the caller ends the notes on the engine)."""
+        if drum != self._swell.drum:
+            self._swell.drum = drum
+            self._swell.clear()
 
     def _promote(self, raw: list[int], floor: float) -> list[list[int]]:
         """Switch to the MPE path mid-stream.
@@ -419,13 +439,15 @@ def bind_source(
     extra_exclusions=(),
 ) -> SourceBinding:
     if is_sampler_source(port_name, sampler, extra_exclusions):
-        return SourceBinding(
+        binding = SourceBinding(
             port_name=port_name,
             kind=KIND_SAMPLER,
             target=TARGET_SAMPLER,
-            channel=sampler.effective_channel,
+            channel=sampler.channel,
             wheel_cc=sampler.wheel_cc,
         )
+        binding.set_sampler_drum(sampler.drum)
+        return binding
     if classification.kind == KIND_CLASSIC:
         return SourceBinding(
             port_name=port_name,

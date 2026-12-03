@@ -41,12 +41,12 @@ PADS = "Drum Pad MIDI 1"
 KEYS = "Studio Keys MIDI 1"
 
 
-def sampler_cfg(sources=("drum pad",), channel=None, enabled=True):
-    return mr.SamplerConfig(enabled=enabled, sources=tuple(sources), channel=channel)
+def sampler_cfg(sources=("drum pad",), channel=None, enabled=True, drum=False):
+    return mr.SamplerConfig(enabled=enabled, sources=tuple(sources), channel=channel, drum=drum)
 
 
-def sampler_binding(channel=None, name=PADS):
-    return mr.bind_source(name, CLASSIC, sampler=sampler_cfg(channel=channel))
+def sampler_binding(channel=None, name=PADS, drum=False):
+    return mr.bind_source(name, CLASSIC, sampler=sampler_cfg(channel=channel, drum=drum))
 
 
 # --- 1. the routing decision ---------------------------------------------------
@@ -56,7 +56,7 @@ class SamplerConfigFromEnv(unittest.TestCase):
         cfg = mr.SamplerConfig.from_env({})
         self.assertFalse(cfg.enabled)
         self.assertEqual(cfg.sources, ())
-        self.assertIsNone(cfg.channel)
+        self.assertEqual(cfg.channel, 0, "one fixed channel, channel 1, unless overridden")
         self.assertEqual(cfg.soundfont, "/usr/share/sounds/sf2/FluidR3_GM.sf2")
 
     def test_sources_are_lowercased_substrings(self):
@@ -69,8 +69,12 @@ class SamplerConfigFromEnv(unittest.TestCase):
         self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "1"}).channel, 0)
         self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "16"}).channel, 15)
 
+    def test_a_blank_channel_is_the_default(self):
+        for blank in ("", "  "):
+            self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": blank}).channel, 0)
+
     def test_a_bad_channel_means_pass_through_not_a_guess(self):
-        for bad in ("0", "17", "-1", "ten", ""):
+        for bad in ("0", "17", "-1", "ten"):
             self.assertIsNone(
                 mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": bad}).channel, bad)
 
@@ -181,7 +185,7 @@ class SamplerBinding(unittest.TestCase):
         self.assertEqual(b.reset(), [])
 
     def test_channel_rewrite_on_every_channel_voice_message(self):
-        b = sampler_binding(channel=9)
+        b = sampler_binding(channel=9, drum=True)
         cases = {
             "note on": ([0x93, 36, 100], [0x99, 36, 100]),
             "note off": ([0x83, 36, 0], [0x89, 36, 0]),
@@ -338,8 +342,9 @@ class SamplerOn(DaemonCase):
     def test_sampler_messages_go_to_the_sampler_and_not_to_surge(self):
         out = self.connect_sampler()
         for raw in ([0x99, 36, 100], [0x89, 36, 0], [0xE0, 0, 70]):
-            self.daemon._emit_message(self.sampler_binding(), raw)
-        self.assertEqual(out.sent, [[0x99, 36, 100], [0x89, 36, 0], [0xE0, 0, 70]])
+            self.daemon._emit_message(
+                mr.bind_source(PADS, CLASSIC, sampler=self.daemon._sampler_cfg.with_drum(True)), raw)
+        self.assertEqual(out.sent, [[0x90, 36, 100], [0x80, 36, 0], [0xE0, 0, 70]], "all on the one fixed channel")
         self.assertEqual(self.surge, [])
 
     def test_it_bypasses_send_the_pedal_and_the_voice_tracker(self):
@@ -596,9 +601,9 @@ class StartSamplerScript(unittest.TestCase):
         self.assertIn("restore-direct-monitor-path.sh", unit,
                       "a crashed engine must not leave the routing authority's edges stale")
 
-    def test_the_unit_is_in_neither_enable_list_like_the_other_opt_in_units(self):
+    def test_the_unit_is_in_the_enable_list_since_0db24096(self):
         text = (REPO / "scripts" / "install-units.sh").read_text()
-        self.assertNotIn("    mpe-sampler\n", text)
+        self.assertIn("    mpe-sampler\n", text.split("DISABLED=(")[0])
 
     def test_the_router_wrapper_does_not_idle_out_when_only_a_sampler_is_attached(self):
         text = (REPO / "scripts" / "start-mpe-pressure-remap.sh").read_text()

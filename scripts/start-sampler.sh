@@ -8,8 +8,10 @@
 #   MPE_SAMPLER_SF2  soundfont path (default: Debian's fluid-soundfont-gm).
 #
 # The touch UI's SoundFont picker saves its choice in
-# ~/.patch_browser_sampler_soundfont (one line, a path; MPE_SAMPLER_SF2_CHOICE
-# overrides the location) and restarts this unit. A readable choice beats
+# ~/.patch_browser_sampler_soundfont (MPE_SAMPLER_SF2_CHOICE overrides the
+# location). Line 1 is the font's path, the only line read here; line 2, the
+# preset, is the router's (it sends bank select + program change). A font
+# change restarts this unit; a preset change does not. A readable choice beats
 # MPE_SAMPLER_SF2; an unreadable one is reported and MPE_SAMPLER_SF2 plays.
 #
 # Both "off" and "no soundfont" exit 0, not non-zero: the unit has
@@ -101,6 +103,12 @@ rm -f "$STDIN_FIFO"
 # CC 91/93 sends into them, applied by the router, which sends 0 whenever the
 # engine appears, so the sound stays dry until a slider moves). Polyphony 16:
 # the CPU is spoken for (see AGENTS.md).
+# synth.midi-bank-select=mma: bank = CC0 * 128 + CC32, so bank 128 (a drum kit)
+# is selectable on channel 1 and a melodic bank returns. MEASURED 2026-12-02,
+# FluidSynth 2.4.8, FluidR3_GM, bank+program over CC: gs/gm cannot reach bank
+# 128 at all (7-bit CC 0), xg reaches it but stays a drum kit after CC 0 = 0.
+# The router's encoding is midi_router.sampler_preset_messages (a test holds
+# the two together).
 # synth.gain 0.2 is fluidsynth's own default made explicit; it is the level
 # that matters on headphones. -r follows the JACK server, which must match.
 exec fluidsynth \
@@ -112,6 +120,7 @@ exec fluidsynth \
     -o synth.cpu-cores=1 \
     -o synth.gain=0.2 \
     -o synth.lock-memory=1 \
+    -o synth.midi-bank-select=mma \
     -o audio.jack.autoconnect=0 \
     -o audio.jack.id=mpe-sampler \
     -o midi.alsa_seq.id=mpe-sampler \

@@ -26,6 +26,7 @@ from patch_browser import sampler_fx  # noqa: E402
 from patch_browser import midi_routing as routing  # noqa: E402
 from patch_browser.geometry import Rect  # noqa: E402
 from patch_browser.touch_ui_enums import Screen  # noqa: E402
+from tests.sf2_builder import make_sf2  # noqa: E402
 from tests.test_fx_touch_ui import _BrowserCase  # noqa: E402
 
 LUMI_KEY = "LUMI Keys BLOCK:LUMI Keys BLOCK MIDI 1"
@@ -108,18 +109,45 @@ class ChoiceFile(unittest.TestCase):
 
     def test_round_trip(self):
         es.set_choice(self.font, self.choice)
-        self.assertEqual(es.load_choice(self.choice), self.font)
+        self.assertEqual(es.load_choice(self.choice), es.Choice(self.font))
         self.assertEqual(self.choice.read_text(), f"{self.font}\n")
+
+    def test_the_preset_is_a_second_line_and_the_first_stays_the_path(self):
+        es.set_choice(self.font, self.choice, preset=es.Preset(8, 24, "Steel Guitar"))
+        self.assertEqual(self.choice.read_text(), f"{self.font}\n8 24\n")
+        self.assertEqual(es.load_choice(self.choice), es.Choice(self.font, 8, 24))
+
+    def test_a_malformed_second_line_is_no_preset(self):
+        for tail in ("\n", "x y\n", "8\n", "8 24 9\n"):
+            self.choice.write_text(f"{self.font}\n{tail}")
+            self.assertEqual(es.load_choice(self.choice), es.Choice(self.font), tail)
+
+    def test_an_old_one_line_file_loads_and_defaults_to_the_fonts_first_preset(self):
+        font = make_sf2(self.dir / "G.sf2", [(0, 40, "Violin"), (0, 0, "Piano"), (128, 0, "Kit")])
+        self.choice.write_text(f"{font}\n")
+        got = es.effective_soundfont(self.choice)
+        self.assertEqual((got.path, got.fallback, got.preset), (font, False, es.Preset(0, 0, "Piano")))
+
+    def test_a_saved_preset_wins_and_one_the_font_lacks_falls_back_to_the_first(self):
+        font = make_sf2(self.dir / "G.sf2", [(0, 40, "Violin"), (0, 0, "Piano"), (128, 0, "Kit")])
+        es.set_choice(font, self.choice, preset=es.Preset(128, 0, "Kit"))
+        self.assertEqual(es.sampler_preset(self.choice).name, "Kit")
+        es.set_choice(font, self.choice, preset=es.Preset(3, 3, "Gone"))
+        self.assertEqual(es.sampler_preset(self.choice).name, "Piano")
+
+    def test_a_font_that_cannot_be_read_has_no_preset(self):
+        es.set_choice(self.font, self.choice)  # "x": not a SoundFont
+        self.assertIsNone(es.sampler_preset(self.choice))
 
     def test_no_file_is_no_choice_and_the_default_plays(self):
         with mock.patch.dict(os.environ, {"MPE_SAMPLER_SF2": ""}):
             result = es.effective_soundfont(self.choice)
-        self.assertEqual(result, es.EffectiveSoundfont(Path(es.DEFAULT_SF2), fallback=False))
+        self.assertEqual((result.path, result.fallback), (Path(es.DEFAULT_SF2), False))
 
     def test_a_readable_choice_wins_over_the_env_default(self):
         es.set_choice(self.font, self.choice)
         with mock.patch.dict(os.environ, {"MPE_SAMPLER_SF2": "/env/other.sf2"}):
-            self.assertEqual(es.effective_soundfont(self.choice), es.EffectiveSoundfont(self.font, False))
+            self.assertEqual(es.effective_soundfont(self.choice), es.EffectiveSoundfont(self.font, False, None))
 
     def test_a_missing_file_falls_back_to_the_env_default_and_says_so(self):
         es.set_choice(self.dir / "gone.sf2", self.choice)
@@ -320,7 +348,7 @@ class SlotTaps(BarCase):
             b._handle_soundfont_modal_pointer_down(pos)
             b._handle_soundfont_modal_pointer_up(pos)
         restart.assert_called_once()
-        self.assertEqual(es.load_choice(), self.font)
+        self.assertEqual(es.load_choice(), es.Choice(self.font))
         self.assertEqual(b.active_engine, "sampler")
         self.assertEqual(b.screen_state, Screen.BROWSER)
         self.assertEqual(b._engine_slot_list[1].title, "Piano")
@@ -539,6 +567,10 @@ class StartSamplerChoice(unittest.TestCase):
     def test_an_empty_choice_file_falls_back(self):
         self.choice.write_text("")
         self.assertEqual(self.run_script()[0], str(self.env_sf))
+
+    def test_the_presets_second_line_does_not_change_the_font_played(self):
+        self.choice.write_text(f"{self.chosen}\n8 24\n")
+        self.assertEqual(self.run_script()[0], str(self.chosen))
 
     def test_the_ui_writes_what_the_script_reads(self):
         es.set_choice(self.chosen, self.choice)
