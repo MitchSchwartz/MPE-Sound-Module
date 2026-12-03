@@ -33,6 +33,39 @@ def gm_font(path: Path) -> Path:
     return make_sf2(path, presets)
 
 
+class TheHeaderCache(unittest.TestCase):
+    """P17: shared by the scan thread and the UI thread; it must hold a full scan."""
+
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_a_full_scan_of_fonts_is_parsed_once_not_thrashed(self):
+        fonts = [make_sf2(self.dir / f"f{i}.sf2", [(0, 0, f"P{i}")]) for i in range(es.MAX_LISTED)]
+        sp._cache.clear()
+        with mock.patch.object(sp, "_parse", wraps=sp._parse) as parse:
+            for _ in range(2):
+                for font in fonts:
+                    sp.read_presets(font)
+        self.assertEqual(parse.call_count, len(fonts))
+
+    def test_a_clear_by_another_thread_never_raises(self):
+        font = make_sf2(self.dir / "a.sf2", [(0, 0, "A")])
+
+        class Raced(dict):
+            """Another thread clears the cache between the check and the read."""
+
+            def __getitem__(self, key):
+                self.clear()
+                raise KeyError(key)
+
+            def get(self, key, default=None):
+                self.clear()
+                return default
+
+        with mock.patch.object(sp, "_cache", Raced()):
+            self.assertEqual([p.name for p in sp.read_presets(font)], ["A"])
+
+
 class Reading(unittest.TestCase):
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))

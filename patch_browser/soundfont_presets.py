@@ -19,6 +19,7 @@ data, which is most of the file, is seeked over. SF3 uses the same layout.
 from __future__ import annotations
 
 import struct
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -48,7 +49,12 @@ def is_drum_kit(bank: int) -> bool:
 
 # --- reading -------------------------------------------------------------------
 
+#: Header cache. The catalog's scan thread and the UI thread both read it, so
+#: every access holds `_cache_lock`; it holds more fonts than a scan lists
+#: (`engine_slots.MAX_LISTED`), so a full scan does not thrash it.
+_CACHE_MAX = 512
 _cache: dict[tuple[str, int, int], tuple[Preset, ...] | None] = {}
+_cache_lock = threading.Lock()
 
 
 def read_presets(path: Path) -> tuple[Preset, ...] | None:
@@ -60,12 +66,16 @@ def read_presets(path: Path) -> tuple[Preset, ...] | None:
     except OSError:
         return None
     key = (str(path), st.st_mtime_ns, st.st_size)
-    if key not in _cache:
-        if len(_cache) > 32:
+    with _cache_lock:
+        if key in _cache:
+            return _cache[key]
+    found = _parse(Path(path))  # off the lock: it reads the file
+    value = None if found is None else tuple(sorted(found, key=lambda p: p.key))
+    with _cache_lock:
+        if len(_cache) >= _CACHE_MAX:
             _cache.clear()
-        found = _parse(Path(path))
-        _cache[key] = None if found is None else tuple(sorted(found, key=lambda p: p.key))
-    return _cache[key]
+        _cache[key] = value
+    return value
 
 
 def _parse(path: Path) -> list[Preset] | None:
