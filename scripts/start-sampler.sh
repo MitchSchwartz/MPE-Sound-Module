@@ -6,6 +6,8 @@
 # /etc/mpe/mpe.env:
 #   Whether it runs is not decided here: the unit's gate asks patch_browser/engine_switch.py.
 #   MPE_SAMPLER_SF2  soundfont path (default: Debian's fluid-soundfont-gm).
+#   MPE_SAMPLER_GAIN FluidSynth's master gain, 0-10 (default 0.2, FluidSynth's
+#                    own). The one-time level that matches the sampler to Surge.
 #
 # The touch UI saves the SoundFont and preset a tap chose in
 # ~/.patch_browser_sampler_soundfont (MPE_SAMPLER_SF2_CHOICE overrides the
@@ -20,8 +22,8 @@
 # should run at all is not asked here: the unit's ExecCondition gate
 # (engine-gate.sh) skips it when the owner has it switched off.
 #
-# Audio: phase 1 sends mpe-sampler:left/right straight to system:playback_1/2.
-# Not through the FX host, not looped, not metered. That edge is decided by
+# Audio: mpe-sampler:left/right go straight to system:playback_1/2 and to the
+# OUT meter's inputs. Not through the FX host, not looped. That edge is decided by
 # patch_browser/audio_routing.py (sampler_edges) and applied by
 # restore-direct-monitor-path.sh; nothing here connects a port.
 #
@@ -42,6 +44,11 @@ source "$SCRIPT_DIR/lib/audio-engine.sh"
 say() { echo "mpe-sampler: $*"; }
 
 SF2="${MPE_SAMPLER_SF2:-/usr/share/sounds/sf2/FluidR3_GM.sf2}"
+GAIN="${MPE_SAMPLER_GAIN:-0.2}"
+if ! [[ "$GAIN" =~ ^[0-9]+(\.[0-9]+)?$ ]] || awk -v g="$GAIN" 'BEGIN{exit !(g > 10)}'; then
+    say "MPE_SAMPLER_GAIN=$GAIN is not a number from 0 to 10 — using 0.2"
+    GAIN=0.2
+fi
 CHOICE_FILE="${MPE_SAMPLER_SF2_CHOICE:-$HOME/.patch_browser_sampler_soundfont}"
 if [ -r "$CHOICE_FILE" ]; then
     CHOSEN=""
@@ -124,8 +131,8 @@ rm -f "$STDIN_FIFO"
 # 128 at all (7-bit CC 0), xg reaches it but stays a drum kit after CC 0 = 0.
 # The router's encoding is midi_router.sampler_preset_messages (a test holds
 # the two together).
-# synth.gain 0.2 is fluidsynth's own default made explicit; it is the level
-# that matters on headphones. -r follows the JACK server, which must match.
+# synth.gain is MPE_SAMPLER_GAIN (default 0.2, fluidsynth's own): the level
+# set once to match Surge, read on the OUT meter. -r follows the JACK server, which must match.
 exec fluidsynth \
     -a jack -m alsa_seq \
     -r "$(mpe_jack_rate)" \
@@ -133,7 +140,7 @@ exec fluidsynth \
     -o synth.chorus.active=1 \
     -o synth.polyphony=16 \
     -o synth.cpu-cores=1 \
-    -o synth.gain=0.2 \
+    -o synth.gain="$GAIN" \
     -o synth.lock-memory=1 \
     -o synth.midi-bank-select=mma \
     -o audio.jack.autoconnect=0 \

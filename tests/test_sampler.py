@@ -527,6 +527,17 @@ class SamplerEdge(unittest.TestCase):
         self.assertEqual(ar.plan(g, TOPO),
                          [(SAMPLER_PORTS[1 - 1], PB(1)), (SAMPLER_PORTS[2 - 1], PB(2))])
 
+    def test_the_sampler_reaches_the_out_meter_when_it_is_on_the_graph(self):
+        meter = tuple(ar.meter_in(ch) for ch in ar.CHANNELS)
+        self.assertEqual(meter, ("mpe-peak-meter:in_1", "mpe-peak-meter:in_2"))
+        g = jgraph(*TODAY, ports=SAMPLER_PORTS + meter)
+        self.assertEqual(sorted(ar.plan(g, TOPO)), sorted(
+            [(SAMPLER_PORTS[ch - 1], PB(ch)) for ch in ar.CHANNELS]
+            + [(SAMPLER_PORTS[ch - 1], meter[ch - 1]) for ch in ar.CHANNELS]))
+        wired = jgraph(*TODAY, *[(SAMPLER_PORTS[ch - 1], d) for ch in ar.CHANNELS
+                                 for d in (PB(ch), meter[ch - 1])], ports=SAMPLER_PORTS + meter)
+        self.assertEqual(ar.plan(wired, TOPO), [], "wired once")
+
     def test_an_already_wired_sampler_is_not_wired_again(self):
         g = jgraph(*TODAY, *[(SAMPLER_PORTS[ch - 1], PB(ch)) for ch in ar.CHANNELS],
                    ports=SAMPLER_PORTS)
@@ -613,6 +624,16 @@ class StartSamplerScript(unittest.TestCase):
         self.assertEqual(argv[argv.index("-m") + 1], "alsa_seq")
         self.assertEqual(argv[argv.index("-r") + 1], "48000")
         self.assertEqual(argv[-1], str(self.sf2))
+
+    def test_the_gain_is_one_setting_with_fluidsynths_default(self):
+        def gain(**env):
+            p = self.run_script(MPE_SAMPLER="1", MPE_SAMPLER_SF2=str(self.sf2), **env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return [a for a in (self.dir / "argv").read_text().split() if a.startswith("synth.gain=")]
+        self.assertEqual(gain(), ["synth.gain=0.2"])
+        self.assertEqual(gain(MPE_SAMPLER_GAIN="0.55"), ["synth.gain=0.55"])
+        self.assertEqual(gain(MPE_SAMPLER_GAIN="loud"), ["synth.gain=0.2"], "junk falls back")
+        self.assertEqual(gain(MPE_SAMPLER_GAIN="11"), ["synth.gain=0.2"], "past FluidSynth's 10")
 
     def _with_jack_ports(self):
         """A `jack_lsp` that lists the engine's ports: the font is in memory."""
