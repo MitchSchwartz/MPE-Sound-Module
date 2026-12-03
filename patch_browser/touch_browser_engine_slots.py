@@ -37,7 +37,6 @@ class TouchBrowserEngineSlotsMixin:
     """Mixin — expects TouchPatchBrowser host attributes."""
 
     def _init_engine_slots(self) -> None:
-        self.active_engine = slots.ENGINE_SURGE
         self.engine_slot_rects: dict[str, Rect] = {}
         self._engine_slot_list: list[slots.Slot] = []
         self._engine_slot_key = None
@@ -55,7 +54,7 @@ class TouchBrowserEngineSlotsMixin:
     def _engine_slot_inputs(self):
         from patch_browser.usb_audio_recovery import status_subtitle
 
-        info = getattr(self, "loaded_patch_info", None) or None
+        info = self.surge_session.loaded_patch_info or None
         live = midi_routing.read_live_devices()
         return info, live, slots.effective_soundfont(), status_subtitle() or None
 
@@ -69,7 +68,7 @@ class TouchBrowserEngineSlotsMixin:
         failure = slots.take_failure()
         if failure:
             self._toast(f"Engine switch failed ({failure})", 4.0)
-        info = getattr(self, "loaded_patch_info", None) or {}
+        info = self.surge_session.loaded_patch_info or {}
         from patch_browser.usb_audio_recovery import status_subtitle
 
         key = (
@@ -107,12 +106,16 @@ class TouchBrowserEngineSlotsMixin:
             self._layout()
 
     def _set_active_engine(self, engine: str) -> None:
-        """The play screen follows the engine: the mixer strip and the mod-wheel
-        switch are laid out for it."""
+        """The play screen and the navigator follow the engine: the tab's own
+        session (folder, selection, scroll) comes back as it was left, and the
+        mixer strip and the mod-wheel switch are laid out for it."""
         if engine == self.active_engine:
             return
+        self.session.scroll_pixels = float(self.nav_list.scroll_pixels)
         self.active_engine = engine
         self._layout()
+        self._refresh_lists()
+        self.nav_list.set_scroll_pixels(self.session.scroll_pixels)
 
     def _sampler_slot_active(self) -> bool:
         return slots.sampler_active(self)

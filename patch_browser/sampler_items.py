@@ -77,3 +77,14 @@ def preset_item(
 
 def is_sampler_item(item: dict | None) -> bool:
     return bool(item) and item.get("engine") == ENGINE
+
+
+SOUNDFONT_SUFFIXES = (".sf2", ".sf3")
+
+
+def not_for_surge(patch_path=None, stable_key=None, item: dict | None = None) -> bool:
+    """True for anything that is a SoundFont preset, not a Surge patch: the
+    backstop at Surge's two doors (the browser's activate and the loader)."""
+    if is_sampler_item(item) or is_sampler_key(stable_key or (item or {}).get("stable_key")):
+        return True
+    return str(patch_path or (item or {}).get("path") or "").lower().endswith(SOUNDFONT_SUFFIXES)

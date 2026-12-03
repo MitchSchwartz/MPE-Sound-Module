@@ -1,0 +1,151 @@
+"""The navigator keeps one session per engine tab: switching away and back
+restores everything, and Surge's background loop never follows the active tab."""
+
+from __future__ import annotations
+
+import unittest
+from unittest import mock
+
+from tests.fake_pygame import install_fake_pygame
+
+install_fake_pygame()
+
+from patch_browser.nav_session import ENGINE_SAMPLER, ENGINE_SURGE  # noqa: E402
+from patch_browser.patch_loader import PatchLoader  # noqa: E402
+from patch_browser.sampler_items import not_for_surge  # noqa: E402
+from patch_browser.touch_ui_enums import LeftNavMode  # noqa: E402
+from tests.test_fx_touch_ui import _BrowserCase  # noqa: E402
+
+KICK = {"name": "Kick", "category": "Drums", "path": "/p/Drums/Kick.fxp", "stable_key": "factory:Drums/Kick",
+        "inner_segments": ()}
+PRESET = {"name": "Grand", "category": "Big Font", "path": "/f/Big Font.sf2", "stable_key": "sf:system/Big Font.sf2@0:0",
+          "inner_segments": (), "bank": 0, "program": 0, "engine": "sampler"}
+
+
+class SessionCase(_BrowserCase):
+    def browser(self):
+        b = self._make_browser(fx_enabled=False)
+        rows = [dict(KICK, name=f"Kick {i}", path=f"/p/Drums/K{i}.fxp", stable_key=f"factory:Drums/K{i}") for i in range(60)]
+        b.surge_scanner.get_patches_in_folder.return_value = rows
+        b.categories = ["Bass", "Drums", "Keys"]
+        b.browse_folder_index = 1
+        b.left_nav_mode = LeftNavMode.PATCHES
+        b.detail_patch = dict(KICK)
+        b.loaded_patch_info = dict(KICK)
+        b.loaded_folder_index = 1
+        b._refresh_engine_slots(force=True)  # settle: a changed Surge patch would pull the tab back
+        b._refresh_lists()
+        b.nav_list.set_scroll_pixels(300)
+        return b
+
+
+class Sessions(SessionCase):
+    def snapshot(self, b):
+        return (list(b.categories), b.browse_folder_index, b.browse_inner_segments, b.loaded_folder_index,
+                dict(b.detail_patch), dict(b.loaded_patch_info), b.left_nav_mode, b.nav_list.scroll_pixels)
+
+    def test_surge_sampler_surge_restores_everything(self):
+        b = self.browser()
+        self.assertGreater(b.nav_list.scroll_pixels, 0)
+        before = self.snapshot(b)
+        b._set_active_engine(ENGINE_SAMPLER)
+        self.assertEqual((b.categories, b.detail_patch, b.loaded_patch_info), ([], None, None), "a fresh session")
+        self.assertEqual(b.nav_list.scroll_pixels, 0)
+        b.categories = ["Favourites", "All presets"]
+        b.left_nav_mode = LeftNavMode.FOLDERS
+        b.detail_patch = dict(PRESET)
+        b._set_active_engine(ENGINE_SURGE)
+        self.assertEqual(self.snapshot(b), before)
+
+    def test_the_other_tab_keeps_its_own_state_too(self):
+        b = self.browser()
+        b._set_active_engine(ENGINE_SAMPLER)
+        b.categories = ["Favourites", "All presets"]
+        b.detail_patch = dict(PRESET)
+        b._set_active_engine(ENGINE_SURGE)
+        b._set_active_engine(ENGINE_SAMPLER)
+        self.assertEqual((b.categories, b.detail_patch["name"]), (["Favourites", "All presets"], "Grand"))
+
+    def test_the_navigator_names_are_the_active_sessions(self):
+        b = self.browser()
+        b._set_active_engine(ENGINE_SAMPLER)
+        self.assertIs(b.session, b.sessions[ENGINE_SAMPLER])
+        self.assertEqual(b.surge_session.categories, ["Bass", "Drums", "Keys"])
+
+    def test_the_slot_bar_reads_surges_patch_on_any_tab(self):
+        b = self.browser()
+        b._set_active_engine(ENGINE_SAMPLER)
+        info, *_ = b._engine_slot_inputs()
+        self.assertEqual(info["name"], "Kick")
+
+
+class SurgeLoopIgnoresTheTab(SessionCase):
+    def restart_while_sampler_is_up(self):
+        b = self.browser()
+        b.sessions[ENGINE_SAMPLER].loaded_patch_info = dict(PRESET)
+        b._set_active_engine(ENGINE_SAMPLER)
+        b._profile_switch_reload_active = False
+        b._surge_liveness_initialized = True
+        b._last_known_surge_pid = 100
+        b._surge_was_healthy = True
+        b.surge_monitor.check_health.return_value = (True, "")
+        b.surge_monitor.surge_pid = 200
+        return b
+
+    def test_a_surge_restart_requeues_the_surge_patch(self):
+        b = self.restart_while_sampler_is_up()
+        b._maybe_requeue_patch_after_surge_change()
+        self.assertEqual(b._pending_last_patch["path"], KICK["path"])
+
+    def test_the_reload_goes_to_surge_and_never_carries_a_soundfont(self):
+        b = self.restart_while_sampler_is_up()
+        b._maybe_requeue_patch_after_surge_change()
+        b._pending_load_next = 0.0
+        b.loader.osc_enabled = True
+        b.surge_monitor.osc_port_in_use.return_value = True
+        b.loader.load_patch.return_value = True
+        b._retry_pending_load()
+        paths = [call.args[0] for call in b.loader.load_patch.call_args_list]
+        self.assertEqual(paths, [KICK["path"]])
+        self.assertEqual(b.surge_session.loaded_patch_info["name"], "Kick")
+        self.assertEqual(b.sessions[ENGINE_SAMPLER].loaded_patch_info["name"], "Grand")
+        self.assertEqual(b.active_engine, ENGINE_SAMPLER, "a Surge reload does not change the tab")
+
+    def test_an_audio_switch_reloads_surges_patch(self):
+        b = self.restart_while_sampler_is_up()
+        with mock.patch.object(b, "_queue_patch_reload") as queue:
+            b._finish_surge_audio_switch(True, "ok")
+        self.assertEqual(queue.call_args.args[0]["path"], KICK["path"])
+
+
+class SurgeRefusesSoundfonts(SessionCase):
+    def test_not_for_surge(self):
+        self.assertTrue(not_for_surge(item=PRESET))
+        self.assertTrue(not_for_surge("/x/f.SF3"))
+        self.assertTrue(not_for_surge(None, "sf:system/a.sf2@0:0"))
+        self.assertFalse(not_for_surge(KICK["path"], KICK["stable_key"]))
+
+    def test_the_browsers_surge_activate_refuses_a_preset(self):
+        b = self.browser()
+        b.loader.osc_enabled = True
+        b._load_patch(PRESET)
+        b.loader.load_patch.assert_not_called()
+        self.assertEqual(b.surge_session.loaded_patch_info["name"], "Kick")
+
+    def test_a_queued_soundfont_is_never_sent(self):
+        b = self.browser()
+        b.loader.osc_enabled = True
+        b.surge_monitor.check_health.return_value = (True, "")
+        b.surge_monitor.osc_port_in_use.return_value = True
+        self.assertFalse(b._try_load_patch_path(PRESET["path"], "Big Font", stable_key=PRESET["stable_key"]))
+        b.loader.load_patch.assert_not_called()
+
+    def test_the_loader_itself_refuses(self):
+        loader = PatchLoader.__new__(PatchLoader)
+        loader.osc_enabled = True
+        self.assertFalse(loader.load_patch("/x/Big Font.sf2"))
+        self.assertFalse(loader.load_patch("/x/a.fxp", stable_key="sf:system/a.sf2@0:0"))
+
+
+if __name__ == "__main__":
+    unittest.main()

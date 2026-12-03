@@ -73,10 +73,12 @@ from patch_browser.dsi_splash import (
     signal_browser_ready,
 )
 from patch_browser.touch_press import TouchPressState
+from patch_browser.nav_session import NavSessionsMixin
 from patch_browser.ui_theme import DEFAULT_ACCENT_RGB, THEME_VIEW_COLORS, THEME_VIEW_MAIN, reload_theme_from_prefs, theme_for_mode
 
 
 class TouchPatchBrowser(
+    NavSessionsMixin,
     TerminalMixin,
     TouchBrowserEvdevMixin,
     TouchBrowserPrefsMixin,
@@ -130,6 +132,7 @@ class TouchPatchBrowser(
                     pygame.quit()
                 raise SystemExit(1) from exc
             pygame.display.set_caption("Pi-Surge-MPE Touch Browser")
+        self._init_nav_sessions()
         self.width, self.height = self.screen.get_size()
         self._screen_recorder = ScreenRecorder.from_env()
         self._recorder_reload_requested = False
@@ -157,12 +160,12 @@ class TouchPatchBrowser(
         self.backlight = BacklightController()
         self.backlight.restore_saved()
 
-        self.scanner = PatchScanner(SURGE_PATCH_DIRS)
+        self.surge_scanner = PatchScanner(SURGE_PATCH_DIRS)
         # One policy object, shared with the loader so every patch load
         # resolves it (fx_policy.py).
         self.fx_policy = FxPolicy()
         self.loader = PatchLoader(fx_policy=self.fx_policy, stage_sender=UdpStageSender())
-        self.scanner.bind_sidecar_loader(self.loader)
+        self.surge_scanner.bind_sidecar_loader(self.loader)
         self.surge_monitor = SurgeMonitor()
         self.cpu_monitor = SurgeCpuMonitor(self.surge_monitor)
         self.cpu_monitor.start()

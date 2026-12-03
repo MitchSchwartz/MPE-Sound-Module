@@ -415,7 +415,7 @@ class TouchBrowserPrefsMixin:
         self._audio_switch_progress_hint = ""
         if ok:
             self._toast(message, 3.0)
-            patch = self.loaded_patch_info or self._pending_last_patch
+            patch = self.surge_session.loaded_patch_info or self._pending_last_patch
             if patch:
                 self._last_known_surge_pid = None
                 self._surge_was_healthy = False
@@ -459,9 +459,9 @@ class TouchBrowserPrefsMixin:
         if profile == current_profile():
             return
 
-        patch = self.loaded_patch_info
+        patch = self.surge_session.loaded_patch_info
         if patch:
-            self.scanner.save_last_patch(patch["category"], patch["path"])
+            self.surge_scanner.save_last_patch(patch["category"], patch["path"])
             self._pending_last_patch = dict(patch)
         self._profile_switch_reload_active = True
         self._profile_switch_sent_once = False
@@ -490,7 +490,7 @@ class TouchBrowserPrefsMixin:
         self._audio_switch_progress_hint = ""
         if ok:
             self._toast(message, 3.0)
-            patch = self.loaded_patch_info or self._pending_last_patch
+            patch = self.surge_session.loaded_patch_info or self._pending_last_patch
             if patch:
                 self._last_known_surge_pid = None
                 self._surge_was_healthy = False
@@ -526,9 +526,9 @@ class TouchBrowserPrefsMixin:
             self, "_surge_audio_switching", False
         ):
             return
-        patch = self.loaded_patch_info
+        patch = self.surge_session.loaded_patch_info
         if patch:
-            self.scanner.save_last_patch(patch["category"], patch["path"])
+            self.surge_scanner.save_last_patch(patch["category"], patch["path"])
             self._pending_last_patch = dict(patch)
 
         self._surge_audio_switching = True

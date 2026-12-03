@@ -15,6 +15,7 @@ from patch_browser.instrument_filter import (
     filter_patches_by_instrument,
     patches_in_browse_subtree,
 )
+from patch_browser.sampler_items import not_for_surge
 from patch_browser.patch_scanner import favorites_display_name, favorites_folder_matches
 from patch_browser.patch_sidecar_key import clear_path_caches
 from patch_browser.touch_ui_constants import (
@@ -91,34 +92,37 @@ class TouchBrowserPatchesMixin:
         if not (pid_changed or recovered):
             return
 
-        patch = self.loaded_patch_info or self._pending_last_patch
+        patch = self.surge_session.loaded_patch_info or self._pending_last_patch
         if patch:
             self._queue_patch_reload(patch, delay_s=1.0, toast=False)
 
     def _bootstrap_patches(self) -> None:
-        last = self.scanner.load_last_patch()
+        """Boot restore: Surge's last patch, into Surge's session."""
+        session = self.surge_session
+        scanner = self.surge_scanner
+        last = scanner.load_last_patch()
         if last:
             category_path = Path(last["patch_path"]).parent
-            quick = self.scanner.quick_scan_category(category_path)
+            quick = scanner.quick_scan_category(category_path)
             if quick:
-                self.scanner.patches[last["category"]] = quick
-                self.categories = [last["category"]]
-                self.browse_folder_index = 0
-                self.loaded_folder_index = 0
-                self.left_nav_mode = LeftNavMode.PATCHES
-                self.detail_patch = {
+                scanner.patches[last["category"]] = quick
+                session.categories = [last["category"]]
+                session.browse_folder_index = 0
+                session.loaded_folder_index = 0
+                session.left_nav_mode = LeftNavMode.PATCHES
+                session.detail_patch = {
                     "name": Path(last["patch_path"]).stem,
                     "category": last["category"],
                     "path": last["patch_path"],
                 }
                 if self._try_load_patch_path(last["patch_path"], last["category"]):
-                    self.loaded_patch_info = dict(self.detail_patch)
+                    session.loaded_patch_info = dict(session.detail_patch)
                     self._apply_volume(self.volume_level, persist=False)
                     self._sync_pressure_live()
                     self._note_surge_patch_load_success()
                     self._layout()
                 else:
-                    self._queue_patch_reload(self.detail_patch)
+                    self._queue_patch_reload(session.detail_patch)
                     self._layout()
         self._refresh_lists(scroll_to_selection=True)
 
@@ -129,13 +133,13 @@ class TouchBrowserPatchesMixin:
         *,
         stable_key: str | None = None,
     ) -> bool:
-        if not self._surge_ready_for_patch_load():
+        if not self._surge_ready_for_patch_load() or not_for_surge(patch_path, stable_key):
             return False
         return bool(self.loader.load_patch(patch_path, stable_key=stable_key))
 
     def _reload_loaded_patch_after_norm_change(self) -> bool:
         """Re-load the current patch so Surge + normalization baseline stay in sync."""
-        loaded = self.loaded_patch_info
+        loaded = self.surge_session.loaded_patch_info
         if not loaded or not self.loader.osc_enabled:
             return False
         if not self._try_load_patch_path(
@@ -159,8 +163,9 @@ class TouchBrowserPatchesMixin:
             patch["category"],
             stable_key=patch.get("stable_key"),
         ):
-            self.loaded_patch_info = dict(patch)
-            self.detail_patch = dict(patch)
+            surge = self.surge_session
+            surge.loaded_patch_info = dict(patch)
+            surge.detail_patch = dict(patch)
             if getattr(self, "_profile_switch_reload_active", False):
                 if not getattr(self, "_profile_switch_sent_once", False):
                     self._profile_switch_sent_once = True
@@ -175,7 +180,8 @@ class TouchBrowserPatchesMixin:
             self._pending_last_patch = None
             self._apply_volume(self.volume_level, persist=False)
             self._sync_pressure_live()
-            self._refresh_lists(scroll_to_selection=True)
+            if self.session is surge:  # another tab's list is not scrolled to Surge's patch
+                self._refresh_lists(scroll_to_selection=True)
             self._layout()
             self._note_surge_patch_load_success()
             if getattr(self, "_pending_load_toast", True):
@@ -192,38 +198,41 @@ class TouchBrowserPatchesMixin:
         # Sidecar key lookup memoises resolved patch paths for the frame loop; a rescan
         # is the point where those paths may have changed (see patch_sidecar_key).
         clear_path_caches()
+        surge = self.surge_session
         with self._scan_lock:
-            self.categories = self.scanner.get_categories()
-            if self.loaded_patch_info:
+            surge.categories = self.surge_scanner.get_categories()
+            if surge.loaded_patch_info:
                 try:
-                    self.loaded_folder_index = self.categories.index(
-                        self.loaded_patch_info["category"]
+                    surge.loaded_folder_index = surge.categories.index(
+                        surge.loaded_patch_info["category"]
                     )
                 except ValueError:
                     pass
-                self.loaded_inner_segments = self._patch_inner_segments(
-                    self.loaded_patch_info
+                surge.loaded_inner_segments = self._patch_inner_segments(
+                    surge.loaded_patch_info
                 )
-            self._rebuild_all_patches_index()
+            surge.all_patches_flat, surge.all_patches_letter_index = build_flat_patch_list(
+                self.surge_scanner
+            )
         self._refresh_lists()
-        if not self.categories:
+        if not surge.categories:
             self._toast("No patches found — check Surge patch symlinks", 4.0)
     def _start_background_scan(self) -> None:
         def worker() -> None:
-            self.scanner.scan_patches_background()
-            self.scanner.wait_for_scan(timeout=120)
+            self.surge_scanner.scan_patches_background()
+            self.surge_scanner.wait_for_scan(timeout=120)
             self._scan_dirty = True
 
         threading.Thread(target=worker, daemon=True, name="TouchScanSync").start()
     def _wait_for_initial_scan(self) -> None:
-        if self.scanner.scan_complete.is_set():
+        if self.surge_scanner.scan_complete.is_set():
             self._apply_scan_results()
             return
 
         start = time.monotonic()
         clock = pygame.time.Clock()
         max_wait = 8.0
-        while not self.scanner.scan_complete.is_set():
+        while not self.surge_scanner.scan_complete.is_set():
             elapsed = time.monotonic() - start
             boot_elapsed = time.monotonic() - getattr(
                 self, "_boot_splash_started", start
@@ -233,11 +242,11 @@ class TouchBrowserPatchesMixin:
             )
             if elapsed >= max_wait:
                 break
-            if self.scanner.wait_for_scan(timeout=0.15):
+            if self.surge_scanner.wait_for_scan(timeout=0.15):
                 break
             clock.tick(30)
 
-        if self.scanner.scan_complete.is_set():
+        if self.surge_scanner.scan_complete.is_set():
             self._apply_scan_results()
         else:
             print("Patch scan still running — list will update when complete")
@@ -476,6 +485,9 @@ class TouchBrowserPatchesMixin:
         self._layout_jump_strip()
         self._refresh_instrument_chips()
     def _load_patch(self, patch: dict) -> None:
+        if not_for_surge(item=patch):
+            self._toast("Not a Surge patch", 3)  # the backstop: Surge never gets a SoundFont preset
+            return
         if not self.loader.osc_enabled:
             self._toast("OSC unavailable", 3)
             return
@@ -492,7 +504,7 @@ class TouchBrowserPatchesMixin:
             }
             self.detail_patch = dict(self.loaded_patch_info)
             self._pending_last_patch = None
-            self.scanner.save_last_patch(patch["category"], patch["path"])
+            self.surge_scanner.save_last_patch(patch["category"], patch["path"])
             self._note_surge_patch_load_success()
             try:
                 self.loaded_folder_index = self.categories.index(patch["category"])

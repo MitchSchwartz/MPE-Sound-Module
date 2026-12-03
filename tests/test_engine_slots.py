@@ -308,8 +308,8 @@ class SlotLayout(BarCase):
         self.publish(ROW_LUMI)
         b = self.browser()
         self.assertEqual(b.active_engine, "surge")
-        b.active_engine = "sampler"
-        b.loaded_patch_info = {"name": "Other", "category": "X", "path": "/p/Other.fxp"}
+        b._set_active_engine("sampler")
+        b.surge_session.loaded_patch_info = {"name": "Other", "category": "X", "path": "/p/Other.fxp"}
         b._refresh_engine_slots(force=True)
         self.assertEqual(b.active_engine, "surge")
 
