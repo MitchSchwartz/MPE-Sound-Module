@@ -86,6 +86,20 @@ class SoundfontCatalog(CatalogFavoritesMixin):
     def favorites_label(self) -> str:
         return FAVORITES_LABEL
 
+    def invalidate_favorite_cache(self) -> None:
+        """Also carry a Set instrument (made on the canonical row) into the folder
+        and All presets views, which are copies: the chips and the sections of
+        every list then agree without a rescan."""
+        with self.scan_lock:
+            for rows in self.patches.values():
+                for row in rows:
+                    source = self.patches_by_stable_key.get(row.get("stable_key"))
+                    if source is not None:
+                        for key in ("instrument_primary", "instruments"):
+                            if key in source:
+                                row[key] = source[key]
+        super().invalidate_favorite_cache()
+
     def _fonts(self) -> list[tuple[str, Path, str, tuple[Preset, ...]]]:
         found, seen = [], set()
         for label, directory in self._roots():

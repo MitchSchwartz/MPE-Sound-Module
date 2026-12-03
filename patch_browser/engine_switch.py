@@ -47,6 +47,9 @@ import tempfile
 from pathlib import Path
 from typing import Mapping
 
+#: The engine names, defined once, here: every other module imports them. Surge
+#: is not in `ENGINES` because it has no owner Off switch.
+ENGINE_SURGE = "surge"
 ENGINE_SAMPLER = "sampler"
 ENGINE_LOOPER = "looper"
 ENGINES = (ENGINE_SAMPLER, ENGINE_LOOPER)

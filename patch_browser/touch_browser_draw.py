@@ -1033,12 +1033,13 @@ class TouchBrowserDrawMixin:
         )
 
         self._draw_mixer_strip()
-        self._draw_normalize_toggle(
-            self.normalize_btn,
-            self._normalization_enabled_for_detail(),
-            has_gain=self._normalization_has_gain(),
-            disabled=not self.loader.normalization.is_globally_enabled(),
-        )
+        if self._normalize_toggle_shown():
+            self._draw_normalize_toggle(
+                self.normalize_btn,
+                self._normalization_enabled_for_detail(),
+                has_gain=self._normalization_has_gain(),
+                disabled=not self.loader.normalization.is_globally_enabled(),
+            )
         self._draw_heart_icon(self.favorites_btn, self._patch_is_favorited(self.detail_patch))
         self._draw_mod_wheel_row()
     def _draw_mod_wheel_row(self) -> None:

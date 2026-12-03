@@ -1,26 +1,25 @@
-"""The top bar's engine slots: Surge and, when the unit has one, the sampler.
+"""The top bar's engine slots: one per registered engine the unit has.
 
-`engine_slots` decides what they say and how wide they are; this mixin reads
-the three small state files on change (an mtime stamp, no forks), lays the
-slots out beside the looper HUD, draws them and takes the taps.
+`engine_slots` decides how wide they are and each provider what its slot says;
+this mixin reads the small state files on change (an mtime stamp, no forks),
+lays the slots out beside the looper HUD, draws them, takes the taps, and shows
+what a provider answers to a tap or a Settings switch (its toast, its loader).
 
-With no sampler the bar is exactly the old single title block: no slot chrome,
+With no second engine the bar is exactly the old single title block: no slot chrome,
 no rects, no tap targets.
 """
 
 from __future__ import annotations
 
 import time
-from pathlib import Path
 
 import pygame
 
 from patch_browser import engine_slots as slots
 from patch_browser import engine_switch
 from patch_browser import midi_routing
+from patch_browser.engine_provider import LoadWatch, ToggleResult
 from patch_browser.geometry import Rect
-from patch_browser.sampler_items import is_sampler_item
-from patch_browser.soundfont_presets import Preset
 from patch_browser.touch_ui_constants import (
     LOOPER_HUD_MIN_W,
     LOOPER_HUD_TITLE_GAP,
@@ -43,26 +42,16 @@ class TouchBrowserEngineSlotsMixin:
         self._engine_slot_list: list[slots.Slot] = []
         self._engine_slot_key = None
         self._engine_slot_checked_at = -1e9
-        self._engine_slot_patch = None
-        # The owner's Off switches, from the file the unit gates read: correct
-        # from the first frame after boot or a UI restart.
-        self.sampler_off = engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
-        #: The unit has a sampler at all (the router's published answer): Settings
-        #: shows its switch only then.
-        self.sampler_provisioned = False
-        #: (font, wall-clock request time, deadline) while a font is loading.
-        self._font_load: tuple[Path, float, float] | None = None
+        #: What each engine that opts in (`EngineProvider.playing`) played last.
+        self._engine_playing: dict[str, tuple] = {}
+        #: The Settings rows engines declare, by engine; laid out by the settings panel.
+        self.engine_toggle_rects: dict[str, Rect] = {}
+        #: (what is loading, deadline) while an engine loads what a tap asked for.
+        self._engine_load: tuple[LoadWatch, float] | None = None
         self.looper_off = engine_switch.is_off(engine_switch.ENGINE_LOOPER)
         self._engine_off_stamp = engine_switch.off_stamp()
 
     # --- state -------------------------------------------------------------
-
-    def _engine_slot_inputs(self):
-        from patch_browser.usb_audio_recovery import status_subtitle
-
-        info = self.surge_session.loaded_patch_info or None
-        live = midi_routing.read_live_devices()
-        return info, live, slots.effective_soundfont(), status_subtitle() or None
 
     def _refresh_engine_slots(self, *, force: bool = False, relayout: bool = True) -> None:
         """Rebuild the slot text when something it shows changed. The stat calls
@@ -74,43 +63,42 @@ class TouchBrowserEngineSlotsMixin:
         failure = slots.take_failure()
         if failure:
             self._toast(f"Engine switch failed ({failure})", 4.0)
-        info = self.surge_session.loaded_patch_info or {}
         from patch_browser.usb_audio_recovery import status_subtitle
 
+        providers = list(self.providers.values())
+        off_stamp = engine_switch.off_stamp()
         key = (
             midi_routing.store_stamp(),
             midi_routing.store_stamp(midi_routing.LIVE_DEVICES_FILE),
-            slots.choice_stamp(),
-            info.get("name"),
-            info.get("category"),
             status_subtitle() or None,
-            engine_switch.off_stamp(),
+            off_stamp,
+            tuple(p.slot_stamp() for p in providers),
         )
         if key == self._engine_slot_key and not force:
             return
         self._engine_slot_key = key
-        if key[-1] != self._engine_off_stamp:
-            self._engine_off_stamp = key[-1]
-            self.sampler_off = engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
+        if off_stamp != self._engine_off_stamp:
+            self._engine_off_stamp = off_stamp
             self.looper_off = engine_switch.is_off(engine_switch.ENGINE_LOOPER)
-        patch = (info.get("name"), info.get("category"), info.get("path"))
-        if patch != self._engine_slot_patch:
-            # A patch loaded (or restored at boot): Surge is what is being played.
-            seen_before = self._engine_slot_patch is not None
-            self._engine_slot_patch = patch
-            if seen_before:
-                self._set_active_engine(slots.ENGINE_SURGE)
-        info, live, sf, hint = self._engine_slot_inputs()
+        for provider in providers:
+            seen = provider.playing()
+            if seen is None:
+                continue
+            if seen != self._engine_playing.get(provider.engine, seen):
+                # A patch loaded (or restored at boot): that engine is what is being played.
+                self._set_active_engine(provider.engine)
+            self._engine_playing[provider.engine] = seen
+        live = midi_routing.read_live_devices()
+        hint = status_subtitle() or None
         old = [(s.title, s.subtitle) for s in self._engine_slot_list]
-        self.sampler_provisioned = bool(live.sampler_provisioned)
-        self._engine_slot_list = slots.build_slots(info, live, sf, hint, self.sampler_off)
-        if live.sampler_provisioned:
-            self.providers[slots.ENGINE_SAMPLER].follow(sf)
+        for provider in providers:
+            provider.refresh(live)
+        self._engine_slot_list = slots.build_slots(providers, live, hint)
         new = [(s.title, s.subtitle) for s in self._engine_slot_list]
-        if len(new) < 2 and self.active_engine != slots.ENGINE_SURGE:
-            self._set_active_engine(slots.ENGINE_SURGE)  # the Sampler slot is gone: leave its tab
-        # Without a sampler the old bar is untouched: no relayout on a patch
-        # change. With one, slot text sets the slot widths, so it relays out.
+        if self.active_engine not in {s.engine for s in self._engine_slot_list}:
+            self._set_active_engine(providers[0].engine)  # this tab's slot is gone: leave it
+        # With one engine the old bar is untouched: no relayout on a patch
+        # change. With more, slot text sets the slot widths, so it relays out.
         if relayout and old != new and (len(old) != len(new) or len(new) > 1):
             self._layout()
 
@@ -122,74 +110,43 @@ class TouchBrowserEngineSlotsMixin:
             return
         self.session.scroll_pixels = float(self.nav_list.scroll_pixels)
         self.active_engine = engine
-        if not self.session.categories:
+        first_visit = not self.session.categories
+        if first_visit:
             self._sync_session_catalog(engine)
         self._layout()
-        self._refresh_lists()
-        self.nav_list.set_scroll_pixels(self.session.scroll_pixels)
-
-    def _load_sampler_item(self, patch: dict) -> bool:
-        """SamplerProvider.activate: select a SoundFont preset. The font restarts
-        the unit only when it is not the one playing."""
-        if not is_sampler_item(patch):
-            self._toast("Not a sampler preset", 3.0)  # the backstop, as Surge's
-            return False
-        preset = Preset(int(patch["bank"]), int(patch["program"]), str(patch["name"]))
-        font = Path(patch["path"])
-        loads_font = not slots.font_running(font, sampler_off=self.sampler_off)
-        requested_at = time.time()
-        applied, error = slots.select_preset(font, preset, sampler_off=self.sampler_off)
-        if error:
-            self._toast(error, 3.0)
-            return False
-        if applied and loads_font:
-            self._begin_font_load(font, requested_at)
-        self.sampler_off = False
-        session = self.sessions[slots.ENGINE_SAMPLER]
-        session.loaded_patch_info = {
-            key: patch.get(key)
-            for key in ("name", "category", "path", "stable_key", "bank", "program", "engine")
-        } | {"inner_segments": list(patch.get("inner_segments") or ())}
-        session.detail_patch = dict(session.loaded_patch_info)
-        try:
-            session.loaded_folder_index = session.categories.index(patch["category"])
-        except ValueError:
-            pass
-        session.loaded_inner_segments = ()
-        self._refresh_engine_slots(force=True)
-        self._layout()
-        return True
+        # Opening a tab for the first time scrolls to its playing row, as the boot restore does.
+        self._refresh_lists(scroll_to_selection=first_visit)
+        if not first_visit:
+            self.nav_list.set_scroll_pixels(self.session.scroll_pixels)
 
     # --- loading feedback ------------------------------------------------------
 
-    FONT_LOAD_TIMEOUT_S = slots.LOAD_TIMEOUT_S  # not shorter than start-sampler.sh waits
-
-    def _begin_font_load(self, font: Path, requested_at: float) -> None:
+    def _begin_engine_load(self, watch: LoadWatch) -> None:
         """The existing loader toast, "Loading <font>" with its dots; the right
         panel is untouched and nothing waits on it."""
-        self._font_load = (font, requested_at, time.monotonic() + self.FONT_LOAD_TIMEOUT_S)
-        self._start_loader_toast(f"Loading {slots.soundfont_display_name(font)}")
+        self._engine_load = (watch, time.monotonic() + watch.timeout_s)
+        self._start_loader_toast(watch.label)
 
-    def _poll_font_load(self) -> None:
-        """One stat() a frame while a font loads; the toast becomes a short
-        "Ready" when the engine says the font is in memory (`slots.font_ready`)."""
-        if self._font_load is None:
+    def _poll_engine_load(self) -> None:
+        """One check a frame while an engine loads; the toast becomes a short
+        "Ready" when the engine says it has what was asked (`LoadWatch.ready`)."""
+        if self._engine_load is None:
             return
-        font, since, deadline = self._font_load
-        if slots.font_ready(font, since):
-            self._font_load = None
+        watch, deadline = self._engine_load
+        if watch.ready():
+            self._engine_load = None
             self._stop_loader_toast()
             self._toast("Ready", 1.2)
         elif time.monotonic() > deadline:
-            self._font_load = None
+            self._engine_load = None
             self._stop_loader_toast()
-            self._toast("The sampler did not finish loading", 3.0)
+            self._toast(watch.timeout_message, 3.0)
 
     # --- layout --------------------------------------------------------------
 
     def _layout_engine_slots(self, right_cursor: int) -> int | None:
         """Place the slots left of `right_cursor`. Returns the x where the
-        slots end (the looper HUD starts after it), or None with no sampler."""
+        slots end (the looper HUD starts after it), or None with only one engine."""
         self._refresh_engine_slots(force=True, relayout=False)
         self.engine_slot_rects = {}
         if len(self._engine_slot_list) < 2:
@@ -259,30 +216,30 @@ class TouchBrowserEngineSlotsMixin:
         self._set_active_engine(engine)
         return True
 
-    # --- sampler switch ----------------------------------------------------------
+    # --- engine switches (Settings) -----------------------------------------------
 
-    def _toggle_sampler_engine(self) -> None:
-        """Settings > Sampler, beside Looper. Off stops the unit and keeps it off
-        through a reboot (`engine_slots.stop_sampler`). On restarts it onto the
-        saved font, with the loader toast; tapping a preset while off does the
-        same, through `_load_sampler_item`."""
-        if self.sampler_off:
-            requested_at = time.time()
-            if not slots.restart_sampler():
-                self._toast("Could not start the sampler", 3.0)
-                return
-            self.sampler_off = False
-            self._engine_slot_key = None
-            self._begin_font_load(slots.effective_soundfont().path, requested_at)
+    def _engine_toggles(self) -> list:
+        """(engine, SettingsToggle) for each engine that has a Settings row, in tab order."""
+        found = ((p.engine, p.settings_toggle()) for p in self.providers.values())
+        return [(engine, toggle) for engine, toggle in found if toggle is not None]
+
+    def _toggle_engine(self, engine: str) -> None:
+        """A Settings engine row was tapped: the provider switches, the browser
+        shows what it answers."""
+        toggle = self.providers[engine].settings_toggle()
+        if toggle is None:
             return
-        if not slots.stop_sampler():
-            self._toast("Could not stop the sampler", 3.0)
-            return
-        self.sampler_off = True
-        self._font_load = None
-        self._stop_loader_toast()
+        self._show_toggle(toggle.toggle())
+
+    def _show_toggle(self, result: ToggleResult) -> None:
+        if result.message:
+            self._toast(result.message, 3.0 if result.failed else 1.5)
+        if result.cancel_load:
+            self._engine_load = None
+            self._stop_loader_toast()
+        if result.load is not None:
+            self._begin_engine_load(result.load)
         self._engine_slot_key = None
-        self._toast("Sampler off", 1.5)
 
     # --- looper switch -----------------------------------------------------------
 

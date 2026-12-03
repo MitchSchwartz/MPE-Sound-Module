@@ -830,6 +830,11 @@ class FxPolicy:
 
     # -- patch loads and switches -------------------------------------------
 
+    def _reads_mod_wheel(self, patch_path) -> bool | None:
+        """Does the loaded patch route the wheel (None: unknown, so unlocked)?
+        Surge asks the patch file; an engine with no patch file says so itself."""
+        return patch_uses_mod_wheel(patch_path)
+
     def on_patch_loaded(self, patch_path, *, patch_name: str | None = None, stable_key: str | None = None) -> None:
         """Resolve the new patch: its own values first, then the global ones.
 
@@ -837,7 +842,7 @@ class FxPolicy:
         patch's depth, the Patch mod fader what Surge has.
         """
         self.flush_store()
-        self.uses_mod_wheel = patch_uses_mod_wheel(patch_path)
+        self.uses_mod_wheel = self._reads_mod_wheel(patch_path)
         self.patch_loaded = True
         path = None if patch_path is None else str(patch_path)
         name = patch_name or (Path(path).stem if path else "")

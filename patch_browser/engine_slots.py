@@ -1,7 +1,7 @@
-"""The two now-playing slots in the top bar: Surge and the sampler.
+"""The now-playing slots in the top bar, and the Sampler's SoundFont state.
 
-What each slot says, which SoundFont the sampler plays, and where the picker
-looks for SoundFonts. Nothing here draws.
+What a slot says (each engine's provider asks for its own), which SoundFont the
+sampler plays, and where the picker looks for SoundFonts. Nothing here draws.
 
 Decisions that live elsewhere and are only read here:
 
@@ -38,8 +38,8 @@ from patch_browser import engine_switch, midi_routing
 from patch_browser.patch_scanner import resolve_personal_repo
 from patch_browser.soundfont_presets import Preset, default_preset, find_preset, read_presets
 
-ENGINE_SURGE = "surge"
-ENGINE_SAMPLER = "sampler"
+ENGINE_SURGE = engine_switch.ENGINE_SURGE
+ENGINE_SAMPLER = engine_switch.ENGINE_SAMPLER
 
 #: The one Python owner (the router imports it); `start-sampler.sh` spells it
 #: once more, because a unit start has no Python to ask, and a test holds the two.
@@ -258,19 +258,11 @@ def sampler_slot(live: midi_routing.LiveDevices, sf: EffectiveSoundfont, off: bo
     return Slot(ENGINE_SAMPLER, SAMPLER_LABEL, sf.preset.name, f"{font} \u00b7 {controllers}")
 
 
-def build_slots(
-    info: Mapping[str, object] | None,
-    live: midi_routing.LiveDevices,
-    sf: EffectiveSoundfont,
-    subtitle_override: str | None = None,
-    sampler_off: bool = False,
-) -> list[Slot]:
-    """Surge always; the sampler whenever this unit has one, switched off or
-    not: the Off slot is how the owner turns it back on."""
-    slots = [surge_slot(info, subtitle_override)]
-    if live.sampler_provisioned:
-        slots.append(sampler_slot(live, sf, sampler_off))
-    return slots
+def build_slots(providers, live: midi_routing.LiveDevices, hint: str | None = None) -> list[Slot]:
+    """One slot per provider that has one on this unit, in tab order. The
+    providers decide: Surge always, the sampler whenever the unit has one,
+    switched off or not (the Off slot is how the owner turns it back on)."""
+    return [slot for slot in (provider.slot(live, hint) for provider in providers) if slot is not None]
 
 
 # --- geometry -----------------------------------------------------------------
@@ -369,7 +361,7 @@ def ready_path() -> Path:
 LOAD_TIMEOUT_S = 90.0
 
 
-def font_ready(path: Path, since: float) -> bool:
+def font_ready(path: Path, since: float, marker: Path | None = None) -> bool:
     """The engine has `path` loaded, as of a request made at wall-clock `since`.
 
     The signal is a marker file scripts/start-sampler.sh writes when the engine's
@@ -378,8 +370,10 @@ def font_ready(path: Path, since: float) -> bool:
     sequencer port and before the JACK audio driver, so those ports mean the font
     is in memory; the process existing does not. The script removes the marker
     when it starts, so a marker for this font written after `since` is from the
-    engine that was started for this request."""
-    marker = ready_path()
+    engine that was started for this request. A watcher that asks every frame
+    resolves `ready_path()` once and passes it as `marker`: a frame then costs one
+    stat, not a run-directory lookup."""
+    marker = marker or ready_path()
     try:
         if marker.stat().st_mtime < since:
             return False

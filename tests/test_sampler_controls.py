@@ -327,12 +327,20 @@ class LoadReadiness(Case):
         b = self.on_sampler()
         self.assertTrue(b._loader_toast_active)
         self.assertEqual(b.toast_message, "Loading Big")
-        b._poll_font_load()
+        b._poll_engine_load()
         self.assertTrue(b._loader_toast_active, "no marker yet: still loading")
         self.mark(self.fonts / "Big.sf2")
-        b._poll_font_load()
+        b._poll_engine_load()
         self.assertFalse(b._loader_toast_active)
         self.assertEqual(b.toast_message, "Ready")
+
+    def test_a_frame_costs_one_stat_not_a_run_directory_lookup(self):
+        """P20: `ready_path()` (run_dir: mkdir and access checks) ran every frame."""
+        b = self.on_sampler()
+        with mock.patch.object(es, "ready_path", wraps=es.ready_path) as lookup:
+            for _ in range(5):
+                b._poll_engine_load()
+        lookup.assert_not_called()
 
     def test_the_right_panel_does_not_change_while_loading(self):
         b = self.sampler_browser()
@@ -345,37 +353,38 @@ class LoadReadiness(Case):
         self.assertEqual(loading, SAMPLER_IDS, "the normal panel, not a loading one")
         self.assertEqual(b.screen_state, Screen.BROWSER)
         self.mark(self.fonts / "Big.sf2")
-        b._poll_font_load()
+        b._poll_engine_load()
         self.assertEqual(self.ids(b), loading)
 
     def test_a_marker_from_an_earlier_run_or_another_font_is_not_ready(self):
         b = self.on_sampler()
         self.mark(self.fonts / "Big.sf2", mtime=1.0)  # written before the request
-        b._poll_font_load()
+        b._poll_engine_load()
         self.assertTrue(b._loader_toast_active)
         self.mark(self.fonts / "Other.sf2")  # another font
-        b._poll_font_load()
+        b._poll_engine_load()
         self.assertTrue(b._loader_toast_active)
 
     def test_a_preset_in_the_font_that_is_loaded_is_instant_with_no_toast(self):
         b = self.on_sampler()
         self.mark(self.fonts / "Big.sf2")
-        b._poll_font_load()
+        b._poll_engine_load()
         b._clear_toast()
         with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
             b._select_nav_index(self.row(b, "Prog 2"))
         restart.assert_not_called()
-        self.assertIsNone(b._font_load)
+        self.assertIsNone(b._engine_load)
         self.assertFalse(b._loader_toast_active)
         self.assertNotEqual(b.toast_message, "Loading Big")
 
     def test_a_font_that_never_reports_ends_the_toast(self):
         b = self.on_sampler()
-        font, since, _deadline = b._font_load
-        b._font_load = (font, since, 0.0)
-        b._poll_font_load()
+        watch, _deadline = b._engine_load
+        b._engine_load = (watch, 0.0)
+        b._poll_engine_load()
         self.assertFalse(b._loader_toast_active)
-        self.assertIsNone(b._font_load)
+        self.assertIsNone(b._engine_load)
+        self.assertEqual(b.toast_message, "The sampler did not finish loading")
 
     def test_the_recovery_poll_does_not_kill_a_loading_toast(self):
         b = self.on_sampler()
@@ -395,20 +404,20 @@ class TappingAPresetWhileOffStartsIt(Case):
         b = self.sampler_browser()
         self.tap_sampler(b)
         self.open_folder(b, "Big")
-        b.sampler_off = True
+        b.providers["sampler"].off = True
         with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
             b._select_nav_index(self.row(b, "Deep Bass"))
         restart.assert_called_once()
-        self.assertFalse(b.sampler_off)
+        self.assertFalse(b.providers["sampler"].off)
         self.assertEqual(b.toast_message, "Loading Big")
 
     def test_the_same_font_while_off_still_starts_it(self):
         b = self.on_sampler()
-        b.sampler_off = True
+        b.providers["sampler"].off = True
         with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
             b._select_nav_index(self.row(b, "Prog 2"))
         restart.assert_called_once()
-        self.assertFalse(b.sampler_off)
+        self.assertFalse(b.providers["sampler"].off)
 
 
 class SelectingAPreset(Case):
@@ -436,6 +445,7 @@ class LongPressAndAllInTheSampler(Case):
 
         b = self.sampler_browser()
         self.tap_sampler(b)
+        b._enter_nav_mode(LeftNavMode.FOLDERS)  # the tab opens in a folder, as Surge's does
         favourites = b.categories.index(FAVORITES_LABEL)
         self.assertEqual(b._context_target_for_nav_index(favourites).kind, "qa_folder")
         self.assertEqual(b._context_target_for_nav_index(b.categories.index("Big")).kind, "library_folder")
@@ -494,6 +504,22 @@ class SetInstrumentOnASiblingPreset(Case):
         self.assertEqual(b.detail_patch["stable_key"], playing)
         self.assertEqual(b.loaded_patch_info["stable_key"], playing)
 
+    def test_every_list_shows_the_new_instrument_without_a_rescan(self):
+        """P20: the folder and All presets rows are copies; they kept the old
+        instrument (and so filtered and sectioned by it) until the next scan."""
+        from patch_browser.context_menu import ContextTarget
+
+        b = self.on_sampler()
+        row = next(e["patch"] for e in b._browse_nav_entries if e["kind"] == "patch" and e["patch"]["name"] == "Prog 2")
+        b._context_target = ContextTarget(kind="patch", category=row["category"], patch=dict(row))
+        b._execute_context_action("pick_instrument:bass")
+        for folder in ("Big", "All presets"):
+            mine = [r for r in b.scanner.get_patches_in_folder(folder, ()) if r["stable_key"] == row["stable_key"]]
+            self.assertEqual([r["instrument_primary"] for r in mine], ["bass"], folder)
+        shown = [e["patch"]["instrument_primary"] for e in b._browse_nav_entries
+                 if e["kind"] == "patch" and e["patch"]["name"] == "Prog 2"]
+        self.assertEqual(shown, ["bass"])
+
     def test_the_playing_preset_itself_does_take_the_new_instrument(self):
         from patch_browser.context_menu import ContextTarget
 
@@ -503,6 +529,118 @@ class SetInstrumentOnASiblingPreset(Case):
         b._execute_context_action("pick_instrument:pad")
         self.assertEqual(b.detail_patch["instrument_primary"], "pad")
         self.assertEqual(b.loaded_patch_info["instrument_primary"], "pad")
+
+
+class TheSamplerHasNoBassRow(Case):
+    """P19: `bass_locked` returning False survived: a Bass write would then have
+    reached the Sampler's route."""
+
+    def test_a_bass_write_is_inert_on_the_sampler(self):
+        b = self.on_sampler()
+        fx = b.fx_model
+        self.assertFalse(fx.has_bass)
+        self.assertTrue(fx.bass_locked)
+        before = (fx.bass_hz, fx.config)
+        fx.set_bass(120.0, final=True)
+        self.assertEqual((fx.bass_hz, fx.config), before)
+
+
+class TheSamplersWheelIsNeverLocked(Case):
+    """P16: it held only because Surge's patch-file reader fails on a missing
+    path. The Sampler states it, so tightening that reader cannot grey out
+    Patch mod and the wheel switch."""
+
+    def test_a_reader_that_says_the_wheel_is_unused_does_not_lock_the_sampler(self):
+        b = self.on_sampler()
+        with mock.patch("patch_browser.fx_policy.patch_uses_mod_wheel", return_value=False):
+            b.fx_model.on_preset_loaded(b.detail_patch)
+        self.assertFalse(b.fx_model.switch_locked)
+        self.assertFalse(b.fx_model.patch_mod_locked)
+
+    def test_surge_still_asks_its_patch_file(self):
+        from patch_browser.fx_policy import FxPolicy
+
+        with mock.patch("patch_browser.fx_policy.patch_uses_mod_wheel", return_value=False):
+            policy = FxPolicy(enabled=False)
+            policy.on_patch_loaded("/p/Kick.fxp", patch_name="Kick")
+        self.assertTrue(policy.switch_locked)
+
+
+class NormButtonIsSurgesOnly(Case):
+    """P5: the Norm on/off button switches Surge's calibrated normalization. On
+    the Sampler tab it wrote Surge's store under an `sf:` key."""
+
+    def test_a_tap_on_the_sampler_tab_never_touches_surges_normalization_store(self):
+        b = self.on_sampler()
+        r = b.normalize_btn
+        self.assertGreater(r.w, 0)
+        b._handle_browser_tap((r.x + r.w // 2, r.y + r.h // 2))
+        b.loader.normalization.set_enabled.assert_not_called()
+        b.loader.refresh_patch_volume.assert_not_called()
+
+    def test_a_touch_through_the_evdev_path_does_not_either(self):
+        b = self.on_sampler()
+        r = b.normalize_btn
+        b._handle_evdev_browser_touch("down", (r.x + r.w // 2, r.y + r.h // 2))
+        self.assertFalse(getattr(b, "_pending_norm_toggle", False))
+
+    def test_surges_button_still_works(self):
+        b = self.sampler_browser()
+        b.detail_patch = {"name": "Kick", "category": "Argitoth", "path": "/p/Kick.fxp", "stable_key": "factory:Kick"}
+        b.loader.normalization.is_globally_enabled.return_value = True
+        r = b.normalize_btn
+        b._handle_browser_tap((r.x + r.w // 2, r.y + r.h // 2))
+        b.loader.normalization.set_enabled.assert_called_once()
+
+
+class AFailedSelectPublishesNothing(Case):
+    """P6: the new preset's level and effects were published before the select;
+    a failed save left the old preset playing at the new one's level."""
+
+    def voice(self):
+        return json.loads((self.root / "sampler-voice.json").read_text())
+
+    def test_a_failed_save_leaves_the_old_presets_level_and_effects(self):
+        b = self.on_sampler()
+        b.device_volume = mock.Mock(active=True)
+        b._set_mixer_value(self.channel(b, "norm"), -6.0, persist=True)
+        playing, before = b.fx_model.preset_key, self.voice()
+        with mock.patch.object(es, "set_choice", side_effect=OSError("disk full")):
+            b._select_nav_index(self.row(b, "Prog 2"))
+        self.assertEqual(self.voice(), before)
+        self.assertEqual(b.fx_model.preset_key, playing)
+        self.assertEqual(b.detail_patch["name"], "Deep Bass")
+
+    def test_a_good_select_takes_the_new_presets_setup(self):
+        b = self.on_sampler()
+        b.device_volume = mock.Mock(active=True)
+        b._set_mixer_value(self.channel(b, "norm"), -6.0, persist=True)
+        before = self.voice()
+        b._select_nav_index(self.row(b, "Prog 2"))
+        self.assertNotEqual(self.voice(), before)
+        self.assertEqual(b.fx_model.preset_key, b.detail_patch["stable_key"])
+
+
+class SurgeBackgroundCodeIgnoresTheTab(Case):
+    """P7: Surge's live pressure follows Surge's session, not the active tab."""
+
+    def reload_surge(self, b):
+        b.loader.pressure.reset_mock()
+        b._pending_last_patch = {"name": "Kick", "category": "Argitoth", "path": "/p/Kick.fxp"}
+        b._pending_load_next = 0.0
+        with mock.patch.object(b, "_try_load_patch_path", return_value=True), \
+                mock.patch.object(b, "_maybe_requeue_patch_after_surge_change"):
+            b._retry_pending_load()
+        return [c.args[0] for c in b.loader.pressure.write_live_state.call_args_list]
+
+    def test_a_surge_reload_on_the_sampler_tab_syncs_the_surge_patch(self):
+        b = self.on_sampler()
+        self.assertEqual(self.reload_surge(b), ["Kick"])
+
+    def test_the_same_reload_on_the_surge_tab(self):
+        b = self.on_sampler()
+        b._set_active_engine("surge")
+        self.assertEqual(self.reload_surge(b), ["Kick"])
 
 
 class StateFiles(unittest.TestCase):

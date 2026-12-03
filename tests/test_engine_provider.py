@@ -15,7 +15,8 @@ from tests.fake_pygame import install_fake_pygame
 install_fake_pygame()
 
 from patch_browser import engine_slots as es  # noqa: E402
-from patch_browser.engine_provider import EngineProvider, SamplerProvider, SurgeProvider  # noqa: E402
+from patch_browser.engine_provider import EngineProvider, SurgeProvider  # noqa: E402
+from patch_browser.sampler_provider import SamplerProvider  # noqa: E402
 from patch_browser.favorites_sections import HEADER_KIND  # noqa: E402
 from patch_browser.soundfont_catalog import ALL_LABEL, FAVORITES_LABEL, SoundfontCatalog  # noqa: E402
 from patch_browser.touch_ui_enums import LeftNavMode, Screen  # noqa: E402
@@ -68,7 +69,6 @@ class SamplerTab(ProviderCase):
         self.tap_sampler(b)
         self.assertEqual(b.screen_state, Screen.BROWSER)
         self.assertEqual(b.categories, [FAVORITES_LABEL, ALL_LABEL, "Big", "Other"])
-        self.assertEqual(b.left_nav_mode, LeftNavMode.FOLDERS)
         self.assertEqual(b.scanner.get_categories(), b.categories)
 
     def test_a_folder_is_sectioned_by_instrument_with_a_jump_strip(self):
@@ -159,6 +159,36 @@ class SamplerTab(ProviderCase):
         self.open_folder(b, FAVORITES_LABEL)
         self.assertEqual([e["patch"]["name"] for e in b._browse_nav_entries if e["kind"] == "patch"], ["Deep Bass"])
 
+    def test_the_tab_opens_in_the_folder_of_the_playing_preset_as_surges_does(self):
+        """P9: Surge opens inside its last patch's folder with it selected and
+        scrolled to; the Sampler's first visit is the same, not a folder list."""
+        es.set_choice(self.big, self.choice, es.Preset(0, 32, "Deep Bass"))
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.assertEqual(b.left_nav_mode, LeftNavMode.PATCHES)
+        self.assertEqual(b._browse_category_name(), "Big")
+        self.assertEqual(b.browse_folder_index, b.loaded_folder_index)
+        self.assertEqual(b.detail_patch["name"], "Deep Bass")
+        self.assertEqual(b.loaded_patch_info["name"], "Deep Bass")
+        marked = b._browse_nav_entries[b.nav_list.loaded_marker_index]
+        self.assertEqual(marked["patch"]["name"], "Deep Bass", "the playing row is marked")
+        self.assertEqual(b.nav_list.highlight_index, b.nav_list.loaded_marker_index, "and selected")
+
+    def test_with_nothing_playing_it_opens_on_its_first_folder_as_surge_with_no_last_patch_does(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.assertEqual(b.left_nav_mode, LeftNavMode.PATCHES)
+        self.assertEqual(b.browse_folder_index, 0)
+        self.assertIsNone(b.detail_patch)
+
+    def test_a_session_opens_on_a_row_the_one_way(self):
+        from patch_browser.nav_session import NavSession
+
+        session = NavSession(categories=["A", "B", "C"])
+        session.open_on({"name": "x", "category": "C", "path": "/x", "inner_segments": ("s",)})
+        self.assertEqual((session.left_nav_mode, session.browse_folder_index, session.loaded_folder_index), (LeftNavMode.PATCHES, 2, 2))
+        self.assertEqual((session.browse_inner_segments, session.detail_patch["name"]), (("s",), "x"))
+
     def test_a_first_visit_shows_the_preset_already_playing(self):
         es.set_choice(self.big, self.choice, es.Preset(0, 32, "Deep Bass"))
         b = self.sampler_browser()
@@ -197,24 +227,26 @@ class SurgeTab(ProviderCase):
             for name in EngineProvider.__annotations__.keys() | {n for n in dir(EngineProvider) if not n.startswith("_")}:
                 self.assertTrue(hasattr(provider, name), (engine, name))
         self.assertIsInstance(b.providers["sampler"], SamplerProvider)
-        self.assertIsNone(b.providers["surge"].status())
-
-    def test_the_sampler_status_is_data_only(self):
-        b = self.sampler_browser()
-        self.assertIsNone(b.providers["sampler"].status())
 
 
 class NoEngineIdentityInTheBrowser(unittest.TestCase):
     """The draw, patches, layout and input code never asks which engine is up:
     that is the active provider's and session's job. There is no allow-list."""
 
+    #: Names that say which engine is up, and the ways of asking without a name:
+    #: a type check against a provider or item class, an item's engine tag, a
+    #: sampler key's `sf:` prefix (P11).
     PATTERN = re.compile(
-        r"sampler_active|_sampler_slot_active|active_engine|ENGINE_(?:SURGE|SAMPLER)|[\"'](?:sampler|surge)[\"']|engine_slot_rects"
+        r"sampler_active|_sampler_slot_active|active_engine|ENGINE_(?:SURGE|SAMPLER)|[\"'](?:sampler|surge)[\"']"
+        r"|engine_slot_rects"
+        r"|is_sampler_(?:item|key)\b|isinstance\([^)]*(?:Provider|Item)|\.engine\s*[=!]=|[\"']engine[\"']"
+        r"|[\"']sf:|KEY_PREFIX|parse_key\("
     )
     MODULES = (
         "touch_browser_draw", "touch_browser_patches", "touch_browser_layout", "touch_browser_input",
         "touch_browser_nav", "touch_browser_context", "touch_browser_instruments", "touch_browser_evdev",
-        "touch_browser_prefs",
+        "touch_browser_prefs", "touch_browser_settings", "touch_browser_mixer", "touch_browser_normalization",
+        "mixer_controls",
     )
 
     def test_no_new_engine_identity_checks(self):

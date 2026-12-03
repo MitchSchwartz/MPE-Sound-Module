@@ -90,6 +90,12 @@ class SamplerFxPolicy(fp.FxPolicy):
 
     # --- a preset loads -------------------------------------------------------
 
+    def _reads_mod_wheel(self, patch_path) -> bool | None:
+        """No patch file to ask: the wheel is always a real choice here (Patch
+        mod is CC 1 to the engine, or the overall amount), so it is never
+        locked. Said outright, not left to a failed file read."""
+        return True
+
     @property
     def preset_key(self) -> str | None:
         return None if self._patch_ref is None else self._patch_ref[2]

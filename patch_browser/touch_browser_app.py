@@ -569,7 +569,7 @@ class TouchPatchBrowser(
             for provider in self.providers.values():
                 provider.fx.poll_levels()
             self._poll_engine_recovery_toast()
-            self._poll_font_load()
+            self._poll_engine_load()
             self._poll_restart_bench_result()
             terminal_dirty = self._poll_terminal()
             self._tick_loader_toast()

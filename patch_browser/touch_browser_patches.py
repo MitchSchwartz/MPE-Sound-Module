@@ -106,14 +106,11 @@ class TouchBrowserPatchesMixin:
             if quick:
                 scanner.patches[last["category"]] = quick
                 session.categories = [last["category"]]
-                session.browse_folder_index = 0
-                session.loaded_folder_index = 0
-                session.left_nav_mode = LeftNavMode.PATCHES
-                session.detail_patch = {
+                session.open_on({
                     "name": Path(last["patch_path"]).stem,
                     "category": last["category"],
                     "path": last["patch_path"],
-                }
+                })
                 if self._try_load_patch_path(last["patch_path"], last["category"]):
                     session.loaded_patch_info = dict(session.detail_patch)
                     self._apply_volume(self.volume_level, persist=False)
@@ -481,8 +478,20 @@ class TouchBrowserPatchesMixin:
         self._layout_jump_strip()
         self._refresh_instrument_chips()
     def _load_patch(self, patch: dict) -> None:
-        """What tapping a row does: the active tab's provider decides."""
-        self.provider.activate(patch)
+        """What tapping a row does: the active tab's provider decides, and the
+        browser shows what it answers."""
+        self._show_activation(self.provider.activate(patch))
+
+    def _show_activation(self, result) -> None:
+        """What a provider answered to a tap: its toast, its loader, and a fresh
+        layout when it changed its own session."""
+        if result.message:
+            self._toast(result.message, 3.0)
+        if result.load is not None:
+            self._begin_engine_load(result.load)
+        if result.needs_layout:
+            self._refresh_engine_slots(force=True)
+            self._layout()
 
     def _load_surge_patch(self, patch: dict) -> bool:
         """SurgeProvider.activate: load a Surge patch."""

@@ -64,7 +64,7 @@ class TouchBrowserEvdevMixin:
                 return
             if self._handle_jump_strip_touch("down", pos):
                 return
-            if self.detail_patch and self.normalize_btn.contains(*pos):
+            if self._normalize_toggle_shown() and self.normalize_btn.contains(*pos):
                 self._pending_norm_toggle = True
                 return
             if self.detail_patch and self.favorites_btn.contains(*pos):

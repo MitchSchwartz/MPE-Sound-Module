@@ -77,8 +77,7 @@ class Sessions(SessionCase):
     def test_the_slot_bar_reads_surges_patch_on_any_tab(self):
         b = self.browser()
         b._set_active_engine(ENGINE_SAMPLER)
-        info, *_ = b._engine_slot_inputs()
-        self.assertEqual(info["name"], "Kick")
+        self.assertEqual(b._engine_slot_list[0].title, "Kick")
 
 
 class SurgeLoopIgnoresTheTab(SessionCase):

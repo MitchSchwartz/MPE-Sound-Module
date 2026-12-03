@@ -46,6 +46,18 @@ def sf(name="FluidR3_GM.sf2", fallback=False):
     return es.EffectiveSoundfont(Path("/x") / name, fallback)
 
 
+def slots_for(info, lv, soundfont, hint=None, off=False):
+    """`build_slots` over the two real providers, set as `refresh` would set them."""
+    from patch_browser.engine_provider import SurgeProvider
+    from patch_browser.sampler_provider import SamplerProvider
+
+    surge = SurgeProvider(mock.Mock(), lambda patch: True)
+    surge.session.loaded_patch_info = info
+    sampler = SamplerProvider(mock.Mock())
+    sampler.provisioned, sampler._sf, sampler.off = bool(lv.sampler_provisioned), soundfont, off
+    return es.build_slots([surge, sampler], lv, hint)
+
+
 class Labels(unittest.TestCase):
     def test_soundfont_display_name(self):
         self.assertEqual(es.soundfont_display_name(Path("/a/FluidR3_GM.sf2")), "FluidR3 GM")
@@ -76,16 +88,16 @@ class Labels(unittest.TestCase):
         self.assertEqual(es.surge_slot(None).title, "No patch loaded")
 
     def test_slots_with_the_sampler(self):
-        built = es.build_slots({"name": "Kick", "category": "Argitoth"}, live(ROW_LUMI), sf())
+        built = slots_for({"name": "Kick", "category": "Argitoth"}, live(ROW_LUMI), sf())
         self.assertEqual([s.engine for s in built], ["surge", "sampler"])
         self.assertEqual((built[1].title, built[1].subtitle), ("FluidR3 GM", "LUMI"))
 
     def test_only_surge_without_the_sampler(self):
-        built = es.build_slots({"name": "Kick", "category": "A"}, live(ROW_LUMI, sampler=False), sf())
+        built = slots_for({"name": "Kick", "category": "A"}, live(ROW_LUMI, sampler=False), sf())
         self.assertEqual([s.engine for s in built], ["surge"])
 
     def test_fallback_is_named(self):
-        built = es.build_slots(None, live(), sf(fallback=True))
+        built = slots_for(None, live(), sf(fallback=True))
         self.assertIn("default", built[1].title)
 
 
@@ -359,7 +371,7 @@ class SamplerOff(BarCase):
         b._handle_soundfont_modal_pointer_up(pos)
 
     def test_the_slot_label_is_off_when_off(self):
-        built = es.build_slots(None, live(ROW_LUMI), sf(), sampler_off=True)
+        built = slots_for(None, live(ROW_LUMI), sf(), off=True)
         self.assertEqual(built[1].title, "Off")
         self.assertEqual(built[1].subtitle, "LUMI")
 
@@ -385,10 +397,10 @@ class SamplerOff(BarCase):
         b = self.browser()
         with mock.patch.object(es, "stop_sampler", return_value=True) as stop, \
                 mock.patch.object(es, "restart_sampler") as restart:
-            b._toggle_sampler_engine()
+            b._toggle_engine("sampler")
         stop.assert_called_once()
         restart.assert_not_called()
-        self.assertTrue(b.sampler_off)
+        self.assertTrue(b.providers["sampler"].off)
         b._refresh_engine_slots(force=True)
         self.assertEqual(b._engine_slot_list[1].title, "Off")
         self.assertEqual(b.screen_state, Screen.BROWSER)
@@ -397,9 +409,9 @@ class SamplerOff(BarCase):
     def test_the_switch_when_off_starts_the_unit_again_with_the_loader_toast(self):
         b = self.owner_off_as_the_router_publishes_it()
         with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
-            b._toggle_sampler_engine()
+            b._toggle_engine("sampler")
         restart.assert_called_once()
-        self.assertFalse(b.sampler_off)
+        self.assertFalse(b.providers["sampler"].off)
         self.assertTrue(b._loader_toast_active)
         self.assertTrue(b.toast_message.startswith("Loading "))
 
@@ -407,33 +419,36 @@ class SamplerOff(BarCase):
         self.publish(ROW_LUMI)
         b = self.browser()
         with mock.patch.object(es, "stop_sampler", return_value=False), mock.patch.object(b, "_toast") as toast:
-            b._toggle_sampler_engine()
-        self.assertFalse(b.sampler_off)
+            b._toggle_engine("sampler")
+        self.assertFalse(b.providers["sampler"].off)
         toast.assert_called_once()
 
     def test_a_failed_start_is_told_and_it_stays_off(self):
         b = self.owner_off_as_the_router_publishes_it()
         with mock.patch.object(es, "restart_sampler", return_value=False), mock.patch.object(b, "_toast") as toast:
-            b._toggle_sampler_engine()
-        self.assertTrue(b.sampler_off)
+            b._toggle_engine("sampler")
+        self.assertTrue(b.providers["sampler"].off)
         toast.assert_called_once()
 
     def test_the_row_sits_in_settings_beside_the_looper_and_is_hit_testable(self):
         self.publish(ROW_LUMI)
         b = self.browser()
         b._layout_settings_content()
-        self.assertGreater(b.sampler_engine_toggle_rect.h, 0)
-        self.assertLess(b.sampler_engine_toggle_rect.y, b.looper_engine_toggle_rect.y)
+        sampler_rect = b.engine_toggle_rects["sampler"]
+        self.assertGreater(sampler_rect.h, 0)
+        self.assertLess(sampler_rect.y, b.looper_engine_toggle_rect.y)
+        self.assertLess(b.looper_engine_toggle_rect.y - (sampler_rect.y + sampler_rect.h), 2 * sampler_rect.h,
+                        "next to the Looper switch, nothing between")
         b._open_settings_panel()
-        rect = b._panel_local_to_screen(b.sampler_engine_toggle_rect, scrolled=True)
-        self.assertEqual(b._settings_hit_at(self.center(rect)), "sampler_engine")
+        rect = b._panel_local_to_screen(sampler_rect, scrolled=True)
+        self.assertEqual(b._settings_hit_at(self.center(rect)), "engine:sampler")
         b._draw_settings_panel() if hasattr(b, "_draw_settings_panel") else None
 
     def test_a_unit_with_no_sampler_has_no_switch(self):
         self.publish(ROW_LUMI, sampler=False, provisioned=False)
         b = self.browser()
         b._layout_settings_content()
-        self.assertEqual(b.sampler_engine_toggle_rect.h, 0)
+        self.assertEqual(b.engine_toggle_rects, {})
 
     def test_a_unit_that_has_no_sampler_still_has_no_slot(self):
         engine_switch.set_off("sampler", True)
@@ -457,7 +472,7 @@ class SamplerOff(BarCase):
         self.publish(ROW_LUMI)
         engine_switch.set_off("sampler", True)
         b = self.browser()
-        self.assertTrue(b.sampler_off)
+        self.assertTrue(b.providers["sampler"].off)
         self.assertEqual(b._engine_slot_list[1].title, "Off")
 
     def test_picking_a_soundfont_clears_the_saved_off(self):

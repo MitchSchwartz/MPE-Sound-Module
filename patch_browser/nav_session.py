@@ -1,9 +1,10 @@
 """Where you are in the navigator, kept per engine tab.
 
-Each engine slot (Surge, Sampler) has its own session: the folders it lists,
-the folder open, the row selected and loaded, the filter chip, the list mode and
-the scroll. Switching tabs swaps the session, so switching back puts you exactly
-where you were.
+Each engine's provider owns its session (`EngineProvider.session`): the folders
+it lists, the folder open, the row selected and loaded, the filter chip, the list
+mode and the scroll. Switching tabs swaps the session, so switching back puts
+you exactly where you were. Every engine opens the same way (`NavSession.open_on`):
+in the folder of the row it is playing, with that row selected.
 
 The draw and input code keeps its attribute names (`self.categories`,
 `self.detail_patch`, ...): `NavSessionsMixin` makes them delegating properties
@@ -19,11 +20,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from patch_browser.engine_switch import ENGINE_SAMPLER, ENGINE_SURGE  # noqa: F401  (re-exported: the names live there)
 from patch_browser.touch_ui_enums import LeftNavMode
-
-ENGINE_SURGE = "surge"
-ENGINE_SAMPLER = "sampler"
-ENGINES = (ENGINE_SURGE, ENGINE_SAMPLER)
 
 
 @dataclass
@@ -44,6 +42,20 @@ class NavSession:
     #: The list's scroll position, saved when the tab is left.
     scroll_pixels: float = 0.0
 
+    def open_on(self, item: dict) -> None:
+        """Open on a row: its folder, with the row selected. How an engine's
+        session starts (Surge's boot restore, the Sampler's first visit). Needs
+        `categories` to hold the row's folder."""
+        self.detail_patch = dict(item)
+        try:
+            self.loaded_folder_index = self.categories.index(item["category"])
+        except ValueError:
+            self.loaded_folder_index = 0
+        self.loaded_inner_segments = tuple(item.get("inner_segments") or ())
+        self.browse_folder_index = self.loaded_folder_index
+        self.browse_inner_segments = self.loaded_inner_segments
+        self.left_nav_mode = LeftNavMode.PATCHES
+
 
 def _delegated(name: str) -> property:
     def get(self):
@@ -59,17 +71,13 @@ class NavSessionsMixin:
     """Mixin — owns the sessions and the providers, one pair per engine tab."""
 
     def _init_nav_sessions(self) -> None:
-        from patch_browser.engine_provider import SamplerProvider
-        from patch_browser.soundfont_catalog import SoundfontCatalog
+        from patch_browser import engine_registry
 
-        self.active_engine = ENGINE_SURGE
-        self.sessions: dict[str, NavSession] = {engine: NavSession() for engine in ENGINES}
-        # Opening the Sampler tab lists its folders; Surge opens in its last patch's folder.
-        self.sessions[ENGINE_SAMPLER].left_nav_mode = LeftNavMode.FOLDERS
-        #: Surge's joins when `surge_scanner` is set (the scanner is built after this).
-        self.providers: dict[str, object] = {
-            ENGINE_SAMPLER: SamplerProvider(SoundfontCatalog(), lambda patch: self._load_sampler_item(patch)),
-        }
+        #: Every registered engine, in tab order; Surge's catalog joins when
+        #: `surge_scanner` is set (the scanner is built after this).
+        self.providers: dict[str, object] = engine_registry.build_providers(self)
+        self.sessions: dict[str, NavSession] = {engine: p.session for engine, p in self.providers.items()}
+        self.active_engine = next(iter(self.providers))
 
     @property
     def session(self) -> NavSession:
@@ -101,18 +109,11 @@ class NavSessionsMixin:
 
     @surge_scanner.setter
     def surge_scanner(self, scanner) -> None:
-        from patch_browser.engine_provider import SurgeProvider
-
-        self.providers[ENGINE_SURGE] = SurgeProvider(
-            scanner,
-            lambda patch: self._load_surge_patch(patch),
-            fx=lambda: self.fx_policy,
-            send_patch_mod=lambda value, final=True: self.loader.send_patch_mod(value, final=final),
-        )
+        self.providers[ENGINE_SURGE].catalog = scanner
 
     def _sync_session_catalog(self, engine: str) -> None:
         """Take a catalog's folders into its session (after a scan, or when its
-        tab opens), and seed an empty session with the row already playing."""
+        tab opens), and open an empty session on the row already playing."""
         provider, session = self.providers[engine], self.sessions[engine]
         session.categories = provider.catalog.get_categories()
         loaded = session.loaded_patch_info
@@ -125,12 +126,8 @@ class NavSessionsMixin:
         if session.detail_patch is None:
             item = provider.current_item()
             if item is not None:
-                session.detail_patch = dict(item)
+                session.open_on(item)
                 session.loaded_patch_info = dict(item)
-                try:
-                    session.loaded_folder_index = session.categories.index(item["category"])
-                except ValueError:
-                    pass
 
     categories = _delegated("categories")
     browse_folder_index = _delegated("browse_folder_index")

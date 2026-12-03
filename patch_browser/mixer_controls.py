@@ -29,8 +29,7 @@ from patch_browser.patch_pressure import (
     touch_fader_value,
 )
 from patch_browser.patch_sidecar_key import sidecar_kwargs_from_patch
-from patch_browser.sampler_items import is_sampler_item
-from patch_browser.sampler_stores import NORM_MAX_DB, NORM_MIN_DB
+from patch_browser.sampler_items import not_for_surge
 from patch_browser.touch_ui_constants import DEFAULT_VOLUME, VOLUME_MAX, VOLUME_MIN
 
 
@@ -62,18 +61,12 @@ class MixerControl(Protocol):
 
 
 def _surge_patch(browser) -> dict | None:
-    """The detail patch, when it is a Surge patch. The Surge-store controls (Tail,
-    Norm, Touch) read it through here, so a Sampler preset in `detail_patch` can
-    never reach Surge's sidecar files under an `sf:` key."""
-    patch = browser.detail_patch
-    return None if is_sampler_item(patch) else patch
-
-
-def _sampler_preset(browser) -> dict | None:
-    """The detail patch, when it is a Sampler preset: the Sampler's controls
-    read it through here and write only the Sampler's stores."""
-    patch = browser.detail_patch
-    return patch if is_sampler_item(patch) else None
+    """Surge's own detail patch: its session's, whichever tab is up, so Surge's
+    background code never follows the active tab (`nav_session`). Nothing that
+    is not a Surge patch comes back, so a SoundFont preset can never reach
+    Surge's sidecar files under an `sf:` key."""
+    patch = browser.surge_session.detail_patch
+    return None if not patch or not_for_surge(item=patch) else patch
 
 
 def sync_pressure_live(browser, floor: float | None = None) -> None:
@@ -146,7 +139,7 @@ class VolumeControl:
 class TailControl:
     spec = MixerControlSpec("tail", "Tail", HOLD_OFFSET_MIN, HOLD_OFFSET_MAX)
 
-    # The three hooks the Sampler's Tail overrides; the rest is one control.
+    # The three hooks another engine's Tail overrides; the rest is one control.
     def _patch(self, browser) -> dict | None:
         return _surge_patch(browser)
 
@@ -198,20 +191,6 @@ class TailControl:
 
     def persist(self, browser) -> None:
         self._store(browser).save()
-
-
-class SamplerTailControl(TailControl):
-    """The same fader on a Sampler preset: its multiplier lives in the Sampler's
-    own hold store, keyed by the preset."""
-
-    def _patch(self, browser) -> dict | None:
-        return _sampler_preset(browser)
-
-    def _store(self, browser):
-        return browser.provider.stores.hold
-
-    def _applied(self, browser, patch: dict) -> None:
-        browser.provider.voice_changed(patch)
 
 
 class NormControl:
@@ -326,51 +305,6 @@ class NormControl:
 
     def persist(self, browser) -> None:
         browser.loader.normalization.save()
-
-
-class SamplerNormControl:
-    """Norm on a Sampler preset: its trim in dB, same fader, label and double-tap
-    reset as Surge's. No calibration sits under it, so the default is 0 dB (the
-    engine's own level) and the range is `sampler_stores.NORM_MIN_DB..NORM_MAX_DB`:
-    FluidSynth's volume (CC 7) tops out a little above its default."""
-
-    spec = MixerControlSpec("norm", "Norm", NORM_MIN_DB, NORM_MAX_DB)
-
-    def visible(self, browser) -> bool:
-        return bool(_sampler_preset(browser))
-
-    def read(self, browser) -> float:
-        patch = _sampler_preset(browser)
-        if not patch:
-            return 0.0
-        return browser.provider.stores.norm.get_trim_db(patch["name"], **sidecar_kwargs_from_patch(patch))
-
-    def default(self, browser) -> float:
-        return 0.0
-
-    def write(self, browser, value: float, *, persist: bool) -> None:
-        patch = _sampler_preset(browser)
-        if not patch:
-            return
-        browser.provider.stores.norm.set_trim_db(
-            patch["name"], max(self.spec.min_value, min(self.spec.max_value, float(value))),
-            persist=persist, **sidecar_kwargs_from_patch(patch),
-        )
-        browser.provider.voice_changed(patch)
-
-    def reset(self, browser) -> None:
-        patch = _sampler_preset(browser)
-        if not patch:
-            return
-        browser.provider.stores.norm.clear_trim_db(patch["name"], **sidecar_kwargs_from_patch(patch))
-        browser.provider.voice_changed(patch)
-        browser._toast("Norm reset", 1.5)
-
-    def format(self, value: float) -> str:
-        return f"{value:+.1f}"
-
-    def persist(self, browser) -> None:
-        browser.provider.stores.norm.save()
 
 
 class TouchControl:
@@ -535,7 +469,7 @@ class EffectControl:
 
 
 #: Surge's right panel, in column order. The provider hands it out
-#: (`SurgeProvider.mixer_controls`); the Sampler's is `SAMPLER_CONTROLS`.
+#: (`SurgeProvider.mixer_controls`); every engine's provider hands out its own.
 _MIXER_CONTROLS: list[MixerControl] = [
     VolumeControl(),
     TailControl(),
@@ -544,17 +478,6 @@ _MIXER_CONTROLS: list[MixerControl] = [
     PatchModControl(),
     EffectControl(),
 ]
-
-#: The Sampler's: Surge's Vol, Patch mod and Effect (on the Sampler's FX model),
-#: Tail and Norm on the Sampler's stores. No Touch (the swell comes later).
-SAMPLER_CONTROLS: list[MixerControl] = [
-    VolumeControl(),
-    SamplerTailControl(),
-    SamplerNormControl(),
-    PatchModControl(),
-    EffectControl(),
-]
-
 
 def mixer_controls_for_browser(browser) -> list[MixerControl]:
     return browser.provider.mixer_controls()
