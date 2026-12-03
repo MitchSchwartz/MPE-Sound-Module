@@ -364,6 +364,11 @@ def ready_path() -> Path:
     return run_dir() / "sampler-ready"
 
 
+#: How long the UI waits for `font_ready` after a request. `start-sampler.sh`
+#: waits for the same signal (its READY_WAIT_S) for less, never more.
+LOAD_TIMEOUT_S = 90.0
+
+
 def font_ready(path: Path, since: float) -> bool:
     """The engine has `path` loaded, as of a request made at wall-clock `since`.
 

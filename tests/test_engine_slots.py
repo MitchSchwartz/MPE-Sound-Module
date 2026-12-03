@@ -537,7 +537,7 @@ class StartSamplerChoice(unittest.TestCase):
 
     def run_script(self):
         env = {"PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}", "MPE_ENV_FILE": "",
-               "MPE_SAMPLER_WIRE": "0", "HOME": str(self.dir), "MPE_SAMPLER": "1",
+               "MPE_SAMPLER_WIRE": "0", "MPE_SAMPLER_READY_WAIT_S": "0", "HOME": str(self.dir), "MPE_SAMPLER": "1",
                "MPE_SAMPLER_SF2": str(self.env_sf), "MPE_SAMPLER_SF2_CHOICE": str(self.choice)}
         p = subprocess.run(["bash", str(self.SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)

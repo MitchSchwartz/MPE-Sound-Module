@@ -162,7 +162,7 @@ class TouchBrowserEngineSlotsMixin:
 
     # --- loading feedback ------------------------------------------------------
 
-    FONT_LOAD_TIMEOUT_S = 90.0
+    FONT_LOAD_TIMEOUT_S = slots.LOAD_TIMEOUT_S  # not shorter than start-sampler.sh waits
 
     def _begin_font_load(self, font: Path, requested_at: float) -> None:
         """The existing loader toast, "Loading <font>" with its dots; the right

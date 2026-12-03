@@ -79,23 +79,28 @@ fi
 READY_FILE="${MPE_SAMPLER_READY_FILE:-$(mpe_run_dir)/sampler-ready}"
 rm -f "$READY_FILE"
 
-# Put the engine's outputs on playback once they exist. The routing authority
-# decides the edge; this only asks it to run. Bounded and one-shot: it runs at
-# engine start, never on a timer. MPE_SAMPLER_WIRE=0 skips it (tests).
-if [ "${MPE_SAMPLER_WIRE:-1}" != "0" ]; then
-    (
-        for _ in $(seq 1 40); do
-            if mpe_jack_lsp 2>/dev/null | grep -q '^mpe-sampler:'; then
-                # The ports exist, so the font is loaded (see READY_FILE above).
-                printf '%s\n' "$SF2" > "$READY_FILE.tmp" && mv -f "$READY_FILE.tmp" "$READY_FILE" || true
+# Write the marker whenever the ports appear, wired or not: "the font is in
+# memory" is one fact and "the edges are wired" another. The wait is bounded and
+# one-shot (it runs at engine start, never on a timer). The touch UI waits
+# engine_slots.LOAD_TIMEOUT_S (90 s) for the marker, so this gives up first, at
+# 80 s: the UI never gives up on a font this script is still waiting for (a test
+# holds the two). The routing authority decides the edge; wiring only asks it
+# to run, and MPE_SAMPLER_WIRE=0 skips that (tests), not the marker.
+READY_WAIT_S="${MPE_SAMPLER_READY_WAIT_S:-80}"
+(
+    for _ in $(seq 1 $((READY_WAIT_S * 2))); do
+        if mpe_jack_lsp 2>/dev/null | grep -q '^mpe-sampler:'; then
+            # The ports exist, so the font is loaded (see READY_FILE above).
+            printf '%s\n' "$SF2" > "$READY_FILE.tmp" && mv -f "$READY_FILE.tmp" "$READY_FILE" || true
+            if [ "${MPE_SAMPLER_WIRE:-1}" != "0" ]; then
                 "$SCRIPT_DIR/restore-direct-monitor-path.sh" || true
-                exit 0
             fi
-            sleep 0.5
-        done
-        say "engine did not appear on the JACK graph within 20 s — not wired"
-    ) &
-fi
+            exit 0
+        fi
+        sleep 0.5
+    done
+    say "engine did not appear on the JACK graph within ${READY_WAIT_S} s — no ready marker, not wired"
+) &
 
 # stdin is held open by a FIFO this process opens read-write, instead of
 # passing -i -s. fluidsynth exits at once under -i without -s, and -s starts

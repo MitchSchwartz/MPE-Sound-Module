@@ -20,6 +20,7 @@ import random
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -32,6 +33,7 @@ sys.path.insert(0, str(REPO))
 import midi_router as mr  # noqa: E402
 from midi_device import KIND_CLASSIC, KIND_MPE, Classification  # noqa: E402
 from patch_browser import audio_routing as ar  # noqa: E402
+from patch_browser import engine_slots as es  # noqa: E402
 from patch_browser.pressure_midi import remap_midi_message  # noqa: E402
 
 CLASSIC = Classification(kind=KIND_CLASSIC, reason="test", member_channels=())
@@ -582,7 +584,7 @@ class StartSamplerScript(unittest.TestCase):
 
     def run_script(self, **env):
         base = {"PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}", "MPE_ENV_FILE": "",
-                "MPE_SAMPLER_WIRE": "0", "HOME": str(self.dir)}
+                "MPE_SAMPLER_WIRE": "0", "MPE_SAMPLER_READY_WAIT_S": "0", "HOME": str(self.dir)}
         base.update(env)
         return subprocess.run(["bash", str(self.SCRIPT)], env=base, capture_output=True,
                               text=True, timeout=30)
@@ -611,6 +613,44 @@ class StartSamplerScript(unittest.TestCase):
         self.assertEqual(argv[argv.index("-m") + 1], "alsa_seq")
         self.assertEqual(argv[argv.index("-r") + 1], "48000")
         self.assertEqual(argv[-1], str(self.sf2))
+
+    def _with_jack_ports(self):
+        """A `jack_lsp` that lists the engine's ports: the font is in memory."""
+        stub = self.dir / "jack_lsp"
+        stub.write_text("#!/bin/sh\necho mpe-sampler:left\n")
+        stub.chmod(0o755)
+
+    def _marker_after(self, **env):
+        marker = self.dir / "ready"
+        p = self.run_script(MPE_SAMPLER="1", MPE_SAMPLER_SF2=str(self.sf2), MPE_SAMPLER_READY_FILE=str(marker),
+                            MPE_SAMPLER_READY_WAIT_S="5", MPE_SAMPLER_SF2_CHOICE=str(self.dir / "none"), **env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        deadline = time.monotonic() + 5
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return marker
+
+    def test_the_ready_marker_is_written_whenever_the_ports_appear_wired_or_not(self):
+        """P8: it used to be written only inside the wiring block, so a unit with
+        wiring off never got one and the UI ended in "did not finish loading"."""
+        self._with_jack_ports()
+        marker = self._marker_after()  # MPE_SAMPLER_WIRE=0 from run_script
+        self.assertTrue(marker.exists(), "no marker with wiring off")
+        self.assertEqual(marker.read_text().strip(), str(self.sf2))
+
+    def test_the_script_never_waits_longer_than_the_ui_does(self):
+        """P8: two deadlines for one fact. The UI's must not be the shorter."""
+        import re
+
+        waits = re.findall(r"MPE_SAMPLER_READY_WAIT_S:-(\d+)", self.SCRIPT.read_text())
+        self.assertEqual(len(waits), 1)
+        self.assertLessEqual(int(waits[0]), es.LOAD_TIMEOUT_S)
+
+    def test_the_wiring_is_the_only_thing_wiring_off_skips(self):
+        text = self.SCRIPT.read_text()
+        gate = text.index('"${MPE_SAMPLER_WIRE:-1}" != "0"')
+        self.assertLess(text.index('> "$READY_FILE.tmp"'), gate)
+        self.assertLess(gate, text.index('"$SCRIPT_DIR/restore-direct-monitor-path.sh"'))
 
     def test_no_tcp_command_server(self):
         """`-s` opens fluidsynth's TCP command server; the engine must not."""
