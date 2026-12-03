@@ -350,6 +350,24 @@ def _remember(engine: str, off: bool) -> bool:
     return True
 
 
+def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool) -> tuple[bool, str | None]:
+    """Make a font (and preset) play: save the choice, and restart the unit only
+    when the font is not the one already running (a preset on the running font is
+    applied over MIDI by the router). Returns (applied, error): (False, None) means
+    it was already playing."""
+    current = effective_soundfont()
+    running = not sampler_off and not current.fallback and current.path == path
+    if running and (preset is None or preset == current.preset):
+        return False, None
+    try:
+        set_choice(path, preset=preset)
+    except OSError:
+        return False, "Could not save the SoundFont choice"
+    if not running and not restart_sampler():
+        return False, "Could not restart the sampler"
+    return True, None
+
+
 def restart_sampler() -> bool:
     """Switch the sampler on (if it was off) and restart it onto the saved
     SoundFont. `restart` also starts a stopped unit."""

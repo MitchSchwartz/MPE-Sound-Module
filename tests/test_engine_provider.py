@@ -1,0 +1,227 @@
+"""Engine providers: the one browser lists whichever tab is up. The Sampler tab
+shows its folders in the navigator, a tap selects a preset, favourites are the
+sampler's own, and the draw/input code asks nothing about the engine."""
+
+from __future__ import annotations
+
+import re
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.fake_pygame import install_fake_pygame
+
+install_fake_pygame()
+
+from patch_browser import engine_slots as es  # noqa: E402
+from patch_browser.engine_provider import EngineProvider, SamplerProvider, SurgeProvider  # noqa: E402
+from patch_browser.favorites_sections import HEADER_KIND  # noqa: E402
+from patch_browser.soundfont_catalog import ALL_LABEL, FAVORITES_LABEL, SoundfontCatalog  # noqa: E402
+from patch_browser.touch_ui_enums import LeftNavMode, Screen  # noqa: E402
+from tests.sf2_builder import make_sf2  # noqa: E402
+from tests.test_engine_slots import ROW_LUMI, BarCase  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+class ProviderCase(BarCase):
+    def setUp(self):
+        super().setUp()
+        self.fonts = self.root / "fonts"
+        self.fonts.mkdir()
+        presets = [(0, n, f"Prog {n}") for n in range(0, 128, 2)]
+        presets[16] = (0, 32, "Deep Bass")
+        presets[0] = (0, 0, "Grand")
+        self.big = make_sf2(self.fonts / "Big.sf2", presets)
+        self.other = make_sf2(self.fonts / "Other.sf2", [(0, 0, "Grand"), (0, 1, "Solo Thing")])
+
+    def sampler_browser(self):
+        self.publish(ROW_LUMI)
+        b = self._make_browser(fx_enabled=False)
+        catalog = SoundfontCatalog(
+            roots=lambda: [("system", self.fonts)],
+            favorites_path=self.root / "sampler-fav.json",
+            metadata_path=self.root / "sampler-meta.json",
+        )
+        catalog.scan()
+        b.providers["sampler"].catalog = catalog
+        b.loaded_patch_info = {"name": "Kick", "category": "Argitoth", "path": "/p/Kick.fxp"}
+        b._refresh_engine_slots(force=True)
+        b._layout()
+        return b
+
+    def tap_sampler(self, b):
+        rect = b.engine_slot_rects["sampler"]
+        b._handle_browser_tap((rect.x + rect.w // 2, rect.y + rect.h // 2))
+
+    def open_folder(self, b, name):
+        b._enter_folder(b.categories.index(name))
+
+    def row(self, b, name):
+        return next(i for i, e in enumerate(b._browse_nav_entries) if e["kind"] == "patch" and e["patch"]["name"] == name)
+
+
+class SamplerTab(ProviderCase):
+    def test_tapping_the_tab_leaves_the_browser_up_and_lists_the_folders(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+        self.assertEqual(b.categories, [FAVORITES_LABEL, ALL_LABEL, "Big", "Other"])
+        self.assertEqual(b.left_nav_mode, LeftNavMode.FOLDERS)
+        self.assertEqual(b.scanner.get_categories(), b.categories)
+
+    def test_a_folder_is_sectioned_by_instrument_with_a_jump_strip(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.open_folder(b, "Big")
+        kinds = [e["kind"] for e in b._browse_nav_entries]
+        self.assertIn(HEADER_KIND, kinds)
+        groups = [g for g, _i in b._jump_strip_sections()]
+        self.assertIn("bass", groups)
+        self.assertIn("piano", groups)
+        self.assertTrue(all(e.get("sectioned") for e in b._browse_nav_entries if e["kind"] == "patch"))
+
+    def test_the_panel_title_is_the_preset_name(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.open_folder(b, "Big")
+        b._select_nav_index(self.row(b, "Deep Bass"))
+        self.assertEqual(b.detail_patch["name"], "Deep Bass")
+        name_lines, *_ = b._detail_title_block()
+        self.assertEqual("".join(name_lines), "Deep Bass")
+        self.assertEqual(b._engine_slot_list[1].title, "Deep Bass")
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+
+    def test_a_tap_writes_the_choice_and_restarts_only_for_a_new_font(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.open_folder(b, "Big")
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            b._select_nav_index(self.row(b, "Deep Bass"))
+            self.assertEqual(restart.call_count, 1)
+            self.assertEqual(es.load_choice(self.choice).font, self.big)
+            self.assertEqual((es.load_choice(self.choice).bank, es.load_choice(self.choice).program), (0, 32))
+            b._select_nav_index(self.row(b, "Grand"))
+            self.assertEqual(restart.call_count, 1, "same font: the router applies the preset over MIDI")
+        self.assertEqual(es.load_choice(self.choice).program, 0)
+
+    def test_surge_never_hears_about_a_sampler_tap(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.open_folder(b, "Big")
+        b.loader.osc_enabled = True
+        b._select_nav_index(self.row(b, "Deep Bass"))
+        b.loader.load_patch.assert_not_called()
+        b.surge_scanner.save_last_patch.assert_not_called()
+        self.assertEqual(b.surge_session.loaded_patch_info["name"], "Kick")
+
+    def test_all_opens_the_all_presets_folder_through_one_capability(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.assertEqual(b.provider.all_category(), ALL_LABEL)
+        b._enter_all_patches()
+        self.assertEqual(b.left_nav_mode, LeftNavMode.PATCHES)
+        self.assertEqual(b._browse_category_name(), ALL_LABEL)
+        self.assertIn(HEADER_KIND, [e["kind"] for e in b._browse_nav_entries])
+
+    def test_the_font_is_a_subtitle_only_on_a_repeated_name(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        b._enter_all_patches()
+        subs = {e["patch"]["name"]: e.get("subtitle") for e in b._browse_nav_entries if e["kind"] == "patch"}
+        self.assertEqual(subs["Solo Thing"], None)
+        grands = [e for e in b._browse_nav_entries if e["kind"] == "patch" and e["patch"]["name"] == "Grand"]
+        self.assertEqual(sorted(e["subtitle"] for e in grands), ["Big", "Other"])
+
+    def test_hearting_a_preset_goes_to_the_samplers_favourites_only(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.open_folder(b, "Big")
+        b._select_nav_index(self.row(b, "Deep Bass"))
+        b._toggle_favorites()
+        self.assertTrue((self.root / "sampler-fav.json").exists())
+        b.surge_scanner.add_patch_to_favorites.assert_not_called()
+        self.open_folder(b, FAVORITES_LABEL)
+        self.assertEqual([e["patch"]["name"] for e in b._browse_nav_entries if e["kind"] == "patch"], ["Deep Bass"])
+
+    def test_a_first_visit_shows_the_preset_already_playing(self):
+        es.set_choice(self.big, self.choice, es.Preset(0, 32, "Deep Bass"))
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.assertEqual(b.detail_patch["name"], "Deep Bass")
+        self.assertEqual(b.detail_patch["category"], "Big")
+
+    def test_losing_the_sampler_slot_returns_to_surge(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.publish(ROW_LUMI, sampler=False, provisioned=False)
+        b._refresh_engine_slots(force=True)
+        self.assertEqual(b.active_engine, "surge")
+
+
+class SurgeTab(ProviderCase):
+    def test_surge_is_the_default_provider_and_keeps_its_lists(self):
+        b = self.sampler_browser()
+        self.assertIsInstance(b.provider, SurgeProvider)
+        self.assertIs(b.scanner, b.surge_scanner)
+        self.assertIsNone(b.provider.all_category())
+        self.assertFalse(b.provider.sectioned("Bass"))
+        self.assertTrue(b.provider.sectioned("!Quick Access"))
+
+    def test_surge_all_is_still_the_a_z_list(self):
+        b = self.sampler_browser()
+        b.surge_scanner.scan_lock = threading.Lock()
+        b.surge_scanner.patches = {}
+        b._enter_all_patches()
+        self.assertEqual(b.left_nav_mode, LeftNavMode.ALL_PATCHES)
+
+    def test_providers_have_the_protocol_shape(self):
+        b = self.sampler_browser()
+        for engine in ("surge", "sampler"):
+            provider = b.providers[engine]
+            for name in EngineProvider.__annotations__.keys() | {n for n in dir(EngineProvider) if not n.startswith("_")}:
+                self.assertTrue(hasattr(provider, name), (engine, name))
+        self.assertIsInstance(b.providers["sampler"], SamplerProvider)
+        self.assertIsNone(b.providers["surge"].status())
+
+    def test_the_sampler_status_is_data_only(self):
+        b = self.sampler_browser()
+        self.assertIsNone(b.providers["sampler"].status())
+
+
+class NoEngineIdentityInTheBrowser(unittest.TestCase):
+    """The draw, patches, layout and input code never asks which engine is up:
+    that is the active provider's and session's job. Only the sites below, which
+    phase B deletes (the old sampler-only panel), may. List shrinks, never grows."""
+
+    PATTERN = re.compile(
+        r"sampler_active|_sampler_slot_active|active_engine|ENGINE_(?:SURGE|SAMPLER)|[\"'](?:sampler|surge)[\"']|engine_slot_rects"
+    )
+    MODULES = (
+        "touch_browser_draw", "touch_browser_patches", "touch_browser_layout", "touch_browser_input",
+        "touch_browser_nav", "touch_browser_context", "touch_browser_instruments", "touch_browser_evdev",
+        "touch_browser_prefs",
+    )
+    #: (module, stripped source line): the old sampler-only panel, deleted in phase B.
+    ALLOWED = {
+        ("touch_browser_draw", "if self._sampler_slot_active():"),
+        ("touch_browser_prefs", "if rect is not None and rect.w > 0 and self._sampler_slot_active():"),
+        ("touch_browser_prefs", "if self._sampler_slot_active():"),
+        ("touch_browser_layout", "from patch_browser.engine_slots import sampler_active"),
+        ("touch_browser_layout", "shown = sampler_active(self) or (policy is not None and policy.enabled)"),
+    }
+
+    def test_no_new_engine_identity_checks(self):
+        found = set()
+        for module in self.MODULES:
+            for line in (REPO / "patch_browser" / f"{module}.py").read_text().splitlines():
+                code = line.split("#")[0].strip()
+                if self.PATTERN.search(code):
+                    found.add((module, code))
+        self.assertEqual(found - self.ALLOWED, set(), "a new engine-identity check: ask the provider or the session")
+        self.assertEqual(self.ALLOWED - found, set(), "an allowed site is gone: remove it from ALLOWED")
+
+
+if __name__ == "__main__":
+    unittest.main()

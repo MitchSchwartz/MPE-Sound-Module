@@ -835,7 +835,8 @@ class TouchBrowserDrawMixin:
                     # Under a section header the instrument line would repeat
                     # the header (Mitch, 2026-10-13): the name alone, centred
                     # in the unchanged 58 px row so the tap target stays put.
-                    subtitle = ""
+                    # A provider may name one to tell repeated rows apart.
+                    subtitle = entry.get("subtitle", "")
                 elif self._instrument_filter_active():
                     subtitle = patch_browse_subtitle(patch)
                 else:

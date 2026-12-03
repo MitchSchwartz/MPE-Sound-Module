@@ -56,20 +56,33 @@ def _delegated(name: str) -> property:
 
 
 class NavSessionsMixin:
-    """Mixin — the host sets `active_engine` before any delegated name is read."""
+    """Mixin — owns the sessions and the providers, one pair per engine tab."""
 
     def _init_nav_sessions(self) -> None:
+        from patch_browser.engine_provider import SamplerProvider
+        from patch_browser.soundfont_catalog import SoundfontCatalog
+
         self.active_engine = ENGINE_SURGE
         self.sessions: dict[str, NavSession] = {engine: NavSession() for engine in ENGINES}
+        # Opening the Sampler tab lists its folders; Surge opens in its last patch's folder.
+        self.sessions[ENGINE_SAMPLER].left_nav_mode = LeftNavMode.FOLDERS
+        #: Surge's joins when `surge_scanner` is set (the scanner is built after this).
+        self.providers: dict[str, object] = {
+            ENGINE_SAMPLER: SamplerProvider(SoundfontCatalog(), lambda patch: self._load_sampler_item(patch)),
+        }
 
     @property
     def session(self) -> NavSession:
         return self.sessions[self.active_engine]
 
     @property
+    def provider(self):
+        return self.providers[self.active_engine]
+
+    @property
     def scanner(self):
         """What the navigator lists from: the active tab's catalog."""
-        return self.surge_scanner
+        return self.provider.catalog
 
     @property
     def surge_session(self) -> NavSession:
@@ -78,11 +91,35 @@ class NavSessionsMixin:
 
     @property
     def surge_scanner(self):
-        return self._surge_scanner
+        return self.providers[ENGINE_SURGE].catalog
 
     @surge_scanner.setter
     def surge_scanner(self, scanner) -> None:
-        self._surge_scanner = scanner
+        from patch_browser.engine_provider import SurgeProvider
+
+        self.providers[ENGINE_SURGE] = SurgeProvider(scanner, lambda patch: self._load_surge_patch(patch))
+
+    def _sync_session_catalog(self, engine: str) -> None:
+        """Take a catalog's folders into its session (after a scan, or when its
+        tab opens), and seed an empty session with the row already playing."""
+        provider, session = self.providers[engine], self.sessions[engine]
+        session.categories = provider.catalog.get_categories()
+        loaded = session.loaded_patch_info
+        if loaded:
+            try:
+                session.loaded_folder_index = session.categories.index(loaded["category"])
+            except ValueError:
+                pass
+            session.loaded_inner_segments = tuple(loaded.get("inner_segments") or ())
+        if session.detail_patch is None:
+            item = provider.current_item()
+            if item is not None:
+                session.detail_patch = dict(item)
+                session.loaded_patch_info = dict(item)
+                try:
+                    session.loaded_folder_index = session.categories.index(item["category"])
+                except ValueError:
+                    pass
 
     categories = _delegated("categories")
     browse_folder_index = _delegated("browse_folder_index")

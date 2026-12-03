@@ -14,7 +14,7 @@ from patch_browser.nav_session import ENGINE_SAMPLER, ENGINE_SURGE  # noqa: E402
 from patch_browser.patch_loader import PatchLoader  # noqa: E402
 from patch_browser.sampler_items import not_for_surge  # noqa: E402
 from patch_browser.touch_ui_enums import LeftNavMode  # noqa: E402
-from tests.test_fx_touch_ui import _BrowserCase  # noqa: E402
+from tests.test_engine_slots import ROW_LUMI, BarCase  # noqa: E402
 
 KICK = {"name": "Kick", "category": "Drums", "path": "/p/Drums/Kick.fxp", "stable_key": "factory:Drums/Kick",
         "inner_segments": ()}
@@ -22,8 +22,9 @@ PRESET = {"name": "Grand", "category": "Big Font", "path": "/f/Big Font.sf2", "s
           "inner_segments": (), "bank": 0, "program": 0, "engine": "sampler"}
 
 
-class SessionCase(_BrowserCase):
+class SessionCase(BarCase):
     def browser(self):
+        self.publish(ROW_LUMI)
         b = self._make_browser(fx_enabled=False)
         rows = [dict(KICK, name=f"Kick {i}", path=f"/p/Drums/K{i}.fxp", stable_key=f"factory:Drums/K{i}") for i in range(60)]
         b.surge_scanner.get_patches_in_folder.return_value = rows
@@ -34,6 +35,7 @@ class SessionCase(_BrowserCase):
         b.loaded_patch_info = dict(KICK)
         b.loaded_folder_index = 1
         b._refresh_engine_slots(force=True)  # settle: a changed Surge patch would pull the tab back
+        b._layout()
         b._refresh_lists()
         b.nav_list.set_scroll_pixels(300)
         return b

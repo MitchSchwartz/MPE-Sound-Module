@@ -11,6 +11,7 @@ no rects, no tap targets.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pygame
 
@@ -19,6 +20,8 @@ from patch_browser import engine_switch
 from patch_browser import sampler_fx as sampler_fx_mod
 from patch_browser import midi_routing
 from patch_browser.geometry import Rect
+from patch_browser.sampler_items import is_sampler_item
+from patch_browser.soundfont_presets import Preset
 from patch_browser.touch_ui_constants import (
     LOOPER_HUD_MIN_W,
     LOOPER_HUD_TITLE_GAP,
@@ -100,6 +103,8 @@ class TouchBrowserEngineSlotsMixin:
         if live.sampler_provisioned:
             self.sampler_fx.follow_font(sf.path)
         new = [(s.title, s.subtitle) for s in self._engine_slot_list]
+        if len(new) < 2 and self.active_engine != slots.ENGINE_SURGE:
+            self._set_active_engine(slots.ENGINE_SURGE)  # the Sampler slot is gone: leave its tab
         # Without a sampler the old bar is untouched: no relayout on a patch
         # change. With one, slot text sets the slot widths, so it relays out.
         if relayout and old != new and (len(old) != len(new) or len(new) > 1):
@@ -113,12 +118,41 @@ class TouchBrowserEngineSlotsMixin:
             return
         self.session.scroll_pixels = float(self.nav_list.scroll_pixels)
         self.active_engine = engine
+        if not self.session.categories:
+            self._sync_session_catalog(engine)
         self._layout()
         self._refresh_lists()
         self.nav_list.set_scroll_pixels(self.session.scroll_pixels)
 
     def _sampler_slot_active(self) -> bool:
         return slots.sampler_active(self)
+
+    def _load_sampler_item(self, patch: dict) -> bool:
+        """SamplerProvider.activate: select a SoundFont preset. The font restarts
+        the unit only when it is not the one playing."""
+        if not is_sampler_item(patch):
+            self._toast("Not a sampler preset", 3.0)  # the backstop, as Surge's
+            return False
+        preset = Preset(int(patch["bank"]), int(patch["program"]), str(patch["name"]))
+        applied, error = slots.select_preset(Path(patch["path"]), preset, sampler_off=self.sampler_off)
+        if error:
+            self._toast(error, 3.0)
+            return False
+        self.sampler_off = False
+        session = self.sessions[slots.ENGINE_SAMPLER]
+        session.loaded_patch_info = {
+            key: patch.get(key)
+            for key in ("name", "category", "path", "stable_key", "bank", "program", "engine")
+        } | {"inner_segments": list(patch.get("inner_segments") or ())}
+        session.detail_patch = dict(session.loaded_patch_info)
+        try:
+            session.loaded_folder_index = session.categories.index(patch["category"])
+        except ValueError:
+            pass
+        session.loaded_inner_segments = ()
+        self._refresh_engine_slots(force=True)
+        self._layout()
+        return True
 
     # --- sampler effects: the wheel switch -------------------------------------
 
@@ -208,10 +242,7 @@ class TouchBrowserEngineSlotsMixin:
         engine = self._engine_slot_hit(pos)
         if engine is None:
             return False
-        if engine == slots.ENGINE_SURGE:
-            self._set_active_engine(slots.ENGINE_SURGE)
-        else:
-            self._open_soundfont_modal()
+        self._set_active_engine(engine)
         return True
 
     # --- looper switch -----------------------------------------------------------

@@ -335,14 +335,13 @@ class SlotTaps(BarCase):
         self.assertEqual(b.screen_state, Screen.BROWSER)
         self.assertEqual(b.active_engine, "surge")
 
-    def test_tapping_sampler_opens_the_picker(self):
+    def test_tapping_sampler_switches_the_tab_and_opens_no_modal(self):
+        """The slots are tabs over one navigator (phase A); the picker is gone from the tap."""
         self.publish(ROW_LUMI)
         b = self.browser()
-        with mock.patch.object(es, "list_soundfonts", return_value=[self.font]):
-            b._handle_browser_tap(self.center(b.engine_slot_rects["sampler"]))
-        self.assertEqual(b.screen_state, Screen.SOUNDFONT_MODAL)
-        b._draw_soundfont_modal()
-        self.assertEqual([p for p, _r in b._soundfont_row_rects], [None, self.font])
+        b._handle_browser_tap(self.center(b.engine_slot_rects["sampler"]))
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+        self.assertEqual(b.active_engine, "sampler")
 
     def test_choosing_saves_restarts_and_activates_the_sampler(self):
         self.publish(ROW_LUMI)
@@ -467,7 +466,8 @@ class SamplerOff(BarCase):
         self.assertEqual(b._engine_slot_list[1].title, "Off")
         pos = self.center(b.engine_slot_rects["sampler"])
         self.assertTrue(b._engine_slot_tap(pos))
-        self.assertEqual(b.screen_state, Screen.SOUNDFONT_MODAL)
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+        self.assertEqual(b.active_engine, "sampler")
 
     def test_the_way_back_on_from_the_off_slot_is_picking_a_font(self):
         b = self.owner_off_as_the_router_publishes_it()

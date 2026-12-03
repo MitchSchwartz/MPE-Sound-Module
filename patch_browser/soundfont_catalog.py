@@ -76,6 +76,7 @@ class SoundfontCatalog(CatalogFavoritesMixin):
         self._legacy_alias: dict[str, str] = {}
         self._repeated_names: frozenset[str] = frozenset()
         self._font_names: dict[str, str] = {}
+        self._by_preset: dict[tuple[str, int, int], dict] = {}
         self.scan_complete = threading.Event()
         self.scan_lock = threading.Lock()
         self.scan_thread: threading.Thread | None = None
@@ -128,6 +129,9 @@ class SoundfontCatalog(CatalogFavoritesMixin):
         with self.scan_lock:
             self.patches_by_stable_key = by_key
             self._font_names = font_names
+            self._by_preset = {
+                (str(Path(i["path"]).resolve()), i["bank"], i["program"]): i for i in by_key.values()
+            }
             self._repeated_names = frozenset(n for n, fonts in fonts_of_name.items() if len(fonts) > 1)
             self.patches = {self.favorites_label(): self._favorite_rows(by_key), **folders}
             self.folder_tree = self._tree_with_favorite_folders(build_folder_tree(self.patches))
@@ -176,6 +180,13 @@ class SoundfontCatalog(CatalogFavoritesMixin):
     def get_patch_by_stable_key(self, stable_key: str) -> dict | None:
         with self.scan_lock:
             return self.patches_by_stable_key.get(stable_key)
+
+    def item_for(self, font: Path, bank: int, program: int) -> dict | None:
+        """A preset's row in its font's folder (None until scanned, or when the
+        font is not listed)."""
+        with self.scan_lock:
+            item = self._by_preset.get((str(Path(font).resolve()), bank, program))
+        return None if item is None else dict(item, category=self._font_names.get(item["path"], item["category"]))
 
     def get_patch_by_path(self, path) -> dict | None:
         return None  # a font path names many presets; the key is the identity

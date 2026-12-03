@@ -75,18 +75,12 @@ class TouchBrowserSoundfontModalMixin:
     def _select_soundfont(self, path: Path, preset: presets.Preset | None = None) -> None:
         """Save font (+ preset) and make it play. The unit restarts only when the
         font is not the one already running."""
-        current = slots.effective_soundfont()
-        running = not self.sampler_off and not current.fallback and current.path == path
-        if running and (preset is None or preset == current.preset):
+        applied, error = slots.select_preset(path, preset, sampler_off=self.sampler_off)
+        if error:
+            self._toast(error, 3.0)
+            return
+        if not applied:
             self._close_soundfont_modal()
-            return
-        try:
-            slots.set_choice(path, preset=preset)
-        except OSError:
-            self._toast("Could not save the SoundFont choice", 3.0)
-            return
-        if not running and not slots.restart_sampler():
-            self._toast("Could not restart the sampler", 3.0)
             return
         self.sampler_off = False
         self._refresh_engine_slots(force=True)
