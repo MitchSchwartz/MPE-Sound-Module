@@ -514,7 +514,6 @@ class RouterAppliesThePreset(RoutingDaemon):
         # bank = MSB * 128 + LSB, the engine's `mma` style (start-sampler.sh).
         self.assertEqual(mr.sampler_preset_messages(128, 5, 0), [[0xB0, 0, 1], [0xB0, 32, 0], [0xC0, 5]])
         self.assertEqual(mr.sampler_preset_messages(8, 24, 2), [[0xB2, 0, 0], [0xB2, 32, 8], [0xC2, 24]])
-        self.assertEqual(len(mr.sampler_preset_messages(0, 0, None)), 48, "all sixteen channels")
         # The flag on the command line itself: the comment above it names the
         # style too, and a comment cannot keep the engine in step with the router.
         code = [ln for ln in (REPO / "scripts" / "start-sampler.sh").read_text().splitlines()
@@ -835,11 +834,10 @@ class WheelOnTheBinding(unittest.TestCase):
         cfg = mr.SamplerConfig(enabled=True, sources=("drum pad",)).with_wheel_cc(93)
         self.assertEqual(mr.bind_source(PADS, CLASSIC, sampler=cfg).wheel_cc, 93)
 
-    def test_fx_messages_go_to_the_channel_or_to_all_sixteen(self):
+    def test_fx_messages_go_to_the_one_sampler_channel(self):
         self.assertEqual(mr.sampler_fx_messages(10, 20, 0), [[0xB0, 91, 10], [0xB0, 93, 20]])
-        self.assertEqual(len(mr.sampler_fx_messages(0, 0, None)), 32)
         self.assertEqual(mr.sampler_fx_messages(None, 20, 0), [[0xB0, 93, 20]])
-        self.assertEqual(len(mr.sampler_fx_messages(None, None, None)), 0)
+        self.assertEqual(mr.sampler_fx_messages(None, None, 0), [])
 
 
 class RouterAppliesSamplerFx(DaemonCase):

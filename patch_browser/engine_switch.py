@@ -149,6 +149,12 @@ def _appliance_home(env: Mapping[str, str]) -> Path:
     return Path.home()
 
 
+def appliance_home(env: Mapping[str, str] | None = None) -> Path:
+    """The appliance user's home: the one rule for where per-device state lives,
+    shared with every other store that must be found by a root caller too."""
+    return _appliance_home(os.environ if env is None else env)
+
+
 def resolve_off_file(env: Mapping[str, str] | None = None) -> Path:
     env = os.environ if env is None else env
     if env.get("MPE_ENGINES_OFF_FILE"):

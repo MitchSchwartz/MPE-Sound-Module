@@ -49,7 +49,8 @@ SYSTEM_SF_DIRS = (Path("/usr/share/sounds/sf2"), Path("/usr/share/sounds/sf3"))
 SF_SUFFIXES = (".sf2", ".sf3")
 MAX_LISTED = 300
 
-CHOICE_FILE = Path.home() / ".patch_browser_sampler_soundfont"
+CHOICE_FILE = (Path(os.environ["MPE_SAMPLER_SF2_CHOICE"]) if os.environ.get("MPE_SAMPLER_SF2_CHOICE")
+               else engine_switch.appliance_home() / ".patch_browser_sampler_soundfont")
 
 SURGE_LABEL = "SURGE"
 SAMPLER_LABEL = "SAMPLER"

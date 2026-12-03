@@ -92,7 +92,7 @@ class SamplerConfig:
 
     enabled: bool = False
     sources: tuple[str, ...] = ()
-    channel: int | None = DEFAULT_SAMPLER_CHANNEL
+    channel: int = DEFAULT_SAMPLER_CHANNEL
     soundfont: str = DEFAULT_SAMPLER_SF2
     #: The selected preset is a drum kit (`soundfont_presets.is_drum_kit`), so
     #: no swell. Set by the daemon when the choice file changes, like routes.
@@ -125,7 +125,7 @@ class SamplerConfig:
         )
 
 
-def _parse_channel(spec: str | None) -> int | None:
+def _parse_channel(spec: str | None) -> int:
     """1-16 -> 0-15; unset, empty or invalid is the default channel. Never "no
     rewrite": a controller's own member channels would land on the engine's
     percussion channel, and the sound is chosen by preset, not by channel."""
@@ -198,29 +198,23 @@ CC_BANK_MSB = 0
 CC_BANK_LSB = 32
 
 
-def sampler_preset_messages(bank: int, program: int, channel: int | None) -> list[list[int]]:
-    """Bank select then program change on the sampler's channel, or on all
-    sixteen when sources keep their own (MPE member channels)."""
-    channels = range(16) if channel is None else (channel,)
-    out: list[list[int]] = []
-    for ch in channels:
-        out.append([0xB0 | ch, CC_BANK_MSB, min(bank >> 7, 127)])
-        out.append([0xB0 | ch, CC_BANK_LSB, bank & 127])
-        out.append([0xC0 | ch, program & 127])
-    return out
+def sampler_preset_messages(bank: int, program: int, channel: int) -> list[list[int]]:
+    """Bank select then program change on the sampler's one channel."""
+    return [
+        [0xB0 | channel, CC_BANK_MSB, min(bank >> 7, 127)],
+        [0xB0 | channel, CC_BANK_LSB, bank & 127],
+        [0xC0 | channel, program & 127],
+    ]
 
 
-def sampler_fx_messages(reverb: int | None, chorus: int | None, channel: int | None) -> list[list[int]]:
-    """The reverb and chorus sends on the sampler's channel, or on all sixteen
-    when sources keep their own (MPE member channels). An amount of None is an
-    effect the mod wheel owns: nothing is sent for it."""
-    channels = range(16) if channel is None else (channel,)
+def sampler_fx_messages(reverb: int | None, chorus: int | None, channel: int) -> list[list[int]]:
+    """The reverb and chorus sends on the sampler's channel. An amount of None
+    is an effect the mod wheel owns: nothing is sent for it."""
     out: list[list[int]] = []
-    for ch in channels:
-        if reverb is not None:
-            out.append([0xB0 | ch, CC_REVERB, reverb])
-        if chorus is not None:
-            out.append([0xB0 | ch, CC_CHORUS, chorus])
+    if reverb is not None:
+        out.append([0xB0 | channel, CC_REVERB, reverb])
+    if chorus is not None:
+        out.append([0xB0 | channel, CC_CHORUS, chorus])
     return out
 
 
@@ -238,12 +232,11 @@ def sampler_all_notes_off_messages(*, reset_expression: bool = False) -> list[li
     return out
 
 
-def sampler_expression_reset_messages(channel: int | None) -> list[list[int]]:
-    """Expression back to full on the sampler's channel (every channel when
-    sources keep their own). A (re)connected engine may still hold the last
-    swell level, and a drum kit never sends CC 11 to correct it."""
-    channels = range(16) if channel is None else (channel,)
-    return [[0xB0 | ch, CC_EXPRESSION, 127] for ch in channels]
+def sampler_expression_reset_messages(channel: int) -> list[list[int]]:
+    """Expression back to full on the sampler's channel. A (re)connected engine
+    may still hold the last swell level, and a drum kit never sends CC 11 to
+    correct it."""
+    return [[0xB0 | channel, CC_EXPRESSION, 127]]
 
 
 class SamplerSwell:
