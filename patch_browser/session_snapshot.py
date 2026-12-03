@@ -354,13 +354,14 @@ def build_engines(*, path: Path | None = None) -> dict[str, Any]:
 
 
 def expected_state(unit: str, decisions: dict[str, engine_switch.Decision]) -> str | None:
-    """`running` or `off` for a unit an engine owns; None for every other unit.
+    """`running` or the authority's own off decision for a unit an engine owns;
+    None for every other unit.
     `idle` for a device-gated unit whose device is absent: udev starts it with
     the device, so it is not expected running without one."""
     for engine, units in engine_switch.UNITS.items():
         if unit in units:
             if decisions[engine] is not engine_switch.Decision.RUN:
-                return "off"
+                return decisions[engine].value
             if unit == "mpe-looper-session" and apc_present() is False:
                 return "idle"
             return "running"

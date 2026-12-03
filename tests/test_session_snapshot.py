@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from patch_browser import session_snapshot
+from patch_browser import engine_switch, session_snapshot
 from patch_browser.session_snapshot import (
     SCHEMA_VERSION,
     STALE_THRESHOLD_S,
@@ -142,8 +142,16 @@ class EngineStatusTests(unittest.TestCase):
     def test_an_engine_unit_is_expected_off_when_the_owner_switched_it_off(self) -> None:
         services = self.services("looper=off\nsampler=off\n")
         for unit in ("mpe-sooperlooper", "mpe-looper-session", "mpe-sampler"):
-            self.assertEqual(services[unit]["expected"], "off", unit)
+            self.assertEqual(services[unit]["expected"], "off-owner", unit)
         self.assertEqual(services["mpe-sooperlooper"]["active"], "inactive")
+
+    def test_an_engine_the_unit_does_not_have_is_not_the_owners_choice(self) -> None:
+        self.owner.write_text("sampler=on\n")
+        decisions = {n: engine_switch.decide(n, self.owner, {}) for n in engine_switch.ENGINES}
+        with mock.patch.object(session_snapshot, "apc_present", return_value=True):
+            services = build_services(unit_active=lambda _u: False, unit_enabled=lambda _u: "enabled",
+                                      decisions=decisions)
+        self.assertEqual(services["mpe-sampler"]["expected"], "off-unprovisioned")
 
     def test_an_engine_unit_is_expected_running_when_on(self) -> None:
         services = self.services("looper=on\nsampler=on\n")
@@ -176,7 +184,7 @@ class EngineStatusTests(unittest.TestCase):
         finally:
             self.owner.chmod(0o600)
         self.assertTrue(block["looper"]["stale"])
-        self.assertEqual(block["looper"]["decision"], "off-owner", "the default: no readable choice")
+        self.assertEqual(block["looper"]["decision"], "run", "present but unreadable: left on, not defaulted off")
 
     def test_the_snapshot_carries_the_engines_block(self) -> None:
         snap = build_snapshot(now=1000.0, run=self.dir, seq=1, unit_active=lambda _u: True,

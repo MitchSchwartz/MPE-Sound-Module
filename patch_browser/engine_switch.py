@@ -16,8 +16,19 @@ Inputs
 Not this question: whether an APC is plugged in (`apc_presence`), and the
 `MPE_LOOPER_ENABLED` guard (a different thing, shown as `guard=`).
 
-A file that cannot be read, a garbled line or an unknown name is "no owner
-choice", so the defaults apply. Nothing here raises into a caller.
+A garbled line or an unknown name is "no owner choice", so the defaults apply.
+A file that exists but cannot be read leaves the engine on (fail-open) and says
+so on stderr. Nothing here raises into a caller.
+
+Published answer
+  Shell loops cannot afford a fork per cycle and must not carry the rules, so
+  this module PUBLISHES its resolved decisions (`publish`): one
+  `engine=run|off-owner|off-unprovisioned` line per engine in
+  `engines.state` under the run directory, written atomically whenever the
+  owner's choice is set and whenever the authority is asked from the command
+  line (the unit gate does that at every engine start and at boot). A reader of
+  that file applies no default, grammar or provisioning rule of its own, and an
+  absent or unreadable file means "run" (fail-open) and "unknown" in status.
 
 The switch file lives in the appliance user's home, resolved from the account
 rather than `$HOME`, so units that run as root read the same file the touch UI
@@ -92,6 +103,7 @@ EXIT_OFF = 10
 EXIT_ERROR = 2
 
 _FILE_NAME = ".patch_browser_engines_off"
+_PUBLISHED_NAME = "engines.state"
 _APPLIANCE_ENV = "/etc/mpe/mpe.env"
 _USER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 
@@ -127,15 +139,31 @@ def resolve_off_file(env: Mapping[str, str] | None = None) -> Path:
 OFF_FILE = resolve_off_file()
 
 
+def resolve_published_file(env: Mapping[str, str] | None = None) -> Path:
+    env = os.environ if env is None else env
+    if env.get("MPE_ENGINES_STATE_FILE"):
+        return Path(env["MPE_ENGINES_STATE_FILE"])
+    return Path(env.get("MPE_RUN_DIR") or "/run/mpe") / _PUBLISHED_NAME
+
+
+def _read_owner_file(path: Path | None) -> tuple[str, bool]:
+    """(text, unreadable). Absent is ("", False): no choice made. A file that is
+    there but cannot be read is ("", True): the owner may well have chosen."""
+    target = path or OFF_FILE
+    try:
+        return target.read_text(encoding="utf-8"), False
+    except FileNotFoundError:
+        return "", False
+    except (OSError, UnicodeDecodeError):
+        return "", True
+
+
 def owner_choices(path: Path | None = None) -> dict[str, str]:
     """Engine -> `on`/`off` for the engines the file has a valid line for.
 
     `engine=on|off`, or a bare `engine` (the legacy form) meaning off. Later
     lines win. Anything else on a line is ignored."""
-    try:
-        text = (path or OFF_FILE).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return {}
+    text, _ = _read_owner_file(path)
     choices: dict[str, str] = {}
     for raw in text.split("\n"):
         line = raw.strip(" \t\r")
@@ -151,8 +179,19 @@ def owner_choices(path: Path | None = None) -> dict[str, str]:
 
 
 def owner_choice(engine: str, path: Path | None = None) -> str:
-    """The owner's switch for an engine, or its default when there is none."""
-    return owner_choices(path).get(engine, DEFAULTS[engine])
+    """The owner's switch for an engine, or its default when there is none.
+
+    A file that is there but unreadable is not "no choice": the engine is left
+    ON, as the fail-open gate intends, so a restore that left the file
+    unreadable cannot turn a running engine off silently."""
+    _, unreadable = _read_owner_file(path)
+    choices = {} if unreadable else owner_choices(path)
+    if engine in choices:
+        return choices[engine]
+    if unreadable:
+        print(f"engine_switch: owner file unreadable, leaving {engine} on", file=sys.stderr)
+        return ON
+    return DEFAULTS[engine]
 
 
 def provisioned(engine: str, env: Mapping[str, str] | None = None) -> bool:
@@ -225,6 +264,31 @@ def set_off(engine: str, off: bool, path: Path | None = None) -> None:
     except Exception:
         Path(tmp).unlink(missing_ok=True)
         raise
+    if path is None:
+        publish()
+
+
+def publish(state_path: Path | None = None, owner_path: Path | None = None,
+            env: Mapping[str, str] | None = None) -> bool:
+    """Write every engine's resolved decision where shell readers look (atomic).
+    False when it could not be written: a reader then finds the old file or
+    none, and fails open. Never raises."""
+    target = state_path or resolve_published_file(env)
+    try:
+        body = "".join(f"{e}={decide(e, owner_path, env).value}\n" for e in ENGINES)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(body)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, target)
+        except Exception:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    except OSError:
+        return False
+    return True
 
 
 def start_order(engine: str) -> tuple[str, ...]:
@@ -258,7 +322,7 @@ def describe(engine: str, path: Path | None = None, env: Mapping[str, str] | Non
 
 
 def main(argv: list[str]) -> int:
-    usage = "usage: engine_switch (check <engine> | show | set <engine> on|off | units <engine> | off-units | apply <engine> on|off)"
+    usage = "usage: engine_switch (check <engine> | provisioned <engine> | show | set <engine> on|off | units <engine> | off-units | apply <engine> on|off)"
     if not argv:
         print(usage, file=sys.stderr)
         return EXIT_ERROR
@@ -266,9 +330,13 @@ def main(argv: list[str]) -> int:
     try:
         if cmd == "check" and len(rest) == 1:
             info = describe(rest[0])
+            publish()
             print(f"engine={info['engine']} decision={info['decision']} reason={info['reason']}")
             return EXIT_RUN if info["decision"] == Decision.RUN.value else EXIT_OFF
+        if cmd == "provisioned" and len(rest) == 1:
+            return EXIT_RUN if provisioned(rest[0]) else EXIT_OFF
         if cmd == "show" and not rest:
+            publish()
             for engine in ENGINES:
                 info = describe(engine)
                 print(f"{engine}={info['decision']} source={info['source']}")
@@ -286,7 +354,8 @@ def main(argv: list[str]) -> int:
                         return code
             return EXIT_RUN
         if cmd == "off-units" and not rest:
-            print("\n".join(u for e in ENGINES if decide(e) is not Decision.RUN for u in start_order(e)))
+            print("\n".join(f"{u}\t{describe(e)['reason']}" for e in ENGINES
+                             if decide(e) is not Decision.RUN for u in start_order(e)))
             return EXIT_RUN
         if cmd == "units" and len(rest) == 1 and rest[0] in ENGINES:
             print("\n".join(start_order(rest[0])))

@@ -24,6 +24,8 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && 
 source "$SCRIPT_DIR/lib/paths.sh"
 # shellcheck source=lib/audio-engine.sh
 source "$SCRIPT_DIR/lib/audio-engine.sh"
+# shellcheck source=lib/engine-switch-check.sh
+source "$SCRIPT_DIR/lib/engine-switch-check.sh"
 
 EXPLAIN=false
 [ "${1:-}" = "--explain" ] && EXPLAIN=true
@@ -157,7 +159,7 @@ for entry in "${UNITS[@]}"; do
 
     case "$gate" in
         engine:*)
-            if mpe_engine_off "${gate#engine:}"; then
+            if mpe_engine_switched_off "${gate#engine:}"; then
                 log "$unit: ${gate#engine:} is switched off — not restarting"
                 printf 'unit.%s=off\n' "$unit" >>"$RESULT_FILE"
                 continue

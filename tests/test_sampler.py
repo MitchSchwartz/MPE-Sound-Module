@@ -603,10 +603,38 @@ class StartSamplerScript(unittest.TestCase):
         text = (REPO / "scripts" / "install-units.sh").read_text()
         self.assertIn("    mpe-sampler\n", text.split("DISABLED=(")[0])
 
-    def test_the_router_wrapper_does_not_idle_out_when_only_a_sampler_is_attached(self):
-        text = (REPO / "scripts" / "start-mpe-pressure-remap.sh").read_text()
-        self.assertIn("mpe_engine_off sampler", text)
-        self.assertNotIn("MPE_SAMPLER", text)
+    def run_wrapper(self, *, sampler_env: str, owner: str | None, classic: str = "0"):
+        """Run the real wrapper with no ROLI on the bus. The router it would
+        exec is a stub that says so."""
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "lsusb").write_text("#!/bin/sh\nexit 0\n")
+        (bin_dir / "lsusb").chmod(0o755)
+        fake = tmp / "repo" / "scripts"
+        fake.mkdir(parents=True)
+        (fake / "mpe-pressure-remap.py").write_text("print('ROUTER STARTED')\n")
+        owner_file = tmp / "owner"
+        if owner is not None:
+            owner_file.write_text(owner)
+        env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp), "MPE_MODULE_REPO": str(tmp / "repo"),
+               "MPE_ENGINES_OFF_FILE": str(owner_file), "MPE_ROUTE_CLASSIC": classic,
+               "MPE_ENGINES_STATE_FILE": str(tmp / "none")}
+        if sampler_env:
+            env["MPE_SAMPLER"] = sampler_env
+        return subprocess.run(["bash", str(REPO / "scripts" / "start-mpe-pressure-remap.sh")], env=env,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_the_router_runs_with_only_a_sampler_attached_whatever_the_owner_switch_says(self):
+        for owner in (None, "sampler=on\n", "sampler=off\n"):
+            p = self.run_wrapper(sampler_env="1", owner=owner)
+            self.assertIn("ROUTER STARTED", p.stdout, f"{owner!r}: {p.stdout}{p.stderr}")
+
+    def test_the_router_idles_out_only_when_the_unit_has_no_sampler_at_all(self):
+        p = self.run_wrapper(sampler_env="", owner=None)
+        self.assertNotIn("ROUTER STARTED", p.stdout)
+        self.assertIn("idle exit 0", p.stdout)
+        self.assertEqual(p.returncode, 0)
 
 
 if __name__ == "__main__":

@@ -79,11 +79,11 @@ class FileFormat(unittest.TestCase):
         self.assertEqual(sw.owner_choices(self.path), {"sampler": "off"})
 
     def test_junk_is_no_choice(self):
-        self.path.write_bytes(b"bogus\nlooper=maybe\nsampler==on\n\xff\xfe\n")
+        self.path.write_text("bogus\nlooper=maybe\nsampler==on\n")
         self.assertEqual(sw.owner_choices(self.path), {})
         self.assertEqual(sw.owner_choice("looper", self.path), "off")
 
-    def test_an_unreadable_file_is_no_choice(self):
+    def test_an_absent_or_unreadable_file_names_no_choice(self):
         self.assertEqual(sw.owner_choices(self.path), {})
         self.path.mkdir()
         self.assertEqual(sw.owner_choices(self.path), {})
@@ -183,103 +183,156 @@ def files_matching(pattern: str) -> set[str]:
 STATE_COPIERS = {"scripts/library-snapshot-settings.sh"}
 
 
+#: Files that may name the published answer: the authority writes it, the shell
+#: loop reader reads it, the router wrapper's sibling libs never touch it.
+PUBLISHED_READERS = {"patch_browser/engine_switch.py", "scripts/lib/audio-engine.sh"}
+
+
 class SingleDecisionSite(unittest.TestCase):
-    def test_only_the_authority_and_its_shell_reader_name_the_switch_file(self):
+    """The authority is the only place a rule lives. Each test names one piece
+    of rule logic and refuses it anywhere else, so a second implementation (or
+    a parity test between two) cannot come back unnoticed."""
+
+    def test_only_the_authority_names_the_switch_file(self):
         found = files_matching(r"patch_browser_engines_off")
-        self.assertEqual(found - STATE_COPIERS,
-                         {"patch_browser/engine_switch.py", "scripts/lib/audio-engine.sh"})
+        self.assertEqual(found - STATE_COPIERS, {"patch_browser/engine_switch.py"})
 
     def test_only_the_authority_tests_the_provisioning_flag(self):
         found = files_matching(r"""(?:["']|\$\{?)MPE_SAMPLER(?![A-Za-z0-9_])""")
-        readers = {"patch_browser/engine_switch.py", "scripts/lib/audio-engine.sh"}
-        self.assertEqual(found, readers | self.TEMPORARY)
+        self.assertEqual(found, {"patch_browser/engine_switch.py"})
 
-    #: Named and temporary: each leaves with the task that migrates it.
-    TEMPORARY: set[str] = set()
+    def test_only_the_authority_and_the_loop_reader_name_the_published_file(self):
+        self.assertEqual(files_matching(r"engines\.state|MPE_ENGINES_STATE_FILE"), PUBLISHED_READERS)
+
+    def test_nothing_else_spells_the_decision_words_or_the_choice_grammar(self):
+        """`off-owner`, `off-unprovisioned`, a default of on or off, and the
+        `on|off` line grammar are rules. The loop reader sees only `off-*`."""
+        found = files_matching(r"off-owner|off-unprovisioned|choice=(?:on|off)|engine_switch\.(?:DEFAULTS|RULES)|sw\.(?:DEFAULTS|RULES)")
+        self.assertEqual(found, {"patch_browser/engine_switch.py"})
+
+    def test_the_guard_refuses_a_second_decision_site(self):
+        """Mutation: each planted rule is caught by the scan above."""
+        planted = {
+            "bash default": 'case "$name" in sampler) choice=on ;; looper) choice=off ;; esac',
+            "bash provisioning": 'sampler="${MPE_SAMPLER:-0}"',
+            "bash file": 'f="$HOME/.patch_browser_engines_off"',
+            "python decision": 'if choice == "off-owner": pass',
+        }
+        patterns = (r"patch_browser_engines_off", r"""(?:["']|\$\{?)MPE_SAMPLER(?![A-Za-z0-9_])""",
+                    r"off-owner|off-unprovisioned|choice=(?:on|off)|engine_switch\.(?:DEFAULTS|RULES)|sw\.(?:DEFAULTS|RULES)")
+        for label, line in planted.items():
+            self.assertTrue(any(re.search(p, line) for p in patterns), label)
 
     def test_the_scan_finds_what_it_should_find(self):
         """Positive control: a scan that finds nothing would pass everything above."""
-        self.assertIn("scripts/lib/audio-engine.sh", files_matching(r"MPE_SAMPLER"))
+        self.assertIn("scripts/lib/audio-engine.sh", files_matching(r"engines\.state"))
         self.assertIn("patch_browser/engine_switch.py", files_matching(r"patch_browser_engines_off"))
 
 
-# --- the shell reader answers what the authority answers -------------------------
+# --- the published answer ---------------------------------------------------------
 
-FILE_CONTENTS = {
-    "v2 off": b"sampler=off\nlooper=off\n",
-    "v2 on": b"sampler=on\nlooper=on\n",
-    "v2 mixed": b"sampler=off\nlooper=on\n",
-    "legacy bare names": b"sampler\nlooper\n",
-    "legacy sampler only": b"sampler\n",
-    "crlf": b"sampler=off\r\nlooper=on\r\n",
-    "blank lines": b"\n\nlooper=on\n\n\nsampler=off\n\n",
-    "padding": b"  looper = on  \n\tsampler\t=\toff\n",
-    "last line wins": b"looper=on\nlooper=off\nsampler=off\nsampler=on\n",
-    "garbage": b"bogus\nlooper=maybe\nsampler==off\n#looper=on\n\xff\n",
-    "garbage then a valid line": b"looper=maybe\nlooper=on\n",
-    "no trailing newline": b"looper=on",
-    "bare name no newline": b"sampler",
-    "empty": b"",
-}
-ENVS = {"provisioned": {"MPE_SAMPLER": "1"}, "unprovisioned": {}, "zero": {"MPE_SAMPLER": "0"}, "blank": {"MPE_SAMPLER": " "}}
-
-
-def bash_off(engine: str, path: Path, env: dict[str, str]) -> bool:
+def bash_off(engine: str, state: Path) -> bool:
     script = f'source "{REPO}/scripts/lib/audio-engine.sh"; mpe_engine_off {engine}'
-    run_env = {"PATH": os.environ["PATH"], "MPE_ENGINES_OFF_FILE": str(path), **env}
+    run_env = {"PATH": os.environ["PATH"], "MPE_ENGINES_STATE_FILE": str(state)}
     return subprocess.run(["bash", "-c", script], env=run_env, capture_output=True, timeout=30).returncode == 0
 
 
-class ShellReaderParity(unittest.TestCase):
+class PublishedAnswer(unittest.TestCase):
+    """The authority publishes; the shell loop reader only reads."""
+
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.path = self.dir / "engines"
+        self.owner = self.dir / "engines"
+        self.state = self.dir / "run" / "engines.state"
 
-    def agree(self, label, env):
-        for engine in sw.ENGINES:
-            wanted = sw.decide(engine, self.path, env) is not D.RUN
-            self.assertEqual(bash_off(engine, self.path, env), wanted, f"{label} / {engine} / {env}")
+    def test_publish_writes_one_resolved_decision_per_engine(self):
+        sw.set_off("looper", True, self.owner)
+        self.assertTrue(sw.publish(self.state, self.owner, {"MPE_SAMPLER": "1"}))
+        self.assertEqual(self.state.read_text().split(), ["sampler=run", "looper=off-owner"])
+        self.assertTrue(sw.publish(self.state, self.owner, {}))
+        self.assertEqual(self.state.read_text().split(), ["sampler=off-unprovisioned", "looper=off-owner"])
 
-    def test_every_file_content_and_provisioning_agrees(self):
-        for label, content in FILE_CONTENTS.items():
-            self.path.write_bytes(content)
-            for env in ENVS.values():
-                self.agree(label, env)
+    def test_setting_the_owner_choice_publishes(self):
+        with mock.patch.object(sw, "OFF_FILE", self.owner), mock.patch.dict(
+                os.environ, {"MPE_ENGINES_STATE_FILE": str(self.state), "MPE_SAMPLER": "1"}):
+            sw.set_off("looper", False)
+            self.assertIn("looper=run", self.state.read_text())
+            sw.set_off("looper", True)
+            self.assertIn("looper=off-owner", self.state.read_text())
 
-    def test_an_absent_file_agrees(self):
-        for env in ENVS.values():
-            self.agree("absent", env)
+    def test_asking_the_command_line_publishes(self):
+        env = {"PATH": os.environ["PATH"], "MPE_ENGINES_OFF_FILE": str(self.owner),
+               "MPE_ENGINES_STATE_FILE": str(self.state), "MPE_SAMPLER": "1"}
+        subprocess.run([sys.executable, "-I", str(REPO / "patch_browser" / "engine_switch.py"), "check", "looper"],
+                       env=env, capture_output=True, timeout=30)
+        self.assertIn("looper=off-owner", self.state.read_text())
 
-    def test_an_unreadable_file_agrees(self):
-        self.path.write_bytes(b"sampler=off\nlooper=on\n")
-        self.path.chmod(0)
+    def test_an_unwritable_place_is_false_not_an_exception(self):
+        blocker = self.dir / "file"
+        blocker.write_text("x")
+        self.assertFalse(sw.publish(blocker / "engines.state", self.owner, {}))
+
+    def test_the_shell_reader_reports_what_was_published_and_nothing_else(self):
+        self.state.parent.mkdir()
+        for content, looper, sampler in (
+            ("sampler=run\nlooper=off-owner\n", True, False),
+            ("sampler=off-unprovisioned\nlooper=run\n", False, True),
+            ("sampler=run\nlooper=run\n", False, False),
+            ("looper=off-owner", True, False),
+        ):
+            self.state.write_text(content)
+            self.assertEqual(bash_off("looper", self.state), looper, content)
+            self.assertEqual(bash_off("sampler", self.state), sampler, content)
+
+    def test_absent_unreadable_or_odd_published_state_is_fail_open(self):
+        self.assertFalse(bash_off("looper", self.state), "absent")
+        self.state.parent.mkdir()
+        self.state.write_text("looper=off-owner\n")
+        self.state.chmod(0)
         try:
-            for env in ENVS.values():
-                self.agree("unreadable", env)
+            self.assertFalse(bash_off("looper", self.state), "unreadable")
         finally:
-            self.path.chmod(0o600)
+            self.state.chmod(0o600)
+        self.state.unlink()
+        self.state.mkdir()
+        self.assertFalse(bash_off("looper", self.state), "a directory")
+        self.state.rmdir()
+        for junk in ("looper=maybe\n", "looper=off\n", "bogus\n", "looper=\n", "\xff\n"):
+            self.state.write_text(junk, errors="surrogateescape")
+            self.assertFalse(bash_off("looper", self.state), junk)
 
-    def test_a_directory_in_the_files_place_agrees(self):
-        self.path.mkdir()
-        self.agree("directory", {"MPE_SAMPLER": "1"})
-
-    def test_an_unknown_engine_is_not_off_in_the_shell(self):
-        self.assertFalse(bash_off("bogus", self.path, {}))
-
-    def test_a_root_unit_reads_the_appliance_users_file_not_its_own_home(self):
-        home = self.dir / "appliance"
-        home.mkdir()
-        (home / ".patch_browser_engines_off").write_text("looper=on\n")
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.dir / "root"), "MPE_HOME": str(home)}
-        script = f'source "{REPO}/scripts/lib/audio-engine.sh"; mpe_engine_off looper && echo off || echo on'
-        out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=30)
-        self.assertEqual(out.stdout.strip(), "on")
+    def test_the_shell_reader_applies_no_rule_of_its_own(self):
+        """The owner's file says off and nothing was published: the loop reader
+        does not go and look, it fails open."""
+        self.owner.write_text("looper=off\n")
+        run_env = {"PATH": os.environ["PATH"], "MPE_ENGINES_OFF_FILE": str(self.owner),
+                   "MPE_ENGINES_STATE_FILE": str(self.state), "MPE_SAMPLER": ""}
+        script = f'source "{REPO}/scripts/lib/audio-engine.sh"; mpe_engine_off looper && echo off || echo run'
+        out = subprocess.run(["bash", "-c", script], env=run_env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.stdout.strip(), "run")
 
     def test_the_shell_reader_forks_nothing(self):
         text = (REPO / "scripts" / "lib" / "audio-engine.sh").read_text()
         body = text.split("mpe_engine_off() {", 1)[1].split("\n}\n", 1)[0]
         for fork in ("$(", "`", "| grep", "| tr", "grep ", "cat ", "sed ", "awk ", "cut "):
             self.assertNotIn(fork, body)
+
+    def test_the_unreadable_owner_file_leaves_the_engine_on(self):
+        self.owner.write_bytes(b"looper=off\n")
+        self.owner.chmod(0)
+        try:
+            if os.access(self.owner, os.R_OK):
+                self.skipTest("root reads everything")
+            self.assertEqual(sw.owner_choice("looper", self.owner), "on")
+            self.assertIs(sw.decide("looper", self.owner, {}), D.RUN)
+        finally:
+            self.owner.chmod(0o600)
+        self.owner.unlink()
+        self.assertEqual(sw.owner_choice("looper", self.owner), "off", "absent is the default, not a failure")
+
+    def test_a_file_with_bad_encoding_leaves_the_engine_on_too(self):
+        self.owner.write_bytes(b"\xff\xfelooper=off\n")
+        self.assertEqual(sw.owner_choice("looper", self.owner), "on")
 
 
 # --- the gate is fail-open ---------------------------------------------------------
@@ -444,27 +497,33 @@ class DeployedVersionReadsTheAuthority(unittest.TestCase):
         (self.bin / "systemctl").chmod(0o755)
         self.file = self.dir / "engines"
 
-    def run_script(self, content):
+    def run_script(self, content, sampler="1"):
         self.file.write_text(content)
         env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "MPE_MODULE_REPO": str(self.repo),
-               "MPE_ENGINES_OFF_FILE": str(self.file), "MPE_SAMPLER": "1",
+               "MPE_ENGINES_OFF_FILE": str(self.file), "MPE_SAMPLER": sampler,
                "MPE_UNITS": "mpe-sooperlooper mpe-looper-session mpe-sampler"}
         return subprocess.run(["bash", str(REPO / "scripts" / "deployed-version.sh")], env=env,
                               capture_output=True, text=True, timeout=30)
 
     def test_units_of_an_off_engine_read_off_by_owner_and_are_not_a_mismatch(self):
         p = self.run_script("looper=off\nsampler=on\n")
-        self.assertIn("(off by owner)", p.stdout)
-        self.assertEqual(p.stdout.count("(off by owner)"), 2, "engine and session")
+        self.assertIn("(switched off by owner)", p.stdout)
+        self.assertEqual(p.stdout.count("(switched off by owner)"), 2, "engine and session")
         self.assertIn("(not active)", p.stdout, "the sampler is on but inactive: that IS a mismatch")
         self.assertEqual(p.returncode, 1)
 
+    def test_a_unit_without_the_sampler_reads_not_provisioned_not_off_by_owner(self):
+        p = self.run_script("looper=on\nsampler=on\n", sampler="")
+        self.assertIn("(not provisioned on this unit)", p.stdout)
+        self.assertEqual(p.stdout.count("(not provisioned on this unit)"), 1)
+        self.assertNotIn("(switched off by owner)", p.stdout)
+
     def test_everything_off_is_clean(self):
         p = self.run_script("looper=off\nsampler=off\n")
-        self.assertEqual(p.stdout.count("(off by owner)"), 3)
+        self.assertEqual(p.stdout.count("(switched off by owner)"), 3)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_an_engine_that_should_run_and_does_not_still_fails(self):
         p = self.run_script("looper=on\nsampler=on\n")
         self.assertEqual(p.returncode, 1)
-        self.assertNotIn("(off by owner)", p.stdout)
+        self.assertNotIn("(switched off by owner)", p.stdout)

@@ -25,7 +25,7 @@
 #                          restore. A unit that was not running stays stopped.
 #   mpe_measure_require_engine ENGINE
 #                          return non-zero, with a message, when the authority
-#                          (mpe_engine_off, audio-engine.sh) says ENGINE should not
+#                          (mpe_engine_switched_off, engine-switch-check.sh) says ENGINE should not
 #                          run. The engine units' gate skips them silently, so a run
 #                          that assumes a looper would otherwise measure a stack
 #                          without one and call it the looper's number.
@@ -33,6 +33,9 @@
 #                          the registered functions. Idempotent.
 #
 # MPE_MEASURE_ENV_FILE overrides the target (tests point it at a temp file).
+
+# shellcheck source=engine-switch-check.sh
+source "${BASH_SOURCE[0]%/*}/engine-switch-check.sh"
 
 MPE_MEASURE_ENV_FILE="${MPE_MEASURE_ENV_FILE:-/etc/mpe/mpe.env}"
 MPE_ENV_LAST_CHANGED=0
@@ -44,7 +47,7 @@ _MPE_ENV_RESTORE_FNS=()
 
 mpe_measure_require_engine() {
     local engine="${1:?engine required}"
-    if mpe_engine_off "$engine"; then
+    if mpe_engine_switched_off "$engine"; then
         echo "ERROR: the $engine is switched off, so its units will not start and this run" >&2
         echo "       would not measure it. Switch it on first: mpe $engine on" >&2
         return 1

@@ -379,15 +379,31 @@ class GateScript(unittest.TestCase):
             text = (REPO / "config" / f"{unit}.service").read_text()
             self.assertIn(f"ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh {engine}", text, unit)
 
-    def test_the_watchdog_prefilter_does_not_fork_python_for_a_switched_off_looper(self):
-        text = (REPO / "scripts" / "surge-watchdog.sh").read_text()
-        self.assertIn("mpe_engine_off looper || units+=(mpe-sooperlooper.service)", text)
-        sw.set_off("looper", True, self.file)
-        script = (f'source "{REPO}/scripts/lib/audio-engine.sh"; '
-                  f'MPE_ENGINES_OFF_FILE="{self.file}"; mpe_engine_off looper && echo off')
-        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                             env={"PATH": os.environ["PATH"], "HOME": str(self.file.parent)})
-        self.assertIn("off", out.stdout)
+    def prefilter_units(self, published: str | None) -> list[str]:
+        """Run the watchdog's real pre-filter against a stub `systemctl` and
+        return the units it asked about."""
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir()
+        log = tmp / "asked"
+        (bin_dir / "systemctl").write_text(f'#!/bin/sh\nshift\necho "$@" > "{log}"\nfor u in "$@"; do echo active; done\n')
+        (bin_dir / "systemctl").chmod(0o755)
+        state = tmp / "engines.state"
+        if published is not None:
+            state.write_text(published)
+        script = (f'source "{REPO}/scripts/surge-watchdog.sh"; _reconcile_looper_units_if_needed')
+        subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
+                       env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp), "MPE_ENGINES_STATE_FILE": str(state),
+                            "MPE_MODULE_REPO": str(REPO), "MPE_RUN_DIR": str(tmp)})
+        return log.read_text().split()
+
+    def test_the_watchdog_prefilter_skips_a_switched_off_looper_without_forking_python(self):
+        self.assertEqual(self.prefilter_units("sampler=run\nlooper=off-owner\n"), ["sl-watchdog.service"])
+
+    def test_the_watchdog_prefilter_checks_the_looper_engine_when_it_runs_or_is_unknown(self):
+        both = ["sl-watchdog.service", "mpe-sooperlooper.service"]
+        self.assertEqual(self.prefilter_units("sampler=run\nlooper=run\n"), both)
+        self.assertEqual(self.prefilter_units(None), both, "nothing published: fail-open")
 
 
 class LooperReconcile(unittest.TestCase):
