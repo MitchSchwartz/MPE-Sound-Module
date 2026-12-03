@@ -232,3 +232,27 @@ class Scanning(CatalogCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InstrumentIsDecidedOnce(CatalogCase):
+    """Q9: a preset's instrument is the scan's decision; enriching a row later
+    (a Set instrument, an undo) does not decide it again from the font."""
+
+    def test_enriching_does_not_depend_on_reading_the_font_again(self):
+        font = gm(self.fonts / "Zeta.sf2")
+        cat = self.catalog()
+        row = next(r for r in cat.get_patches_in_folder("Zeta", ()) if r["name"] == "Prog 2")
+        font.unlink()
+        cat.metadata_index.enrich_patch(row)
+        self.assertEqual(row["instrument_primary"], "piano")
+
+    def test_an_undone_override_returns_to_the_presets_own_instrument(self):
+        gm(self.fonts / "Zeta.sf2")
+        cat = self.catalog()
+        row = next(r for r in cat.get_patches_in_folder("Zeta", ()) if r["name"] == "Grand")
+        cat.metadata_index.set_user_instrument(row["stable_key"], "pad", patch=row)
+        cat.metadata_index.enrich_patch(row)
+        self.assertEqual(row["instrument_primary"], "pad")
+        cat.metadata_index.set_user_instrument(row["stable_key"], [], patch=row)
+        cat.metadata_index.enrich_patch(row)
+        self.assertEqual(row["instrument_primary"], "piano")

@@ -43,25 +43,26 @@ def default_metadata_path() -> Path:
 
 
 class SamplerMetadataIndex(PatchMetadataIndex):
-    """User instrument rows only. With no row, the instrument is the preset's own
-    (`instrument_for`), not the Surge name-and-folder heuristic `enrich_patch`
-    would otherwise apply."""
+    """User instrument rows only. With no row, the instrument is the preset's own,
+    decided once at the scan (`note_own`, from `preset_item`'s `instrument_for`),
+    not the Surge name-and-folder heuristic `enrich_patch` would otherwise apply.
+    `instruments_for_patch` is the one place the choice is made: the scan asks it
+    too."""
 
     def reload(self) -> None:
         self._baseline = {}
         self._user = {}
+        self._own: dict[str, str] = {}
         if self.user_path.exists():
             self._user = load_metadata_file(self.user_path)
 
+    def note_own(self, item: dict) -> None:
+        """Keep the instrument a preset's item was built with (its own)."""
+        self._own[item["stable_key"]] = item["instrument_primary"]
+
     def instruments_for_patch(self, patch: dict) -> list[str]:
-        user = self.user_instrument(patch.get("stable_key"))
-        if user:
-            return [user]
-        presets = read_presets(Path(str(patch.get("path") or "")))
-        if not presets:
-            return ["other"]
-        preset = Preset(int(patch.get("bank", 0)), int(patch.get("program", 0)), str(patch.get("name", "")))
-        return [instrument_for(preset, presets)]
+        key = patch.get("stable_key")
+        return [self.user_instrument(key) or self._own.get(key, "other")]
 
 
 class SoundfontCatalog(CatalogFavoritesMixin):
@@ -126,11 +127,9 @@ class SoundfontCatalog(CatalogFavoritesMixin):
             for preset in presets:
                 item = preset_item(font=font, root=root, font_relpath=relpath, category=name,
                                    preset=preset, font_presets=presets)
-                # `preset_item` already filed it by its own program (once); only a
-                # Set instrument row overrides that.
-                user = self.metadata_index.user_instrument(item["stable_key"])
-                if user:
-                    item["instrument_primary"] = user
+                # `preset_item` filed it by its own program; a Set instrument row overrides that.
+                self.metadata_index.note_own(item)
+                item["instrument_primary"] = self.metadata_index.instruments_for_patch(item)[0]
                 by_key[item["stable_key"]] = item
                 rows.append(item)
                 fonts_of_name.setdefault(preset.name.casefold(), set()).add(str(font))
