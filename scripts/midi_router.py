@@ -54,6 +54,7 @@ from patch_browser.midi_routing import (  # noqa: E402
     device_display_name,
     device_key,
 )
+from patch_browser import engine_switch  # noqa: E402
 from patch_browser.pressure_midi import remap_midi_message  # noqa: E402
 from patch_browser.sampler_fx import CC_CHORUS, CC_REVERB  # noqa: E402
 
@@ -76,7 +77,8 @@ SAMPLER_CLIENT_NAME = "mpe-sampler"
 class SamplerConfig:
     """The sampler's settings, parsed once from the environment.
 
-    Off by default, and while off nothing in this module or the daemon
+    Whether it is on is `engine_switch`'s answer (the owner's switch and the
+    unit's provisioning), never decided here. While off nothing in this module or the daemon
     behaves differently: `is_sampler_source` is False for every port.
     `channel` is zero-based here (the env is 1-16, as a player counts): every
     sampler source is rewritten onto it, and which sound plays there is the
@@ -113,7 +115,7 @@ class SamplerConfig:
     def from_env(cls, env: Mapping[str, str] | None = None) -> "SamplerConfig":
         env = os.environ if env is None else env
         return cls(
-            enabled=env.get("MPE_SAMPLER", "0").strip() not in ("", "0"),
+            enabled=engine_switch.decide(engine_switch.ENGINE_SAMPLER, env=env) is engine_switch.Decision.RUN,
             sources=parse_extra_exclusions(env.get("MPE_SAMPLER_SOURCES")),
             channel=_parse_channel(env.get("MPE_SAMPLER_CHANNEL")),
             soundfont=(env.get("MPE_SAMPLER_SF2") or "").strip() or DEFAULT_SAMPLER_SF2,

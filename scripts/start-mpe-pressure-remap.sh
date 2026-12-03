@@ -18,12 +18,13 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && 
 source "$SCRIPT_DIR/lib/paths.sh"
 
 ROUTE_CLASSIC="${MPE_ROUTE_CLASSIC:-0}"
-SAMPLER="${MPE_SAMPLER:-0}"
+# shellcheck source=lib/audio-engine.sh
+source "$SCRIPT_DIR/lib/audio-engine.sh"
 
 # A sampler source is as good a reason to run as a classic keyboard: the
 # daemon waits for the device and routes it to FluidSynth, with no ROLI needed.
 if { [ "$ROUTE_CLASSIC" != "0" ] && [ -n "$ROUTE_CLASSIC" ]; } \
-        || { [ "$SAMPLER" != "0" ] && [ -n "$SAMPLER" ]; }; then
+        || ! mpe_engine_off sampler; then
     # Any controller will do, and the daemon waits for one rather than
     # exiting -- so blocking 15 s here for a ROLI that may never appear buys
     # nothing and delays a classic-only startup.

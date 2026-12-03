@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import heapq
+from dataclasses import replace
 import os
 import queue
 import signal
@@ -27,7 +28,7 @@ from patch_browser.midi_sync import (  # noqa: E402
     resolve_quantize_grid_ticks,
     should_schedule,
 )
-from patch_browser import engine_slots, sampler_fx  # noqa: E402
+from patch_browser import engine_slots, engine_switch, sampler_fx  # noqa: E402
 from patch_browser.soundfont_presets import is_drum_kit  # noqa: E402
 from patch_browser.midi_routing import (  # noqa: E402
     load_routes,
@@ -163,6 +164,7 @@ class PressureRemapDaemon:
         self._preset_stamp = engine_slots.choice_stamp()
         self._preset = engine_slots.sampler_preset()
         self._preset_dirty = True
+        self._sampler_switch = engine_switch.CachedDecision(engine_switch.ENGINE_SAMPLER)
         self._sampler_cfg = (
             SamplerConfig.from_env()
             .with_routes(load_routes())
@@ -646,6 +648,17 @@ class PressureRemapDaemon:
 
     # --- routes saved from the touch menu --------------------------------------
 
+    def _refresh_sampler_switch(self) -> bool:
+        """Follow the owner's sampler switch: one stat() per check. Switched
+        off, sampler routes fall back to Surge and the saved routing choices
+        stay; switched on, they return. True when the answer changed."""
+        running = self._sampler_switch.running()
+        if running == self._sampler_cfg.enabled:
+            return False
+        self._sampler_cfg = replace(self._sampler_cfg, enabled=running)
+        print(f"Sampler switched {'on' if running else 'off'} by owner", flush=True)
+        return True
+
     def _refresh_routes(self) -> bool:
         """Pick up a changed routing file: one stat() per reconnect check, a
         read only when its mtime moved. True when routes were reloaded."""
@@ -814,10 +827,11 @@ class PressureRemapDaemon:
             return
         self._next_reconnect_check = now + RECONNECT_POLL_S
 
+        switched = self._refresh_sampler_switch()
         self._maintain_sampler_out()
         self._refresh_preset()
         self._apply_preset()
-        routes_changed = self._refresh_routes()
+        routes_changed = self._refresh_routes() or switched
         ports = list(probe.get_ports())
         desired = tuple(sorted(self._selected_port_names(ports)))
         action = reconnect_decision(

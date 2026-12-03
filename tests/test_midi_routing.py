@@ -318,6 +318,48 @@ class RoutingDaemon(DaemonCase):
         return self.daemon._inputs[[b.port_name for b in self.daemon._bindings].index(port)]
 
 
+class OwnerSwitchesSamplerOff(RoutingDaemon):
+    """D-4: the owner's switch turns the sampler off without losing routing choices."""
+
+    def setUp(self):
+        super().setUp()
+        from patch_browser import engine_switch
+
+        self.sw = engine_switch
+        self.switch_file = self.live.parent / "engines-switch"
+        self.daemon._sampler_switch = engine_switch.CachedDecision("sampler", self.switch_file)
+
+    def flip(self, off):
+        self.sw.set_off("sampler", off, self.switch_file)
+        self._bump += 1
+        stamp = 1_800_000_000 + self._bump
+        os.utime(self.switch_file, (stamp, stamp))
+
+    def test_owner_off_sends_sampler_routes_to_surge_and_keeps_the_choice(self):
+        self.route(LUMI_KEY, "sampler")
+        self.tick()
+        self.assertTrue(self.binding(LUMI).targets_sampler)
+        self.flip(True)
+        self.tick()
+        self.assertFalse(self.binding(LUMI).targets_sampler, "falls back to Surge")
+        self.assertEqual(routing.load_routes().get(LUMI_KEY), "sampler", "the choice is kept")
+
+    def test_switching_back_on_returns_the_route(self):
+        self.route(LUMI_KEY, "sampler")
+        self.flip(True)
+        self.tick()
+        self.assertFalse(self.binding(LUMI).targets_sampler)
+        self.flip(False)
+        self.tick()
+        self.assertTrue(self.binding(LUMI).targets_sampler)
+
+    def test_the_menu_is_told_when_the_sampler_is_off(self):
+        self.tick()
+        self.flip(True)
+        self.tick()
+        self.assertFalse(json.loads(self.live.read_text()).get("sampler_enabled", True))
+
+
 class StartupAndNegativeControl(RoutingDaemon):
     env = {"MPE_SAMPLER": "1", "MPE_SAMPLER_SOURCES": "keystation"}
 

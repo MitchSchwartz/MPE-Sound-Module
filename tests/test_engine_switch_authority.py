@@ -195,15 +195,11 @@ class SingleDecisionSite(unittest.TestCase):
         self.assertEqual(found, readers | self.TEMPORARY)
 
     #: Named and temporary: each leaves with the task that migrates it.
-    TEMPORARY = {
-        "scripts/midi_router.py",
-        "scripts/start-sampler.sh",
-        "scripts/start-mpe-pressure-remap.sh",
-    }
+    TEMPORARY: set[str] = set()
 
     def test_the_scan_finds_what_it_should_find(self):
         """Positive control: a scan that finds nothing would pass everything above."""
-        self.assertIn("scripts/midi_router.py", files_matching(r"""["']MPE_SAMPLER["']"""))
+        self.assertIn("scripts/lib/audio-engine.sh", files_matching(r"MPE_SAMPLER"))
         self.assertIn("patch_browser/engine_switch.py", files_matching(r"patch_browser_engines_off"))
 
 

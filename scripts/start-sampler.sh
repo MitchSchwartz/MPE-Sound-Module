@@ -4,7 +4,7 @@
 # Which MIDI devices feed it is the router's business (mpe-pressure-remap.py,
 # MPE_SAMPLER_SOURCES); this script only runs the engine. Settings, all from
 # /etc/mpe/mpe.env:
-#   MPE_SAMPLER      1 to run it. Anything else, or unset: exit 0 and say so.
+#   Whether it runs is not decided here: the unit's gate asks patch_browser/engine_switch.py.
 #   MPE_SAMPLER_SF2  soundfont path (default: Debian's fluid-soundfont-gm).
 #
 # The touch UI's SoundFont picker saves its choice in
@@ -38,13 +38,6 @@ source "$SCRIPT_DIR/lib/paths.sh"
 source "$SCRIPT_DIR/lib/audio-engine.sh"
 
 say() { echo "mpe-sampler: $*"; }
-
-case "${MPE_SAMPLER:-0}" in
-    "" | 0)
-        say "MPE_SAMPLER=0 — sampler engine is off, nothing to start"
-        exit 0
-        ;;
-esac
 
 SF2="${MPE_SAMPLER_SF2:-/usr/share/sounds/sf2/FluidR3_GM.sf2}"
 CHOICE_FILE="${MPE_SAMPLER_SF2_CHOICE:-$HOME/.patch_browser_sampler_soundfont}"

@@ -555,11 +555,9 @@ class StartSamplerScript(unittest.TestCase):
         return subprocess.run(["bash", str(self.SCRIPT)], env=base, capture_output=True,
                               text=True, timeout=30)
 
-    def test_off_exits_zero_and_never_starts_the_engine(self):
-        p = self.run_script(MPE_SAMPLER="0", MPE_SAMPLER_SF2=str(self.sf2))
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("MPE_SAMPLER=0", p.stdout + p.stderr)
-        self.assertFalse((self.dir / "argv").exists())
+    def test_the_script_does_not_decide_whether_to_run(self):
+        """The unit's gate asks engine_switch; the script only starts the engine."""
+        self.assertNotIn("MPE_SAMPLER:", self.SCRIPT.read_text().replace("MPE_SAMPLER_", ""))
 
     def test_a_missing_soundfont_exits_zero_with_a_clear_line(self):
         p = self.run_script(MPE_SAMPLER="1", MPE_SAMPLER_SF2=str(self.dir / "absent.sf2"))
@@ -607,7 +605,8 @@ class StartSamplerScript(unittest.TestCase):
 
     def test_the_router_wrapper_does_not_idle_out_when_only_a_sampler_is_attached(self):
         text = (REPO / "scripts" / "start-mpe-pressure-remap.sh").read_text()
-        self.assertIn("MPE_SAMPLER", text)
+        self.assertIn("mpe_engine_off sampler", text)
+        self.assertNotIn("MPE_SAMPLER", text)
 
 
 if __name__ == "__main__":
