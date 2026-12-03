@@ -264,19 +264,6 @@ class SlotLabel(unittest.TestCase):
         self.assertEqual((slot.title, slot.subtitle), ("Piano", "LUMI"))
 
 
-class FxStaysPerFont(unittest.TestCase):
-    def test_amounts_are_keyed_by_the_font_not_the_preset(self):
-        from patch_browser import sampler_fx
-        d = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        fx = sampler_fx.SamplerFx(store_path=d / "store.json", publish_path=d / "pub.json")
-        fx.follow_font(Path("/x/A.sf2"))
-        fx.set_level("reverb", 0.4, final=True)
-        fx.follow_font(Path("/x/A.sf2"))  # a preset change: the slot rebuilds, same font
-        self.assertEqual(fx.reverb, 0.4)
-        fx.follow_font(Path("/x/B.sf2"))
-        self.assertEqual(fx.reverb, 0.0)
-
-
 if __name__ == "__main__":
     unittest.main()
 

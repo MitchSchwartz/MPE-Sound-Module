@@ -1276,6 +1276,11 @@ class Cc1Router:
         elif chain_changed and self.depth is not None:
             self._sender.send(self.mask, self.depth, self.levels, self.bass_hz)
 
+    def reassert(self) -> None:
+        """Send the depth in force again, whatever the sender last delivered: the
+        engine behind it restarted. No depth yet is a dry start (0)."""
+        self._sender.send(self.mask, 0.0 if self.depth is None else self.depth, self.levels, self.bass_hz)
+
     def _set_depth(self, depth: float, source: str, request: str | None = None) -> None:
         self.depth = max(0.0, min(1.0, float(depth)))
         self._sender.send(self.mask, self.depth, self.levels, self.bass_hz)

@@ -192,8 +192,7 @@ class SurgeTab(ProviderCase):
 
 class NoEngineIdentityInTheBrowser(unittest.TestCase):
     """The draw, patches, layout and input code never asks which engine is up:
-    that is the active provider's and session's job. Only the sites below, which
-    phase B deletes (the old sampler-only panel), may. List shrinks, never grows."""
+    that is the active provider's and session's job. There is no allow-list."""
 
     PATTERN = re.compile(
         r"sampler_active|_sampler_slot_active|active_engine|ENGINE_(?:SURGE|SAMPLER)|[\"'](?:sampler|surge)[\"']|engine_slot_rects"
@@ -203,14 +202,6 @@ class NoEngineIdentityInTheBrowser(unittest.TestCase):
         "touch_browser_nav", "touch_browser_context", "touch_browser_instruments", "touch_browser_evdev",
         "touch_browser_prefs",
     )
-    #: (module, stripped source line): the old sampler-only panel, deleted in phase B.
-    ALLOWED = {
-        ("touch_browser_draw", "if self._sampler_slot_active():"),
-        ("touch_browser_prefs", "if rect is not None and rect.w > 0 and self._sampler_slot_active():"),
-        ("touch_browser_prefs", "if self._sampler_slot_active():"),
-        ("touch_browser_layout", "from patch_browser.engine_slots import sampler_active"),
-        ("touch_browser_layout", "shown = sampler_active(self) or (policy is not None and policy.enabled)"),
-    }
 
     def test_no_new_engine_identity_checks(self):
         found = set()
@@ -219,8 +210,7 @@ class NoEngineIdentityInTheBrowser(unittest.TestCase):
                 code = line.split("#")[0].strip()
                 if self.PATTERN.search(code):
                     found.add((module, code))
-        self.assertEqual(found - self.ALLOWED, set(), "a new engine-identity check: ask the provider or the session")
-        self.assertEqual(self.ALLOWED - found, set(), "an allowed site is gone: remove it from ALLOWED")
+        self.assertEqual(found, set(), "an engine-identity check: ask the provider or the session")
 
 
 if __name__ == "__main__":

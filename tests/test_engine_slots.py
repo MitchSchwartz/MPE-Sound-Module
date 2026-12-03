@@ -226,8 +226,8 @@ class BarCase(_BrowserCase):
             mock.patch.object(routing, "LIVE_DEVICES_FILE", self.live),
             mock.patch.object(es, "CHOICE_FILE", self.choice),
             mock.patch.object(engine_switch, "OFF_FILE", self.root / "engines-off"),
-            mock.patch.object(sampler_fx, "STORE_FILE", self.root / "sampler-fx-store.json"),
-            mock.patch.object(sampler_fx, "route_path", return_value=self.root / "sampler-fx.json"),
+            mock.patch.object(sampler_fx, "fx_route_path", return_value=self.root / "sampler-fx-route.json"),
+            mock.patch.object(sampler_fx, "fx_levels_path", return_value=self.root / "sampler-fx-levels.json"),
             mock.patch.object(es, "restart_sampler", return_value=True),
         ):
             p.start()

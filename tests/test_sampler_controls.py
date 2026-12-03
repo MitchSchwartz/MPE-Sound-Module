@@ -18,6 +18,7 @@ from patch_browser import mixer_controls as mc  # noqa: E402
 from patch_browser import sampler_fx  # noqa: E402
 from patch_browser.sampler_fx_policy import SamplerFxPolicy  # noqa: E402
 from patch_browser.sampler_stores import NORM_MAX_DB, NORM_MIN_DB, SamplerStores  # noqa: E402
+from patch_browser.touch_ui_enums import Screen  # noqa: E402
 from tests.test_engine_provider import ProviderCase  # noqa: E402
 
 SURGE_IDS = ["volume", "tail", "touch", "norm", "patch_mod", "effect"]
@@ -163,6 +164,89 @@ class EffectAndPatchModOnTheSampler(Case):
         b = self.on_sampler()
         self.assertEqual(b.fx_model.destination, "surge")
         self.assertEqual(b.fx_model.chain_label(), "No FX")
+
+
+class TheEffectModalReadsTheModel(Case):
+    """One modal, two models. Surge's is pinned: seven rows and the bass slider."""
+
+    def center(self, rect):
+        return rect.x + rect.w // 2, rect.y + rect.h // 2
+
+    def test_surges_modal_is_seven_rows_and_the_bass_slider(self):
+        from patch_browser import fx_host_protocol
+
+        b = self.sampler_browser()
+        self.assertIs(b.fx_model, b.fx_policy)
+        _panel, options, _done = b._fx_effect_modal_layout()
+        self.assertEqual([eid for _rect, eid in options], list(fx_host_protocol.CHAIN_ORDER))
+        self.assertEqual(len(options), 7)
+        self.assertTrue(b.fx_model.has_bass)
+
+    def test_the_samplers_modal_is_reverb_and_chorus_with_no_bass(self):
+        b = self.on_sampler()
+        _panel, options, _done = b._fx_effect_modal_layout()
+        self.assertEqual([eid for _rect, eid in options], [0, 1])
+        self.assertEqual([b.fx_model.effect_label(eid) for eid in (0, 1)], ["Reverb", "Chorus"])
+        self.assertFalse(b.fx_model.has_bass)
+
+    def test_it_opens_draws_and_toggles_a_sampler_effect(self):
+        b = self.on_sampler()
+        b._open_fx_effect_modal()
+        self.assertEqual(b.screen_state, Screen.FX_EFFECT_MODAL)
+        b._draw_fx_effect_modal()  # no bass row to draw
+        _panel, options, _done = b._fx_effect_modal_layout()
+        b._handle_fx_effect_modal_pointer_down(self.center(options[0][0]))
+        b._handle_fx_effect_modal_pointer_up(self.center(options[0][0]))
+        self.assertTrue(b.fx_model.is_on(0))
+        self.assertFalse(b.fx_model.is_on(1))
+        self.assertEqual(json.loads((self.root / "sampler-fx-route.json").read_text())["mask"], 1)
+
+    def test_a_level_slider_sets_that_effects_level_for_the_preset(self):
+        b = self.on_sampler()
+        b.fx_model.toggle_effect(1)
+        b._open_fx_effect_modal()
+        _level, track, _eid = next(t for t in b._fx_effect_level_layout() if t[2] == 1)
+        b._apply_fx_level_x(1, track.x + track.w // 2, final=True)
+        self.assertAlmostEqual(b.fx_model.levels[1], 0.5, delta=0.05)
+        self.assertEqual(b.fx_model.levels[0], 1.0)
+
+    def test_nothing_in_the_sampler_modal_is_a_bass_hit(self):
+        b = self.on_sampler()
+        b._open_fx_effect_modal()
+        bass, _track = b._fx_bass_layout()
+        self.assertNotEqual(b._fx_effect_modal_hit_at(self.center(bass)), "bass")
+
+    def test_the_modal_never_lists_effects_itself(self):
+        source = inspect.getsource(type(b := self.sampler_browser())._fx_effect_modal_layout)
+        self.assertNotIn("CHAIN_ORDER", source)
+        self.assertNotIn("CHAIN_ORDER", inspect.getsource(type(b)._draw_fx_effect_modal))
+
+
+class TheWheelSwitchIsTwoWayOnBothTabs(Case):
+    def center(self, rect):
+        return rect.x + rect.w // 2, rect.y + rect.h // 2
+
+    def test_the_sampler_has_the_switch_and_it_flips_patch_mod_and_effect(self):
+        b = self.on_sampler()
+        self.assertGreater(b.mod_wheel_switch_rect.w, 0, "no FX host needed")
+        self.assertTrue(b._mod_wheel_switch_hit(self.center(b.mod_wheel_switch_rect)))
+        self.assertEqual(b.fx_model.destination, "surge")
+        b._toggle_mod_wheel_target()
+        self.assertEqual(b.fx_model.destination, "fx")
+        b._toggle_mod_wheel_target()
+        self.assertEqual(b.fx_model.destination, "surge")
+        b._draw_mod_wheel_row()
+
+    def test_there_is_no_three_way_toggle_left(self):
+        b = self.on_sampler()
+        for name in ("_cycle_sampler_wheel", "_draw_sampler_wheel_switch", "_sampler_wheel_label", "sampler_fx",
+                     "_sampler_slot_active"):
+            self.assertFalse(hasattr(b, name), name)
+        self.assertFalse(hasattr(mc, "SamplerFxControl"))
+
+    def test_the_switch_is_not_shown_on_surge_without_the_fx_host(self):
+        b = self.sampler_browser()
+        self.assertEqual(b.mod_wheel_switch_rect.w, 0)
 
 
 class StateFiles(unittest.TestCase):

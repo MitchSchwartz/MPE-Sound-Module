@@ -188,15 +188,6 @@ def list_soundfonts(dirs: list[Path] | None = None) -> list[Path]:
     return ordered[:MAX_LISTED]
 
 
-def sampler_active(browser) -> bool:
-    """The Sampler slot is on screen and is the active engine: the play screen
-    then shows the sampler's controls instead of Surge's."""
-    return (
-        getattr(browser, "active_engine", ENGINE_SURGE) == ENGINE_SAMPLER
-        and ENGINE_SAMPLER in getattr(browser, "engine_slot_rects", {})
-    )
-
-
 # --- slot text ----------------------------------------------------------------
 
 def controller_short_name(name: str) -> str:

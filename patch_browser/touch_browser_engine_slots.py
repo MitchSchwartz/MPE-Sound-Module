@@ -17,7 +17,6 @@ import pygame
 
 from patch_browser import engine_slots as slots
 from patch_browser import engine_switch
-from patch_browser import sampler_fx as sampler_fx_mod
 from patch_browser import midi_routing
 from patch_browser.geometry import Rect
 from patch_browser.sampler_items import is_sampler_item
@@ -50,7 +49,6 @@ class TouchBrowserEngineSlotsMixin:
         self.sampler_off = engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
         self.looper_off = engine_switch.is_off(engine_switch.ENGINE_LOOPER)
         self._engine_off_stamp = engine_switch.off_stamp()
-        self.sampler_fx = sampler_fx_mod.SamplerFx()
 
     # --- state -------------------------------------------------------------
 
@@ -101,7 +99,6 @@ class TouchBrowserEngineSlotsMixin:
         old = [(s.title, s.subtitle) for s in self._engine_slot_list]
         self._engine_slot_list = slots.build_slots(info, live, sf, hint, self.sampler_off)
         if live.sampler_provisioned:
-            self.sampler_fx.follow_font(sf.path)
             self.providers[slots.ENGINE_SAMPLER].follow(sf)
         new = [(s.title, s.subtitle) for s in self._engine_slot_list]
         if len(new) < 2 and self.active_engine != slots.ENGINE_SURGE:
@@ -124,9 +121,6 @@ class TouchBrowserEngineSlotsMixin:
         self._layout()
         self._refresh_lists()
         self.nav_list.set_scroll_pixels(self.session.scroll_pixels)
-
-    def _sampler_slot_active(self) -> bool:
-        return slots.sampler_active(self)
 
     def _load_sampler_item(self, patch: dict) -> bool:
         """SamplerProvider.activate: select a SoundFont preset. The font restarts
@@ -154,23 +148,6 @@ class TouchBrowserEngineSlotsMixin:
         self._refresh_engine_slots(force=True)
         self._layout()
         return True
-
-    # --- sampler effects: the wheel switch -------------------------------------
-
-    def _sampler_wheel_label(self) -> str:
-        return "Wheel: " + sampler_fx_mod.WHEEL_LABELS[self.sampler_fx.wheel]
-
-    def _cycle_sampler_wheel(self) -> None:
-        self.sampler_fx.cycle_wheel()
-        self._toast(self._sampler_wheel_label(), 1.2)
-
-    def _draw_sampler_wheel_switch(self) -> None:
-        self._draw_normalize_toggle(
-            self.mod_wheel_switch_rect,
-            self.sampler_fx.wheel != sampler_fx_mod.WHEEL_PASSTHROUGH,
-            has_gain=True,
-            label=self._sampler_wheel_label(),
-        )
 
     # --- layout --------------------------------------------------------------
 

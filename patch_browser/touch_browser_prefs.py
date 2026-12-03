@@ -291,8 +291,6 @@ class TouchBrowserPrefsMixin:
         relayout."""
         rect = getattr(self, "mod_wheel_switch_rect", None)
         policy = getattr(self, "fx_model", None)
-        if rect is not None and rect.w > 0 and self._sampler_slot_active():
-            return True  # the Sampler's wheel always has something to choose
         if rect is None or rect.w <= 0 or policy is None:
             return False
         return not policy.switch_locked
@@ -304,9 +302,6 @@ class TouchBrowserPrefsMixin:
         """Play-screen switch: the loaded patch only; the next load re-resolves."""
         from patch_browser.fx_policy import MOD_WHEEL_EFFECT, MOD_WHEEL_PATCH_FIRST
 
-        if self._sampler_slot_active():
-            self._cycle_sampler_wheel()
-            return
         policy = self.fx_model
         if policy.switch_locked:
             return

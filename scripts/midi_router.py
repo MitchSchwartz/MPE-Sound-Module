@@ -57,6 +57,7 @@ from patch_browser.midi_routing import (  # noqa: E402
 from patch_browser import engine_switch  # noqa: E402
 from patch_browser.engine_slots import DEFAULT_SF2 as DEFAULT_SAMPLER_SF2  # noqa: E402
 from patch_browser.pressure_midi import remap_midi_message  # noqa: E402
+from patch_browser import sampler_fx  # noqa: E402
 from patch_browser.sampler_fx import CC_CHORUS, CC_REVERB  # noqa: E402
 
 
@@ -97,9 +98,6 @@ class SamplerConfig:
     #: The selected preset is a drum kit (`soundfont_presets.is_drum_kit`), so
     #: no swell. Set by the daemon when the choice file changes, like routes.
     drum: bool = field(default=False, compare=False)
-    #: The CC a CC 1 from a sampler source becomes (91 reverb, 93 chorus), or
-    #: None: the wheel reaches the engine as CC 1. Set from the UI's file.
-    wheel_cc: int | None = field(default=None, compare=False)
     routes: Mapping[str, str] = field(default_factory=dict, compare=False)
     #: One swell tracker for every controller on the sampler. `replace` copies
     #: the reference, so the daemon's updated configs all share it.
@@ -110,9 +108,6 @@ class SamplerConfig:
 
     def with_drum(self, drum: bool) -> "SamplerConfig":
         return replace(self, drum=drum)
-
-    def with_wheel_cc(self, cc: int | None) -> "SamplerConfig":
-        return replace(self, wheel_cc=cc)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "SamplerConfig":
@@ -216,6 +211,33 @@ def sampler_fx_messages(reverb: int | None, chorus: int | None, channel: int) ->
     if chorus is not None:
         out.append([0xB0 | channel, CC_CHORUS, chorus])
     return out
+
+
+class SamplerFxSender:
+    """What `fx_policy.Cc1Router` sends to, for the sampler: the same `send(mask,
+    depth, levels, bass_hz)` as the FX host's sender, the effect sends as CC 91
+    and CC 93 on the sampler's channel.
+
+    `deliver(messages)` returns True when they went out (the engine is there).
+    A send is skipped when it is what the engine was last given; `forget` drops
+    that memory, for a restarted engine that holds its own defaults again."""
+
+    def __init__(self, deliver: Callable[[list[list[int]]], bool], channel: Callable[[], int]) -> None:
+        self._deliver = deliver
+        self._channel = channel
+        self._last: tuple[int, int] | None = None
+
+    def send(self, mask: int, depth: float, levels=None, bass_hz=None) -> bool:
+        reverb, chorus = sampler_fx.sends(mask, depth, levels)
+        if (reverb, chorus) == self._last:
+            return False
+        if not self._deliver(sampler_fx_messages(reverb, chorus, self._channel())):
+            return False
+        self._last = (reverb, chorus)
+        return True
+
+    def forget(self) -> None:
+        self._last = None
 
 
 def sampler_all_notes_off_messages(*, reset_expression: bool = False) -> list[list[int]]:
@@ -412,8 +434,6 @@ class SourceBinding:
     target: str = TARGET_SURGE
     #: Zero-based channel to rewrite channel-voice messages to; sampler only.
     channel: int | None = None
-    #: Sampler only: the CC a CC 1 becomes (`SamplerConfig.wheel_cc`).
-    wheel_cc: int | None = None
     #: Sampler only: the config's shared tracker (`SamplerConfig.swell`), never
     #: one per binding.
     _swell: SamplerSwell = field(default_factory=SamplerSwell, repr=False)
@@ -459,9 +479,6 @@ class SourceBinding:
         controller's own stream with the optional channel rewrite."""
         if SamplerSwell.is_pressure(raw):
             return self._swell.pressure(raw, self.channel, self.port_name)
-        if self.wheel_cc is not None and len(raw) >= 3 and (raw[0] & 0xF0) == 0xB0 and raw[1] == 1:
-            # The wheel drives an effect send instead of the engine's vibrato.
-            return [[(raw[0] & 0xF0) | (raw[0] & 0x0F if self.channel is None else self.channel), self.wheel_cc, raw[2]]]
         before, after = self._swell.track(raw, self.channel, self.port_name)
         return [*before, self._to_sampler(raw), *after]
 
@@ -518,7 +535,6 @@ def bind_source(
             kind=KIND_SAMPLER,
             target=TARGET_SAMPLER,
             channel=sampler.channel,
-            wheel_cc=sampler.wheel_cc,
             _swell=sampler.swell,
         )
         binding.set_sampler_drum(sampler.drum)

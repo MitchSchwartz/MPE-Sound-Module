@@ -24,12 +24,10 @@ from __future__ import annotations
 from patch_browser import fx_host_protocol
 from patch_browser import fx_policy as fp
 from patch_browser import sampler_fx
+from patch_browser.sampler_fx import EFFECT_CHORUS, EFFECT_IDS, EFFECT_REVERB
 from patch_browser.sampler_stores import SamplerStores
 
-EFFECT_REVERB = 0
-EFFECT_CHORUS = 1
 EFFECT_NAMES = {EFFECT_REVERB: "Reverb", EFFECT_CHORUS: fx_host_protocol.EFFECT_NAMES[fx_host_protocol.EFFECT_CHORUS]}
-EFFECT_IDS = (EFFECT_REVERB, EFFECT_CHORUS)
 
 
 def effects_on(mask: int) -> tuple[int, ...]:

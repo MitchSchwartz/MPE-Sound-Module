@@ -65,6 +65,7 @@ from midi_router import (  # noqa: E402
     RECONNECT_CLOSE,
     RECONNECT_IDLE,
     SamplerConfig,
+    SamplerFxSender,
     SourceBinding,
     all_notes_off_messages,
     bind_source,
@@ -74,7 +75,6 @@ from midi_router import (  # noqa: E402
     routable_devices,
     sampler_all_notes_off_messages,
     sampler_expression_reset_messages,
-    sampler_fx_messages,
     sampler_preset_messages,
     select_router_ports,
     startup_report,
@@ -97,8 +97,6 @@ MIDI_OVERRIDES = parse_overrides(os.environ.get("MPE_MIDI_OVERRIDE"))
 # should not play.
 EXTRA_EXCLUSIONS = parse_extra_exclusions(os.environ.get("MPE_ROUTER_EXCLUDE"))
 CLOCK_REFRESH_S = 0.05
-#: How often the sampler FX file is looked at (one stat() per look).
-SAMPLER_FX_CHECK_S = 0.05
 #: After the SoundFont changes the unit restarts. A small font is back inside one
 #: reconnect poll, possibly with the same ALSA name, so nothing here sees it go:
 #: the preset, effects and expression are re-asserted each poll for this long.
@@ -188,17 +186,20 @@ class PressureRemapDaemon:
         self._sampler_out = None
         self._sampler_port_name: str | None = None
         self._sampler_warned = False
-        # The UI's reverb/chorus amounts and wheel target (sampler_fx.py): read
-        # when the file's mtime moves, and re-asserted whenever the engine's
-        # port appears or its channel changes (a restarted engine is dry-default).
-        self._fx_stamp: int | None = None
+        # The sampler's effects: the UI's route (sampler_fx.py), applied by the
+        # router that applies Surge's (fx_policy.Cc1Router), sending CC 91 / 93
+        # instead of UDP. Re-asserted whenever the engine's port appears or its
+        # channel changes (a restarted engine is back on its own defaults).
+        self._sampler_fx_sender = SamplerFxSender(
+            self._deliver_to_sampler, lambda: self._sampler_cfg.channel
+        )
+        self._sampler_fx = Cc1Router(
+            sender=self._sampler_fx_sender,
+            route_path=sampler_fx.fx_route_path(),
+            levels_path=sampler_fx.fx_levels_path(),
+        )
         self._fx_dirty = True
-        # The effect the wheel owns is sent nothing by a publish (the wheel's
-        # position stands), but a freshly started engine holds its own default
-        # for it: one dry send on the engine's appearance, then the wheel again.
-        self._fx_reset_locked = True
         self._expression_dirty = True
-        self._next_fx_check = 0.0
 
     @property
     def _sampler_connected(self) -> bool:
@@ -371,7 +372,6 @@ class PressureRemapDaemon:
         self._sampler_port_name = ports[index]
         self._sampler_warned = False
         self._fx_dirty = True
-        self._fx_reset_locked = True
         self._preset_dirty = True  # a restarted engine is back on program 0
         self._expression_dirty = True  # ... and may hold the last swell level
         print(f"Sampler: output → {ports[index]!r}", flush=True)
@@ -688,7 +688,6 @@ class PressureRemapDaemon:
             self._sampler_port_name = None
             self._preset_dirty = True
             self._fx_dirty = True
-            self._fx_reset_locked = True
             self._expression_dirty = True
         return True
 
@@ -703,38 +702,27 @@ class PressureRemapDaemon:
         print("MIDI routing changed", flush=True)
         return True
 
-    def _refresh_sampler_fx(self, now: float) -> None:
-        """Apply the UI's sampler FX. At most every SAMPLER_FX_CHECK_S, and only
-        while a sampler is connected: one stat() per tick, a read and the sends
-        only when the file moved (or the engine just appeared)."""
-        if not self._sampler_connected or now < self._next_fx_check:
-            return
-        self._next_fx_check = now + SAMPLER_FX_CHECK_S
-        path = sampler_fx.route_path()
-        try:
-            stamp = path.stat().st_mtime_ns
-        except OSError:
-            stamp = None
-        if stamp == self._fx_stamp and not self._fx_dirty:
-            return
-        self._fx_stamp = stamp
-        self._fx_dirty = False
-        published = sampler_fx.read_published(path)
-        cc = sampler_fx.wheel_cc(published.wheel)
-        self._sampler_cfg = self._sampler_cfg.with_wheel_cc(cc)
-        for binding in self._bindings:
-            if binding.targets_sampler:
-                binding.wheel_cc = cc
-        reverb, chorus = published.reverb, published.chorus
-        if self._fx_reset_locked:
-            self._fx_reset_locked = False
-            reverb = 0 if reverb is None else reverb
-            chorus = 0 if chorus is None else chorus
-        for msg in sampler_fx_messages(reverb, chorus, self._sampler_cfg.channel):
+    def _deliver_to_sampler(self, messages: list[list[int]]) -> bool:
+        """The effect sends' way out. False when there is no engine to tell."""
+        if not self._sampler_connected:
+            return False
+        for msg in messages:
             try:
                 self._sampler_out.send_message(msg)
-            except Exception:
-                return
+            except Exception as exc:
+                self._sampler_outage(f"send failed: {exc!r}")
+                return False
+        return True
+
+    def _refresh_sampler_fx(self, now: float) -> None:
+        """Apply the UI's sampler effects: `Cc1Router` reads the route when its
+        file was rewritten (one stat() per tick) and sends what changed. A
+        (re)started engine gets everything again."""
+        self._sampler_fx.refresh(now)
+        if self._fx_dirty and self._sampler_connected:
+            self._fx_dirty = False
+            self._sampler_fx_sender.forget()
+            self._sampler_fx.reassert()
 
     def _preset_is_drum(self) -> bool:
         return self._preset is not None and is_drum_kit(self._preset.bank)
@@ -764,7 +752,7 @@ class PressureRemapDaemon:
         """Send bank select and program change when the engine just appeared or
         the choice changed; otherwise nothing."""
         if self._sampler_connected and self._clock() < self._settle_until:
-            self._preset_dirty = self._fx_dirty = self._expression_dirty = self._fx_reset_locked = True
+            self._preset_dirty = self._fx_dirty = self._expression_dirty = True
         if not self._sampler_connected or not self._preset_dirty:
             return
         if self._expression_dirty:

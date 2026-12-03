@@ -336,7 +336,7 @@ class TouchBrowserFxEffectModalMixin:
     def _fx_effect_modal_layout(self) -> tuple[Rect, list[tuple[Rect, int]], Rect]:
         """(panel, [(row rect, effect id)] in run order, Done rect), shared by
         draw and hit test."""
-        ids = fx_host_protocol.CHAIN_ORDER
+        ids = self.fx_model.effect_ids
         pad, pad_v = FX_EFFECT_MODAL_PAD, FX_EFFECT_MODAL_PAD_V
         panel_w = min(FX_EFFECT_MODAL_W, self.width - 48)
         list_h = len(ids) * FX_EFFECT_OPTION_H + max(0, len(ids) - 1) * FX_EFFECT_ROW_GAP
@@ -362,7 +362,7 @@ class TouchBrowserFxEffectModalMixin:
     def _fx_effect_rows(self, inner_x: int, y: int, inner_w: int) -> list[tuple[Rect, int]]:
         return [
             (Rect(inner_x, y + i * (FX_EFFECT_OPTION_H + FX_EFFECT_ROW_GAP), inner_w, FX_EFFECT_OPTION_H), effect_id)
-            for i, effect_id in enumerate(fx_host_protocol.CHAIN_ORDER)
+            for i, effect_id in enumerate(self.fx_model.effect_ids)
         ]
 
     def _fx_effect_level_layout(self) -> list[tuple[Rect, Rect, int]]:
@@ -423,17 +423,16 @@ class TouchBrowserFxEffectModalMixin:
             self.font_md.render("Effects", True, self.theme.text),
             (panel.x + FX_EFFECT_MODAL_PAD, done.y + (done.h - self.font_md.get_height()) // 2),
         )
-        mask = self.fx_model.mask
         sliders = {effect_id: (level, track) for level, track, effect_id in self._fx_effect_level_layout()}
         dragging = getattr(self, "_fx_level_dragging", None)
         for rect, effect_id in options:
             level, track = sliders[effect_id]
             row = Rect(rect.x, rect.y, level.right - rect.x, rect.h)
             pygame.draw.rect(self.screen, self.theme.surface_alt, row.pygame_rect, border_radius=10)
-            checked = fx_host_protocol.is_enabled(mask, effect_id)
+            checked = self.fx_model.is_on(effect_id)
             self._draw_fx_effect_row(
                 rect,
-                fx_host_protocol.EFFECT_NAMES[effect_id],
+                self.fx_model.effect_label(effect_id),
                 checked=checked,
                 pressed=self._pressed(f"effect:{effect_id}"),
             )
@@ -444,7 +443,8 @@ class TouchBrowserFxEffectModalMixin:
                 enabled=checked,
                 dragging=dragging == effect_id,
             )
-        self._draw_fx_bass()
+        if self.fx_model.has_bass:
+            self._draw_fx_bass()
         self._draw_fx_effect_done(done, pressed=self._pressed("done"))
 
     def _draw_fx_bass(self) -> None:
@@ -517,15 +517,16 @@ class TouchBrowserFxEffectModalMixin:
         _panel, options, done = self._fx_effect_modal_layout()
         if done.contains(*pos):
             return "done"
-        bass, _track = self._fx_bass_layout()
-        if bass.contains(*pos):
-            return None if self.fx_model.bass_locked else "bass"
+        if self.fx_model.has_bass:
+            bass, _track = self._fx_bass_layout()
+            if bass.contains(*pos):
+                return None if self.fx_model.bass_locked else "bass"
         for rect, effect_id in options:
             if rect.contains(*pos):
                 return f"effect:{effect_id}"
         for level, _track, effect_id in self._fx_effect_level_layout():
             if level.contains(*pos):
-                if fx_host_protocol.is_enabled(self.fx_model.mask, effect_id):
+                if self.fx_model.is_on(effect_id):
                     return f"level:{effect_id}"
                 return None
         return None

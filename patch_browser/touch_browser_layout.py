@@ -277,11 +277,7 @@ class TouchBrowserLayoutMixin:
         left = self.main_rect.x + DETAIL_TITLE_PAD_X
         right = self.normalize_btn.x - 10
         width = min(MOD_WHEEL_SWITCH_W, right - left)
-        from patch_browser.engine_slots import sampler_active
-
-        # The Sampler slot's wheel switch needs no FX host: it is MIDI to the engine.
-        shown = sampler_active(self) or (policy is not None and policy.enabled)
-        if not shown or width <= 0:
+        if policy is None or not policy.enabled or width <= 0:
             self.mod_wheel_switch_rect = Rect(0, 0, 0, 0)
             return
         self.mod_wheel_switch_rect = Rect(

@@ -718,137 +718,61 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# --- item 4: the sampler's effects ----------------------------------------------
+# --- the sampler's effects ------------------------------------------------------
 
 import json  # noqa: E402
 
+from patch_browser import fx_policy as fxp  # noqa: E402
 from patch_browser import mixer_controls as mc  # noqa: E402
 from patch_browser import sampler_fx as fx  # noqa: E402
+from patch_browser.json_store import atomic_write_json  # noqa: E402
 from tests.test_engine_slots import ROW_LUMI  # noqa: E402
 from tests.test_sampler import DaemonCase  # noqa: E402
 
 
-class FxFileAndStore(unittest.TestCase):
-    def setUp(self):
-        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.store, self.pub = self.dir / "store.json", self.dir / "pub.json"
-        self.clock = mock.Mock(return_value=100.0)
-        self.fx = fx.SamplerFx(store_path=self.store, publish_path=self.pub, clock=self.clock)
-
-    def published(self):
-        return fx.read_published(self.pub)
-
-    def test_a_missing_or_corrupt_file_is_dry_with_the_wheel_on_the_engine(self):
-        self.assertEqual(fx.read_published(self.dir / "none"), fx.Published(0, 0, "passthrough"))
-        self.pub.write_text("{nope")
-        self.assertEqual(self.published(), fx.Published(0, 0, "passthrough"))
-        self.pub.write_text(json.dumps({"reverb": "x", "chorus": 999, "wheel": "bogus"}))
-        self.assertEqual(self.published(), fx.Published(0, 127, "passthrough"))
-
+class SendsAreDepthTimesLevel(unittest.TestCase):
     def test_levels_become_cc_values(self):
         self.assertEqual((fx.to_cc(0), fx.to_cc(1), fx.to_cc(0.5), fx.to_cc(9), fx.to_cc(-1)), (0, 127, 64, 127, 0))
 
-    def test_a_soundfont_with_no_entry_is_dry(self):
-        self.fx.follow_font("/sf/a.sf2")
-        self.assertEqual((self.fx.reverb, self.fx.chorus), (0.0, 0.0))
-        self.assertEqual(self.published(), fx.Published(0, 0, "passthrough"))
+    def test_the_two_effects_scale_by_their_own_level(self):
+        self.assertEqual(fx.sends(0b11, 1.0, (1.0, 0.5)), (127, 64))
+        self.assertEqual(fx.sends(0b11, 0.5, (1.0, 0.5)), (64, 32))
 
-    def test_amounts_are_remembered_per_soundfont(self):
-        self.fx.follow_font("/sf/a.sf2")
-        self.fx.set_level("reverb", 0.5, final=True)
-        self.fx.follow_font("/sf/b.sf2")
-        self.assertEqual(self.fx.reverb, 0.0)
-        self.fx.set_level("chorus", 1.0, final=True)
-        self.fx.follow_font("/sf/a.sf2")
-        self.assertEqual((self.fx.reverb, self.fx.chorus), (0.5, 0.0))
-        self.assertEqual(self.published(), fx.Published(64, 0, "passthrough"))
-        again = fx.SamplerFx(store_path=self.store, publish_path=self.pub)
-        again.follow_font("/sf/b.sf2")
-        self.assertEqual((again.reverb, again.chorus), (0.0, 1.0))
+    def test_an_effect_that_is_off_sends_zero_whatever_its_level(self):
+        self.assertEqual(fx.sends(0b01, 1.0, (1.0, 1.0)), (127, 0))
+        self.assertEqual(fx.sends(0b10, 1.0, (1.0, 1.0)), (0, 127))
+        self.assertEqual(fx.sends(0, 1.0, (1.0, 1.0)), (0, 0))
 
-    def test_the_same_font_again_does_not_reload_or_republish(self):
-        self.fx.follow_font("/sf/a.sf2")
-        self.fx.set_level("reverb", 0.5, final=True)
-        self.pub.unlink()
-        self.fx.follow_font("/sf/a.sf2")
-        self.assertFalse(self.pub.exists())
-
-    def test_a_drag_is_throttled_and_the_release_always_publishes(self):
-        self.fx.follow_font("/sf/a.sf2")
-        self.fx.set_level("reverb", 0.2)
-        self.assertEqual(self.published().reverb, fx.to_cc(0.2))
-        self.fx.set_level("reverb", 0.9)  # same instant: held back
-        self.assertEqual(self.published().reverb, fx.to_cc(0.2))
-        self.fx.finish()
-        self.assertEqual(self.published().reverb, fx.to_cc(0.9))
-        self.assertEqual(json.loads(self.store.read_text())["fonts"]["/sf/a.sf2"]["reverb"], 0.9)
-
-    def test_wheel_cycles_and_persists_globally(self):
-        self.assertEqual([self.fx.cycle_wheel() for _ in range(3)], ["reverb", "chorus", "passthrough"])
-        self.fx.cycle_wheel()
-        self.assertEqual(self.published().wheel, "reverb")
-        self.assertEqual(fx.SamplerFx(store_path=self.store, publish_path=self.pub).wheel, "reverb")
-
-    def test_the_effect_the_wheel_owns_is_locked(self):
-        self.fx.cycle_wheel()
-        self.assertTrue(self.fx.locked("reverb"))
-        self.assertFalse(self.fx.locked("chorus"))
-
-    def test_the_effect_the_wheel_owns_is_not_published_so_it_cannot_be_snapped_back(self):
-        self.fx.follow_font("/sf/a.sf2")
-        self.fx.set_level("reverb", 0.5, final=True)
-        self.fx.cycle_wheel()  # reverb
-        self.assertTrue(self.fx.locked("reverb"))
-        self.fx.set_level("chorus", 0.3, final=True)  # any other publish
-        published = self.published()
-        self.assertIsNone(published.reverb, "the wheel owns it: nothing to send")
-        self.assertEqual(published.chorus, fx.to_cc(0.3))
-        self.fx.cycle_wheel()  # chorus
-        self.assertEqual(self.published().reverb, fx.to_cc(0.5), "released: the slider's amount returns")
-        self.assertIsNone(self.published().chorus)
-
-    def test_the_state_files_are_per_device_state(self):
-        name = fx.STORE_FILE.name
-        self.assertIn(name, (REPO / "config/platform/external-state-paths.list").read_text().split())
-        self.assertIn(name, (REPO / "scripts/library-snapshot-settings.sh").read_text())
-
-
-class WheelOnTheBinding(unittest.TestCase):
-    def test_cc1_is_untouched_by_default(self):
-        self.assertEqual(binding().apply([0xB0, 1, 70], 0.0), [[0xB0, 1, 70]])
-
-    def test_cc1_becomes_the_effect_send_when_assigned(self):
-        b = binding()
-        b.wheel_cc = fx.CC_REVERB
-        self.assertEqual(b.apply([0xB0, 1, 70], 0.0), [[0xB0, 91, 70]])
-        b.wheel_cc = fx.CC_CHORUS
-        self.assertEqual(b.apply([0xB0, 1, 33], 0.0), [[0xB0, 93, 33]])
-
-    def test_it_goes_to_the_sampler_channel_and_other_ccs_pass(self):
-        b = binding(channel=9)
-        b.wheel_cc = fx.CC_REVERB
-        self.assertEqual(b.apply([0xB3, 1, 70], 0.0), [[0xB9, 91, 70]])
-        self.assertEqual(b.apply([0xB3, 64, 127], 0.0), [[0xB9, 64, 127]])
-
-    def test_a_new_binding_takes_the_wheel_from_the_config(self):
-        cfg = mr.SamplerConfig(enabled=True, sources=("drum pad",)).with_wheel_cc(93)
-        self.assertEqual(mr.bind_source(PADS, CLASSIC, sampler=cfg).wheel_cc, 93)
+    def test_no_levels_is_every_level_full(self):
+        self.assertEqual(fx.sends(0b11, 0.5), (64, 64))
 
     def test_fx_messages_go_to_the_one_sampler_channel(self):
         self.assertEqual(mr.sampler_fx_messages(10, 20, 0), [[0xB0, 91, 10], [0xB0, 93, 20]])
         self.assertEqual(mr.sampler_fx_messages(None, 20, 0), [[0xB0, 93, 20]])
         self.assertEqual(mr.sampler_fx_messages(None, None, 0), [])
 
+    def test_the_old_three_way_wheel_is_gone(self):
+        for name in ("SamplerFx", "WHEEL_TARGETS", "wheel_cc", "read_published", "STORE_FILE", "route_path"):
+            self.assertFalse(hasattr(fx, name), name)
+        self.assertFalse(hasattr(mr.SamplerConfig, "with_wheel_cc"))
+        names = (REPO / "config/platform/external-state-paths.list").read_text().split()
+        self.assertNotIn(".patch_browser_sampler_fx.json", names)
+        self.assertNotIn(".patch_browser_sampler_fx.json", (REPO / "scripts/library-snapshot-settings.sh").read_text())
+
 
 class RouterAppliesSamplerFx(DaemonCase):
     env = {"MPE_SAMPLER": "1", "MPE_SAMPLER_SOURCES": "drum pad", "MPE_SAMPLER_CHANNEL": "10"}
 
     def setUp(self):
-        super().setUp()
-        self.fxfile = Path(self._tmp.name) / "sampler-fx.json"
-        p = mock.patch.object(fx, "route_path", return_value=self.fxfile)
-        p.start()
-        self.addCleanup(p.stop)
+        self._files = tempfile.TemporaryDirectory()
+        self.addCleanup(self._files.cleanup)
+        self.route = Path(self._files.name) / "sampler-fx-route.json"
+        self.levels = Path(self._files.name) / "sampler-fx-levels.json"
+        for target, value in (("fx_route_path", self.route), ("fx_levels_path", self.levels)):
+            patcher = mock.patch.object(fx, target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        super().setUp()  # builds the daemon, which reads the paths above
         self.out = self.connect_sampler()
         self.out.sent.clear()
         self.now = 1000.0
@@ -863,42 +787,33 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.now += 1.0
         self.daemon._refresh_sampler_fx(self.now)
 
-    def publish(self, **kw):
-        self.fxfile.write_text(json.dumps(kw))
-        os.utime(self.fxfile, (1_700_000_000 + self.now, 1_700_000_000 + self.now))
+    def publish(self, *, mask=0b11, levels=(1.0, 1.0), depth=None, stamp="d1", cc1="surge"):
+        route = {"cc1": cc1, "mask": mask, "levels": list(levels) + [1.0] * 5}
+        if depth is not None:
+            route.update(depth_request=depth, depth_stamp=stamp)
+        atomic_write_json(self.route, route)
 
     def test_a_fresh_engine_is_told_dry_with_no_file_at_all(self):
         self.tick()
         self.assertEqual(self.out.sent, mr.sampler_fx_messages(0, 0, 9))
 
-    def test_an_effect_the_wheel_owns_gets_no_send_from_a_publish(self):
+    def test_the_route_is_sent_as_depth_times_level_on_the_sampler_channel(self):
         self.tick()
         self.out.sent.clear()
-        self.publish(reverb=None, chorus=20, wheel="reverb")
+        self.publish(levels=(1.0, 0.5), depth=0.5)
         self.tick()
-        self.assertEqual(self.out.sent, [[0xB9, 93, 20]], "no CC 91: the wheel's position stands")
+        self.assertEqual(self.out.sent, [[0xB9, 91, 64], [0xB9, 93, 32]])
 
-    def test_a_restarted_engine_is_told_dry_for_the_wheel_owned_effect_once(self):
-        self.publish(reverb=None, chorus=20, wheel="reverb")
+    def test_an_effect_that_is_off_is_sent_zero(self):
+        self.publish(mask=0b01, depth=1.0)
         self.tick()
-        self.assertEqual(self.out.sent, [[0xB9, 91, 0], [0xB9, 93, 20]], "the engine's own default is not left standing")
-        self.out.sent.clear()
-        self.publish(reverb=None, chorus=30, wheel="reverb")
-        self.tick()
-        self.assertEqual(self.out.sent, [[0xB9, 93, 30]], "afterwards the wheel's position stands again")
+        self.assertEqual(self.out.sent[-2:], [[0xB9, 91, 127], [0xB9, 93, 0]])
 
-    def test_a_published_amount_is_sent_on_the_sampler_channel(self):
+    def test_an_unchanged_route_is_not_reread_or_resent(self):
+        self.publish(depth=0.5)
         self.tick()
         self.out.sent.clear()
-        self.publish(reverb=50, chorus=20, wheel="passthrough")
-        self.tick()
-        self.assertEqual(self.out.sent, [[0xB9, 91, 50], [0xB9, 93, 20]])
-
-    def test_an_unchanged_file_is_not_reread_or_resent(self):
-        self.publish(reverb=50, chorus=20)
-        self.tick()
-        self.out.sent.clear()
-        with mock.patch.object(fx, "read_published") as read:
+        with mock.patch.object(fxp, "read_route") as read:
             self.tick()
         read.assert_not_called()
         self.assertEqual(self.out.sent, [])
@@ -906,36 +821,33 @@ class RouterAppliesSamplerFx(DaemonCase):
     def test_the_throttle_holds_a_tick_inside_the_interval(self):
         self.tick()
         self.out.sent.clear()
-        self.publish(reverb=9)
-        self.daemon._refresh_sampler_fx(self.now + 0.01)
+        self.publish(depth=0.9)
+        self.daemon._refresh_sampler_fx(self.now + 0.001)
         self.assertEqual(self.out.sent, [])
 
-    def test_a_restarted_engine_gets_the_amounts_again(self):
-        self.publish(reverb=50, chorus=20)
+    def test_a_restarted_engine_gets_the_effects_again(self):
+        self.publish(depth=0.5)
         self.tick()
         self.out.sent.clear()
         self.daemon._sampler_outage("engine restarted")
         self.connect_sampler()
         self.tick()
-        self.assertEqual(self.out.sent, [[0xB9, 91, 50], [0xB9, 93, 20]])
+        self.assertEqual(self.out.sent, [[0xB9, 91, 64], [0xB9, 93, 64]])
 
-    def test_the_wheel_target_reaches_the_bindings(self):
-        b = self.daemon._make_binding(PADS, CLASSIC)
-        self.daemon._bindings = [b]
-        self.publish(reverb=0, chorus=0, wheel="chorus")
-        self.tick()
-        self.assertEqual(b.wheel_cc, 93)
-        self.assertEqual(self.daemon._make_binding(PADS, CLASSIC).wheel_cc, 93)
-        self.publish(reverb=0, chorus=0, wheel="passthrough")
-        self.tick()
-        self.assertIsNone(b.wheel_cc)
-
-    def test_nothing_is_sent_without_a_sampler_connected(self):
+    def test_nothing_is_sent_without_a_sampler_and_it_is_all_sent_when_it_returns(self):
         self.daemon._sampler_outage("gone")
         self.out.sent.clear()
-        self.publish(reverb=50)
+        self.publish(depth=0.5)
         self.tick()
         self.assertEqual(self.out.sent, [])
+        self.connect_sampler()
+        self.tick()
+        self.assertEqual(self.out.sent, [[0xB9, 91, 64], [0xB9, 93, 64]])
+
+    def test_the_depth_in_force_is_published_for_the_ui(self):
+        self.publish(depth=0.25)
+        self.tick()
+        self.assertEqual(fxp.read_levels(self.levels).depth, 0.25)
 
     def test_the_channel_change_resends_on_the_new_channel(self):
         self.tick()
@@ -945,6 +857,10 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.tick()
         self.assertEqual(self.out.sent, mr.sampler_fx_messages(0, 0, 0))
 
+    def test_surges_router_is_not_the_samplers(self):
+        self.assertIsNot(self.daemon._sampler_fx, self.daemon._cc1)
+        self.assertEqual(self.daemon._sampler_fx._path, self.route)
+
     def test_start_sampler_turns_reverb_and_chorus_on(self):
         text = (REPO / "scripts" / "start-sampler.sh").read_text()
         self.assertIn("synth.reverb.active=1", text)
@@ -952,9 +868,6 @@ class RouterAppliesSamplerFx(DaemonCase):
 
 
 class SamplerEffectsPanel(BarCase):
-    def center(self, rect):
-        return rect.x + rect.w // 2, rect.y + rect.h // 2
-
     def ids(self, b):
         return [c.channel_id for c in b.mixer_channels]
 
@@ -979,37 +892,6 @@ class SamplerEffectsPanel(BarCase):
         b.active_engine = "sampler"
         self.assertNotIn("sampler_reverb", [c.spec.channel_id for c in mc.mixer_controls_for_browser(b)])
 
-    def test_the_wheel_switch_cycles_and_is_hit_testable(self):
-        b = self.with_sampler()
-        b._set_active_engine("sampler")
-        self.assertGreater(b.mod_wheel_switch_rect.w, 0, "no FX host needed")
-        self.assertTrue(b._mod_wheel_switch_hit(self.center(b.mod_wheel_switch_rect)))
-        self.assertEqual(b._sampler_wheel_label(), "Wheel: Sampler")
-        b._toggle_mod_wheel_target()
-        self.assertEqual(b._sampler_wheel_label(), "Wheel: Reverb")
-        b._toggle_mod_wheel_target()
-        self.assertEqual(b._sampler_wheel_label(), "Wheel: Chorus")
-        b._toggle_mod_wheel_target()
-        self.assertEqual(b._sampler_wheel_label(), "Wheel: Sampler")
-        b._draw_mod_wheel_row()
-
     def test_the_surge_wheel_switch_is_unchanged_with_the_surge_slot_active(self):
         b = self.with_sampler()
-        self.assertFalse(b._sampler_slot_active())
         self.assertEqual(b.mod_wheel_switch_rect.w, 0, "the FX host is off in this fixture")
-
-    def test_each_soundfont_remembers_its_amounts(self):
-        first = self.root / "First.sf2"
-        first.write_text("x")
-        es.set_choice(first, self.choice)
-        b = self.with_sampler()
-        b._set_active_engine("sampler")
-        b.sampler_fx.set_level("reverb", 0.4, final=True)
-        other = self.root / "Other.sf2"
-        other.write_text("x")
-        es.set_choice(other, self.choice)
-        b._refresh_engine_slots(force=True)
-        self.assertEqual(b.sampler_fx.reverb, 0.0)
-        es.set_choice(first, self.choice)
-        b._refresh_engine_slots(force=True)
-        self.assertEqual(b.sampler_fx.reverb, 0.4)
