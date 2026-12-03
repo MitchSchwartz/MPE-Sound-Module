@@ -284,9 +284,9 @@ printf 'state=%s active=%s\n' "$(mpe_state_get '{state_file}' state)" "$(mpe_sta
             env = _bash_env(tmp)
             body = f"""
 source {AUDIO_ENGINE_SH}
-mpe_engine_state_write jack none recovering no-server guarded
+mpe_engine_state_write jack none recovering no-server on
 grep -q '^state=recovering$' "$(mpe_engine_state_file)"
-grep -q '^looper=guarded$' "$(mpe_engine_state_file)"
+grep -q '^guard=on$' "$(mpe_engine_state_file)"
 """
             result = _run_bash_script(body, env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -704,7 +704,7 @@ mpe_surge_on_jack_graph() { return 0; }
             env = _bash_env(tmp)
             engine = Path(tmp) / "engine.state"
             engine.write_text(
-                "engine=jack\nactive=jack\nstate=ok\nupdated=1\nlooper=off\n",
+                "engine=jack\nactive=jack\nstate=ok\nupdated=1\nguard=off\n",
                 encoding="utf-8",
             )
             stubs = """
@@ -733,7 +733,7 @@ export -f systemctl
             env = _bash_env(tmp)
             engine = Path(tmp) / "engine.state"
             engine.write_text(
-                "engine=jack\nactive=jack\nstate=ok\nupdated=1\nlooper=off\n",
+                "engine=jack\nactive=jack\nstate=ok\nupdated=1\nguard=off\n",
                 encoding="utf-8",
             )
             stubs = """
@@ -890,7 +890,7 @@ class EngineHudReaderTests(unittest.TestCase):
             path.unlink(missing_ok=True)
 
     def test_looper_guarded_label(self) -> None:
-        state = {"engine": "jack", "active": "jack", "state": "ok", "looper": "guarded"}
+        state = {"engine": "jack", "active": "jack", "state": "ok", "guard": "on"}
         self.assertTrue(engine_hud_should_show(state))
         label = engine_hud_label(state)
         self.assertIn("JACK", label)

@@ -286,7 +286,7 @@ mpe_state_get() {
 #   state=   ok | recovering | failed  (spec D3; `degraded` retired — there is
 #            no lesser engine to rest on anymore)
 #   reason=  short machine-readable cause, e.g. no-server, no-jack-device
-#   looper=  guarded | enabled | off
+#   guard=   on | off  — the MPE_LOOPER_ENABLED guard, not the owner's switch
 mpe_engine_state_write() {
     local engine="${1:?engine required}"
     # Not ${2:?}: an unreadable or split state file makes callers pass an empty
@@ -296,9 +296,9 @@ mpe_engine_state_write() {
     local active="${2:-unknown}"
     local state="${3:?state required}"
     local reason="${4:-}"
-    local looper="${5:-off}"
+    local guard="${5:-off}"
     local file k v
-    local prev_engine="" prev_active="" prev_state="" prev_reason="" prev_looper=""
+    local prev_engine="" prev_active="" prev_state="" prev_reason="" prev_guard=""
     file="$(mpe_engine_state_file)"
 
     # One pass for every field we compare — mpe_state_get would re-read the file
@@ -310,7 +310,7 @@ mpe_engine_state_write() {
                 active) prev_active="$v" ;;
                 state) prev_state="$v" ;;
                 reason) prev_reason="$v" ;;
-                looper) prev_looper="$v" ;;
+                guard) prev_guard="$v" ;;
             esac
         done < "$file"
     fi
@@ -325,7 +325,7 @@ mpe_engine_state_write() {
         && [ "$prev_active" = "$active" ] \
         && [ "$prev_state" = "$state" ] \
         && [ "$prev_reason" = "$reason" ] \
-        && [ "$prev_looper" = "$looper" ]; then
+        && [ "$prev_guard" = "$guard" ]; then
         return 0
     fi
 
@@ -334,7 +334,7 @@ mpe_engine_state_write() {
         "active=$active" \
         "state=$state" \
         "reason=$reason" \
-        "looper=$looper" \
+        "guard=$guard" \
         "updated=$(date +%s)" || true
     mpe_session_events_on_engine_transition "$prev_state" "$state" "$active" "$reason"
 }
@@ -359,15 +359,14 @@ mpe_engine_off() {
     return 1
 }
 
-# Looper state for the engine status line: guarded whenever the looper is asked
-# for (spec D5) — JACK is the only engine, so this is no longer conditional on
-# which engine is active. "enabled" remains a valid future label for when the
-# Phase 2 callback client lifts the guard; nothing produces it yet.
+# The MPE_LOOPER_ENABLED guard (D5) for engine.state's `guard=` field, `on` or
+# `off`. It is not the owner's looper switch (engine_switch decides that), so it
+# is never spelled "looper".
 mpe_looper_state_label() {
     if [ "${MPE_LOOPER_ENABLED:-0}" != "1" ]; then
         printf 'off'
     else
-        printf 'guarded'
+        printf 'on'
     fi
 }
 

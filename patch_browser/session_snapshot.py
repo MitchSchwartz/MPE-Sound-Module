@@ -347,7 +347,8 @@ def build_engines(*, path: Path | None = None) -> dict[str, Any]:
     except OSError:
         stale = True
     return {
-        name: {"decision": decision.value, "source": str(target), "stale": stale}
+        name: {"decision": decision.value, "source": str(target), "stale": stale,
+               "choice": engine_switch.describe(name, path)["source"]}
         for name, decision in engine_decisions(path).items()
     }
 
@@ -794,7 +795,9 @@ def build_snapshot(
         seq = next_seq(run=base)
 
     policy = looper_policy(looper_policy_env=looper_policy_env)
-    guard = looper_guard_label(looper_enabled=looper_enabled)
+    # The producer's own word when it published one, so the engine line and the
+    # status line cannot disagree; the environment only when nothing was published.
+    guard = engine_raw.get("guard") or looper_guard_label(looper_enabled=looper_enabled)
 
     engine_stale = engine_field_stale(engine_raw, unit_active=check_unit)
     jack_stale = process_field_stale(jack_raw, unit=JACK_UNIT, started_key="started", unit_active=check_unit)

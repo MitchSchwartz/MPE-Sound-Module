@@ -176,6 +176,17 @@ class EngineStatusTests(unittest.TestCase):
         self.assertEqual(block["looper"]["source"], str(self.owner))
         self.assertFalse(block["looper"]["stale"])
 
+    def test_the_engines_block_tells_a_default_from_the_owner_choice(self) -> None:
+        self.owner.write_text("sampler=off\n")
+        block = session_snapshot.build_engines(path=self.owner)
+        self.assertEqual((block["sampler"]["choice"], block["looper"]["choice"]), ("owner", "default"))
+
+    def test_the_guard_is_the_one_engine_state_published(self) -> None:
+        (self.dir / "engine.state").write_text("engine=jack\nactive=jack\nstate=ok\nguard=on\nupdated=1\n")
+        snap = build_snapshot(now=1000.0, run=self.dir, seq=1, unit_active=lambda _u: True,
+                              engines_path=self.owner, looper_enabled="0")
+        self.assertEqual(snap["looper"]["guard"]["value"], "on")
+
     def test_an_unreadable_owner_file_is_stale_and_falls_back_to_the_defaults(self) -> None:
         self.owner.write_text("looper=on\n")
         self.owner.chmod(0)
