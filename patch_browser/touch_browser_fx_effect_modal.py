@@ -246,7 +246,7 @@ class TouchBrowserFxEffectModalMixin:
         )
 
     def _effect_label_hit(self, pos: tuple[int, int]) -> bool:
-        policy = getattr(self, "fx_policy", None)
+        policy = getattr(self, "fx_model", None)
         if policy is None or not policy.enabled or not self.detail_patch:
             return False
         rect = self._effect_label_rect()
@@ -284,7 +284,7 @@ class TouchBrowserFxEffectModalMixin:
         channels = list(getattr(self, "mixer_channels", ()))
         index = next((i for i, c in enumerate(channels) if c.channel_id == EFFECT_CHANNEL_ID), None)
         if index is None:
-            return self.fx_policy.chain_label()
+            return self.fx_model.chain_label()
         column = channels[index].column_rect
         left_limit = self.main_rect.x
         if index > 0:
@@ -299,21 +299,21 @@ class TouchBrowserFxEffectModalMixin:
             caret_right = left + width + EFFECT_CARET_GAP_PX + EFFECT_CARET_W
             return left >= left_limit and caret_right <= self.main_rect.right
 
-        return self.fx_policy.chain_label(fits)
+        return self.fx_model.chain_label(fits)
 
     def _mod_knob_switch_label(self) -> str:
         """Where the knob goes, naming the chain only if it fits the switch's
         label budget (`_toggle_label_budget`, what the draw wraps to)."""
         rect = getattr(self, "mod_wheel_switch_rect", None)
         if rect is None or rect.w <= 0:
-            return self.fx_policy.knob_label()
+            return self.fx_model.knob_label()
         font, budget = self._toggle_label_budget(rect)
-        return self.fx_policy.knob_label(lambda text: self._text_px(font, text) <= budget)
+        return self.fx_model.knob_label(lambda text: self._text_px(font, text) <= budget)
 
     # -- the panel -------------------------------------------------------------
 
     def _open_fx_effect_modal(self) -> None:
-        if not self.fx_policy.enabled:
+        if not self.fx_model.enabled:
             return
         self._clear_modal_pointer()
         self._fx_level_dragging = None
@@ -323,15 +323,15 @@ class TouchBrowserFxEffectModalMixin:
         self._clear_modal_pointer()
         if getattr(self, "_fx_level_dragging", None) is not None:
             self._fx_level_dragging = None
-            self.fx_policy.finish_level()
+            self.fx_model.finish_level()
         if getattr(self, "_fx_bass_dragging", False):
             self._fx_bass_dragging = False
-            self.fx_policy.finish_bass()
+            self.fx_model.finish_bass()
         self.screen_state = Screen.BROWSER
 
     def _toggle_fx_effect(self, effect_id: int) -> None:
         """A row tap: that effect on or off. The panel stays open."""
-        self.fx_policy.toggle_effect(effect_id)
+        self.fx_model.toggle_effect(effect_id)
 
     def _fx_effect_modal_layout(self) -> tuple[Rect, list[tuple[Rect, int]], Rect]:
         """(panel, [(row rect, effect id)] in run order, Done rect), shared by
@@ -423,7 +423,7 @@ class TouchBrowserFxEffectModalMixin:
             self.font_md.render("Effects", True, self.theme.text),
             (panel.x + FX_EFFECT_MODAL_PAD, done.y + (done.h - self.font_md.get_height()) // 2),
         )
-        mask = self.fx_policy.mask
+        mask = self.fx_model.mask
         sliders = {effect_id: (level, track) for level, track, effect_id in self._fx_effect_level_layout()}
         dragging = getattr(self, "_fx_level_dragging", None)
         for rect, effect_id in options:
@@ -440,7 +440,7 @@ class TouchBrowserFxEffectModalMixin:
             self._draw_fx_effect_level(
                 level,
                 track,
-                self.fx_policy.level(effect_id),
+                self.fx_model.level(effect_id),
                 enabled=checked,
                 dragging=dragging == effect_id,
             )
@@ -452,8 +452,8 @@ class TouchBrowserFxEffectModalMixin:
         fill, handle and value, greyed out the same way when locked."""
         theme = self.theme
         slider, track = self._fx_bass_layout()
-        enabled = not self.fx_policy.bass_locked
-        hz = self.fx_policy.bass_hz
+        enabled = not self.fx_model.bass_locked
+        hz = self.fx_model.bass_hz
         label = self.font_sm.render(FX_BASS_LABEL, True, theme.text if enabled else theme.muted)
         self.screen.blit(label, (slider.x, slider.y + (slider.h - self.font_sm.get_height()) // 2))
         pygame.draw.rect(self.screen, theme.bg if enabled else theme.surface, track.pygame_rect, border_radius=4)
@@ -519,24 +519,24 @@ class TouchBrowserFxEffectModalMixin:
             return "done"
         bass, _track = self._fx_bass_layout()
         if bass.contains(*pos):
-            return None if self.fx_policy.bass_locked else "bass"
+            return None if self.fx_model.bass_locked else "bass"
         for rect, effect_id in options:
             if rect.contains(*pos):
                 return f"effect:{effect_id}"
         for level, _track, effect_id in self._fx_effect_level_layout():
             if level.contains(*pos):
-                if fx_host_protocol.is_enabled(self.fx_policy.mask, effect_id):
+                if fx_host_protocol.is_enabled(self.fx_model.mask, effect_id):
                     return f"level:{effect_id}"
                 return None
         return None
 
     def _apply_fx_level_x(self, effect_id: int, x: int, *, final: bool) -> None:
         track = next(t for _l, t, eid in self._fx_effect_level_layout() if eid == effect_id)
-        self.fx_policy.set_level(effect_id, level_at_x(track, x), final=final)
+        self.fx_model.set_level(effect_id, level_at_x(track, x), final=final)
 
     def _apply_fx_bass_x(self, x: int, *, final: bool) -> None:
         _slider, track = self._fx_bass_layout()
-        self.fx_policy.set_bass(bass_at_x(track, x), final=final)
+        self.fx_model.set_bass(bass_at_x(track, x), final=final)
 
     def _handle_fx_effect_modal_pointer_down(self, pos: tuple[int, int]) -> None:
         self._clear_modal_pointer()
@@ -572,14 +572,14 @@ class TouchBrowserFxEffectModalMixin:
         if getattr(self, "_fx_bass_dragging", False):
             self._fx_bass_dragging = False
             self._apply_fx_bass_x(pos[0], final=True)
-            self.fx_policy.finish_bass()
+            self.fx_model.finish_bass()
             self._clear_modal_pointer()
             return
         effect_id = getattr(self, "_fx_level_dragging", None)
         if effect_id is not None:
             self._fx_level_dragging = None
             self._apply_fx_level_x(effect_id, pos[0], final=True)
-            self.fx_policy.finish_level()
+            self.fx_model.finish_level()
             self._clear_modal_pointer()
             return
         if (

@@ -45,6 +45,25 @@ STORE_FILE = Path.home() / ".patch_browser_sampler_fx.json"
 PUBLISH_S = 0.05
 
 
+FX_ROUTE_FILE_NAME = "sampler-fx-route.json"
+FX_LEVELS_FILE_NAME = "sampler-fx-levels.json"
+
+
+def fx_route_path() -> Path:
+    """UI -> router: the sampler's effect route (`sampler_fx_policy`), in the
+    same shape as Surge's fx-route.json (`fx_policy.Route`)."""
+    from patch_browser.mpe_run_dir import run_dir
+
+    return run_dir() / FX_ROUTE_FILE_NAME
+
+
+def fx_levels_path() -> Path:
+    """Router -> UI: the depth in force and the last CC 1 sent (fx_policy.Levels)."""
+    from patch_browser.mpe_run_dir import run_dir
+
+    return run_dir() / FX_LEVELS_FILE_NAME
+
+
 def route_path() -> Path:
     from patch_browser.mpe_run_dir import run_dir
 

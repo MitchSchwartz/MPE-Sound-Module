@@ -80,6 +80,12 @@ class NavSessionsMixin:
         return self.providers[self.active_engine]
 
     @property
+    def fx_model(self):
+        """The effects model of the active tab: what the Effect fader, the FX
+        pop-out and the mod-wheel switch read."""
+        return self.provider.fx
+
+    @property
     def scanner(self):
         """What the navigator lists from: the active tab's catalog."""
         return self.provider.catalog
@@ -97,7 +103,12 @@ class NavSessionsMixin:
     def surge_scanner(self, scanner) -> None:
         from patch_browser.engine_provider import SurgeProvider
 
-        self.providers[ENGINE_SURGE] = SurgeProvider(scanner, lambda patch: self._load_surge_patch(patch))
+        self.providers[ENGINE_SURGE] = SurgeProvider(
+            scanner,
+            lambda patch: self._load_surge_patch(patch),
+            fx=lambda: self.fx_policy,
+            send_patch_mod=lambda value, final=True: self.loader.send_patch_mod(value, final=final),
+        )
 
     def _sync_session_catalog(self, engine: str) -> None:
         """Take a catalog's folders into its session (after a scan, or when its

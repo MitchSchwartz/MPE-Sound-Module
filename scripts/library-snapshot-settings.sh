@@ -74,6 +74,7 @@ _classify() {
         .patch_browser_favorites.json|.patch_browser_fx.json|.patch_browser_hold.json|\
 .patch_browser_metadata.json|.patch_browser_normalization.json|.patch_browser_pressure.json|\
 .patch_browser_sampler_favorites.json|.patch_browser_sampler_metadata.json|\
+.patch_browser_sampler_preset_fx.json|.patch_browser_sampler_preset_hold.json|.patch_browser_sampler_preset_norm.json|\
 .patch_browser_ui.json|.patch_browser_volume.json|.mpe_sl_hud_state.json)
             KIND=synced NAME="${1#.}" ;;
         ".local/share/Surge XT")
@@ -96,6 +97,9 @@ _live_override() {
         .patch_browser_favorites.json) v="${MPE_FAVORITES_INDEX_FILE:-}" ;;
         .patch_browser_sampler_favorites.json) v="${MPE_SAMPLER_FAVORITES_FILE:-}" ;;
         .patch_browser_sampler_metadata.json) v="${MPE_SAMPLER_METADATA_FILE:-}" ;;
+        .patch_browser_sampler_preset_fx.json) v="${MPE_SAMPLER_PRESET_FX_FILE:-}" ;;
+        .patch_browser_sampler_preset_hold.json) v="${MPE_SAMPLER_PRESET_HOLD_FILE:-}" ;;
+        .patch_browser_sampler_preset_norm.json) v="${MPE_SAMPLER_PRESET_NORM_FILE:-}" ;;
     esac
     [ -n "$v" ] && printf '%s' "${v/#\~/$HOME}"
     return 0

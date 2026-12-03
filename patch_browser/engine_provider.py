@@ -14,6 +14,11 @@ never asks which engine is up:
     activate(patch)  what tapping a row does
     current_item()   the row already playing when the tab is first opened
     start_scan()     begin scanning in the background
+    fx               the effects model the Effect fader and the FX pop-out
+                     read (an `FxPolicy`: Surge's own, or the Sampler's)
+    mixer_controls() the right panel's faders, in column order
+    send_patch_mod() the Patch mod fader: the wheel's value to the engine
+    voice_changed()  a stored per-preset setting (Norm, Tail) changed
     status()         a short data string for the engine's state, or None. Data
                      only: nothing draws it (the panel always shows its normal
                      layout; loading feedback is the loader toast's job)
@@ -30,6 +35,10 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from patch_browser import engine_slots, engine_switch
+from patch_browser import mixer_controls as mc
+from patch_browser.sampler_fx_policy import SamplerFxPolicy
+from patch_browser.sampler_items import is_sampler_item
+from patch_browser.sampler_stores import SamplerStores
 from patch_browser.all_patches_index import build_flat_patch_list
 from patch_browser.patch_scanner import favorites_folder_matches
 from patch_browser.soundfont_catalog import ALL_LABEL
@@ -47,14 +56,35 @@ class EngineProvider(Protocol):
     def current_item(self) -> dict | None: ...
     def start_scan(self) -> None: ...
     def status(self) -> str | None: ...
+    fx: Any
+    def mixer_controls(self) -> list: ...
+    def send_patch_mod(self, value: float, *, final: bool = True) -> bool: ...
+    def voice_changed(self, patch: dict) -> None: ...
 
 
 class SurgeProvider:
     engine = "surge"
 
-    def __init__(self, scanner, activate: Callable[[dict], bool]) -> None:
+    def __init__(self, scanner, activate: Callable[[dict], bool], fx=None, send_patch_mod=None) -> None:
         self.catalog = scanner
         self._activate = activate
+        self._fx = fx
+        self._send_patch_mod = send_patch_mod
+
+    @property
+    def fx(self):
+        """The browser's one FxPolicy (the loader shares it)."""
+        return self._fx() if callable(self._fx) else self._fx
+
+    def mixer_controls(self) -> list:
+        return mc._MIXER_CONTROLS
+
+    def send_patch_mod(self, value: float, *, final: bool = True) -> bool:
+        """Over Surge's OSC: the loader builds the message from the policy."""
+        return bool(self._send_patch_mod(value, final=final)) if self._send_patch_mod else False
+
+    def voice_changed(self, patch: dict) -> None:
+        pass  # Surge's Tail and Norm reach it through the loader
 
     def all_category(self) -> str | None:
         return None  # Surge's All is the A-Z list
@@ -84,9 +114,23 @@ class SurgeProvider:
 class SamplerProvider:
     engine = "sampler"
 
-    def __init__(self, catalog, activate: Callable[[dict], bool]) -> None:
+    def __init__(self, catalog, activate: Callable[[dict], bool], stores: SamplerStores | None = None) -> None:
         self.catalog = catalog
         self._activate = activate
+        self.stores = stores or SamplerStores.default()
+        self.fx = SamplerFxPolicy(self.stores)
+
+    def mixer_controls(self) -> list:
+        return mc.SAMPLER_CONTROLS
+
+    def send_patch_mod(self, value: float, *, final: bool = True) -> bool:
+        self.fx.set_patch_mod(value, final=final)  # published; the router sends CC 1
+        return True
+
+    def voice_changed(self, patch: dict) -> None:
+        """Norm or Tail of `patch` was edited. Nothing is sent until the router
+        applies them (Norm as CC 7, Tail as NRPN)."""
+        del patch
 
     def all_category(self) -> str | None:
         return ALL_LABEL
@@ -101,14 +145,23 @@ class SamplerProvider:
         return [], {}  # its All is the "All presets" folder, not an A-Z list
 
     def activate(self, patch: dict) -> bool:
+        if is_sampler_item(patch):
+            self.fx.on_preset_loaded(patch)  # its setup is published before the engine switches
         return self._activate(patch)
 
-    def current_item(self) -> dict | None:
+    def current_item(self, sf=None) -> dict | None:
         """The preset the engine is playing, as its row in the font's folder."""
-        sf = engine_slots.effective_soundfont()
+        sf = sf or engine_slots.effective_soundfont()
         if sf.preset is None:
             return None
         return self.catalog.item_for(Path(sf.path), sf.preset.bank, sf.preset.program)
+
+    def follow(self, sf) -> None:
+        """The engine's preset changed outside a tap (boot, the choice file):
+        take that preset's own setup."""
+        item = self.current_item(sf)
+        if item is not None and item.get("stable_key") != self.fx.preset_key:
+            self.fx.on_preset_loaded(item)
 
     def start_scan(self) -> None:
         self.catalog.scan_patches_background()

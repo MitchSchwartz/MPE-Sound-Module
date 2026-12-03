@@ -1052,7 +1052,7 @@ class TouchBrowserDrawMixin:
             return
         self._draw_normalize_toggle(
             self.mod_wheel_switch_rect,
-            self.fx_policy.target == MOD_WHEEL_EFFECT,
+            self.fx_model.target == MOD_WHEEL_EFFECT,
             has_gain=True,
             label=self._mod_knob_switch_label(),
         )

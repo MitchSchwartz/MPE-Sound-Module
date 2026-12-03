@@ -568,7 +568,8 @@ class TouchPatchBrowser(
             self._poll_surge_audio_switch()
             self._poll_device_volume()
             self.loader.keep_stage_alive()
-            self.fx_policy.poll_levels()
+            for provider in self.providers.values():
+                provider.fx.poll_levels()
             self._poll_engine_recovery_toast()
             self._poll_restart_bench_result()
             terminal_dirty = self._poll_terminal()
@@ -633,7 +634,8 @@ class TouchPatchBrowser(
         self.cpu_monitor.stop()
         self.peak_monitor.stop()
         # A change made in the last STORE_WRITE_DELAY_S is still pending.
-        self.fx_policy.flush_store()
+        for provider in self.providers.values():
+            provider.fx.flush_store()
         pygame.quit()
 
 

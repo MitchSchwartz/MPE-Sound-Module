@@ -273,7 +273,7 @@ class TouchBrowserLayoutMixin:
         self._layout_settings_content()
     def _layout_mod_wheel_row(self, bottom_row_y: int, action_row_h: int) -> None:
         """Mod-knob switch left of Norm. Only with MPE_FX_HOST on."""
-        policy = getattr(self, "fx_policy", None)
+        policy = getattr(self, "fx_model", None)
         left = self.main_rect.x + DETAIL_TITLE_PAD_X
         right = self.normalize_btn.x - 10
         width = min(MOD_WHEEL_SWITCH_W, right - left)

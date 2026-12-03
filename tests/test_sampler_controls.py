@@ -1,0 +1,189 @@
+"""The right panel comes from the active tab's provider. Surge's list is pinned;
+the Sampler's is its own, on its own per-preset stores, and a Surge control can
+never write a Sampler preset into Surge's sidecar files."""
+
+from __future__ import annotations
+
+import inspect
+import json
+import unittest
+from unittest import mock
+
+from tests.fake_pygame import install_fake_pygame
+
+install_fake_pygame()
+
+from patch_browser import engine_slots as es  # noqa: E402
+from patch_browser import mixer_controls as mc  # noqa: E402
+from patch_browser import sampler_fx  # noqa: E402
+from patch_browser.sampler_fx_policy import SamplerFxPolicy  # noqa: E402
+from patch_browser.sampler_stores import NORM_MAX_DB, NORM_MIN_DB, SamplerStores  # noqa: E402
+from tests.test_engine_provider import ProviderCase  # noqa: E402
+
+SURGE_IDS = ["volume", "tail", "touch", "norm", "patch_mod", "effect"]
+SAMPLER_IDS = ["volume", "tail", "norm", "patch_mod", "effect"]
+
+
+class Case(ProviderCase):
+    def on_sampler(self, font="Big", name="Deep Bass"):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        self.open_folder(b, font)
+        with mock.patch.object(es, "restart_sampler", return_value=True):
+            b._select_nav_index(self.row(b, name))
+        return b
+
+    def ids(self, b):
+        return [c.channel_id for c in b.mixer_channels]
+
+    def channel(self, b, channel_id):
+        return next(c for c in b.mixer_channels if c.channel_id == channel_id)
+
+
+class ListsComeFromTheProvider(Case):
+    def test_surges_list_is_unchanged(self):
+        b = self.sampler_browser()
+        self.assertEqual([c.spec.channel_id for c in b.providers["surge"].mixer_controls()], SURGE_IDS)
+        self.assertEqual([c.spec.channel_id for c in mc.mixer_controls_for_browser(b)], SURGE_IDS)
+
+    def test_the_samplers_list_has_no_touch(self):
+        b = self.on_sampler()
+        self.assertEqual([c.spec.channel_id for c in mc.mixer_controls_for_browser(b)], SAMPLER_IDS)
+        self.assertEqual(self.ids(b), SAMPLER_IDS)
+
+    def test_the_list_is_asked_of_the_provider_with_no_engine_check(self):
+        source = inspect.getsource(mc.mixer_controls_for_browser) + inspect.getsource(mc.mixer_control_by_id)
+        self.assertNotIn("sampler", source.lower())
+        self.assertNotIn("engine", source.lower())
+        b = self.sampler_browser()
+        with mock.patch.object(b.providers["surge"], "mixer_controls", return_value=[mc.VolumeControl()]) as asked:
+            self.assertEqual(len(mc.mixer_controls_for_browser(b)), 1)
+        asked.assert_called_once()
+
+    def test_the_panel_is_surges_again_on_the_surge_tab(self):
+        b = self.on_sampler()
+        b._set_active_engine("surge")
+        self.assertEqual(mc.mixer_controls_for_browser(b), mc._MIXER_CONTROLS)
+
+
+class ASurgeControlNeverWritesASamplerPreset(Case):
+    """The phase A hazard: `detail_patch` can be a Sampler item."""
+
+    def test_surges_controls_do_nothing_on_a_sampler_item(self):
+        b = self.on_sampler()
+        b._set_active_engine("surge")
+        b.detail_patch = dict(b.sessions["sampler"].detail_patch)  # the item, under the Surge controls
+        self.assertTrue(b.detail_patch["stable_key"].startswith("sf:"))
+        for control in (mc.NormControl(), mc.TailControl(), mc.TouchControl()):
+            self.assertFalse(control.visible(b), control.spec.channel_id)
+            control.write(b, 0.3, persist=True)
+            control.reset(b)
+        b.loader.normalization.set_user_trim_db.assert_not_called()
+        b.loader.normalization.clear_user_trim_db.assert_not_called()
+        b.loader.hold.set_user_hold_mult.assert_not_called()
+        b.loader.hold.clear_user_hold_mult.assert_not_called()
+        b.loader.pressure.set_user_touch_offset.assert_not_called()
+        b.loader.pressure.clear_user_touch_offset.assert_not_called()
+
+    def test_norm_on_the_sampler_tab_writes_the_samplers_store_only(self):
+        b = self.on_sampler()
+        b._set_mixer_value(self.channel(b, "norm"), -6.0, persist=True)
+        b.loader.normalization.set_user_trim_db.assert_not_called()
+        data = json.loads((self.root / "sampler-preset-norm.json").read_text())
+        self.assertEqual(list(data), [b.detail_patch["stable_key"]])
+        self.assertEqual(data[b.detail_patch["stable_key"]]["trim_db"], -6.0)
+
+
+class PerPresetStores(Case):
+    def test_tail_is_kept_per_preset_not_per_name(self):
+        b = self.on_sampler("Big", "Grand")
+        b._set_mixer_value(self.channel(b, "tail"), 0.25, persist=True)
+        big_read = b._mixer_value(self.channel(b, "tail"))
+        self.assertAlmostEqual(big_read, 0.25, places=2)
+        b._select_nav_index(self.row(b, "Grand"))
+        self.open_folder(b, "Other")
+        b._select_nav_index(self.row(b, "Grand"))  # same name, another font
+        self.assertEqual(b.detail_patch["category"], "Other")
+        self.assertEqual(b._mixer_value(self.channel(b, "tail")), 0.0)
+        keys = list(json.loads((self.root / "sampler-preset-hold.json").read_text()))
+        self.assertEqual(len(keys), 1)
+        self.assertTrue(keys[0].startswith("sf:"))
+
+    def test_norm_reads_back_formats_and_resets(self):
+        b = self.on_sampler()
+        ch = self.channel(b, "norm")
+        self.assertEqual((ch.min_value, ch.max_value), (NORM_MIN_DB, NORM_MAX_DB))
+        b._set_mixer_value(ch, -9.0, persist=True)
+        self.assertEqual(b._mixer_value(ch), -9.0)
+        self.assertEqual(b._mixer_control("norm").format(-9.0), "-9.0")
+        b._reset_mixer_channel(ch)
+        self.assertEqual(b._mixer_value(ch), 0.0)
+
+    def test_effects_are_kept_per_preset(self):
+        b = self.on_sampler("Big", "Grand")
+        fx = b.fx_model
+        self.assertIsInstance(fx, SamplerFxPolicy)
+        fx.toggle_effect(0)
+        fx.set_depth(0.6, final=True)
+        fx.flush_store()
+        self.open_folder(b, "Other")
+        b._select_nav_index(self.row(b, "Solo Thing"))
+        self.assertEqual((fx.mask, fx.depth), (0, 0.0), "a preset never set plays dry")
+        self.open_folder(b, "Big")
+        b._select_nav_index(self.row(b, "Grand"))
+        self.assertEqual((fx.mask, round(fx.depth, 2)), (1, 0.6))
+
+
+class EffectAndPatchModOnTheSampler(Case):
+    def test_the_effect_fader_drives_the_samplers_model_and_publishes_the_route(self):
+        b = self.on_sampler()
+        fx = b.fx_model
+        fx.toggle_effect(0)
+        b._set_mixer_value(self.channel(b, "effect"), 0.5, persist=True)
+        self.assertEqual(fx.depth, 0.5)
+        route = json.loads((self.root / "sampler-fx-route.json").read_text())
+        self.assertEqual((route["mask"], route["depth_request"], route["cc1"]), (1, 0.5, "surge"))
+        self.assertEqual(b.fx_policy.depth, 0.0, "Surge's own model is untouched")
+
+    def test_patch_mod_publishes_the_wheel_value_for_the_router(self):
+        b = self.on_sampler()
+        b._set_mixer_value(self.channel(b, "patch_mod"), 80, persist=True)
+        route = json.loads((self.root / "sampler-fx-route.json").read_text())
+        self.assertEqual(route["patch_mod"], 80)
+        b.loader.send_patch_mod.assert_not_called()
+
+    def test_surges_patch_mod_still_goes_over_osc(self):
+        b = self.sampler_browser()
+        b.detail_patch = {"name": "Kick", "category": "A", "path": "/p/Kick.fxp"}
+        b._layout()
+        mc.PatchModControl().write(b, 40, persist=True)
+        b.loader.send_patch_mod.assert_called_once_with(40, final=True)
+
+    def test_the_wheel_defaults_to_patch_mod(self):
+        b = self.on_sampler()
+        self.assertEqual(b.fx_model.destination, "surge")
+        self.assertEqual(b.fx_model.chain_label(), "No FX")
+
+
+class StateFiles(unittest.TestCase):
+    def test_the_per_preset_files_are_device_state_the_snapshot_knows(self):
+        from pathlib import Path
+        from patch_browser import sampler_stores as st
+
+        repo = Path(__file__).resolve().parents[1]
+        listed = (repo / "config/platform/external-state-paths.list").read_text().split()
+        snapshot = (repo / "scripts/library-snapshot-settings.sh").read_text()
+        for path in (st.fx_path(), st.hold_path(), st.norm_path()):
+            self.assertIn(path.name, listed)
+            self.assertIn(path.name, snapshot)
+
+    def test_none_of_them_is_a_surge_file(self):
+        from patch_browser import patch_fx, patch_hold, patch_normalization as pn
+        from patch_browser import sampler_stores as st
+
+        surge = {patch_fx.default_fx_path(), patch_hold.default_hold_path(), pn.default_normalization_path()}
+        self.assertFalse(surge & {st.fx_path(), st.hold_path(), st.norm_path()})
+
+
+if __name__ == "__main__":
+    unittest.main()

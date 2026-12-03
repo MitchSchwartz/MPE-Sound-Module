@@ -973,39 +973,11 @@ class SamplerEffectsPanel(BarCase):
         b._set_active_engine("surge")
         self.assertEqual(self.ids(b), before)
 
-    def test_sampler_slot_active_shows_volume_only_where_it_reaches_the_sampler(self):
-        """The sampler bypasses the FX host, so trim mode's stage gain cannot move
-        it: the fader is offered only in device mode (the DAC's own level)."""
-        b = self.with_sampler()
-        b._set_active_engine("sampler")
-        b.device_volume = mock.Mock(active=True)
-        b._layout()
-        self.assertEqual(self.ids(b), ["volume", "sampler_reverb", "sampler_chorus"])
-        b.device_volume = mock.Mock(active=False)
-        b._layout()
-        self.assertEqual(self.ids(b), ["sampler_reverb", "sampler_chorus"])
-
     def test_without_a_sampler_the_sampler_strip_can_never_show(self):
         self.publish(ROW_LUMI, sampler=False)
         b = self.browser()
         b.active_engine = "sampler"
         self.assertNotIn("sampler_reverb", [c.spec.channel_id for c in mc.mixer_controls_for_browser(b)])
-
-    def test_a_slider_drag_sets_the_amount_and_publishes_it_for_the_router(self):
-        b = self.with_sampler()
-        b._set_active_engine("sampler")
-        channel = next(c for c in b.mixer_channels if c.channel_id == "sampler_reverb")
-        b._set_mixer_value(channel, 0.5, persist=True)
-        self.assertEqual(b.sampler_fx.reverb, 0.5)
-        self.assertEqual(fx.read_published(self.root / "sampler-fx.json").reverb, 64)
-
-    def test_reverb_and_chorus_move_independently(self):
-        b = self.with_sampler()
-        b._set_active_engine("sampler")
-        by_id = {c.channel_id: c for c in b.mixer_channels}
-        b._set_mixer_value(by_id["sampler_reverb"], 0.25, persist=True)
-        b._set_mixer_value(by_id["sampler_chorus"], 0.75, persist=True)
-        self.assertEqual((b.sampler_fx.reverb, b.sampler_fx.chorus), (0.25, 0.75))
 
     def test_the_wheel_switch_cycles_and_is_hit_testable(self):
         b = self.with_sampler()
@@ -1021,30 +993,10 @@ class SamplerEffectsPanel(BarCase):
         self.assertEqual(b._sampler_wheel_label(), "Wheel: Sampler")
         b._draw_mod_wheel_row()
 
-    def test_a_slider_the_wheel_owns_is_greyed_and_takes_no_input(self):
-        b = self.with_sampler()
-        b._set_active_engine("sampler")
-        b._toggle_mod_wheel_target()  # reverb
-        reverb = next(c for c in b.mixer_channels if c.channel_id == "sampler_reverb")
-        self.assertFalse(b._mixer_channel_enabled(reverb))
-        b._set_mixer_value(reverb, 0.9, persist=True)
-        self.assertEqual(b.sampler_fx.reverb, 0.0)
-        chorus = next(c for c in b.mixer_channels if c.channel_id == "sampler_chorus")
-        self.assertTrue(b._mixer_channel_enabled(chorus))
-
     def test_the_surge_wheel_switch_is_unchanged_with_the_surge_slot_active(self):
         b = self.with_sampler()
         self.assertFalse(b._sampler_slot_active())
         self.assertEqual(b.mod_wheel_switch_rect.w, 0, "the FX host is off in this fixture")
-
-    def test_the_slot_tap_switches_the_strip(self):
-        b = self.with_sampler()
-        with mock.patch.object(es, "list_soundfonts", return_value=[]):
-            b._select_soundfont(self.font)
-        self.assertEqual(b.active_engine, "sampler")
-        self.assertIn("sampler_reverb", self.ids(b))
-        b._handle_browser_tap(self.center(b.engine_slot_rects["surge"]))
-        self.assertNotIn("sampler_reverb", self.ids(b))
 
     def test_each_soundfont_remembers_its_amounts(self):
         first = self.root / "First.sf2"

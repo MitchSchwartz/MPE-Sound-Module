@@ -102,6 +102,7 @@ class TouchBrowserEngineSlotsMixin:
         self._engine_slot_list = slots.build_slots(info, live, sf, hint, self.sampler_off)
         if live.sampler_provisioned:
             self.sampler_fx.follow_font(sf.path)
+            self.providers[slots.ENGINE_SAMPLER].follow(sf)
         new = [(s.title, s.subtitle) for s in self._engine_slot_list]
         if len(new) < 2 and self.active_engine != slots.ENGINE_SURGE:
             self._set_active_engine(slots.ENGINE_SURGE)  # the Sampler slot is gone: leave its tab

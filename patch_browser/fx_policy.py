@@ -727,6 +727,21 @@ class FxPolicy:
     def level(self, effect_id: int) -> float:
         return self.config.levels[effect_id]
 
+    #: The pop-out lists these effects, in this order, and names them from here,
+    #: so a provider with other effects (the sampler's reverb and chorus) hands
+    #: the same screen its own model. Surge's are the FX host's.
+    has_bass = True
+
+    @property
+    def effect_ids(self) -> tuple[int, ...]:
+        return fx_host_protocol.CHAIN_ORDER
+
+    def effect_label(self, effect_id: int) -> str:
+        return fx_host_protocol.EFFECT_NAMES[effect_id]
+
+    def is_on(self, effect_id: int) -> bool:
+        return fx_host_protocol.is_enabled(self.mask, effect_id)
+
     @property
     def bass_hz(self) -> float:
         """The bass bypass's crossover in force (Hz, or BASS_OFF): what the
@@ -1112,33 +1127,32 @@ class FxPolicy:
             self._patch_mod_unsent = False
             self.publish()
 
+    def _payload(self) -> dict:
+        return {
+            "cc1": self.destination,
+            "mask": self.mask,
+            "levels": list(self.levels),
+            "bass_hz": self.bass_hz,
+            "target": self.target,
+            "uses_mod_wheel": self.uses_mod_wheel,
+            "route_stamp": self._route_stamp,
+            "depth_request": self._depth_request,
+            "depth_stamp": self._depth_stamp,
+            "patch_mod": self._patch_mod_request,
+            "patch_mod_stamp": self._patch_mod_stamp,
+            "patch_mod_at": self._patch_mod_set_at if self._patch_mod_request is not None else None,
+        }
+
     def publish(self) -> None:
         if not self.enabled:
             return
         path = self._route_path or route_state_path()
         try:
-            atomic_write_json(
-                path,
-                {
-                    "cc1": self.destination,
-                    "mask": self.mask,
-                    "levels": list(self.levels),
-                    "bass_hz": self.bass_hz,
-                    "target": self.target,
-                    "uses_mod_wheel": self.uses_mod_wheel,
-                    "route_stamp": self._route_stamp,
-                    "depth_request": self._depth_request,
-                    "depth_stamp": self._depth_stamp,
-                    "patch_mod": self._patch_mod_request,
-                    "patch_mod_stamp": self._patch_mod_stamp,
-                    "patch_mod_at": self._patch_mod_set_at if self._patch_mod_request is not None else None,
-                },
-            )
+            atomic_write_json(path, self._payload())
         except OSError as exc:
             print(f"Warning: could not publish FX route ({exc})")
 
 
-#: The one key the mod knob has in `Cc1Router`'s pickup.
 _KNOB = "cc1"
 
 
