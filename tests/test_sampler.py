@@ -175,13 +175,15 @@ class SamplerBinding(unittest.TestCase):
 
     def test_it_is_not_remapped_even_where_surge_would_change_it(self):
         """Pressure floor 1.0 rewrites aftertouch on the Surge path; the sampler
-        gets no Surge-remapped pressure at all (it becomes CC 11)."""
+        gets the controller's own pressure, unremapped (FluidSynth makes it
+        vibrato), and no expression."""
         raw = [0xD1, 0]
         self.assertNotEqual(remap_midi_message(list(raw), 1.0), raw, "control: Surge path rewrites it")
         b = sampler_binding()
-        b.apply([0x91, 60, 90], 1.0)
-        b.apply([0xD1, 127], 1.0)
-        self.assertEqual(b.apply(list(raw), 1.0), [[0xB1, 11, 64]])
+        self.assertEqual(b.apply([0x91, 60, 90], 1.0), [[0x91, 60, 90]], "no floor before the note")
+        self.assertEqual(b.apply([0xD1, 127], 1.0), [[0xD1, 127]])
+        self.assertEqual(b.apply([0xA1, 60, 50], 1.0), [[0xA1, 60, 50]], "key pressure too")
+        self.assertEqual(b.apply(list(raw), 1.0), [raw])
 
     def test_no_translator_detector_or_promotion(self):
         b = sampler_binding()
@@ -213,7 +215,7 @@ class SamplerBinding(unittest.TestCase):
 
     def test_unset_channel_passes_the_controllers_channel_through(self):
         out = sampler_binding().apply([0x95, 40, 90], 0.0)
-        self.assertEqual(out, [[0xB5, 11, mr.SWELL_FLOOR], [0x95, 40, 90]])
+        self.assertEqual(out, [[0x95, 40, 90]])
 
     def test_all_notes_off_covers_all_sixteen_channels(self):
         msgs = mr.all_notes_off_messages()
@@ -367,7 +369,7 @@ class SamplerOn(DaemonCase):
                 self.daemon._handle_incoming(self.sampler_binding(), raw, 0.0)
         for spy in (send, to_surge, observe, pedal):
             spy.assert_not_called()
-        self.assertEqual(out.sent, [[0xB0, 11, mr.SWELL_FLOOR], [0x90, 60, 100], [0xB0, 64, 127], [0x80, 60, 0]])
+        self.assertEqual(out.sent, [[0x90, 60, 100], [0xB0, 64, 127], [0x80, 60, 0]])
 
     def test_the_governor_never_counts_a_sampler_note(self):
         self.connect_sampler()

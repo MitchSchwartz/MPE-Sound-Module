@@ -192,6 +192,11 @@ CC_ALL_NOTES_OFF = 123
 #: Expression with no pressure on a held note. Pressure raises it to 127, so a
 #: resting finger is quieter rather than silent. One number to tune by ear.
 SWELL_FLOOR = 64
+#: Pressure as the sampler's volume swell (`SamplerSwell`). Off (owner,
+#: 2026-12-03): it coupled the level to how hard a key was pressed and left
+#: controllers without pressure 12 dB down at the floor. Pressure reaches
+#: FluidSynth as it is (vibrato) until the Touch slider sets a swell amount.
+PRESSURE_SWELL = False
 #: Bank select is MSB (CC 0) and LSB (CC 32). scripts/start-sampler.sh runs the
 #: engine with synth.midi-bank-select=mma, where bank = MSB * 128 + LSB: the only
 #: style that reaches bank 128 (drum kits) on a melodic channel AND returns from
@@ -341,6 +346,8 @@ class SamplerSwell:
         return SWELL_FLOOR + best * (127 - SWELL_FLOOR) // 127
 
     def _expression(self, out_channel: int, value: int) -> list[list[int]]:
+        if not PRESSURE_SWELL:
+            return []  # expression stays at full: the level is not pressure's
         if self._sent.get(out_channel, 127) == value:
             return []
         self._sent[out_channel] = value
@@ -485,9 +492,11 @@ class SourceBinding:
         return self.translator.translate(raw)
 
     def _sampler_messages(self, raw: list[int]) -> list[list[int]]:
-        """Pressure becomes expression (`SamplerSwell`); everything else is the
-        controller's own stream with the optional channel rewrite."""
-        if SamplerSwell.is_pressure(raw):
+        """The controller's own stream with the optional channel rewrite.
+        Pressure goes through as it is (FluidSynth's default modulators make it
+        vibrato, which leaves the level alone), or, with PRESSURE_SWELL on,
+        becomes expression (`SamplerSwell`)."""
+        if PRESSURE_SWELL and SamplerSwell.is_pressure(raw):
             return self._swell.pressure(raw, self.channel, self.port_name)
         if self.wheel is not None and len(raw) >= 3 and (raw[0] & 0xF0) == 0xB0 and raw[1] == 1:
             # The router's pickup works on the master channel's CC 1; the value
@@ -497,6 +506,8 @@ class SourceBinding:
             if self.wheel.consume(probe, self.port_name):
                 return []
             raw = [raw[0], 1, probe[2]]
+        # Always tracked: the held notes are also what ends one device's notes
+        # when it moves off the sampler. With the swell off it sends nothing.
         before, after = self._swell.track(raw, self.channel, self.port_name)
         return [*before, self._to_sampler(raw), *after]
 

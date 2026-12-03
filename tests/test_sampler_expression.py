@@ -39,7 +39,19 @@ def cc11(channel, value):
     return [0xB0 | channel, 11, value]
 
 
-class SwellFromPressure(unittest.TestCase):
+class SwellOn:
+    """The swell is parked (mr.PRESSURE_SWELL off, owner 2026-12-03): pressure
+    reaches FluidSynth as vibrato. These classes pin the parked behaviour so the
+    Touch slider can switch it back on as it was."""
+
+    def setUp(self):
+        patcher = mock.patch.object(mr, "PRESSURE_SWELL", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
+
+
+class SwellFromPressure(SwellOn, unittest.TestCase):
     def test_channel_pressure_never_reaches_the_engine_as_pressure(self):
         b = binding()
         b.apply([0x90, 60, 90], 0.0)
@@ -133,7 +145,7 @@ class SwellFromPressure(unittest.TestCase):
         self.assertEqual(out, [[0x80, 60, 0]])
 
 
-class SwellEdges(unittest.TestCase):
+class SwellEdges(SwellOn, unittest.TestCase):
     def test_pressure_after_the_last_release_cannot_lift_a_ringing_tail(self):
         b = binding()
         b.apply([0x90, 60, 90], 0.0)
@@ -221,7 +233,7 @@ class SwellEdges(unittest.TestCase):
         self.assertEqual([sp.is_drum_kit(b) for b in (0, 127, 128, 129)], [False, False, True, False])
 
 
-class SwellForMpe(unittest.TestCase):
+class SwellForMpe(SwellOn, unittest.TestCase):
     """MPE: each held note's pressure arrives on its own member channel."""
 
     def forced(self):
@@ -267,7 +279,7 @@ class SwellForMpe(unittest.TestCase):
         self.assertEqual(b.apply([0xA1, 62, 0], 0.0), [], "pressure restarted at zero: floor")
 
 
-class BindingDrumChange(unittest.TestCase):
+class BindingDrumChange(SwellOn, unittest.TestCase):
     def test_a_preset_change_forgets_held_notes_and_switches_the_swell(self):
         b = binding(channel=0)
         b.apply([0x90, 60, 90], 0.0)
@@ -446,6 +458,7 @@ class RouterAppliesThePreset(RoutingDaemon):
         self.tick()
         self.assertEqual(sent, mr.sampler_expression_reset_messages(0) + self.preset(0, 0))
 
+    @mock.patch.object(mr, "PRESSURE_SWELL", True)
     def test_a_drum_kit_turns_the_swell_off_and_a_melodic_preset_turns_it_on(self):
         self.pick(0, 0)
         self.tick()
@@ -496,6 +509,7 @@ class RouterAppliesThePreset(RoutingDaemon):
         self.tick()
         self.assertIn(cc11(0, 127), self.daemon._sampler_out.sent[out_before:])
 
+    @mock.patch.object(mr, "PRESSURE_SWELL", True)
     def test_a_drum_kit_chosen_before_start_is_drum_from_the_first_binding(self):
         self.pick(128, 0)
         self.daemon = self.module.PressureRemapDaemon()
