@@ -47,6 +47,10 @@ def chain_count(mask: int) -> str:
 
 class SamplerFxPolicy(fp.FxPolicy):
     has_bass = False
+    #: A preset never set starts with every effect armed (levels are already
+    #: full by default) and the depth at 0: silent until the Effect fader or
+    #: the wheel raises it (owner, 2026-12-03).
+    factory_mask = sum(1 << i for i in EFFECT_IDS)
 
     def __init__(self, stores: SamplerStores, *, route_path=None, levels_path=None, clock=None) -> None:
         kwargs = {} if clock is None else {"clock": clock}
@@ -102,5 +106,6 @@ class SamplerFxPolicy(fp.FxPolicy):
 
     def on_preset_loaded(self, item: dict) -> None:
         """Resolve the preset's own setup (its effects, depth, levels, wheel
-        target); one that was never set plays dry, wheel on Patch mod."""
+        target); one that was never set has every effect armed at full level and
+        the depth at 0, so it plays dry until the fader or the wheel raises it."""
         self.on_patch_loaded(None, patch_name=str(item["name"]), stable_key=item.get("stable_key"))

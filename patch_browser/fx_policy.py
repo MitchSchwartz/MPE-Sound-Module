@@ -327,6 +327,8 @@ def resolve_config(
     *,
     global_target: str,
     patch_config: PatchFx | None = None,
+    factory_mask: int = FACTORY_MASK,
+    factory_levels: tuple[float, ...] = FACTORY_LEVELS,
 ) -> FxConfig:
     """The patch's own effect state, and its target else the global one.
 
@@ -338,10 +340,10 @@ def resolve_config(
     patch = patch_config or PatchFx()
     target = patch.target if patch.target is not None else normalize_target(global_target)
     return FxConfig(
-        mask=FACTORY_MASK if patch.mask is None else patch.mask,
+        mask=factory_mask if patch.mask is None else patch.mask,
         mod_wheel_target=normalize_target(target),
         depth=FACTORY_DEPTH if patch.depth is None else patch.depth,
-        levels=FACTORY_LEVELS if patch.levels is None else patch.levels,
+        levels=factory_levels if patch.levels is None else patch.levels,
         bass_hz=fx_host_protocol.BASS_DEFAULT_HZ if patch.bass_hz is None else patch.bass_hz,
     )
 
@@ -763,8 +765,17 @@ class FxPolicy:
         """The mod-knob switch's label within the caller's budget."""
         return mod_knob_label(self.destination, self.mask, fits)
 
+    #: What a patch with no stored effects starts with (an engine may differ).
+    factory_mask: int = FACTORY_MASK
+    factory_levels: tuple[float, ...] = FACTORY_LEVELS
+
     def _resolve(self) -> FxConfig:
-        return resolve_config(global_target=self.global_target, patch_config=self.patch_fx)
+        return resolve_config(
+            global_target=self.global_target,
+            patch_config=self.patch_fx,
+            factory_mask=self.factory_mask,
+            factory_levels=self.factory_levels,
+        )
 
     @property
     def switch_locked(self) -> bool:

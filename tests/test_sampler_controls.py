@@ -129,26 +129,37 @@ class PerPresetStores(Case):
         b = self.on_sampler("Big", "Grand")
         fx = b.fx_model
         self.assertIsInstance(fx, SamplerFxPolicy)
-        fx.toggle_effect(0)
+        fx.toggle_effect(0)  # Reverb off: Chorus alone
         fx.set_depth(0.6, final=True)
         fx.flush_store()
         self.open_folder(b, "Other")
         b._select_nav_index(self.row(b, "Solo Thing"))
-        self.assertEqual((fx.mask, fx.depth), (0, 0.0), "a preset never set plays dry")
+        self.assertEqual(
+            (fx.mask, fx.level(0), fx.level(1), fx.depth),
+            (0b11, 1.0, 1.0, 0.0),
+            "a preset never set: every effect armed at full level, depth 0 (dry until raised)",
+        )
+        self.assertFalse(fx.effect_locked, "the Effect fader and the wheel work at once")
         self.open_folder(b, "Big")
         b._select_nav_index(self.row(b, "Grand"))
-        self.assertEqual((fx.mask, round(fx.depth, 2)), (1, 0.6))
+        self.assertEqual((fx.mask, round(fx.depth, 2)), (0b10, 0.6))
+
+    def test_surge_keeps_its_factory_effect_default(self):
+        from patch_browser import fx_policy as fp
+
+        self.assertEqual(fp.FxPolicy.factory_mask, fp.FACTORY_MASK)
+        self.assertEqual(fp.FxPolicy.factory_levels, fp.FACTORY_LEVELS)
+        self.assertEqual(fp.resolve_config(global_target=fp.DEFAULT_MOD_WHEEL_TARGET).mask, fp.FACTORY_MASK)
 
 
 class EffectAndPatchModOnTheSampler(Case):
     def test_the_effect_fader_drives_the_samplers_model_and_publishes_the_route(self):
         b = self.on_sampler()
         fx = b.fx_model
-        fx.toggle_effect(0)
         b._set_mixer_value(self.channel(b, "effect"), 0.5, persist=True)
         self.assertEqual(fx.depth, 0.5)
         route = json.loads((self.root / "sampler-fx-route.json").read_text())
-        self.assertEqual((route["mask"], route["depth_request"], route["cc1"]), (1, 0.5, "surge"))
+        self.assertEqual((route["mask"], route["depth_request"], route["cc1"]), (0b11, 0.5, "surge"))
         self.assertEqual(b.fx_policy.depth, 0.0, "Surge's own model is untouched")
 
     def test_patch_mod_publishes_the_wheel_value_for_the_router(self):
@@ -168,7 +179,8 @@ class EffectAndPatchModOnTheSampler(Case):
     def test_the_wheel_defaults_to_patch_mod(self):
         b = self.on_sampler()
         self.assertEqual(b.fx_model.destination, "surge")
-        self.assertEqual(b.fx_model.chain_label(), "No FX")
+        self.assertEqual(b.fx_model.chain_label(), "Reverb+Chorus", "both armed out of the gate")
+        self.assertEqual(b.fx_model.depth, 0.0, "but silent until raised")
 
 
 class TheEffectModalReadsTheModel(Case):
@@ -202,13 +214,12 @@ class TheEffectModalReadsTheModel(Case):
         _panel, options, _done = b._fx_effect_modal_layout()
         b._handle_fx_effect_modal_pointer_down(self.center(options[0][0]))
         b._handle_fx_effect_modal_pointer_up(self.center(options[0][0]))
-        self.assertTrue(b.fx_model.is_on(0))
-        self.assertFalse(b.fx_model.is_on(1))
-        self.assertEqual(json.loads((self.root / "sampler-fx-route.json").read_text())["mask"], 1)
+        self.assertFalse(b.fx_model.is_on(0), "Reverb was armed; the tap turns it off")
+        self.assertTrue(b.fx_model.is_on(1))
+        self.assertEqual(json.loads((self.root / "sampler-fx-route.json").read_text())["mask"], 0b10)
 
     def test_a_level_slider_sets_that_effects_level_for_the_preset(self):
         b = self.on_sampler()
-        b.fx_model.toggle_effect(1)
         b._open_fx_effect_modal()
         _level, track, _eid = next(t for t in b._fx_effect_level_layout() if t[2] == 1)
         b._apply_fx_level_x(1, track.x + track.w // 2, final=True)
