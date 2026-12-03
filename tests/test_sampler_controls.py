@@ -513,9 +513,14 @@ class StateFiles(unittest.TestCase):
         repo = Path(__file__).resolve().parents[1]
         listed = (repo / "config/platform/external-state-paths.list").read_text().split()
         snapshot = (repo / "scripts/library-snapshot-settings.sh").read_text()
-        for path in (st.fx_path(), st.hold_path(), st.norm_path()):
-            self.assertIn(path.name, listed)
-            self.assertIn(path.name, snapshot)
+        # The device's own names, not the suite's redirect (tests/__init__.py).
+        redirect = ("MPE_SAMPLER_PRESET_FX_FILE", "MPE_SAMPLER_PRESET_HOLD_FILE", "MPE_SAMPLER_PRESET_NORM_FILE")
+        with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k not in redirect}, clear=True):
+            names = [p.name for p in (st.fx_path(), st.hold_path(), st.norm_path())]
+        for name in names:
+            self.assertTrue(name.startswith(".patch_browser_sampler_preset_"), name)
+            self.assertIn(name, listed)
+            self.assertIn(name, snapshot)
 
     def test_none_of_them_is_a_surge_file(self):
         from patch_browser import patch_fx, patch_hold, patch_normalization as pn
