@@ -494,14 +494,12 @@ class LongPressAndAllInTheSampler(Case):
         self.assertTrue(b.provider.is_favorites_folder("!Quick Access"))
         self.assertFalse(b.provider.is_favorites_folder("Favourites"))
 
-    def test_the_all_button_is_lit_when_the_all_presets_folder_is_open(self):
-        from patch_browser.soundfont_catalog import ALL_LABEL
-
+    def test_the_all_button_is_lit_when_the_a_to_z_list_is_open(self):
         b = self.sampler_browser()
         self.tap_sampler(b)
         self.assertFalse(b._all_is_open())
         b._enter_all_patches()
-        self.assertEqual(b._browse_category_name(), ALL_LABEL)
+        self.assertEqual(b.left_nav_mode, LeftNavMode.ALL_PATCHES)
         self.assertTrue(b._all_is_open())
         with mock.patch.object(b, "_draw_nav_all_button") as draw, mock.patch.object(b, "_draw_nav_current_button"), \
                 mock.patch.object(b, "_draw_icon_button"):

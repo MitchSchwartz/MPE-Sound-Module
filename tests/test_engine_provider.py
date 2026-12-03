@@ -131,19 +131,37 @@ class SamplerTab(ProviderCase):
         b.surge_scanner.save_last_patch.assert_not_called()
         self.assertEqual(b.surge_session.loaded_patch_info["name"], "Kick")
 
-    def test_all_opens_the_all_presets_folder_through_one_capability(self):
+    def test_all_opens_the_full_screen_a_to_z_list_as_surges_does(self):
+        """Mitch, 2026-12-03: the Sampler's All is Surge's full-screen A-Z (a
+        search goes there later), not the "All presets" folder in the nav panel."""
         b = self.sampler_browser()
         self.tap_sampler(b)
-        self.assertEqual(b.provider.all_category(), ALL_LABEL)
+        self.assertIsNone(b.provider.all_category())
         b._enter_all_patches()
-        self.assertEqual(b.left_nav_mode, LeftNavMode.PATCHES)
-        self.assertEqual(b._browse_category_name(), ALL_LABEL)
-        self.assertIn(HEADER_KIND, [e["kind"] for e in b._browse_nav_entries])
+        self.assertEqual(b.left_nav_mode, LeftNavMode.ALL_PATCHES)
+        rows = b.all_patches_flat
+        keys = [r["stable_key"] for r in rows]
+        self.assertEqual(len(keys), len(set(keys)), "each preset once: not the All presets copies too")
+        self.assertEqual(len(keys), len(b.provider.catalog.get_patches_in_category(ALL_LABEL)))
+        names = [r["name"].casefold() for r in rows]
+        self.assertEqual(names, sorted(names))
+        self.assertNotIn(ALL_LABEL, {r["category"] for r in rows}, "the subtitle names the font")
+
+    def test_a_tap_in_the_a_to_z_list_loads_the_preset(self):
+        b = self.sampler_browser()
+        self.tap_sampler(b)
+        b._enter_all_patches()
+        idx = next(i for i, r in enumerate(b._all_patches_display_flat) if r["name"] == "Deep Bass")
+        with mock.patch.object(es, "restart_sampler", return_value=True):
+            b._select_nav_index(idx)
+        self.assertEqual(b.detail_patch["name"], "Deep Bass")
+        self.assertEqual((es.load_choice(self.choice).font, es.load_choice(self.choice).program), (self.big, 32))
+        b.loader.load_patch.assert_not_called()
 
     def test_the_font_is_a_subtitle_only_on_a_repeated_name(self):
         b = self.sampler_browser()
         self.tap_sampler(b)
-        b._enter_all_patches()
+        self.open_folder(b, ALL_LABEL)
         subs = {e["patch"]["name"]: e.get("subtitle") for e in b._browse_nav_entries if e["kind"] == "patch"}
         self.assertEqual(subs["Solo Thing"], None)
         grands = [e for e in b._browse_nav_entries if e["kind"] == "patch" and e["patch"]["name"] == "Grand"]

@@ -21,6 +21,7 @@ from patch_browser.patch_sidecar_key import sidecar_kwargs_from_patch
 from patch_browser.sampler_fx_policy import SamplerFxPolicy
 from patch_browser.sampler_items import is_sampler_item
 from patch_browser.sampler_stores import SamplerStores
+from patch_browser.all_patches_index import build_flat_patch_list
 from patch_browser.soundfont_catalog import ALL_LABEL, FAVORITES_LABEL, SoundfontCatalog
 from patch_browser.soundfont_presets import Preset
 
@@ -93,7 +94,7 @@ class SamplerProvider:
     # --- the navigator ---------------------------------------------------------
 
     def all_category(self) -> str | None:
-        return ALL_LABEL
+        return None  # the A-Z list, as Surge's (Mitch, 2026-12-03)
 
     def sectioned(self, category: str) -> bool:
         return True  # every folder, Favourites too, is flat under instrument headers
@@ -105,7 +106,9 @@ class SamplerProvider:
         return self.catalog.row_subtitle(patch)
 
     def flat_patch_list(self) -> tuple[list[dict], dict[str, int]]:
-        return [], {}  # its All is the "All presets" folder, not an A-Z list
+        """Every preset A-Z, each row from its font's folder (so its subtitle
+        names the font), not the "All presets" folder's copies."""
+        return build_flat_patch_list(self.catalog, exclude=(ALL_LABEL,))
 
     def start_scan(self) -> None:
         self.catalog.scan_patches_background()
