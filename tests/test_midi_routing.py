@@ -889,6 +889,20 @@ class FanOut(RoutingDaemon):
     def setUp(self):
         super().setUp()
         self.ports = [LUMI, KEYS]
+        # Sampler B plays only once the engine has its font (the ready marker
+        # lists it): otherwise its channel would sound the first font.
+        from patch_browser import engine_slots
+        from tests.sf2_builder import make_sf2
+
+        tmp = Path(self._tmp.name)
+        font = make_sf2(tmp / "b.sf2", [(0, 0, "Strings")])
+        patcher = mock.patch.object(engine_slots, "CHOICE_FILE_B", tmp / "sf-choice-b")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        engine_slots.set_choice(font, slot=engine_slots.SLOT_B)
+        self.ready_file.write_text(f"{engine_slots.effective_soundfont().path}\t0\n{font}\t4096\n")
+        self.daemon = self.module.PressureRemapDaemon()  # reads Sampler B's choice at start
+        self.daemon._out = mock.Mock(send_message=lambda m: self.surge.append(list(m)))
 
     def legs(self, port):
         return next(legs for legs in self.daemon._legs if legs[0].port_name == port)

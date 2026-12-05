@@ -108,6 +108,8 @@ class SamplerConfig:
     #: The selected preset is a drum kit (`soundfont_presets.is_drum_kit`), so
     #: no swell. Set by the daemon when the choice file changes, like routes.
     drum: bool = field(default=False, compare=False)
+    #: The same for Sampler B's preset.
+    drum_b: bool = field(default=False, compare=False)
     #: The mod wheel's router (`fx_policy.Cc1Router`, shared like `swell`): CC 1
     #: from a sampler source goes through it, so the wheel is Patch mod (CC 1 to
     #: the engine) or the overall effect depth exactly as on Surge. None: CC 1
@@ -139,6 +141,12 @@ class SamplerConfig:
 
     def with_drum(self, drum: bool) -> "SamplerConfig":
         return replace(self, drum=drum)
+
+    def with_drum_b(self, drum: bool) -> "SamplerConfig":
+        return replace(self, drum_b=drum)
+
+    def drum_for(self, slot: str) -> bool:
+        return self.drum_b if slot == TARGET_SAMPLER_B else self.drum
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "SamplerConfig":
@@ -279,8 +287,11 @@ def is_preset_selection(raw: list[int]) -> bool:
     return status == 0xB0 and len(raw) >= 2 and raw[1] in (CC_BANK_MSB, CC_BANK_LSB)
 
 
-def sampler_preset_messages(bank: int, program: int, channel: int) -> list[list[int]]:
-    """Bank select then program change on the sampler's one channel."""
+def sampler_preset_messages(bank: int, program: int, channel: int, bank_offset: int = 0) -> list[list[int]]:
+    """Bank select then program change on a slot's channel. `bank_offset` is the
+    font's: the engine loads a second font at an offset (the ready marker says
+    which), and its presets are selected at offset + their own bank."""
+    bank += bank_offset
     return [
         [0xB0 | channel, CC_BANK_MSB, min(bank >> 7, 127)],
         [0xB0 | channel, CC_BANK_LSB, bank & 127],
@@ -337,6 +348,15 @@ def sampler_all_notes_off_messages(*, reset_expression: bool = False) -> list[li
         out.append([0xB0 | channel, CC_ALL_NOTES_OFF, 0])
         if reset_expression:
             out.append([0xB0 | channel, CC_EXPRESSION, 127])
+    return out
+
+
+def sampler_slot_notes_off_messages(channel: int, *, reset_expression: bool = False) -> list[list[int]]:
+    """End every note on one slot's channel (a preset or drum change on that slot
+    must not cut the other slot's notes), with expression back to full when asked."""
+    out = [[0xB0 | channel, CC_ALL_NOTES_OFF, 0]]
+    if reset_expression:
+        out.append([0xB0 | channel, CC_EXPRESSION, 127])
     return out
 
 
@@ -655,7 +675,7 @@ def bind_source(
             wheel=sampler.wheel if is_a else None,
             _swell=sampler.swell_for(target),
         )
-        binding.set_sampler_drum(sampler.drum if is_a else False)
+        binding.set_sampler_drum(sampler.drum_for(target))
         return binding
     if classification.kind == KIND_CLASSIC:
         return SourceBinding(

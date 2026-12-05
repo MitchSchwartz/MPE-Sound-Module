@@ -17,6 +17,11 @@ Decisions that live elsewhere and are only read here:
                                 applies the same rule at engine start; this file
                                 is how the touch UI hands it a choice.
 
+Two Sampler slots share one engine. Sampler A is today's sampler: its names and
+meaning are unchanged, and every function here defaults to it. Sampler B has its
+own choice file (`CHOICE_FILE_B`) and no default font: it is empty until a preset
+is chosen.
+
 The choice file is plain text a shell script reads: line 1 the font's path,
 optional line 2 `bank program`. Switching FONT restarts `mpe-sampler.service`,
 because the engine's stdin is an unlinked FIFO and there is no command channel
@@ -42,6 +47,12 @@ from patch_browser.soundfont_presets import Preset, default_preset, find_preset,
 ENGINE_SURGE = engine_switch.ENGINE_SURGE
 ENGINE_SAMPLER = engine_switch.ENGINE_SAMPLER
 
+#: The two Sampler slots, named as the routing names them. Every function below
+#: that reads or writes one slot's state takes `slot`, and means Sampler A when
+#: it is not given: today's Sampler is Sampler A, its files keep their names.
+SLOT_A = midi_routing.TARGET_SAMPLER_A
+SLOT_B = midi_routing.TARGET_SAMPLER_B
+
 #: The one Python owner (the router imports it); `start-sampler.sh` spells it
 #: once more, because a unit start has no Python to ask, and a test holds the two.
 DEFAULT_SF2 = "/usr/share/sounds/sf2/FluidR3_GM.sf2"
@@ -59,6 +70,16 @@ MAX_LISTED = 300
 
 CHOICE_FILE = (Path(os.environ["MPE_SAMPLER_SF2_CHOICE"]) if os.environ.get("MPE_SAMPLER_SF2_CHOICE")
                else engine_switch.appliance_home() / ".patch_browser_sampler_soundfont")
+#: Sampler B's choice, the same two-line format. B has no default font: with no
+#: choice (or an unreadable one) the slot is empty.
+CHOICE_FILE_B = (Path(os.environ["MPE_SAMPLER_B_SF2_CHOICE"]) if os.environ.get("MPE_SAMPLER_B_SF2_CHOICE")
+                 else engine_switch.appliance_home() / ".patch_browser_sampler_b_soundfont")
+
+
+def choice_file(slot: str = SLOT_A) -> Path:
+    """Where a slot's choice is saved. Looked up per call, so a test (or a
+    caller) that replaces the module's path is followed."""
+    return CHOICE_FILE_B if slot == SLOT_B else CHOICE_FILE
 
 SURGE_LABEL = "SURGE"
 SAMPLER_LABEL = "SAMPLER"
@@ -86,11 +107,11 @@ class Choice:
     program: int | None = None
 
 
-def load_choice(path: Path | None = None) -> Choice | None:
+def load_choice(path: Path | None = None, slot: str = SLOT_A) -> Choice | None:
     """The saved choice, or None when nothing is saved. Line 1 is the font's
     path (what `start-sampler.sh` reads); line 2, if any, is `bank program`."""
     try:
-        lines = (path or CHOICE_FILE).read_text(encoding="utf-8").splitlines()
+        lines = (path or choice_file(slot)).read_text(encoding="utf-8").splitlines()
         font = lines[0].strip()
     except (OSError, IndexError, UnicodeDecodeError):
         return None
@@ -103,16 +124,17 @@ def load_choice(path: Path | None = None) -> Choice | None:
     return Choice(Path(font), bank, program)
 
 
-def choice_stamp(path: Path | None = None) -> int | None:
+def choice_stamp(path: Path | None = None, slot: str = SLOT_A) -> int | None:
     try:
-        return (path or CHOICE_FILE).stat().st_mtime_ns
+        return (path or choice_file(slot)).stat().st_mtime_ns
     except OSError:
         return None
 
 
-def set_choice(sf: Path, path: Path | None = None, preset: Preset | None = None) -> None:
+def set_choice(sf: Path, path: Path | None = None, preset: Preset | None = None,
+               slot: str = SLOT_A) -> None:
     """Save the chosen SoundFont and preset (atomic: temp file + rename)."""
-    target = path or CHOICE_FILE
+    target = path or choice_file(slot)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
@@ -138,10 +160,15 @@ class EffectiveSoundfont:
     preset: Preset | None = None
 
 
-def effective_soundfont(choice_path: Path | None = None) -> EffectiveSoundfont:
-    chosen = load_choice(choice_path)
+def effective_soundfont(choice_path: Path | None = None, slot: str = SLOT_A) -> EffectiveSoundfont | None:
+    """What a slot plays. Sampler A always plays something: its saved choice, or
+    the default font. Sampler B has no default: None when nothing readable is
+    chosen (the slot is empty)."""
+    chosen = load_choice(choice_path, slot)
     if chosen is not None and _readable_file(chosen.font):
         font, fallback = chosen.font, False
+    elif slot == SLOT_B:
+        return None
     else:
         font, fallback = default_soundfont(), chosen is not None
         chosen = None
@@ -152,10 +179,12 @@ def effective_soundfont(choice_path: Path | None = None) -> EffectiveSoundfont:
     return EffectiveSoundfont(font, fallback, preset)
 
 
-def sampler_preset(choice_path: Path | None = None) -> Preset | None:
+def sampler_preset(choice_path: Path | None = None, slot: str = SLOT_A) -> Preset | None:
     """The preset the engine should be playing, or None when the font cannot be
-    read. The router sends it; the navigator and the slot show it."""
-    return effective_soundfont(choice_path).preset
+    read (or Sampler B is empty). The router sends it; the navigator and the
+    slot show it."""
+    effective = effective_soundfont(choice_path, slot)
+    return None if effective is None else effective.preset
 
 
 def soundfont_display_name(path: Path) -> str:
@@ -342,11 +371,12 @@ def _remember(engine: str, off: bool) -> bool:
     return True
 
 
-def font_running(path: Path, *, sampler_off: bool) -> bool:
-    """`path` is the font the engine has loaded (or is loading): selecting a
-    preset in it is a program change, instant, with nothing to wait for."""
-    current = effective_soundfont()
-    return not sampler_off and not current.fallback and current.path == path
+def font_running(path: Path, *, sampler_off: bool, slot: str = SLOT_A) -> bool:
+    """`path` is the font the engine has loaded (or is loading) for the slot:
+    selecting a preset in it is a program change, instant, with nothing to wait
+    for. Sampler B, empty, has nothing running."""
+    current = effective_soundfont(slot=slot)
+    return current is not None and not sampler_off and not current.fallback and current.path == path
 
 
 def ready_path() -> Path:
@@ -363,38 +393,60 @@ def ready_path() -> Path:
 LOAD_TIMEOUT_S = 90.0
 
 
+def marker_offsets(marker: Path | None = None) -> dict[str, int] | None:
+    """The fonts the engine has loaded, from the ready marker: {path: bank
+    offset}. None when there is no marker (the engine is not ready, or never
+    wrote one). One `path<TAB>offset` line per font; a line with no offset is
+    offset 0. The one place the offsets are read: nothing recomputes them."""
+    try:
+        text = (marker or ready_path()).read_text()
+    except OSError:
+        return None
+    fonts: dict[str, int] = {}
+    for line in text.splitlines():
+        path, _, offset = line.partition("\t")
+        if not path.strip():
+            continue
+        try:
+            fonts[str(Path(path))] = int(offset) if offset.strip() else 0
+        except ValueError:
+            continue
+    return fonts
+
+
 def font_ready(path: Path, since: float, marker: Path | None = None) -> bool:
     """The engine has `path` loaded, as of a request made at wall-clock `since`.
 
-    The signal is a marker file scripts/start-sampler.sh writes when the engine's
-    JACK ports appear. FluidSynth (fluidsynth.c, main()) loads the fonts it is
-    given on the command line, `fluid_synth_sfload`, before it creates the ALSA
-    sequencer port and before the JACK audio driver, so those ports mean the font
-    is in memory; the process existing does not. The script removes the marker
-    when it starts, so a marker for this font written after `since` is from the
-    engine that was started for this request. A watcher that asks every frame
-    resolves `ready_path()` once and passes it as `marker`: a frame then costs one
-    stat, not a run-directory lookup."""
+    The signal is a marker file scripts/start-sampler.sh writes once the engine's
+    JACK ports exist AND every font it loads from a config file has logged its
+    load line (the ports appear before those fonts finish loading). It lists each
+    loaded font, `path<TAB>offset`. The script removes the marker when it starts,
+    so a marker listing this font written after `since` is from the engine that
+    was started for this request. A watcher that asks every frame resolves
+    `ready_path()` once and passes it as `marker`: a frame then costs one stat
+    and one small read, not a run-directory lookup."""
     marker = marker or ready_path()
     try:
         if marker.stat().st_mtime < since:
             return False
-        return marker.read_text().strip() == str(path)
     except OSError:
         return False
+    fonts = marker_offsets(marker)
+    return fonts is not None and str(path) in fonts
 
 
-def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool) -> tuple[bool, str | None]:
-    """Make a font (and preset) play: save the choice, and restart the unit only
-    when the font is not the one already running (a preset on the running font is
-    applied over MIDI by the router). Returns (applied, error): (False, None) means
-    it was already playing."""
-    current = effective_soundfont()
-    running = font_running(path, sampler_off=sampler_off)
+def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool,
+                  slot: str = SLOT_A) -> tuple[bool, str | None]:
+    """Make a font (and preset) play: save the slot's choice, and restart the
+    unit only when the font is not the one already running for the slot (a preset
+    on the running font is applied over MIDI by the router). Returns (applied,
+    error): (False, None) means it was already playing."""
+    current = effective_soundfont(slot=slot)
+    running = font_running(path, sampler_off=sampler_off, slot=slot)
     if running and (preset is None or preset == current.preset):
         return False, None
     try:
-        set_choice(path, preset=preset)
+        set_choice(path, preset=preset, slot=slot)
     except OSError:
         return False, "Could not save the SoundFont choice"
     if not running and not restart_sampler():

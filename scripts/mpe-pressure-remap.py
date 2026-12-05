@@ -32,6 +32,9 @@ from patch_browser import engine_slots, engine_switch, sampler_fx  # noqa: E402
 from patch_browser.json_store import read_json_dict  # noqa: E402
 from patch_browser.soundfont_presets import is_drum_kit  # noqa: E402
 from patch_browser.midi_routing import (  # noqa: E402
+    SAMPLER_TARGETS,
+    TARGET_SAMPLER_A,
+    TARGET_SAMPLER_B,
     load_routes,
     store_stamp,
     write_live_devices,
@@ -78,6 +81,7 @@ from midi_router import (  # noqa: E402
     sampler_all_notes_off_messages,
     sampler_expression_reset_messages,
     sampler_preset_messages,
+    sampler_slot_notes_off_messages,
     sampler_targets,
     select_router_ports,
     startup_report,
@@ -138,7 +142,35 @@ def _mtime(path: Path) -> float | None:
         return None
 
 
+class SlotPreset:
+    """What the router tracks for one Sampler slot's preset: the choice file's
+    stamp, the preset and font in force, whether it must be sent again, and the
+    window after a font change in which it is sent again each poll."""
+
+    def __init__(self, slot: str) -> None:
+        self.slot = slot
+        self.stamp = engine_slots.choice_stamp(slot=slot)
+        effective = engine_slots.effective_soundfont(slot=slot)
+        self.preset = effective.preset if effective else None
+        self.font = effective.path if effective else None
+        self.settle_until = 0.0
+        self.preset_dirty = True
+        self.expression_dirty = True
+
+
+def _slot_attr(name: str):
+    """Sampler A's `SlotPreset` field as a daemon attribute: what the daemon
+    called these before there were two slots."""
+    return property(
+        lambda self: getattr(self._slots[TARGET_SAMPLER_A], name),
+        lambda self, value: setattr(self._slots[TARGET_SAMPLER_A], name, value),
+    )
+
+
 class PressureRemapDaemon:
+    _preset_dirty = _slot_attr("preset_dirty")
+    _settle_until = _slot_attr("settle_until")
+
     def __init__(self) -> None:
         self._floor = PatchPressureStore.read_live_floor()
         self._live_mtime = 0.0
@@ -180,20 +212,19 @@ class PressureRemapDaemon:
         # Env first, then the routes saved from the touch menu on top
         # (patch_browser.midi_routing): saved route > env list > Surge.
         self._routes_stamp = store_stamp()
-        # The preset the engine should be playing, from the same choice file the
-        # UI writes. Applied over MIDI on connect and when the file's mtime moves.
-        self._preset_stamp = engine_slots.choice_stamp()
-        effective = engine_slots.effective_soundfont()
-        self._preset = effective.preset
-        self._font = effective.path
+        # The preset each slot should be playing, from the same choice files the
+        # UI writes. Applied over MIDI on connect and when a file's mtime moves.
+        self._slots = {slot: SlotPreset(slot) for slot in SAMPLER_TARGETS}
+        # The fonts the engine has loaded and each one's bank offset, from the
+        # ready marker as of the port's last (re)open. None: no marker yet.
+        self._marker_fonts: dict[str, int] | None = None
         self._clock = time.monotonic
-        self._settle_until = 0.0
-        self._preset_dirty = True
         self._sampler_switch = engine_switch.CachedDecision(engine_switch.ENGINE_SAMPLER)
         self._sampler_cfg = (
             SamplerConfig.from_env()
             .with_routes(load_routes())
-            .with_drum(self._preset_is_drum())
+            .with_drum(self._preset_is_drum(TARGET_SAMPLER_A))
+            .with_drum_b(self._preset_is_drum(TARGET_SAMPLER_B))
         )
         # What the menu was last told (None = never, or the write failed).
         self._published_devices: tuple | None = None
@@ -229,7 +260,6 @@ class PressureRemapDaemon:
         self._tail_tc: int | None = None
         self._tail_sent: int | None = None
         self._next_voice_check = 0.0
-        self._expression_dirty = True
 
     @property
     def _sampler_connected(self) -> bool:
@@ -406,11 +436,17 @@ class PressureRemapDaemon:
         self._sampler_ready_mtime = ready_mtime
         self._sampler_warned = False
         self._fx_dirty = True
-        self._preset_dirty = True  # a restarted engine is back on program 0
-        self._expression_dirty = True  # ... and may hold the last swell level
+        self._marker_fonts = engine_slots.marker_offsets()
+        for slot in self._slots.values():
+            slot.preset_dirty = True  # a restarted engine is back on program 0
+            slot.expression_dirty = True  # ... and may hold the last swell level
         print(f"Sampler: output → {ports[index]!r}", flush=True)
 
     def _emit_to_sampler(self, binding: SourceBinding, message: list[int]) -> None:
+        if self._slot_offset(binding.target) is None:
+            # Sampler B with no font in the engine: its channel would play the
+            # first font, the wrong sound. Silent rather than wrong.
+            return
         try:
             out_msgs = binding.apply(message, self._floor)
         except (TypeError, ValueError, IndexError) as exc:
@@ -742,9 +778,10 @@ class PressureRemapDaemon:
             # restarted engine is on program 0 with dry effects: reopen its port
             # and re-assert the preset and the effects whatever its name says.
             self._sampler_port_name = None
-            self._preset_dirty = True
+            for slot in self._slots.values():
+                slot.preset_dirty = True
+                slot.expression_dirty = True
             self._fx_dirty = True
-            self._expression_dirty = True
         return True
 
     def _refresh_routes(self) -> bool:
@@ -814,57 +851,104 @@ class PressureRemapDaemon:
             if self._deliver_to_sampler(sampler_fx.tail_messages(self._tail_tc, channel)):
                 self._tail_sent = self._tail_tc
 
-    def _preset_is_drum(self) -> bool:
-        return self._preset is not None and is_drum_kit(self._preset.bank)
+    def _preset_is_drum(self, slot: str) -> bool:
+        preset = self._slots[slot].preset
+        return preset is not None and is_drum_kit(preset.bank)
+
+    def _slot_offset(self, slot: str) -> int | None:
+        """The bank offset of the font a slot plays, as the engine's ready marker
+        lists it; None when the engine does not have that font, so nothing may be
+        requested of it (a miss silently plays the first font). Sampler A's font
+        is the engine's positional one: with no marker yet it is offset 0, as it
+        was before there was a marker to ask. Sampler B has a font only once the
+        marker says so."""
+        font = self._slots[slot].font
+        fonts = self._marker_fonts
+        if slot != TARGET_SAMPLER_B and fonts is None:
+            return 0
+        if font is None or fonts is None:
+            return None
+        return fonts.get(str(font))
+
+    def _slot_notes_off(self, slot: str, *, reset_expression: bool = False) -> None:
+        """End the notes on one slot's channel only: a preset change on one slot
+        must not cut the other's. The slot's swell forgets what it held."""
+        self._sampler_cfg.swell_for(slot).clear()
+        if not self._sampler_connected:
+            return
+        channel = self._sampler_cfg.channel_for(slot)
+        for msg in sampler_slot_notes_off_messages(channel, reset_expression=reset_expression):
+            try:
+                self._sampler_out.send_message(msg)
+            except Exception:
+                return
 
     def _refresh_preset(self) -> None:
-        """Follow the choice file: one stat() per reconnect check, the file is
-        read only when its mtime moved. Whether the preset is a drum kit moves
-        the swell; held notes end first, since their swell state is forgotten."""
-        stamp = engine_slots.choice_stamp()
-        if stamp == self._preset_stamp:
-            return
-        self._preset_stamp = stamp
-        effective = engine_slots.effective_soundfont()
-        self._preset = effective.preset
-        if effective.path != self._font:
-            self._font = effective.path
-            self._settle_until = self._clock() + SAMPLER_RESTART_SETTLE_S
-        self._preset_dirty = True
-        drum = self._preset_is_drum()
-        if drum == self._sampler_cfg.drum:
-            return
-        self._sampler_cfg = self._sampler_cfg.with_drum(drum)
-        self._sampler_all_notes_off(reset_expression=True)
-        self._sampler_cfg.swell.set_drum(drum)
+        """Follow the choice files: one stat() per file per reconnect check, a
+        file is read only when its mtime moved. Whether the preset is a drum kit
+        moves that slot's swell; its held notes end first, since their swell state
+        is forgotten. A font change restarts the unit and cuts both slots."""
+        for slot, state in self._slots.items():
+            stamp = engine_slots.choice_stamp(slot=slot)
+            if stamp == state.stamp:
+                continue
+            state.stamp = stamp
+            effective = engine_slots.effective_soundfont(slot=slot)
+            state.preset = effective.preset if effective else None
+            font = effective.path if effective else None
+            if font != state.font:
+                state.font = font
+                until = self._clock() + SAMPLER_RESTART_SETTLE_S
+                for other in self._slots.values():
+                    other.settle_until = until
+            state.preset_dirty = True
+            drum = self._preset_is_drum(slot)
+            if drum == self._sampler_cfg.drum_for(slot):
+                continue
+            self._sampler_cfg = (
+                self._sampler_cfg.with_drum_b(drum) if slot == TARGET_SAMPLER_B
+                else self._sampler_cfg.with_drum(drum)
+            )
+            self._slot_notes_off(slot, reset_expression=True)
+            self._sampler_cfg.swell_for(slot).set_drum(drum)
 
     def _apply_preset(self) -> None:
         """Send bank select and program change when the engine just appeared or
-        the choice changed; otherwise nothing."""
-        if self._sampler_connected and self._clock() < self._settle_until:
-            self._preset_dirty = self._fx_dirty = self._expression_dirty = True
-        if not self._sampler_connected or not self._preset_dirty:
+        a choice changed; otherwise nothing."""
+        if not self._sampler_connected:
             return
-        if self._expression_dirty:
-            for msg in sampler_expression_reset_messages(self._sampler_cfg.channel):
+        for state in self._slots.values():
+            if self._clock() < state.settle_until:
+                state.preset_dirty = state.expression_dirty = self._fx_dirty = True
+            self._apply_slot_preset(state)
+
+    def _apply_slot_preset(self, state: SlotPreset) -> None:
+        if not self._sampler_connected or not state.preset_dirty:
+            return
+        offset = self._slot_offset(state.slot)
+        if offset is None:
+            return  # the engine has no such font (yet): ask again next poll
+        slot, channel = state.slot, self._sampler_cfg.channel_for(state.slot)
+        if state.expression_dirty:
+            for msg in sampler_expression_reset_messages(channel):
                 try:
                     self._sampler_out.send_message(msg)
                 except Exception as exc:
                     self._sampler_outage(f"send failed: {exc!r}")
                     return
-            self._sampler_cfg.swell.clear()
-            self._expression_dirty = False
-        if self._preset is not None:
-            for msg in sampler_preset_messages(
-                self._preset.bank, self._preset.program, self._sampler_cfg.channel
-            ):
+            self._sampler_cfg.swell_for(slot).clear()
+            state.expression_dirty = False
+        preset = state.preset
+        if preset is not None:
+            for msg in sampler_preset_messages(preset.bank, preset.program, channel, offset):
                 try:
                     self._sampler_out.send_message(msg)
                 except Exception as exc:
                     self._sampler_outage(f"send failed: {exc!r}")
                     return
-            print(f"Sampler preset: {self._preset.bank}:{self._preset.program} {self._preset.name}", flush=True)
-        self._preset_dirty = False
+            label = "Sampler" if slot == TARGET_SAMPLER_A else "Sampler B"
+            print(f"{label} preset: {preset.bank}:{preset.program} {preset.name}", flush=True)
+        state.preset_dirty = False
 
     def _release_binding(self, binding: SourceBinding) -> None:
         """End whatever a device is holding on its OLD target, before its next
