@@ -22,7 +22,7 @@ import midi_router as mr  # noqa: E402
 from patch_browser import engine_slots as es  # noqa: E402
 from tests.sf2_builder import make_sf2  # noqa: E402
 from patch_browser import midi_routing as routing  # noqa: E402
-from tests.test_midi_routing import KEYS, RoutingDaemon  # noqa: E402
+from tests.test_midi_routing import KEYS, KEYS_KEY, RoutingDaemon  # noqa: E402
 from tests.test_sampler import CLASSIC, SAMPLER_PORT, FakeMidiOut  # noqa: E402
 
 FONT_A = [(0, 0, "Grand Piano"), (0, 24, "Nylon Guitar"), (128, 0, "Standard Kit")]
@@ -260,9 +260,9 @@ class PresetEncoding(unittest.TestCase):
         self.assertEqual(mr.sampler_preset_messages(128, 5, 0), [[0xB0, 0, 1], [0xB0, 32, 0], [0xC0, 5]])
 
     def test_a_slots_notes_off_covers_its_channel_only(self):
-        self.assertEqual(mr.sampler_slot_notes_off_messages(3), [[0xB3, 123, 0]])
+        self.assertEqual(mr.sampler_slot_notes_off_messages(3), [[0xB3, 64, 0], [0xB3, 123, 0]])
         self.assertEqual(mr.sampler_slot_notes_off_messages(3, reset_expression=True),
-                         [[0xB3, 123, 0], [0xB3, 11, 127]])
+                         [[0xB3, 64, 0], [0xB3, 123, 0], [0xB3, 11, 127]])
 
 
 class EachSlotHasItsPreset(SlotRouter):
@@ -499,3 +499,43 @@ class BsNotesNeedBsFont(SlotRouter):
         out.sent.clear()
         self.daemon._emit_to_sampler(self.leg_b(), [0x90, 60, 100])
         self.assertEqual(out.sent, [[0x91, 60, 100]])
+
+
+class PedalLiftsBeforeNotesEnd(SlotRouter):
+    """A note ended while the pedal is down is held by it: the pedal goes up first."""
+
+    def layered(self):
+        self.pick(es.SLOT_A, 0, 0)
+        self.pick(es.SLOT_B, 8, 24)
+        self.write_marker((self.font_a, 0), (self.font_b, 4096))
+        self.route(KEYS_KEY, ["sampler_a", "sampler_b"])
+        out = self.start()
+        self.settled()
+        self.tick()
+        keys = next(i for i, legs in enumerate(self.daemon._legs) if legs[0].port_name == KEYS)
+        for raw in ([0x90, 60, 100], [0xB0, 64, 127]):
+            self.daemon._inputs[keys].callback(list(raw))
+        self.daemon._drain_queue()
+        out.sent.clear()
+        return out
+
+    def assert_pedal_first(self, sent, channel):
+        mine = [m for m in sent if m[0] & 0x0F == channel and m[0] < 0xF0]
+        self.assertIn([0xB0 | channel, 64, 0], mine, mine)
+        ends = [i for i, m in enumerate(mine) if m[1:2] == [123] or m[0] & 0xF0 == 0x80]
+        self.assertTrue(ends, mine)
+        self.assertLess(mine.index([0xB0 | channel, 64, 0]), ends[0], mine)
+
+    def test_unticking_b_lifts_bs_pedal_before_its_notes_end(self):
+        out = self.layered()
+        self.route(KEYS_KEY, "sampler_a")
+        self.tick()
+        self.assert_pedal_first(out.sent, 1)
+        self.assertNotIn([0xB0, 64, 0], out.sent, "A's leg stays and keeps its pedal")
+
+    def test_emptying_b_lifts_its_pedal_before_its_notes_end(self):
+        out = self.layered()
+        es.choice_file(es.SLOT_B).unlink()
+        self.daemon._slots[es.SLOT_B].stamp = -1
+        self.tick()
+        self.assert_pedal_first(out.sent, 1)

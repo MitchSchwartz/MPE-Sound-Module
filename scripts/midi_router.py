@@ -268,6 +268,7 @@ def find_sampler_port_index(output_ports) -> int | None:
 
 #: CC 11 (expression) is the sampler's volume swell; CC 123 ends held notes.
 CC_EXPRESSION = 11
+CC_SUSTAIN = 64
 CC_ALL_NOTES_OFF = 123
 #: Expression with no pressure on a held note. Pressure raises it to 127, so a
 #: resting finger is quieter rather than silent. One number to tune by ear.
@@ -362,8 +363,10 @@ def sampler_all_notes_off_messages(*, reset_expression: bool = False) -> list[li
 
 def sampler_slot_notes_off_messages(channel: int, *, reset_expression: bool = False) -> list[list[int]]:
     """End every note on one slot's channel (a preset or drum change on that slot
-    must not cut the other slot's notes), with expression back to full when asked."""
-    out = [[0xB0 | channel, CC_ALL_NOTES_OFF, 0]]
+    must not cut the other slot's notes), with expression back to full when asked.
+    The pedal is lifted first: a note ended while the pedal is down is held by it,
+    so without this the voices ring on until the next pedal press."""
+    out = [[0xB0 | channel, CC_SUSTAIN, 0], [0xB0 | channel, CC_ALL_NOTES_OFF, 0]]
     if reset_expression:
         out.append([0xB0 | channel, CC_EXPRESSION, 127])
     return out

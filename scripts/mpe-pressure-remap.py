@@ -78,6 +78,7 @@ from midi_router import (  # noqa: E402
     reconnect_decision,
     route_targets,
     routable_devices,
+    CC_SUSTAIN,
     sampler_all_notes_off_messages,
     sampler_expression_reset_messages,
     sampler_preset_messages,
@@ -1032,9 +1033,16 @@ class PressureRemapDaemon:
             # Only this device's notes: another controller on the sampler keeps
             # what it is holding, and so does its swell.
             if self._sampler_connected:
-                for msg in self._sampler_cfg.swell_for(binding.target).release_owner(
+                offs = self._sampler_cfg.swell_for(binding.target).release_owner(
                     binding.port_name, binding.channel
-                ):
+                )
+                # Pedal up on the slot first when there is anything to end: a
+                # note-off while the pedal is down is held by it, and nothing
+                # would lift it once the leg is gone.
+                if offs:
+                    channel = self._sampler_cfg.channel_for(binding.target)
+                    offs = [[0xB0 | channel, CC_SUSTAIN, 0]] + offs
+                for msg in offs:
                     try:
                         self._sampler_out.send_message(msg)
                     except Exception:
