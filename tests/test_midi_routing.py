@@ -160,10 +160,19 @@ class RouteModel(StoreCase):
         self.assertEqual(routing.TARGETS, ("surge", "sampler_a", "sampler_b"))
 
     def test_a_single_target_is_still_written_as_a_string(self):
-        routing.set_route(LUMI_KEY, "sampler_a", self.path)
-        self.assertEqual(self.stored()["routes"][LUMI_KEY], "sampler_a")
+        routing.set_route(LUMI_KEY, "surge", self.path)
+        self.assertEqual(self.stored()["routes"][LUMI_KEY], "surge")
         routing.set_route(KEYS_KEY, ["sampler_b"], self.path)
         self.assertEqual(self.stored()["routes"][KEYS_KEY], "sampler_b")
+
+    def test_sampler_a_alone_is_written_as_the_legacy_name_old_code_knows(self):
+        routing.set_route(LUMI_KEY, "sampler_a", self.path)
+        routing.set_route(KEYS_KEY, ["sampler_a"], self.path)
+        self.assertEqual(self.stored()["routes"], {LUMI_KEY: "sampler", KEYS_KEY: "sampler"})
+        self.assertEqual(routing.load_routes(self.path),
+                         {LUMI_KEY: ("sampler_a",), KEYS_KEY: ("sampler_a",)})
+        routing.set_route(LUMI_KEY, "surge", self.path)
+        self.assertEqual(self.stored()["routes"][KEYS_KEY], "sampler", "rewriting another row keeps it")
 
     def test_several_targets_are_written_as_a_list_in_slot_order(self):
         routing.set_route(LUMI_KEY, ["sampler_b", "surge"], self.path)

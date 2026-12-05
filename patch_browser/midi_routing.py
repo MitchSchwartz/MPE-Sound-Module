@@ -140,6 +140,15 @@ def store_stamp(path: Path | None = None) -> int | None:
         return None
 
 
+def _stored(targets) -> str | list[str]:
+    """One target as a string, several as a list. Sampler A alone keeps the old
+    name "sampler": code from before the two slots reads only "surge" and
+    "sampler", so a downgrade still finds the route."""
+    if len(targets) == 1:
+        return LEGACY_TARGET_SAMPLER if targets[0] == TARGET_SAMPLER_A else targets[0]
+    return list(targets)
+
+
 def set_route(
     key: str, target: str | list[str] | tuple[str, ...], path: Path | None = None,
     *, multi: bool | None = None,
@@ -152,9 +161,9 @@ def set_route(
         raise ValueError(f"unknown MIDI route target {target!r}")
     target_path = path or ROUTING_FILE
     routes: dict[str, str | list[str]] = {
-        k: (v[0] if len(v) == 1 else list(v)) for k, v in load_routes(target_path).items()
+        k: _stored(v) for k, v in load_routes(target_path).items()
     }
-    routes[key] = targets[0] if len(targets) == 1 else list(targets)
+    routes[key] = _stored(targets)
     flags = load_multi(target_path)
     if multi is not None:
         if multi:
