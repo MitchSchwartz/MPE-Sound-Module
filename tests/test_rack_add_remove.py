@@ -415,6 +415,64 @@ class CardColours(unittest.TestCase):
         finally:
             case.doCleanups()
 
+    def dist(self, a, b):
+        return sum(x - y for x, y in zip(a, b))
+
+    def test_the_open_card_is_further_from_the_page_than_a_collapsed_card_and_strips_are_nearer(self):
+        for name, theme in self.themes().items():
+            collapsed = rack_home.card_fill(theme.bg)
+            expanded = rack_home.expanded_fill(theme.bg)
+            strip = rack_home.strip_fill(theme.bg)
+            with self.subTest(theme=name):
+                self.assertTrue(all(e - c >= 12 for e, c in zip(expanded, collapsed)), "one clear step")
+                self.assertGreater(self.dist(strip, theme.bg), 0, "a strip is still a shape")
+                self.assertLess(self.dist(strip, theme.bg), self.dist(collapsed, theme.bg), "and recedes")
+                from patch_browser import ui_theme
+
+                text = ui_theme.MINIMAL_TEXT_OLED if name == "oled" else ui_theme.MINIMAL_TEXT_STANDARD
+                self.assertGreaterEqual(self.contrast(text, expanded), 7, "text on the open card")
+                self.assertGreaterEqual(self.contrast(text, rack_home.button_fill(expanded)), 5, "button text there")
+
+    def fills_under(self, b, rect):
+        """The colours drawn into `rect` (a card's rect, or the panel's) in draw order."""
+        import pygame
+
+        out = []
+        real = pygame.draw.rect
+
+        def spy(surface, colour, r, *args, **kwargs):
+            box = (r.x, r.y, r.w, r.h) if hasattr(r, "x") else tuple(r)
+            if box == (rect.x, rect.y, rect.w, rect.h) and not kwargs.get("width"):
+                out.append(colour)
+            return real(surface, colour, r, *args, **kwargs)
+
+        with mock.patch.object(pygame.draw, "rect", side_effect=spy):
+            b._draw_browser()
+        return out
+
+    def test_the_open_cards_whole_body_is_drawn_in_its_stronger_fill_on_both_themes(self):
+        from patch_browser import ui_theme
+
+        case = SlotMenu("test_the_minus_button_is_on_each_sampler_card_and_never_on_surge")
+        case.setUp()
+        try:
+            for theme in (ui_theme.STANDARD_THEME, ui_theme.OLED_BLACK_THEME):
+                b = case.rack(3)
+                b.theme = theme
+                b._expand_slot("sampler")
+                b._layout()
+                want = rack_home.expanded_fill(theme.bg)
+                with self.subTest(theme=theme.bg):
+                    card = b.rack_expanded_card
+                    self.assertEqual(self.fills_under(b, card.rect)[-1], want, "the header")
+                    # the fader panel is drawn over the card's body: it must not repaint it black
+                    self.assertEqual(self.fills_under(b, card.panel_rect)[-1], want, "the body")
+                    self.assertNotEqual(want, theme.bg)
+                    for strip in b.rack_strips.values():
+                        self.assertEqual(self.fills_under(b, strip.rect)[-1], rack_home.strip_fill(theme.bg))
+        finally:
+            case.doCleanups()
+
     def card_outlines(self, b, rect):
         """Outline draws (a width) hugging `rect` while the browser draws."""
         import pygame

@@ -24,10 +24,12 @@ from patch_browser.rack_home import (
     RackStrip,
     button_fill,
     card_fill,
+    expanded_fill,
     card_parts,
     expanded_columns,
     expanded_parts,
     rack_columns,
+    strip_fill,
     strip_parts,
 )
 from patch_browser.touch_ui_constants import FADER_COLUMN_W, FADER_TRACK_H, FADER_TRACK_W, MIXER_LABEL_H
@@ -314,26 +316,26 @@ class TouchBrowserRackMixin:
             self._draw_rack_expanded(self.rack_expanded_card, by_engine[self.rack_expanded_card.engine])
 
     def _draw_rack_strip(self, strip: RackStrip, slot: slots.Slot) -> None:
-        pygame.draw.rect(self.screen, card_fill(self.theme.bg), strip.rect.pygame_rect, border_radius=10)
+        pygame.draw.rect(self.screen, strip_fill(self.theme.bg), strip.rect.pygame_rect, border_radius=10)
         x, inner_w = strip.rect.x + CARD_PAD + 2, max(1, strip.rect.w - CARD_PAD * 2 - 4)
         y = strip.rect.y + 8
         self.screen.blit(self.font_xs.render(slot.label, True, self.theme.muted), (x, y))
         y += self.font_xs.get_height()
         name = ellipsize_text(self.font_md, slot.title, inner_w)
-        self.screen.blit(self.font_md.render(name, True, self.theme.text), (x, y))
+        self.screen.blit(self.font_md.render(name, True, self.theme.muted), (x, y))  # dimmed: not the focus
         for channel in self.rack_channels:
             if channel.engine == strip.engine:
                 self._draw_vertical_fader(channel)
 
     def _draw_rack_expanded(self, card: RackExpanded, slot: slots.Slot) -> None:
-        pygame.draw.rect(self.screen, card_fill(self.theme.bg), card.rect.pygame_rect, border_radius=10)
+        pygame.draw.rect(self.screen, expanded_fill(self.theme.bg), card.rect.pygame_rect, border_radius=10)
         x, inner_w = card.rect.x + CARD_PAD + 2, max(1, card.name_rect.w - CARD_PAD * 2)
         self.screen.blit(self.font_xs.render(slot.label, True, self.theme.muted), (x, card.rect.y + 6))
         name = ellipsize_text(self.font_md, slot.title, inner_w)
         self.screen.blit(
             self.font_md.render(name, True, self.theme.text), (x, card.rect.y + 6 + self.font_xs.get_height())
         )
-        btn = button_fill(card_fill(self.theme.bg))
+        btn = button_fill(expanded_fill(self.theme.bg))
         self._draw_button(card.patch_rect, "Patch ›", small=True, fill=btn)
         if card.menu_rect.w > 0:
             self._draw_minus_button(card.menu_rect, btn)

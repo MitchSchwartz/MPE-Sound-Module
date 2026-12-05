@@ -1082,10 +1082,20 @@ class TouchBrowserDrawMixin:
             self.nav_list.row_touch_feedback = self._row_touch_feedback
             self.nav_list.draw(self.screen, font, self.theme)
             self.nav_list.row_touch_feedback = None
+    def _main_detail_fill(self) -> tuple[int, int, int]:
+        """The fader pane's canvas. On the Patch screen the theme's content
+        surface (true black on OLED); inside the Rack's open card, the card's
+        own fill, or the card would show only its header."""
+        if self._rack_view_up() and getattr(self, "rack_expanded_card", None) is not None:
+            from patch_browser.rack_home import expanded_fill
+
+            return expanded_fill(self.theme.bg)
+        return self.theme.content_surface()
+
     def _draw_main_detail(self) -> None:
         pygame.draw.rect(
             self.screen,
-            self.theme.content_surface(),
+            self._main_detail_fill(),
             self.main_rect.pygame_rect,
             border_radius=10,
         )

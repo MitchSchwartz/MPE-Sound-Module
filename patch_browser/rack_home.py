@@ -114,6 +114,23 @@ def card_fill(bg: tuple[int, int, int]) -> tuple[int, int, int]:
     return _lift(bg, CARD_LIFT)
 
 
+#: The open card's fill: one clear step above a collapsed card's, so the open
+#: card is the focus. The strips beside it are dimmed the other way.
+EXPANDED_LIFT = 32
+STRIP_LIFT = 8
+
+
+def expanded_fill(bg: tuple[int, int, int]) -> tuple[int, int, int]:
+    """The open (expanded) card's fill, further from the page than `card_fill`."""
+    return _lift(bg, EXPANDED_LIFT)
+
+
+def strip_fill(bg: tuple[int, int, int]) -> tuple[int, int, int]:
+    """A collapsed strip's fill beside an open card: nearer the page than a
+    Rack card's, so it recedes."""
+    return _lift(bg, STRIP_LIFT)
+
+
 def button_fill(fill: tuple[int, int, int]) -> tuple[int, int, int]:
     """A button's fill on a card (or the open card) with this fill."""
     return _lift(fill, BUTTON_LIFT)
