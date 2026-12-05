@@ -27,14 +27,24 @@ from patch_browser.soundfont_presets import Preset
 
 
 class SamplerProvider:
+    """Sampler A. `SamplerBProvider` is this class on B's files; the two share one
+    catalog and one set of per-preset stores, and each has its own navigator
+    session and effects model."""
+
     engine = engine_switch.ENGINE_SAMPLER
+    #: Which Sampler slot this provider plays (`engine_slots.SLOT_A` / `SLOT_B`).
+    slot_id = engine_slots.SLOT_A
     has_normalize_toggle = False  # its Norm is a per-preset trim fader, with no calibration to switch off
 
     def __init__(self, catalog, stores: SamplerStores | None = None) -> None:
         self.catalog = catalog
         self.session = NavSession()
         self.stores = stores or SamplerStores.default()
-        self.fx = SamplerFxPolicy(self.stores)
+        self.fx = SamplerFxPolicy(
+            self.stores,
+            route_path=sampler_fx.fx_route_path(self.slot_id),
+            levels_path=sampler_fx.fx_levels_path(self.slot_id),
+        )
         self._controls = sampler_controls.controls_for(self)
         #: The owner's Off switch, from the file the unit's gate reads (correct
         #: from the first frame after boot or a UI restart).
@@ -85,7 +95,7 @@ class SamplerProvider:
         if state == self._voice_sent:
             return
         try:
-            atomic_write_json(sampler_fx.voice_path(), {"cc7": cc7, "tail_tc": tail})
+            atomic_write_json(sampler_fx.voice_path(self.slot_id), {"cc7": cc7, "tail_tc": tail})
         except OSError as exc:
             print(f"Warning: could not publish the sampler's level ({exc})")
             return
@@ -115,8 +125,8 @@ class SamplerProvider:
 
     def current_item(self, sf=None) -> dict | None:
         """The preset the engine is playing, as its row in the font's folder."""
-        sf = sf or engine_slots.effective_soundfont()
-        if sf.preset is None:
+        sf = sf or engine_slots.effective_soundfont(slot=self.slot_id)
+        if sf is None or sf.preset is None:
             return None
         return self.catalog.item_for(Path(sf.path), sf.preset.bank, sf.preset.program)
 
@@ -124,7 +134,7 @@ class SamplerProvider:
         """The engine's preset changed outside a tap (boot, the choice file):
         take that preset's own setup, and the selection with it, so Norm and
         Tail edit the preset that plays."""
-        item = self.current_item(sf)
+        item = self.current_item(sf) if sf is not None else None
         if item is None or item.get("stable_key") == self.fx.preset_key:
             return
         self.fx.on_preset_loaded(item)
@@ -152,9 +162,9 @@ class SamplerProvider:
             return Activation(False, "Not a sampler preset")  # the backstop, as Surge's
         preset = Preset(int(patch["bank"]), int(patch["program"]), str(patch["name"]))
         font = Path(patch["path"])
-        loads_font = not engine_slots.font_running(font, sampler_off=self.off)
+        loads_font = not engine_slots.font_running(font, sampler_off=self.off, slot=self.slot_id)
         requested_at = time.time()
-        applied, error = engine_slots.select_preset(font, preset, sampler_off=self.off)
+        applied, error = engine_slots.select_preset(font, preset, sampler_off=self.off, slot=self.slot_id)
         if error:
             return Activation(False, error)
         self.fx.on_preset_loaded(patch)
@@ -172,17 +182,18 @@ class SamplerProvider:
             self._off_stamp = stamp
             self.off = engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
         self.provisioned = bool(live.sampler_provisioned)
-        self._sf = engine_slots.effective_soundfont()
+        self._sf = engine_slots.effective_soundfont(slot=self.slot_id)
         if self.provisioned:
             self.follow(self._sf)
 
     def slot_stamp(self):
-        return (engine_slots.choice_stamp(), engine_switch.off_stamp())
+        return (engine_slots.choice_stamp(slot=self.slot_id), engine_switch.off_stamp())
 
     def slot(self, live, hint: str | None):
         if not self.provisioned:
             return None
-        return engine_slots.sampler_slot(live, self._sf or engine_slots.effective_soundfont(), self.off)
+        sf = self._sf or engine_slots.effective_soundfont(slot=self.slot_id)
+        return engine_slots.sampler_slot(live, sf, self.off, self.slot_id)
 
     def playing(self):
         return None  # only a tap on this tab changes what it plays
@@ -206,3 +217,43 @@ class SamplerProvider:
             return ToggleResult("Could not stop the sampler", failed=True)
         self.off = True
         return ToggleResult("Sampler off", cancel_load=True)
+
+
+class SamplerBProvider(SamplerProvider):
+    """Sampler B: the Sampler on B's files. The catalog and the per-preset stores
+    are A's (one library, one set of per-preset settings, favourites shared);
+    the navigator session, the effects model and the choice are B's own. The
+    Sampler's one on/off switch stays A's Settings row."""
+
+    engine = engine_slots.ENGINE_SAMPLER_B
+    slot_id = engine_slots.SLOT_B
+
+    def __init__(self, primary: SamplerProvider) -> None:
+        self.primary = primary
+        super().__init__(primary.catalog, primary.stores)
+
+    @classmethod
+    def build(cls, host) -> "SamplerBProvider":
+        return cls(host.providers[engine_switch.ENGINE_SAMPLER])
+
+    @property
+    def catalog(self):
+        return self.primary.catalog
+
+    @catalog.setter
+    def catalog(self, value) -> None:
+        self.primary.catalog = value
+
+    def start_scan(self) -> None:
+        """A's scan is the one scan of the shared catalog."""
+
+    def settings_toggle(self) -> SettingsToggle | None:
+        return None
+
+    def empty_slot(self) -> ToggleResult:
+        """Long-press on B's tab, "Empty this slot"."""
+        done, error = engine_slots.empty_slot(self.slot_id)
+        if not done:
+            return ToggleResult(error, failed=True)
+        self.session.clear_loaded()
+        return ToggleResult("Sampler B emptied")

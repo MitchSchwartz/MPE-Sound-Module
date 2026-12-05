@@ -619,6 +619,7 @@ class TouchPatchBrowser(
                 busy |= bool(self.nav_list.tick(dt))
                 busy |= bool(self.nav_list.is_interacting())
                 self._tick_long_press()
+            self._tick_engine_slot_press()
             self._draw()
             clock.tick(self._frame_rate_for(busy))
 

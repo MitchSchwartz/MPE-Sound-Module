@@ -456,6 +456,28 @@ class AnInstantSwapUsesTheMarkersOffset(SlotRouter):
         self.assertEqual(self.on_channel(out.sent, 0), [])
 
 
+class EmptyingB(SlotRouter):
+    def test_emptying_b_ends_its_notes_and_stops_sending_without_holding_a_back(self):
+        self.pick(es.SLOT_A, 0, 0)
+        self.pick(es.SLOT_B, 8, 24)
+        self.write_marker((self.font_a, 0), (self.font_b, 4096))
+        out = self.start()
+        self.settled()
+        self.tick()
+        out.sent.clear()
+        es.choice_file(es.SLOT_B).unlink()
+        self.daemon._slots[es.SLOT_B].stamp = -1  # the file's mtime moved (it is gone)
+        self.tick()
+        self.assertIn([0xB1, 123, 0], out.sent)
+        self.assertEqual([m for m in out.sent if m[0] & 0x0F == 0 and m[0] < 0xF0], [], "A is not touched")
+        self.assertLess(self.daemon._slots[es.SLOT_A].settle_until, self.daemon._clock(), "A is not held back")
+        out.sent.clear()
+        self.daemon._emit_to_sampler(
+            mr.bind_source(KEYS, CLASSIC, sampler=self.daemon._sampler_cfg.with_routes({routing.device_key(KEYS): "sampler_b"}),
+                           target=es.SLOT_B), [0x90, 60, 100])
+        self.assertEqual(out.sent, [], "nothing plays on a slot with no font")
+
+
 class BsNotesNeedBsFont(SlotRouter):
     def leg_b(self):
         cfg = self.daemon._sampler_cfg.with_routes({routing.device_key(KEYS): "sampler_b"})

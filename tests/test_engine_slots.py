@@ -27,7 +27,7 @@ from patch_browser import midi_routing as routing  # noqa: E402
 from patch_browser.geometry import Rect  # noqa: E402
 from patch_browser.touch_ui_enums import Screen  # noqa: E402
 from tests.sf2_builder import make_sf2  # noqa: E402
-from tests.test_fx_touch_ui import _BrowserCase  # noqa: E402
+from tests.test_fx_touch_ui import _B, _BrowserCase  # noqa: E402
 
 LUMI_KEY = "LUMI Keys BLOCK:LUMI Keys BLOCK MIDI 1"
 KEYS_KEY = "Keystation 61:Keystation 61 MIDI 1"
@@ -245,10 +245,11 @@ class BarCase(_BrowserCase):
             mock.patch.object(routing, "ROUTING_FILE", self.routes),
             mock.patch.object(routing, "LIVE_DEVICES_FILE", self.live),
             mock.patch.object(es, "CHOICE_FILE", self.choice),
+            mock.patch.object(es, "CHOICE_FILE_B", self.root / "choice-b"),
             mock.patch.object(engine_switch, "OFF_FILE", self.root / "engines-off"),
-            mock.patch.object(sampler_fx, "fx_route_path", return_value=self.root / "sampler-fx-route.json"),
-            mock.patch.object(sampler_fx, "fx_levels_path", return_value=self.root / "sampler-fx-levels.json"),
-            mock.patch.object(sampler_fx, "voice_path", return_value=self.root / "sampler-voice.json"),
+            mock.patch.object(sampler_fx, "fx_route_path", side_effect=lambda slot="sampler_a": self.root / f"sampler-fx-route{_B.get(slot, '')}.json"),
+            mock.patch.object(sampler_fx, "fx_levels_path", side_effect=lambda slot="sampler_a": self.root / f"sampler-fx-levels{_B.get(slot, '')}.json"),
+            mock.patch.object(sampler_fx, "voice_path", side_effect=lambda slot="sampler_a": self.root / f"sampler-voice{_B.get(slot, '')}.json"),
             mock.patch.object(es, "restart_sampler", return_value=True),
         ):
             p.start()

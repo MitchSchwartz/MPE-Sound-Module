@@ -789,6 +789,14 @@ class TouchBrowserInputMixin:
         ):
             return
 
+        if self.screen_state == Screen.BROWSER and getattr(event, "button", 1) == 1:
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                self._engine_slot_pointer_down(event.pos)
+            elif event.type == pygame.MOUSEMOTION:
+                self._engine_slot_pointer_move(event.pos)
+            elif event.type == pygame.MOUSEBUTTONUP:
+                self._engine_slot_pointer_up()
+
         if (
             self.screen_state == Screen.BROWSER
             and not self.left_nav_collapsed

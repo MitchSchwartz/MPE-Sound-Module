@@ -962,7 +962,11 @@ class PressureRemapDaemon:
             font = effective.path if effective else None
             if font != state.font:
                 state.font = font
-                if font is None or str(font) not in (self._marker_fonts or {}):
+                if font is None:
+                    # Emptied: its notes end and nothing more is sent to it. No
+                    # restart is implied, so the other slot is not held back.
+                    self._slot_notes_off(slot, reset_expression=True)
+                elif str(font) not in (self._marker_fonts or {}):
                     # Not loaded yet: the unit restarts and cuts both slots. A font
                     # the marker lists is a program change, applied at once.
                     until = self._clock() + SAMPLER_RESTART_SETTLE_S

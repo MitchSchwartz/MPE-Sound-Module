@@ -46,6 +46,9 @@ from patch_browser.soundfont_presets import Preset, default_preset, find_preset,
 
 ENGINE_SURGE = engine_switch.ENGINE_SURGE
 ENGINE_SAMPLER = engine_switch.ENGINE_SAMPLER
+#: Sampler B's tab. Not an `engine_switch` engine: it has no unit and no switch
+#: of its own, it shares the Sampler's (one process, one Settings row).
+ENGINE_SAMPLER_B = "sampler_b"
 
 #: The two Sampler slots, named as the routing names them. Every function below
 #: that reads or writes one slot's state takes `slot`, and means Sampler A when
@@ -82,7 +85,8 @@ def choice_file(slot: str = SLOT_A) -> Path:
     return CHOICE_FILE_B if slot == SLOT_B else CHOICE_FILE
 
 SURGE_LABEL = "SURGE"
-SAMPLER_LABEL = "SAMPLER"
+SAMPLER_LABELS = {SLOT_A: "SAMPLER A", SLOT_B: "SAMPLER B"}
+EMPTY_TITLE = "Empty"
 NO_CONTROLLER = "No controller"
 OFF_TITLE = "Off"
 
@@ -236,15 +240,15 @@ def controller_short_name(name: str) -> str:
     return words[0] if words else name
 
 
-def sampler_controllers(devices: tuple[Mapping[str, object], ...]) -> list[str]:
-    """Short names of the connected controllers the router says play the sampler.
+def sampler_controllers(devices: tuple[Mapping[str, object], ...], slot: str = SLOT_A) -> list[str]:
+    """Short names of the connected controllers the router says play a Sampler slot.
     The router's published `target` is the only answer: which route beats which
     is decided once, by `midi_router.sampler_targets`, never again here. A
     controller that plays several slots is listed on each of them."""
     names: list[str] = []
     for row in devices:
         key = str(row.get("key", ""))
-        if midi_routing.TARGET_SAMPLER_A not in midi_routing.row_targets(row):
+        if slot not in midi_routing.row_targets(row):
             continue
         short = controller_short_name(str(row.get("name") or midi_routing.device_display_name(key)))
         if short and short not in names:
@@ -277,16 +281,22 @@ def surge_slot(info: Mapping[str, object] | None, subtitle_override: str | None 
     return Slot(ENGINE_SURGE, SURGE_LABEL, title, subtitle)
 
 
-def sampler_slot(live: midi_routing.LiveDevices, sf: EffectiveSoundfont, off: bool = False) -> Slot:
+def sampler_slot(live: midi_routing.LiveDevices, sf: EffectiveSoundfont | None, off: bool = False,
+                 slot: str = SLOT_A) -> Slot:
     """Preset name big, `font · controllers` small. A font whose presets cannot
-    be read shows its own name big and just the controllers."""
-    controllers = controllers_text(sampler_controllers(live.devices))
-    font = soundfont_display_name(sf.path) + (" (default)" if sf.fallback else "")
+    be read shows its own name big and just the controllers. Sampler B with no
+    font reads Empty."""
+    controllers = controllers_text(sampler_controllers(live.devices, slot))
+    engine = ENGINE_SAMPLER_B if slot == SLOT_B else ENGINE_SAMPLER
+    label = SAMPLER_LABELS[slot]
     if off:
-        return Slot(ENGINE_SAMPLER, SAMPLER_LABEL, OFF_TITLE, controllers)
+        return Slot(engine, label, OFF_TITLE, controllers)
+    if sf is None:
+        return Slot(engine, label, EMPTY_TITLE, controllers)
+    font = soundfont_display_name(sf.path) + (" (default)" if sf.fallback else "")
     if sf.preset is None:
-        return Slot(ENGINE_SAMPLER, SAMPLER_LABEL, font, controllers)
-    return Slot(ENGINE_SAMPLER, SAMPLER_LABEL, sf.preset.name, f"{font} \u00b7 {controllers}")
+        return Slot(engine, label, font, controllers)
+    return Slot(engine, label, sf.preset.name, f"{font} \u00b7 {controllers}")
 
 
 def build_slots(providers, live: midi_routing.LiveDevices, hint: str | None = None) -> list[Slot]:
@@ -458,6 +468,27 @@ def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool,
     except OSError:
         return False, "Could not save the SoundFont choice"
     if not running and not restart_sampler():
+        return False, "Could not restart the sampler"
+    return True, None
+
+
+def empty_slot(slot: str = SLOT_B, marker: Path | None = None) -> tuple[bool, str | None]:
+    """Sampler B's "Empty this slot": forget its choice, so the router stops
+    sending to it. The unit restarts only when B's font was loaded just for B
+    (listed at an offset, and not the font A plays); a font shared with A, or
+    one A has since taken, stays loaded and nothing restarts. Returns (done,
+    error)."""
+    chosen = effective_soundfont(slot=slot)
+    try:
+        choice_file(slot).unlink(missing_ok=True)
+    except OSError:
+        return False, "Could not empty the slot"
+    if chosen is None:
+        return True, None
+    offset = (marker_offsets(marker) or {}).get(str(chosen.path), 0)
+    other = effective_soundfont(slot=SLOT_A if slot == SLOT_B else SLOT_B)
+    only_for_this_slot = offset != 0 and not (other is not None and other.path == chosen.path)
+    if only_for_this_slot and not restart_sampler():
         return False, "Could not restart the sampler"
     return True, None
 
