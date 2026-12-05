@@ -139,7 +139,7 @@ class SelectPorts(unittest.TestCase):
 class SamplerBinding(unittest.TestCase):
     def test_a_sampler_source_gets_a_sampler_binding(self):
         b = sampler_binding()
-        self.assertEqual(b.target, mr.TARGET_SAMPLER)
+        self.assertEqual(b.target, mr.TARGET_SAMPLER_A)
         self.assertTrue(b.targets_sampler)
 
     def test_everything_else_still_targets_surge(self):
@@ -192,7 +192,7 @@ class SamplerBinding(unittest.TestCase):
         for _ in range(200):  # an MPE-looking stream must not promote it
             b.apply([0xE1, 0, 70], 0.0)
             b.apply([0xE2, 0, 70], 0.0)
-        self.assertEqual(b.target, mr.TARGET_SAMPLER)
+        self.assertEqual(b.target, mr.TARGET_SAMPLER_A)
         self.assertFalse(b.was_promoted)
         self.assertEqual(b.reset(), [])
 

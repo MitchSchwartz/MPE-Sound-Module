@@ -210,11 +210,12 @@ def controller_short_name(name: str) -> str:
 def sampler_controllers(devices: tuple[Mapping[str, object], ...]) -> list[str]:
     """Short names of the connected controllers the router says play the sampler.
     The router's published `target` is the only answer: which route beats which
-    is decided once, by `midi_router.is_sampler_source`, never again here."""
+    is decided once, by `midi_router.is_sampler_source`, never again here. A
+    controller that plays several slots is listed on each of them."""
     names: list[str] = []
     for row in devices:
         key = str(row.get("key", ""))
-        if row.get("target") != midi_routing.TARGET_SAMPLER:
+        if midi_routing.TARGET_SAMPLER_A not in midi_routing.row_targets(row):
             continue
         short = controller_short_name(str(row.get("name") or midi_routing.device_display_name(key)))
         if short and short not in names:

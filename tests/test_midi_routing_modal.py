@@ -101,14 +101,14 @@ class ModalRows(ModalCase):
         browser = self.open_modal()
         pairs = sorted((k, t) for k, t, _r in browser._midi_routing_segment_rects)
         self.assertEqual(pairs, sorted([
-            (LUMI_KEY, "surge"), (LUMI_KEY, "sampler"),
-            (KEYS_KEY, "surge"), (KEYS_KEY, "sampler"),
+            (LUMI_KEY, "surge"), (LUMI_KEY, "sampler_a"),
+            (KEYS_KEY, "surge"), (KEYS_KEY, "sampler_a"),
         ]))
 
     def test_the_current_target_is_what_the_row_shows(self):
         self.publish(ROW_LUMI, ROW_KEYS)
         browser = self.open_modal()
-        self.assertEqual(browser._midi_routing_selected, {LUMI_KEY: "surge", KEYS_KEY: "sampler"})
+        self.assertEqual(browser._midi_routing_selected, {LUMI_KEY: "surge", KEYS_KEY: "sampler_a"})
 
     def test_empty_state(self):
         self.publish()
@@ -133,27 +133,27 @@ class ModalTaps(ModalCase):
     def test_hit_testing_finds_the_segment(self):
         self.publish(ROW_LUMI, ROW_KEYS)
         browser = self.open_modal()
-        pos = _center(self.segment(browser, LUMI_KEY, "sampler"))
-        self.assertEqual(browser._midi_routing_modal_hit_at(pos), f"route:{LUMI_KEY}:sampler")
+        pos = _center(self.segment(browser, LUMI_KEY, "sampler_a"))
+        self.assertEqual(browser._midi_routing_modal_hit_at(pos), f"route:{LUMI_KEY}:sampler_a")
 
     def test_a_tap_on_sampler_writes_the_store(self):
         self.publish(ROW_LUMI)
         browser = self.open_modal()
-        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler")))
-        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: "sampler"})
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler_a")))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("sampler_a",)})
 
     def test_a_tap_on_surge_writes_the_store(self):
         self.publish(ROW_KEYS)
         browser = self.open_modal()
         self.tap(browser, _center(self.segment(browser, KEYS_KEY, "surge")))
-        self.assertEqual(routing.load_routes(self.store), {KEYS_KEY: "surge"})
+        self.assertEqual(routing.load_routes(self.store), {KEYS_KEY: ("surge",)})
 
     def test_the_row_follows_the_tap_without_waiting_for_the_daemon(self):
         self.publish(ROW_LUMI)
         browser = self.open_modal()
-        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler")))
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler_a")))
         browser._draw_midi_routing_modal()
-        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], "sampler")
+        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], "sampler_a")
 
     def test_tapping_the_target_a_row_already_has_writes_nothing(self):
         self.publish(ROW_LUMI)
@@ -164,7 +164,7 @@ class ModalTaps(ModalCase):
     def test_a_drag_is_not_a_tap(self):
         self.publish(ROW_LUMI)
         browser = self.open_modal()
-        start = _center(self.segment(browser, LUMI_KEY, "sampler"))
+        start = _center(self.segment(browser, LUMI_KEY, "sampler_a"))
         browser._handle_midi_routing_modal_pointer_down(start)
         browser._handle_midi_routing_modal_pointer_up((start[0] + 80, start[1] + 80))
         self.assertFalse(self.store.exists())
@@ -188,7 +188,7 @@ class ModalTaps(ModalCase):
         self.publish(ROW_LUMI)
         browser = self.open_modal()
         with mock.patch.object(routing, "set_route", side_effect=OSError("read-only")):
-            self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler")))
+            self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler_a")))
         self.assertIn("routing", browser.toast_message.lower())
         self.assertEqual(browser._midi_routing_selected[LUMI_KEY], "surge")
 

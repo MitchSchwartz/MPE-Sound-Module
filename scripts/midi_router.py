@@ -49,10 +49,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from patch_browser.midi_routing import (  # noqa: E402
-    TARGET_SAMPLER,
+    TARGET_SAMPLER_A,
     TARGET_SURGE,
     device_display_name,
     device_key,
+    normalize_targets,
 )
 from patch_browser import engine_switch  # noqa: E402
 from patch_browser.engine_slots import DEFAULT_SF2 as DEFAULT_SAMPLER_SF2  # noqa: E402
@@ -86,7 +87,7 @@ class SamplerConfig:
     preset's business (`sampler_preset_messages`), never the channel's.
 
     `routes` are the per-device choices saved from the touch menu
-    ({device key: target}, `patch_browser.midi_routing`). They are not in the
+    ({device key: targets}, `patch_browser.midi_routing`). They are not in the
     environment: `from_env` leaves them empty and the daemon adds them with
     `with_routes` whenever the saved file changes.
     """
@@ -103,13 +104,16 @@ class SamplerConfig:
     #: the engine) or the overall effect depth exactly as on Surge. None: CC 1
     #: reaches the engine untouched.
     wheel: object = field(default=None, compare=False, repr=False)
-    routes: Mapping[str, str] = field(default_factory=dict, compare=False)
+    routes: Mapping[str, tuple[str, ...]] = field(default_factory=dict, compare=False)
     #: One swell tracker for every controller on the sampler. `replace` copies
     #: the reference, so the daemon's updated configs all share it.
     swell: "SamplerSwell" = field(default_factory=lambda: SamplerSwell(), compare=False, repr=False)
 
-    def with_routes(self, routes: Mapping[str, str]) -> "SamplerConfig":
-        return replace(self, routes=dict(routes))
+    def with_routes(self, routes: Mapping[str, object]) -> "SamplerConfig":
+        """Saved routes. A plain target string is one target, as a stored
+        single route reads; each is kept as a tuple of targets."""
+        kept = {k: normalize_targets(v) for k, v in routes.items()}
+        return replace(self, routes={k: v for k, v in kept.items() if v})
 
     def with_wheel(self, wheel) -> "SamplerConfig":
         return replace(self, wheel=wheel)
@@ -167,7 +171,7 @@ def is_sampler_source(
         return False
     saved = sampler.routes.get(device_key(port_name))
     if saved is not None:
-        return saved == TARGET_SAMPLER
+        return TARGET_SAMPLER_A in saved
     lowered = port_name.lower()
     return any(token in lowered for token in sampler.sources)
 
@@ -463,7 +467,7 @@ class SourceBinding:
 
     @property
     def targets_sampler(self) -> bool:
-        return self.target == TARGET_SAMPLER
+        return self.target == TARGET_SAMPLER_A
 
     @property
     def is_classic(self) -> bool:
@@ -476,7 +480,7 @@ class SourceBinding:
     def apply(self, raw: list[int], floor: float) -> list[list[int]]:
         """Transform one inbound message into zero or more outbound ones."""
         self._seen += 1
-        if self.target == TARGET_SAMPLER:
+        if self.target == TARGET_SAMPLER_A:
             return self._sampler_messages(raw)
         if self.translator is None:
             # MPE path: byte-identical to the pre-router daemon.
@@ -562,7 +566,7 @@ def bind_source(
         binding = SourceBinding(
             port_name=port_name,
             kind=KIND_SAMPLER,
-            target=TARGET_SAMPLER,
+            target=TARGET_SAMPLER_A,
             channel=sampler.channel,
             wheel=sampler.wheel,
             _swell=sampler.swell,
@@ -639,7 +643,7 @@ def routable_devices(
             kind = binding.kind if binding.kind != KIND_SAMPLER else classify(name).kind
         else:
             target = (
-                TARGET_SAMPLER
+                TARGET_SAMPLER_A
                 if is_sampler_source(name, sampler, extra_exclusions)
                 else TARGET_SURGE
             )
@@ -650,6 +654,7 @@ def routable_devices(
                 "name": device_display_name(name),
                 "kind": kind,
                 "target": target,
+                "targets": [target],
                 "bound": binding is not None,
             }
         )

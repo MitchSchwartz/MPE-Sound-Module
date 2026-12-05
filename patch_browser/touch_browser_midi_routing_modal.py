@@ -23,7 +23,7 @@ from patch_browser.touch_ui_enums import Screen
 EMPTY_TEXT = "No MIDI controllers connected"
 HINT_TEXT = "Tap Surge or Sampler for each controller."
 KIND_LABELS = {"mpe": "MPE controller", "classic": "Classic keyboard"}
-SEGMENT_LABELS = {midi_routing.TARGET_SURGE: "Surge", midi_routing.TARGET_SAMPLER: "Sampler"}
+SEGMENT_LABELS = {midi_routing.TARGET_SURGE: "Surge", midi_routing.TARGET_SAMPLER_A: "Sampler"}
 
 ROW_H_MAX = 64
 ROW_H_MIN = 48
@@ -62,7 +62,7 @@ class TouchBrowserMidiRoutingModalMixin:
     def _select_midi_route(self, key: str, target: str) -> None:
         if self._midi_routing_selected.get(key) == target:
             return
-        if target == midi_routing.TARGET_SAMPLER and not self._midi_routing_sampler_on:
+        if target == midi_routing.TARGET_SAMPLER_A and not self._midi_routing_sampler_on:
             return
         try:
             midi_routing.set_route(key, target)
@@ -168,7 +168,7 @@ class TouchBrowserMidiRoutingModalMixin:
             (rect.x + 14, rect.y + 6 + name_surf.get_height() + 1),
         )
 
-        for target, seg in ((midi_routing.TARGET_SURGE, surge_rect), (midi_routing.TARGET_SAMPLER, sampler_rect)):
+        for target, seg in ((midi_routing.TARGET_SURGE, surge_rect), (midi_routing.TARGET_SAMPLER_A, sampler_rect)):
             enabled = target == midi_routing.TARGET_SURGE or sampler_on
             # A control that cannot be used gets NO hit rect, so a tap cannot
             # land on it (the same rule as the audio device menu).

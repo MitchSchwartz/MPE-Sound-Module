@@ -12,9 +12,15 @@ Two files, deliberately different in lifetime:
                       so the menu cannot offer a device the daemon would not
                       bind (the looper's port, Midi Through, ...).
 
-The decision itself is `scripts/midi_router.is_sampler_source` and nowhere
+The decision itself is `scripts/midi_router.sampler_targets` and nowhere
 else. This module only holds what that decision is given: the saved routes,
 the stable name they are keyed by, and the file the menu reads.
+
+A route is one target or several: Surge, Sampler A, Sampler B. It is stored as
+a string when it is one target (older code reads that) and as a list when it is
+several. The old name "sampler" is Sampler A. Each device also has a `multi`
+flag, the mode its row in the routing sheet is in (a tap moves the controller,
+or a tap ticks and unticks slots).
 
 Precedence, for the record: saved route > `MPE_SAMPLER_SOURCES` > Surge.
 Exclusions, a unit with no sampler and the owner's switch (`engine_switch`)
@@ -33,8 +39,13 @@ from typing import Mapping
 from patch_browser.json_store import atomic_write_json, read_json_dict
 
 TARGET_SURGE = "surge"
-TARGET_SAMPLER = "sampler"
-TARGETS = (TARGET_SURGE, TARGET_SAMPLER)
+TARGET_SAMPLER_A = "sampler_a"
+TARGET_SAMPLER_B = "sampler_b"
+#: In slot order: a route's targets are always kept in this order.
+TARGETS = (TARGET_SURGE, TARGET_SAMPLER_A, TARGET_SAMPLER_B)
+SAMPLER_TARGETS = (TARGET_SAMPLER_A, TARGET_SAMPLER_B)
+#: What a route called its one sampler before there were two.
+LEGACY_TARGET_SAMPLER = "sampler"
 
 ROUTING_FILE = Path.home() / ".patch_browser_midi_routing.json"
 LIVE_DEVICES_FILE = Path(os.environ.get("MPE_RUN_DIR") or "/run/mpe") / "midi-devices.state"
@@ -64,14 +75,52 @@ def device_display_name(port_name: str) -> str:
 
 # --- the saved routes ---------------------------------------------------------
 
-def load_routes(path: Path | None = None) -> dict[str, str]:
-    """Saved routes, {device key: target}. A missing, corrupt or wrongly shaped
+def normalize_targets(value: object) -> tuple[str, ...] | None:
+    """A stored route (string or list) as a tuple of targets in slot order, or
+    None when it is not a route: empty, wrongly shaped, or naming a target that
+    does not exist. "sampler" is Sampler A."""
+    items = [value] if isinstance(value, str) else value
+    if not isinstance(items, (list, tuple)) or not items:
+        return None
+    wanted: set[str] = set()
+    for item in items:
+        if item == LEGACY_TARGET_SAMPLER:
+            item = TARGET_SAMPLER_A
+        if item not in TARGETS:
+            return None
+        wanted.add(item)
+    return tuple(t for t in TARGETS if t in wanted)
+
+
+def row_targets(row: Mapping[str, object]) -> tuple[str, ...]:
+    """The targets a live device row plays: its `targets`, or, for a row that
+    only has the single `target`, that one. Empty when the row names neither."""
+    found = normalize_targets(row.get("targets")) if "targets" in row else None
+    return found or normalize_targets(row.get("target")) or ()
+
+
+def load_routes(path: Path | None = None) -> dict[str, tuple[str, ...]]:
+    """Saved routes, {device key: targets}. A missing, corrupt or wrongly shaped
     file is no routes at all, so the router falls back to the env list; one bad
     entry does not discard the good ones."""
     raw = read_json_dict(path or ROUTING_FILE, label="MIDI routing").get("routes")
     if not isinstance(raw, dict):
         return {}
-    return {k: v for k, v in raw.items() if isinstance(k, str) and v in TARGETS}
+    routes: dict[str, tuple[str, ...]] = {}
+    for key, value in raw.items():
+        targets = normalize_targets(value) if isinstance(key, str) else None
+        if targets:
+            routes[key] = targets
+    return routes
+
+
+def load_multi(path: Path | None = None) -> dict[str, bool]:
+    """The devices whose row is in multi-select mode ({device key: True}); a
+    device not listed is in single mode."""
+    raw = read_json_dict(path or ROUTING_FILE, label="MIDI routing").get("multi")
+    if not isinstance(raw, dict):
+        return {}
+    return {k: True for k, v in raw.items() if isinstance(k, str) and v is True}
 
 
 def store_stamp(path: Path | None = None) -> int | None:
@@ -82,14 +131,31 @@ def store_stamp(path: Path | None = None) -> int | None:
         return None
 
 
-def set_route(key: str, target: str, path: Path | None = None) -> None:
-    """Save one device's route (atomic: temp file + rename)."""
-    if target not in TARGETS:
+def set_route(
+    key: str, target: str | list[str] | tuple[str, ...], path: Path | None = None,
+    *, multi: bool | None = None,
+) -> None:
+    """Save one device's route (atomic: temp file + rename). One target is
+    written as a string, several as a list. `multi` sets the row's mode; left
+    as None the device keeps the mode it had."""
+    targets = normalize_targets(target)
+    if targets is None:
         raise ValueError(f"unknown MIDI route target {target!r}")
     target_path = path or ROUTING_FILE
-    routes = load_routes(target_path)
-    routes[key] = target
-    atomic_write_json(target_path, {"routes": routes})
+    routes: dict[str, str | list[str]] = {
+        k: (v[0] if len(v) == 1 else list(v)) for k, v in load_routes(target_path).items()
+    }
+    routes[key] = targets[0] if len(targets) == 1 else list(targets)
+    flags = load_multi(target_path)
+    if multi is not None:
+        if multi:
+            flags[key] = True
+        else:
+            flags.pop(key, None)
+    payload: dict[str, object] = {"routes": routes}
+    if flags:
+        payload["multi"] = flags
+    atomic_write_json(target_path, payload)
 
 
 # --- what is connected --------------------------------------------------------
@@ -129,9 +195,11 @@ def read_live_devices(path: Path | None = None) -> LiveDevices:
     raw = read_json_dict(path or LIVE_DEVICES_FILE, label="MIDI devices")
     rows = raw.get("devices")
     devices = tuple(
-        row
+        {**row, "targets": list(targets), "target": targets[0]}
         for row in (rows if isinstance(rows, list) else ())
-        if isinstance(row, dict) and isinstance(row.get("key"), str) and row.get("target") in TARGETS
+        if isinstance(row, dict) and isinstance(row.get("key"), str)
+        for targets in (row_targets(row),)
+        if targets
     )
     provisioned = raw.get("sampler_provisioned")
     return LiveDevices(

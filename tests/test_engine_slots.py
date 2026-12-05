@@ -71,6 +71,14 @@ class Labels(unittest.TestCase):
     def test_controllers_are_the_ones_routed_to_the_sampler(self):
         self.assertEqual(es.sampler_controllers(live(ROW_LUMI, ROW_KEYS).devices), ["LUMI"])
 
+    def test_a_controller_layered_over_surge_and_sampler_a_is_listed_for_a(self):
+        layered = dict(ROW_LUMI, target="surge", targets=["surge", "sampler_a"])
+        only_b = dict(ROW_KEYS, target="sampler_b", targets=["sampler_b"])
+        self.assertEqual(es.sampler_controllers((layered, only_b)), ["LUMI"])
+
+    def test_a_row_with_only_the_old_sampler_name_still_counts_as_a(self):
+        self.assertEqual(es.sampler_controllers((dict(ROW_KEYS, target="sampler"),)), ["Keystation"])
+
     def test_a_saved_route_does_not_override_the_routers_published_target(self):
         """Which route beats which is the router's one decision. The slot shows
         what the router published, however the saved routes read."""

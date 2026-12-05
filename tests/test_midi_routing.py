@@ -91,7 +91,7 @@ class StoreIO(StoreCase):
         routing.set_route(KEYS_KEY, "surge", self.path)
         self.assertEqual(
             routing.load_routes(self.path),
-            {LUMI_KEY: "sampler", KEYS_KEY: "surge"},
+            {LUMI_KEY: ("sampler_a",), KEYS_KEY: ("surge",)},
         )
 
     def test_set_route_keeps_the_other_devices(self):
@@ -100,7 +100,7 @@ class StoreIO(StoreCase):
         routing.set_route(LUMI_KEY, "surge", self.path)
         self.assertEqual(
             routing.load_routes(self.path),
-            {LUMI_KEY: "surge", KEYS_KEY: "sampler"},
+            {LUMI_KEY: ("surge",), KEYS_KEY: ("sampler_a",)},
         )
 
     def test_an_unknown_target_is_refused_not_stored(self):
@@ -119,7 +119,7 @@ class StoreIO(StoreCase):
 
     def test_one_bad_entry_does_not_discard_the_good_ones(self):
         self.path.write_text(json.dumps({"routes": {LUMI_KEY: "sampler", "x": "bogus"}}))
-        self.assertEqual(routing.load_routes(self.path), {LUMI_KEY: "sampler"})
+        self.assertEqual(routing.load_routes(self.path), {LUMI_KEY: ("sampler_a",)})
 
     def test_a_failed_write_leaves_the_old_file_and_no_temp_file(self):
         routing.set_route(LUMI_KEY, "sampler", self.path)
@@ -147,6 +147,74 @@ class StoreIO(StoreCase):
         self.assertEqual(routing.ROUTING_FILE.parent, Path.home())
         self.assertFalse(str(routing.ROUTING_FILE).startswith("/run"))
         self.assertTrue(str(routing.LIVE_DEVICES_FILE).startswith("/run/mpe"))
+
+
+class RouteModel(StoreCase):
+    """Release 1, step 1: a route names one target or several."""
+
+    def stored(self):
+        return json.loads(self.path.read_text())
+
+    def test_the_targets_are_surge_and_two_sampler_slots(self):
+        self.assertEqual(routing.TARGETS, ("surge", "sampler_a", "sampler_b"))
+
+    def test_a_single_target_is_still_written_as_a_string(self):
+        routing.set_route(LUMI_KEY, "sampler_a", self.path)
+        self.assertEqual(self.stored()["routes"][LUMI_KEY], "sampler_a")
+        routing.set_route(KEYS_KEY, ["sampler_b"], self.path)
+        self.assertEqual(self.stored()["routes"][KEYS_KEY], "sampler_b")
+
+    def test_several_targets_are_written_as_a_list_in_slot_order(self):
+        routing.set_route(LUMI_KEY, ["sampler_b", "surge"], self.path)
+        self.assertEqual(self.stored()["routes"][LUMI_KEY], ["surge", "sampler_b"])
+        self.assertEqual(routing.load_routes(self.path), {LUMI_KEY: ("surge", "sampler_b")})
+
+    def test_the_old_sampler_name_reads_as_sampler_a(self):
+        self.path.write_text(json.dumps({"routes": {LUMI_KEY: "sampler", KEYS_KEY: ["surge", "sampler"]}}))
+        self.assertEqual(
+            routing.load_routes(self.path),
+            {LUMI_KEY: ("sampler_a",), KEYS_KEY: ("surge", "sampler_a")},
+        )
+
+    def test_a_bad_list_is_skipped_and_the_good_routes_survive(self):
+        self.path.write_text(json.dumps({"routes": {
+            LUMI_KEY: ["surge", "bogus"], KEYS_KEY: [], "x": 3, "ok": ["sampler_b", "sampler_a"],
+        }}))
+        self.assertEqual(routing.load_routes(self.path), {"ok": ("sampler_a", "sampler_b")})
+
+    def test_an_empty_or_unknown_route_is_refused_not_stored(self):
+        for bad in ([], ["surge", "fluidsynth"]):
+            with self.assertRaises(ValueError):
+                routing.set_route(LUMI_KEY, bad, self.path)
+        self.assertFalse(self.path.exists())
+
+    def test_the_multi_flag_is_per_device_and_survives_a_route_change(self):
+        self.assertEqual(routing.load_multi(self.path), {})
+        routing.set_route(LUMI_KEY, ["surge", "sampler_a"], self.path, multi=True)
+        routing.set_route(KEYS_KEY, "surge", self.path)
+        routing.set_route(LUMI_KEY, "sampler_a", self.path)
+        self.assertEqual(routing.load_multi(self.path), {LUMI_KEY: True})
+        routing.set_route(LUMI_KEY, "sampler_a", self.path, multi=False)
+        self.assertEqual(routing.load_multi(self.path), {})
+
+    def test_a_file_with_no_multi_key_reads_as_single_everywhere(self):
+        routing.set_route(LUMI_KEY, "surge", self.path)
+        self.assertEqual(routing.load_multi(self.path), {})
+
+    def test_live_rows_gain_targets_and_keep_target_as_the_first(self):
+        routing.write_live_devices(
+            [{"key": "a", "name": "A", "targets": ["sampler_a", "surge"], "target": "sampler_a"}],
+            sampler_enabled=True, path=self.path)
+        row = routing.read_live_devices(self.path).devices[0]
+        self.assertEqual(row["targets"], ["surge", "sampler_a"])
+        self.assertEqual(row["target"], "surge")
+
+    def test_an_older_row_with_only_a_target_still_reads(self):
+        self.path.write_text(json.dumps({"sampler_enabled": True, "devices": [
+            {"key": "a", "target": "sampler"}, {"key": "b", "target": "surge"}, {"key": "c", "target": "x"}]}))
+        rows = routing.read_live_devices(self.path).devices
+        self.assertEqual([(r["key"], r["target"], r["targets"]) for r in rows],
+                         [("a", "sampler_a", ["sampler_a"]), ("b", "surge", ["surge"])])
 
 
 # --- 2. the decision -----------------------------------------------------------
@@ -180,12 +248,12 @@ class Precedence(unittest.TestCase):
         self.assertEqual(dict(mr.SamplerConfig.from_env({"MPE_SAMPLER": "1"}).routes), {})
 
     def test_the_target_constants_have_one_home(self):
-        self.assertIs(mr.TARGET_SAMPLER, routing.TARGET_SAMPLER)
+        self.assertIs(mr.TARGET_SAMPLER_A, routing.TARGET_SAMPLER_A)
         self.assertIs(mr.TARGET_SURGE, routing.TARGET_SURGE)
 
     def test_bind_and_select_follow_the_store(self):
         c = cfg(routes={KEYS_KEY: "sampler"})
-        self.assertEqual(mr.bind_source(KEYS, CLASSIC, sampler=c).target, mr.TARGET_SAMPLER)
+        self.assertEqual(mr.bind_source(KEYS, CLASSIC, sampler=c).target, mr.TARGET_SAMPLER_A)
         picked = mr.select_router_ports(
             [LUMI, KEYS], route_classic=False, is_mpe_port=lambda n: "lumi" in n.lower(), sampler=c
         )
@@ -217,9 +285,10 @@ class RoutableDevices(unittest.TestCase):
         rows = self.rows([LUMI, KEYS], sampler=cfg(routes={KEYS_KEY: "sampler"}))
         self.assertEqual(rows[0], {
             "key": LUMI_KEY, "name": "LUMI Keys BLOCK MIDI 1",
-            "kind": KIND_MPE, "target": "surge", "bound": False,
+            "kind": KIND_MPE, "target": "surge", "targets": ["surge"], "bound": False,
         })
-        self.assertEqual(rows[1]["target"], "sampler")
+        self.assertEqual(rows[1]["target"], "sampler_a")
+        self.assertEqual(rows[1]["targets"], ["sampler_a"])
         self.assertEqual(rows[1]["kind"], KIND_CLASSIC)
 
     def test_the_looper_and_other_excluded_ports_are_not_listed(self):
@@ -243,7 +312,7 @@ class RoutableDevices(unittest.TestCase):
         binding = mr.bind_source(KEYS, CLASSIC, sampler=cfg(routes={KEYS_KEY: "sampler"}))
         rows = self.rows([KEYS], bound={KEYS: binding})
         self.assertTrue(rows[0]["bound"])
-        self.assertEqual(rows[0]["target"], "sampler")
+        self.assertEqual(rows[0]["target"], "sampler_a")
         self.assertEqual(rows[0]["kind"], KIND_CLASSIC, "the controller's kind, not 'sampler'")
 
 
@@ -342,7 +411,7 @@ class OwnerSwitchesSamplerOff(RoutingDaemon):
         self.flip(True)
         self.tick()
         self.assertFalse(self.binding(LUMI).targets_sampler, "falls back to Surge")
-        self.assertEqual(routing.load_routes().get(LUMI_KEY), "sampler", "the choice is kept")
+        self.assertEqual(routing.load_routes().get(LUMI_KEY), ("sampler_a",), "the choice is kept")
 
     def test_switching_back_on_returns_the_route(self):
         self.route(LUMI_KEY, "sampler")
@@ -602,9 +671,9 @@ class LiveState(RoutingDaemon):
         self.tick()
         self.assertEqual(self.live_rows(), [
             {"key": LUMI_KEY, "name": "LUMI Keys BLOCK MIDI 1",
-             "kind": "mpe", "target": "surge", "bound": True},
+             "kind": "mpe", "target": "surge", "targets": ["surge"], "bound": True},
             {"key": KEYS_KEY, "name": "Keystation 61 MIDI 1",
-             "kind": "classic", "target": "surge", "bound": True},
+             "kind": "classic", "target": "surge", "targets": ["surge"], "bound": True},
         ])
         self.assertTrue(json.loads(self.live.read_text())["sampler_enabled"])
 
@@ -618,7 +687,7 @@ class LiveState(RoutingDaemon):
         self.route(KEYS_KEY, "sampler")
         self.tick()
         targets = {r["key"]: r["target"] for r in self.live_rows()}
-        self.assertEqual(targets, {LUMI_KEY: "surge", KEYS_KEY: "sampler"})
+        self.assertEqual(targets, {LUMI_KEY: "surge", KEYS_KEY: "sampler_a"})
 
     def test_an_unplug_republishes_the_list(self):
         self.tick()
