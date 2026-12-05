@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+from patch_browser import engine_switch
 from patch_browser.geometry import Rect
 from patch_browser.touch_ui_enums import Screen
 
@@ -46,12 +47,25 @@ class RackHomeMixin:
         self.home_view = VIEW_RACK if self.rack_home_on else VIEW_PATCH
         self.rack_back_btn = Rect(0, 0, 0, 0)
         self.slot_menu_btn = Rect(0, 0, 0, 0)
+        #: The looper songs pane was opened from the Rack's Looper tab, so
+        #: closing it from the tab goes back to the Rack.
+        self._looper_from_rack = False
 
     def _patch_view_up(self) -> bool:
         """The Patch screen is on screen with no modal over it. Everything that
         drives the navigator, the carousel, the fader pane or a list row asks
         this, so none of it can act on the Rack, where it is not drawn."""
         return self.screen_state == Screen.BROWSER and self.home_view == VIEW_PATCH
+
+    def _looper_tab_on(self) -> bool:
+        """The top bar's looper slot is laid out and drawn: with the Rack on, only
+        while the Looper is on (`LooperSwitch.off`); the tab, the tempo readout in
+        it and its tap target all go with it. Rack off: release 1's HUD, shown
+        or hidden by Settings > Show tempo bar."""
+        if not self.rack_home_on:
+            return bool(getattr(self, "show_looper_hud", True))
+        switch = self.switches.get(engine_switch.ENGINE_LOOPER)
+        return switch is None or not switch.off
 
     def _rack_view_up(self) -> bool:
         return self.screen_state == Screen.BROWSER and self.home_view == VIEW_RACK
@@ -66,6 +80,7 @@ class RackHomeMixin:
         if self._browse_carousel_active() and self._browse_carousel.stop == "filter":
             self._close_browse_filter()
         self._browse_left_pane_mode = "filter"
+        self._looper_from_rack = False
         self.home_view = VIEW_RACK
         self._leave_unused_slot()
         self._layout()

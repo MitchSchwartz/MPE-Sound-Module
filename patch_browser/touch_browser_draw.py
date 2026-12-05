@@ -29,6 +29,7 @@ from patch_browser.patch_identity import (
 from patch_browser.dsi_splash import shutdown_animation_phase
 from patch_browser.favorites_sections import HEADER_KIND, section_tag
 from patch_browser.jump_strip import section_cell_bounds, thumb_top
+from patch_browser.touch_browser_engine_slots import ACTIVE_BG, ACTIVE_EDGE, DIM_BG
 from patch_browser.touch_ui_constants import (
     CPU_METER_BAR_W,
     CPU_METER_LABEL_GAP,
@@ -39,6 +40,7 @@ from patch_browser.touch_ui_constants import (
     FADER_HANDLE_W,
     LONG_PRESS_S,
     LOOPER_HUD_COUNTER_GAP,
+    LOOPER_HUD_H,
     LOOPER_HUD_PAD_X,
     LOOPER_HUD_V_PAD,
     SETTINGS_PANEL_FOOTER_H,
@@ -584,6 +586,37 @@ class TouchBrowserDrawMixin:
             edge.fill((rgb.r, rgb.g, rgb.b, int(remainder * 255)))
             self.screen.blit(edge, (track.x + whole, track.y))
 
+    def _looper_pane_open(self) -> bool:
+        """The looper songs pane is the carousel's current stop."""
+        return (
+            self._browse_carousel_active()
+            and self._browse_carousel.stop == "filter"
+            and getattr(self, "_browse_left_pane_mode", "filter") == "looper"
+        )
+
+    def _draw_looper_tab(self, rect: Rect) -> None:
+        """The Looper tab (Rack on): the HUD in a tab like the slot tabs, with a
+        looper glyph; the accent edge shows the songs pane is open. The sweep,
+        the count and the clock tempo are the HUD's own, drawn inside it."""
+        if rect.w <= 0:
+            return
+        open_ = self._looper_pane_open()
+        pygame.draw.rect(self.screen, ACTIVE_BG if open_ else DIM_BG, rect.pygame_rect, border_radius=8)
+        if open_:
+            pygame.draw.rect(
+                self.screen,
+                ACTIVE_EDGE,
+                Rect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2).pygame_rect,
+                width=2,
+                border_radius=7,
+            )
+        glyph = Rect(rect.x + 4, rect.y + (rect.h - 28) // 2, 28, 28)
+        draw_looper_icon(self.screen, glyph, self.theme.accent if open_ else self.theme.text)
+        inner_x = glyph.right + 2
+        self._draw_looper_hud(
+            Rect(inner_x, rect.y + (rect.h - LOOPER_HUD_H) // 2, max(0, rect.right - inner_x), LOOPER_HUD_H)
+        )
+
     def _draw_looper_hud(self, rect: Rect) -> None:
         if rect.w <= 0:
             return
@@ -748,7 +781,10 @@ class TouchBrowserDrawMixin:
         self._draw_status_bar_widgets()
 
     def _draw_status_bar_widgets(self) -> None:
-        if getattr(self, "show_looper_hud", True):
+        if self.rack_home_on:
+            if self._looper_tab_on():
+                self._draw_looper_tab(self.looper_hud_rect)
+        elif getattr(self, "show_looper_hud", True):
             self._draw_looper_hud(self.looper_hud_rect)
         self._draw_audio_profile_badge(self.audio_profile_badge_rect)
         if self.vol_chip_rect.w > 0:

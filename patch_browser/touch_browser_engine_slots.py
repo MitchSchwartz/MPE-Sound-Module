@@ -194,7 +194,7 @@ class TouchBrowserEngineSlotsMixin:
         if len(self._engine_tab_slots) < 2 or self.home_view == VIEW_RACK:
             return None  # one engine, or the Rack: no tabs, no tab targets
         x = self.status_title_x
-        hud_on = getattr(self, "show_looper_hud", True)
+        hud_on = self._looper_tab_on()
         reserve = (LOOPER_HUD_MIN_W + LOOPER_HUD_TITLE_GAP) if hud_on else 0
         naturals = [
             max(self.font_md.size(s.title)[0], self.font_xs.size(s.subtitle)[0]) + SLOT_PAD_X * 2

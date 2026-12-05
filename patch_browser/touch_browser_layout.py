@@ -71,6 +71,9 @@ from patch_browser.touch_ui_enums import LeftNavMode, Screen, audio_profile_disp
 from patch_browser.ui_text import text_block_height, wrap_text_lines, wrapped_row_height
 
 
+LOOPER_TAB_MIN_W = 76
+
+
 class TouchBrowserLayoutMixin:
     """Mixin — expects TouchPatchBrowser host attributes."""
 
@@ -200,7 +203,7 @@ class TouchBrowserLayoutMixin:
         )
         right_cursor -= STATUS_BAR_ITEM_GAP
         slots_right = self._layout_engine_slots(right_cursor)
-        if getattr(self, "show_looper_hud", True):
+        if self._looper_tab_on():
             # Elastic: the sweep takes everything between the patch title and
             # the badge to its right. More pixels is strictly better here — the
             # leading edge has more room to move, which is the whole reason
@@ -219,10 +222,13 @@ class TouchBrowserLayoutMixin:
                 # Engine slots replace the title block; the sweep takes the rest.
                 hud_left = slots_right + LOOPER_HUD_TITLE_GAP
             looper_w = max(0, right_cursor - hud_left)
-            if looper_w < LOOPER_HUD_MIN_W:
+            min_w = LOOPER_TAB_MIN_W if self.rack_home_on else LOOPER_HUD_MIN_W
+            if looper_w < min_w:
                 # Long title: fall back to the reserved minimum and let the
-                # title truncate instead of starving the sweep.
-                looper_w = LOOPER_HUD_MIN_W
+                # title truncate instead of starving the sweep. The Rack's
+                # tab is a glyph and a short sweep, so three slot tabs and
+                # the tab fit side by side on the Patch screen.
+                looper_w = min_w
                 hud_left = right_cursor - looper_w
             self.looper_hud_rect = Rect(
                 hud_left,
@@ -230,6 +236,9 @@ class TouchBrowserLayoutMixin:
                 looper_w,
                 LOOPER_HUD_H,
             )
+            if self.rack_home_on:
+                # The HUD is a tab: as tall as the slot tabs, and it takes taps.
+                self.looper_hud_rect = Rect(hud_left, self.status_rect.y + 2, looper_w, status_h - 4)
             right_cursor = hud_left - STATUS_BAR_ITEM_GAP
         else:
             self.looper_hud_rect = Rect(right_cursor, self.status_rect.y + 10, 0, 0)
@@ -553,7 +562,10 @@ class TouchBrowserLayoutMixin:
             self.nav_collapse_btn = Rect(self.nav_header_rect.right - 38, y, 32, btn_h)
             if self._browse_carousel_active():
                 self.browse_filter_open_btn = Rect(self.nav_header_rect.right - 76, y, 32, btn_h)
-                self.browse_looper_open_btn = Rect(self.nav_header_rect.right - 114, y, 32, btn_h)
+                if not self.rack_home_on:
+                    # With the Rack on the Looper tab in the top bar replaces this
+                    # icon: its 38 px stay empty.
+                    self.browse_looper_open_btn = Rect(self.nav_header_rect.right - 114, y, 32, btn_h)
         else:
             self.nav_collapse_btn = Rect(0, 0, 0, 0)
 

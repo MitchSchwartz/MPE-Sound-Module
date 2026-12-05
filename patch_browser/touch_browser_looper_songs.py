@@ -22,7 +22,7 @@ from patch_browser.touch_ui_constants import (
     BROWSE_FILTER_TAG_PAD_X,
     TAP_MOVE_THRESHOLD_PX,
 )
-from patch_browser.touch_ui_enums import Screen
+from patch_browser.touch_ui_enums import LeftNavMode, Screen
 from patch_browser.ui_text import ellipsize_text
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +78,38 @@ class TouchBrowserLooperSongsMixin:
         self._browse_left_pane_mode = "looper"
         self._looper_pane_view = "menu"
         self._set_browse_stop("filter")
+
+    def _looper_tab_tap(self) -> None:
+        """A tap on the top bar's Looper tab (Rack on, Looper on).
+
+        Patch screen: toggles the songs pane, as the nav header's icon did; a
+        collapsed navigator or the All list first return to the folder list,
+        because the pane lives in the carousel. Rack: opens the active slot's
+        Patch screen with the pane open; closing the pane from the tab goes back
+        to the Rack."""
+        if self._rack_view_up():
+            self._open_patch_screen(self.active_engine)
+            self._looper_pane_ready()
+            self._open_browse_looper()
+            self._looper_from_rack = True
+            return
+        if self._looper_pane_open():
+            self._close_browse_filter()
+            self._browse_left_pane_mode = "filter"
+            if self._looper_from_rack:
+                self._show_rack_view()
+            return
+        self._looper_pane_ready()
+        self._open_browse_looper()
+        self._looper_from_rack = False
+
+    def _looper_pane_ready(self) -> None:
+        """Make the carousel exist: expand a collapsed navigator, and leave the
+        All list for the folder list."""
+        if self.left_nav_collapsed:
+            self._toggle_nav_collapsed()
+        if self.left_nav_mode == LeftNavMode.ALL_PATCHES:
+            self._go_back_from_all_patches()
 
     def _toggle_browse_looper(self) -> None:
         if self._browse_left_pane_mode == "looper" and self._browse_carousel.stop == "filter":
