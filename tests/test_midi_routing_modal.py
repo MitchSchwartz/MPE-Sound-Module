@@ -284,6 +284,26 @@ class ModalSlots(ModalCase):
         self.assertEqual(browser._midi_routing_selected[LUMI_KEY], ("surge",))
         self.assertIn("at least one", browser.toast_message.lower())
 
+    def test_unticking_surge_cannot_leave_only_a_slot_that_cannot_play(self):
+        # Sampler B is empty: ticked there, it plays nothing.
+        self.publish(dict(ROW_LUMI, target="surge", targets=["surge", "sampler_b"]))
+        routing.set_route(LUMI_KEY, ["surge", "sampler_b"], self.store, multi=True)
+        browser = self.open_modal()
+        before = self.store.read_text()
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "surge")))
+        self.assertEqual(self.store.read_text(), before)
+        self.assertIn("at least one", browser.toast_message.lower())
+
+    def test_unticking_surge_with_the_sampler_off_is_refused(self):
+        self.publish(dict(ROW_LUMI, target="surge", targets=["surge", "sampler_a"]),
+                     sampler_enabled=False)
+        routing.set_route(LUMI_KEY, ["surge", "sampler_a"], self.store, multi=True)
+        browser = self.open_modal()
+        before = self.store.read_text()
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "surge")))
+        self.assertEqual(self.store.read_text(), before)
+        self.assertIn("at least one", browser.toast_message.lower())
+
     def test_a_live_row_that_plays_two_slots_shows_both_ticked(self):
         self.fill_b()
         self.publish(dict(ROW_LUMI, target="surge", targets=["surge", "sampler_b"]))

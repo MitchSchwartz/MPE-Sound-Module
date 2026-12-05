@@ -101,7 +101,9 @@ class TouchBrowserMidiRoutingModalMixin:
         current = self._midi_routing_targets(key)
         if self._midi_routing_multi.get(key):
             new = midi_routing.toggled(current, target)
-            if new is None:
+            if new is None or not any(self._midi_routing_enabled(t) for t in new):
+                # Nothing left that can play: an empty Sampler B, or a Sampler
+                # that is off, would leave the controller silent.
                 self._toast(LAST_SLOT_TOAST, 2.0)
                 return
         else:
