@@ -367,8 +367,11 @@ class PressureRemapDaemon:
         def _enqueue(message, _data=None) -> None:
             flat = prepare_incoming(message)
             if flat:
+                # Each leg gets its own copy: Surge's CC 1 router rewrites the
+                # value in place, and a Sampler leg must see what the
+                # controller sent.
                 for leg in legs:
-                    self._queue.put((leg, flat))
+                    self._queue.put((leg, list(flat)))
 
         return _enqueue
 

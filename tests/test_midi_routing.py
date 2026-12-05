@@ -959,6 +959,23 @@ class FanOut(RoutingDaemon):
         self.assertIn([0x91, 60, 100], sent)
         self.assertTrue(any(m[0] & 0xF0 == 0x90 and m[1] == 60 for m in self.surge), self.surge)
 
+    def test_surges_cc1_rewrite_does_not_reach_the_sampler_leg(self):
+        class Scaling:
+            """Stands in for Cc1Router pickup: rewrites the value in place."""
+            def refresh(self, now):
+                pass
+
+            def consume(self, raw, source=None):
+                raw[2] = 10
+                return False
+
+        self.route(KEYS_KEY, ["surge", "sampler_a"])
+        self.ready()
+        self.daemon._cc1 = Scaling()
+        self.play(KEYS, [0xB0, 1, 100])
+        wheel = [m for m in self.sampler_out().sent if m[0] & 0xF0 == 0xB0 and m[1] == 1]
+        self.assertEqual([m[2] for m in wheel], [100], wheel)
+
     def test_a_layered_controllers_program_change_reaches_neither_slot(self):
         self.route(KEYS_KEY, ["surge", "sampler_a", "sampler_b"])
         self.ready()
