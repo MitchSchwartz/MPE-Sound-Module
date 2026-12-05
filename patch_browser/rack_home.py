@@ -24,7 +24,9 @@ VIEW_RACK = "rack"
 VIEW_PATCH = "patch"
 
 #: What the Rack's top bar says where the Patch screen names the loaded patch.
-RACK_TITLE = "MPE"
+#: Nothing in the Rack bar's top left for now: release 3 puts the current
+#: scene there (its name, a dot when changed, "Scenes" when none is loaded).
+RACK_TITLE = ""
 
 #: The Patch screen's "‹ Rack" button, at the left of the top bar.
 RACK_BACK_W = 64

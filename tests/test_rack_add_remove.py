@@ -83,6 +83,14 @@ class PlusAddsASlot(_AddRemove):
             b._draw_browser()
         self.assertIn("Add Sampler", seen)
 
+    def test_the_rack_bar_has_no_title_in_its_top_left(self):
+        seen = []
+        b = self.rack(2)
+        real = b.font_md.render
+        with mock.patch.object(b.font_md, "render", side_effect=lambda t, *a, **k: seen.append(t) or real(t, *a, **k)):
+            b._draw_browser()
+        self.assertNotIn("MPE", seen, "the top left is kept for the current scene (release 3)")
+
     def test_with_b_empty_plus_opens_bs_font_list_and_the_rack_is_unchanged_until_a_preset(self):
         b = self.rack(2)
         b._handle_browser_tap(center(b.rack_plus_rect))

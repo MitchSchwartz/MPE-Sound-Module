@@ -748,10 +748,11 @@ class TouchBrowserDrawMixin:
 
         self._refresh_engine_slots()
         if self.home_view == VIEW_RACK:
-            self.screen.blit(
-                self.font_md.render(RACK_TITLE, True, self.theme.text),
-                (self.status_title_x, self.status_rect.y + (self.status_rect.h - self.font_md.get_height()) // 2),
-            )
+            if RACK_TITLE:
+                self.screen.blit(
+                    self.font_md.render(RACK_TITLE, True, self.theme.text),
+                    (self.status_title_x, self.status_rect.y + (self.status_rect.h - self.font_md.get_height()) // 2),
+                )
             self._draw_status_bar_widgets()
             return
         if self.rack_back_btn.w > 0:
