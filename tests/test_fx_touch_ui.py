@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -105,6 +106,10 @@ _B = {"sampler_b": "-b"}
 
 class _BrowserCase(unittest.TestCase):
     def setUp(self) -> None:
+        # Release 1's UI is what these cases test; the Rack is the default now.
+        env_patch = mock.patch.dict(os.environ, {"MPE_RACK_HOME": "0"})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         self._dir = tempfile.TemporaryDirectory()
         self.addCleanup(self._dir.cleanup)
         self.root = Path(self._dir.name)

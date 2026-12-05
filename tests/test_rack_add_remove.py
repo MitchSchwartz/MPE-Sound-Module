@@ -157,8 +157,7 @@ class TabsFollowTheRack(_AddRemove):
         self.assertNotEqual(b_tab.title, es.EMPTY_TITLE)
 
     def test_with_the_switch_off_the_tabs_are_release_1s_off_and_empty_included(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop(rack_home.RACK_HOME_ENV, None)
+        with mock.patch.dict(os.environ, {rack_home.RACK_HOME_ENV: "0"}):
             b = self.sampler_browser()
             titles = {s.engine: s.title for s in b._engine_tab_slots}
             self.assertEqual(titles["sampler_b"], es.EMPTY_TITLE)
@@ -211,8 +210,7 @@ class SlotMenu(_AddRemove):
         self.assertEqual(b.slot_menu_btn.w, 0)
 
     def test_the_patch_screen_has_no_dots_with_the_switch_off(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop(rack_home.RACK_HOME_ENV, None)
+        with mock.patch.dict(os.environ, {rack_home.RACK_HOME_ENV: "0"}):
             b = self.sampler_browser()
             b._set_active_engine("sampler")
             self.assertEqual(b.slot_menu_btn.w, 0)
@@ -252,8 +250,7 @@ class SlotMenu(_AddRemove):
         self.assertEqual(b.screen_state, Screen.BROWSER)
 
     def test_release_1s_b_tab_menu_is_still_the_one_row(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop(rack_home.RACK_HOME_ENV, None)
+        with mock.patch.dict(os.environ, {rack_home.RACK_HOME_ENV: "0"}):
             b = self.sampler_browser()
             rect = b.engine_slot_rects["sampler_b"]
             self.long_press(b, center(rect))

@@ -80,9 +80,9 @@ class _RackCase(_BrowserCase):
 
 
 class SwitchOff(_RackCase):
-    SWITCH = None
+    SWITCH = "0"
 
-    def test_unset_is_release_1_the_patch_screen_with_no_rack_button(self):
+    def test_zero_is_release_1_the_patch_screen_with_no_rack_button(self):
         b = self.make()
         self.assertFalse(rack_home.rack_home_enabled())
         self.assertEqual(b.home_view, "patch")
@@ -98,10 +98,47 @@ class SwitchOff(_RackCase):
         show.assert_not_called()
         self.assertEqual(b.home_view, "patch")
 
-    def test_zero_and_garbage_are_off_and_the_usual_spellings_are_on(self):
-        for value, expect in (("0", False), ("", False), ("no", False), ("1", True), ("true", True), ("ON", True)):
+    def test_only_the_usual_spellings_of_off_turn_it_off(self):
+        for value, expect in (("0", False), ("no", False), ("false", False), ("OFF", False), (" 0 ", False),
+                              ("1", True), ("true", True), ("ON", True), ("", True), ("2", True)):
             with mock.patch.dict(os.environ, {rack_home.RACK_HOME_ENV: value}):
                 self.assertEqual(rack_home.rack_home_enabled(), expect, value)
+
+
+class SwitchUnset(_RackCase):
+    """Release 2's default: with `MPE_RACK_HOME` not in `mpe.env` at all, the unit
+    boots to the Rack. (`SwitchOff` above is `MPE_RACK_HOME=0`, release 1.)"""
+
+    SWITCH = None
+
+    def test_unset_boots_to_the_rack(self):
+        self.assertNotIn(rack_home.RACK_HOME_ENV, os.environ)
+        b = self.make()
+        self.assertTrue(rack_home.rack_home_enabled())
+        self.assertEqual(b.home_view, "rack")
+        self.assertTrue(b._rack_view_up())
+        self.assertFalse(b._patch_view_up())
+
+    def test_unset_and_one_are_the_same_unit(self):
+        unset = self.make()
+        with mock.patch.dict(os.environ, {rack_home.RACK_HOME_ENV: "1"}):
+            one = self.make()
+        self.assertEqual((unset.home_view, unset.status_title_x, unset.scenes_btn_rect),
+                         (one.home_view, one.status_title_x, one.scenes_btn_rect))
+
+    def test_zero_gives_release_1s_bar_and_navigator_header(self):
+        """The one release-1 layout case, re-run under `0`: no Rack button, the
+        title at the bar's old left edge, no Looper-tab rect from the Rack code, the
+        navigator header's Looper icon back."""
+        with mock.patch.dict(os.environ, {rack_home.RACK_HOME_ENV: "0"}):
+            b = self.make()
+        self.assertEqual(b.home_view, "patch")
+        self.assertEqual(b.rack_back_btn.w, 0)
+        self.assertEqual(b.status_title_x, b.status_rect.x + 12)
+        self.assertEqual(b.rack_cards, {})
+        self.assertEqual(b.scenes_btn_rect.w, 0)
+        self.assertEqual(b.vol_chip_rect.w, 0)
+        self.assertGreater(b.browse_looper_open_btn.w, 0, "release 1's Looper icon in the nav header")
 
 
 class SwitchOn(_RackCase):
@@ -559,8 +596,7 @@ class RackTaps(_CardsCase):
             self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
 
     def test_with_the_switch_off_nothing_of_the_rack_exists(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop(rack_home.RACK_HOME_ENV, None)
+        with mock.patch.dict(os.environ, {rack_home.RACK_HOME_ENV: "0"}):
             self.publish(sampler=False)
             b = self._make_browser(fx_enabled=False)
             b._layout()

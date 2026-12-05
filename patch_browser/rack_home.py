@@ -5,8 +5,9 @@ the Patch screen (the browser as it has always been).
 every modal and the Settings panel, which close back to `Screen.BROWSER`,
 return to whichever view opened them with no change.
 
-Everything is behind `MPE_RACK_HOME`, read once at UI start. Unset, the view is
-always the Patch screen and nothing here draws or takes a touch.
+Everything is behind `MPE_RACK_HOME`, read once at UI start. On unless it is
+`0` (or false, no, off); then the view is always the Patch screen and nothing
+here draws or takes a touch: release 1's UI.
 """
 
 from __future__ import annotations
@@ -35,8 +36,8 @@ SLOT_MENU_BTN_H = 40
 
 
 def rack_home_enabled() -> bool:
-    """True when the operator has switched the Rack home screen on."""
-    return os.environ.get(RACK_HOME_ENV, "0").strip().lower() in ("1", "true", "yes", "on")
+    """True unless the operator has set `MPE_RACK_HOME=0`."""
+    return os.environ.get(RACK_HOME_ENV, "1").strip().lower() not in ("0", "false", "no", "off")
 
 
 class RackHomeMixin:

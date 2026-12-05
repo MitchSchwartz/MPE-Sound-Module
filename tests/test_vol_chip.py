@@ -221,7 +221,7 @@ class ChipTouch(_ChipCase):
 
 
 class SwitchOff(_RackCase):
-    SWITCH = None
+    SWITCH = "0"
 
     def test_no_chip_and_the_old_out_meter_is_unchanged(self):
         b = self.make()

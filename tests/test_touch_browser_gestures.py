@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 import unittest
 from unittest import mock
@@ -900,6 +901,12 @@ class NestedFolderBrowseTests(unittest.TestCase):
 
 
 class LongPressTickTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # The navigator's long press is the Patch screen's: release 1's home.
+        patcher = mock.patch.dict(os.environ, {"MPE_RACK_HOME": "0"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_tick_opens_menu_after_hold_without_scroll(self) -> None:
         host = _LongPressHost()
         host._context_nav_pointer_down((100, 200))
