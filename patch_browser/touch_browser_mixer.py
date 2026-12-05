@@ -137,6 +137,8 @@ class TouchBrowserMixerMixin:
     def _live_mixer_channels(self) -> list[MixerChannel]:
         """The faders on screen: the Rack's while the Rack is up, else the
         Patch screen's. Touch lands on these only."""
+        if self._vol_popover_up():
+            return [self.vol_channel]  # the open Vol popover owns every touch
         return self.rack_channels if self._rack_view_up() else self.mixer_channels
 
     def _mixer_channel_at(self, pos: tuple[int, int]) -> MixerChannel | None:
@@ -150,7 +152,7 @@ class TouchBrowserMixerMixin:
         # not start a drag, which would set the depth from below the track (0).
         # (Not on the Rack: its FX label is no button, and the Patch screen's
         # hidden one must not take a touch there.)
-        if not self._rack_view_up() and self._effect_label_pointer_down(pos):
+        if not (self._rack_view_up() or self._vol_popover_up()) and self._effect_label_pointer_down(pos):
             return False
         channel = self._mixer_channel_at(pos)
         if channel is None:

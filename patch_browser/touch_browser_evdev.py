@@ -37,6 +37,8 @@ class TouchBrowserEvdevMixin:
                 kind, pos = self._evdev_touch_queue.get_nowait()
             except queue.Empty:
                 break
+            if self._vol_popover_intercept(kind, pos):
+                continue
             if self._patch_view_up():
                 self._handle_evdev_browser_touch(kind, pos)
             else:

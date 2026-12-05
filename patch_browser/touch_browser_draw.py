@@ -475,6 +475,10 @@ class TouchBrowserDrawMixin:
         bar_x = rect.x + label.get_width() + CPU_METER_LABEL_GAP
         bar_y = label_y
         bar_rect = pygame.Rect(bar_x, bar_y, CPU_METER_BAR_W, bar_h)
+        self._draw_peak_bar(bar_rect, snap)
+
+    def _draw_peak_bar(self, bar_rect: pygame.Rect, snap: dict) -> None:
+        """The OUT meter's bar, in `bar_rect`: the OUT label's own, or the Vol chip's."""
         pygame.draw.rect(self.screen, self.theme.surface_alt, bar_rect, border_radius=3)
 
         if not snap["online"]:
@@ -747,7 +751,9 @@ class TouchBrowserDrawMixin:
         if getattr(self, "show_looper_hud", True):
             self._draw_looper_hud(self.looper_hud_rect)
         self._draw_audio_profile_badge(self.audio_profile_badge_rect)
-        if self.show_peak_meter:
+        if self.vol_chip_rect.w > 0:
+            self._draw_vol_chip()  # the OUT meter, as the master Vol's chip
+        elif self.show_peak_meter:
             self._draw_peak_meter(self.peak_meter_rect)
         if self.show_cpu_meter:
             self._draw_cpu_meter(self.cpu_meter_rect)
@@ -1103,6 +1109,7 @@ class TouchBrowserDrawMixin:
         self._draw_status_bar()
         if self.home_view == VIEW_RACK:
             self._draw_rack()
+            self._draw_vol_popover()
             return
         self._draw_browse_filter_pane()
 
@@ -1113,6 +1120,7 @@ class TouchBrowserDrawMixin:
 
         if self.left_nav_mode != LeftNavMode.ALL_PATCHES:
             self._draw_main_detail()
+        self._draw_vol_popover()
 
     def _draw_settings_action_row(
         self,

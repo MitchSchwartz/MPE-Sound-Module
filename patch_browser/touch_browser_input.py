@@ -203,6 +203,9 @@ class TouchBrowserInputMixin:
             pygame.FINGERMOTION,
         )
     def _handle_browser_tap(self, pos: tuple[int, int]) -> None:
+        if self.vol_chip_rect.w > 0 and self.vol_chip_rect.contains(*pos):
+            self._toggle_vol_popover()
+            return
         if self.audio_profile_badge_rect.contains(*pos):
             self._open_settings_panel(focus="audio_profile")
             return
@@ -802,6 +805,13 @@ class TouchBrowserInputMixin:
             pointer_kind is not None
             and getattr(event, "button", 1) == 1
             and self._toast_action_touch(pointer_kind, event.pos)
+        ):
+            return
+
+        if (
+            pointer_kind is not None
+            and getattr(event, "button", 1) == 1
+            and self._vol_popover_intercept(pointer_kind, event.pos)
         ):
             return
 

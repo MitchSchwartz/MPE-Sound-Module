@@ -158,7 +158,17 @@ class TouchBrowserLayoutMixin:
             right_cursor -= STATUS_BAR_ITEM_GAP
         else:
             self.cpu_meter_rect = Rect(right_cursor, self.status_rect.y + 6, 0, 0)
-        if self.show_peak_meter:
+        self.vol_chip_rect = Rect(0, 0, 0, 0)
+        if self.rack_home_on:
+            # The OUT meter is the master Vol's chip (`vol_chip`): same slot in
+            # the bar, same height as the slot tabs, and it stays when the meter
+            # bar is hidden, because the chip is how Vol is reached on the Rack.
+            chip_w = self._vol_chip_width()
+            right_cursor -= chip_w
+            self.vol_chip_rect = Rect(right_cursor, self.status_rect.y + 2, chip_w, status_h - 4)
+            self.peak_meter_rect = self._vol_chip_bar_rect()
+            right_cursor -= STATUS_BAR_ITEM_GAP
+        elif self.show_peak_meter:
             meter_w = self._peak_meter_width()
             right_cursor -= meter_w
             meter_h = self._peak_meter_height()
@@ -300,6 +310,7 @@ class TouchBrowserLayoutMixin:
         panel_w = min(SETTINGS_PANEL_W, self.width - margin)
         self.settings_panel_rect = Rect(self.width - panel_w, margin, panel_w, self.height - margin * 2)
         self._layout_settings_content()
+        self._layout_vol_popover()
         if self.home_view == VIEW_RACK:
             self._layout_rack()
     def _layout_mod_wheel_row(self, bottom_row_y: int, action_row_h: int) -> None:
