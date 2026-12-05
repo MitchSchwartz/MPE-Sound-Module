@@ -20,12 +20,12 @@ def font():
     return es.EffectiveSoundfont(Path("/x/Piano.sf2"), False)
 
 
-def rack(*, provisioned=True, off=False, b_font=False):
+def rack(*, provisioned=True, off=False, b_font=False, a_font=True):
     """`rack_slots` over the three real providers, set as `refresh` would set them."""
     surge = SurgeProvider(mock.Mock(), lambda patch: True)
     a = SamplerProvider(mock.Mock())
     a.off = off
-    a._sf = font()
+    a._sf = font() if a_font else None
     b = SamplerBProvider(a)
     b._sf = font() if b_font else None
     live = routing.LiveDevices(sampler_enabled=provisioned, devices=(), sampler_provisioned=provisioned)
@@ -51,6 +51,12 @@ class RackSlotsMatrix(unittest.TestCase):
 
     def test_sampler_on_with_b_set_shows_all_three_and_no_plus(self):
         self.assertEqual(rack(b_font=True), es.RackSlots(("surge", "sampler", "sampler_b"), None))
+
+    def test_a_emptied_a_leaves_b_playing_and_offers_a(self):
+        self.assertEqual(rack(a_font=False, b_font=True), es.RackSlots(("surge", "sampler_b"), es.ADD_SAMPLER_A))
+
+    def test_both_empty_is_surge_alone_and_plus_adds_a_first(self):
+        self.assertEqual(rack(a_font=False), es.RackSlots(("surge",), es.ADD_SAMPLER_A))
 
     def test_the_engines_come_in_tab_order(self):
         order = rack(b_font=True).engines

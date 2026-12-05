@@ -19,6 +19,7 @@ from patch_browser.mixer_controls import SlotView
 from patch_browser.rack_home import (
     CARD_PAD,
     RackCard,
+    card_fill,
     card_parts,
     rack_columns,
 )
@@ -31,6 +32,10 @@ EDGE_W = 2
 #: A card's faders, left to right: the control's id, and its fixed label. Vol is
 #: the master (top bar's OUT chip), so it is not here; Tail and Touch stay on
 #: the Patch screen. FX shows only with MPE_FX_HOST on (the control's own say).
+#: What the "+" column says, by the action it runs. A's and B's are short: the
+#: Sampler is already on, only a slot is added.
+PLUS_LABELS = {slots.ADD_SAMPLER_ON: "Add Sampler", slots.ADD_SAMPLER_A: "Add A", slots.ADD_SAMPLER_B: "Add B"}
+
 RACK_FADERS = (("norm", "Norm"), ("patch_mod", "Mod"), ("effect", "FX"))
 
 
@@ -41,6 +46,9 @@ class TouchBrowserRackMixin:
         self._rack_slots = slots.RackSlots(())
         self.rack_cards: dict[str, RackCard] = {}
         self.rack_plus_rect = Rect(0, 0, 0, 0)
+        #: The slot the Patch screen was on before "+" opened B's font list, so
+        #: that backing out of it without a preset leaves the Rack as it was.
+        self._rack_return_engine: str | None = None
         #: Each card's live faders: the Patch screen's own controls, run
         #: against the card's slot (`SlotView`), never the active tab.
         self.rack_channels: list[MixerChannel] = []
@@ -65,7 +73,8 @@ class TouchBrowserRackMixin:
         self.rack_plus_rect = plus if plus is not None else Rect(0, 0, 0, 0)
         header_h = 8 + self.font_xs.get_height() + self.font_md.get_height() + self.font_xs.get_height() + 8
         self.rack_cards = {
-            engine: card_parts(engine, rect, header_h) for engine, rect in zip(engines, cards)
+            engine: card_parts(engine, rect, header_h, menu=engine in slots.SAMPLER_ENGINES)
+            for engine, rect in zip(engines, cards)
         }
         self._layout_rack_faders()
 
@@ -124,7 +133,16 @@ class TouchBrowserRackMixin:
     def _rack_tap(self, pos: tuple[int, int]) -> bool:
         """A tap on the Rack, under the top bar. True when it landed on a target.
         Anywhere else on a card does nothing."""
+        press, self._engine_slot_press = self._engine_slot_press, None
+        if press is not None and press["fired"]:
+            return True  # the finger that opened a card's menu, lifted late: not a tap
+        if self.rack_plus_rect.w > 0 and self.rack_plus_rect.contains(*pos):
+            self._rack_plus_tap()
+            return True
         for engine, card in self.rack_cards.items():
+            if card.menu_rect.w > 0 and card.menu_rect.contains(*pos):
+                self._open_slot_menu(engine)
+                return True
             if card.chip_rect.contains(*pos):
                 self._open_midi_routing_modal(from_browser=True)
                 return True
@@ -132,6 +150,43 @@ class TouchBrowserRackMixin:
                 self._open_patch_screen(engine)
                 return True
         return False
+
+    def _rack_plus_tap(self) -> None:
+        """The "+" column: bring the next slot in (decision 3).
+
+        Sampler off: A's own Settings action turns it on, with the loader toast;
+        A comes back on its saved font, and B with it if B kept a preset.
+        Sampler on: the first empty Sampler slot's Patch screen opens on its font
+        list (A before B). The slot is in use once a preset is tapped; going back
+        without one leaves the Rack as it was.
+        """
+        add = self._rack_slots.add
+        if add == slots.ADD_SAMPLER_ON:
+            self._toggle_engine(slots.ENGINE_SAMPLER)
+        elif add in slots.ADD_ENGINE:
+            from patch_browser.touch_ui_enums import LeftNavMode
+
+            self._rack_return_engine = self.active_engine
+            self._open_patch_screen(slots.ADD_ENGINE[add])
+            if self.left_nav_mode != LeftNavMode.FOLDERS:
+                self._enter_nav_mode(LeftNavMode.FOLDERS, browse_inner_segments=(), scroll_to_selection=False)
+
+    def _leave_unused_slot(self) -> None:
+        """Back on the Rack from a slot's font list opened by "+" with no preset
+        tapped: the Patch screen's slot is not in use, so it goes back to the one
+        it came from and the Rack stays as it was."""
+        if self.active_engine in self._rack_slots.engines:
+            return
+        back = self._rack_return_engine
+        self._rack_return_engine = None
+        self._set_active_engine(back if back in self._rack_slots.engines else slots.ENGINE_SURGE)
+
+    def _rack_name_hit(self, pos: tuple[int, int]) -> str | None:
+        """The engine whose card's name block is under `pos` (the long-press target)."""
+        for engine, card in self.rack_cards.items():
+            if card.name_rect.contains(*pos):
+                return engine
+        return None
 
     def _open_patch_screen(self, engine: str) -> None:
         """That slot's Patch screen: its navigator session and its faders."""
@@ -155,7 +210,7 @@ class TouchBrowserRackMixin:
     def _draw_rack_card(self, card: RackCard, slot: slots.Slot) -> None:
         active = card.engine == self.active_engine
         rect = card.rect
-        pygame.draw.rect(self.screen, self.theme.surface, rect.pygame_rect, border_radius=10)
+        pygame.draw.rect(self.screen, card_fill(self.theme.bg), rect.pygame_rect, border_radius=10)
         if active:
             pygame.draw.rect(
                 self.screen,
@@ -184,15 +239,24 @@ class TouchBrowserRackMixin:
         surf = self.font_sm.render(chip_text, True, self.theme.text if ctl else self.theme.muted)
         self.screen.blit(surf, (chip.x + 10, chip.y + (chip.h - surf.get_height()) // 2))
 
+        if card.menu_rect.w > 0:
+            self._draw_dots_button(card.menu_rect)
         self._draw_button(card.patch_rect, "Patch ›", small=True, muted=True)
         for channel in self.rack_channels:
             if channel.engine == card.engine:
                 self._draw_vertical_fader(channel)
 
+    def _draw_dots_button(self, rect: Rect) -> None:
+        """The slot menu's ⋯ button: three dots drawn as shapes (no glyph to
+        depend on a font), on a chip like the controller line's."""
+        pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=8)
+        for dx in (-9, 0, 9):
+            pygame.draw.circle(self.screen, self.theme.text, (rect.centerx + dx, rect.centery), 2)
+
     def _draw_rack_plus(self, rect: Rect) -> None:
-        pygame.draw.rect(self.screen, self.theme.surface, rect.pygame_rect, border_radius=10)
+        pygame.draw.rect(self.screen, card_fill(self.theme.bg), rect.pygame_rect, border_radius=10)
         plus = self.font_md.render("+", True, self.theme.muted)
         self.screen.blit(plus, (rect.x + (rect.w - plus.get_width()) // 2, rect.centery - plus.get_height()))
-        text = "Add Sampler"
+        text = PLUS_LABELS.get(self._rack_slots.add, "Add Sampler")
         label = self.font_xs.render(ellipsize_text(self.font_xs, text, rect.w - 8), True, self.theme.muted)
         self.screen.blit(label, (rect.x + (rect.w - label.get_width()) // 2, rect.centery + 4))

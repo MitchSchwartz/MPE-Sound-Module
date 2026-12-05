@@ -241,6 +241,43 @@ class SamplerProvider:
             return None
         return SettingsToggle("Sampler", lambda: not self.off, self._toggle)
 
+    def _start_font(self) -> Path:
+        """The font a restart is waited on: A's, else B's (A was emptied), else
+        the default the engine starts with."""
+        for slot in (engine_slots.SLOT_A, engine_slots.SLOT_B):
+            sf = engine_slots.effective_soundfont(slot=slot)
+            if sf is not None:
+                return sf.path
+        return engine_slots.default_soundfont()
+
+    def unload_slot(self) -> ToggleResult:
+        """"Empty this slot" on this slot's card or menu: forget its preset, so
+        the router stops sending to it, and unload its font if no other slot
+        plays it. The other slot keeps playing."""
+        done, error = engine_slots.empty_slot(self.slot_id)
+        if not done:
+            return ToggleResult(error, failed=True)
+        self.session.clear_loaded()
+        self._sf = None
+        return ToggleResult(f"Sampler {'B' if self.slot_id == engine_slots.SLOT_B else 'A'} emptied")
+
+    def empty_label(self) -> str:
+        """The slot menu's first row: what emptying frees, from the same
+        estimate the list's memory greying uses (`font_memory`), or why it frees
+        nothing when the other slot plays the same font."""
+        mine = self.effective_font()
+        other_slot = engine_slots.SLOT_B if self.slot_id == engine_slots.SLOT_A else engine_slots.SLOT_A
+        other = engine_slots.effective_soundfont(slot=other_slot)
+        base = "Empty this slot"
+        if mine is None:
+            return base
+        if other is not None and engine_slots._same_font(other.path, mine.path):
+            return f"{base} (font stays loaded, used by {'B' if other_slot == engine_slots.SLOT_B else 'A'})"
+        size = font_memory.estimate_bytes(mine.path)
+        if size is None:
+            return base
+        return f"{base} (frees ~{max(1, round(size / (1024 * 1024)))} MB)"
+
     def _toggle(self) -> ToggleResult:
         """Settings > Sampler. Off stops the unit and keeps it off through a
         reboot (`engine_slots.stop_sampler`). On restarts it onto the saved font,
@@ -250,7 +287,7 @@ class SamplerProvider:
             if not engine_slots.restart_sampler():
                 return ToggleResult("Could not start the sampler", failed=True)
             self.off = False
-            return ToggleResult(load=self.load_watch(engine_slots.effective_soundfont().path, requested_at))
+            return ToggleResult(load=self.load_watch(self._start_font(), requested_at))
         if not engine_slots.stop_sampler():
             return ToggleResult("Could not stop the sampler", failed=True)
         self.off = True
@@ -289,9 +326,5 @@ class SamplerBProvider(SamplerProvider):
         return None
 
     def empty_slot(self) -> ToggleResult:
-        """Long-press on B's tab, "Empty this slot"."""
-        done, error = engine_slots.empty_slot(self.slot_id)
-        if not done:
-            return ToggleResult(error, failed=True)
-        self.session.clear_loaded()
-        return ToggleResult("Sampler B emptied")
+        """Long-press on B's tab (Rack off), "Empty this slot"."""
+        return self.unload_slot()

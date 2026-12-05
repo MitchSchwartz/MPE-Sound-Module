@@ -329,18 +329,18 @@ class EachGuardedSite(_RackCase):
 
         self.assertEqual(self.both(check), (False, True))
 
-    def test_a_held_tab_does_not_open_its_menu_on_the_rack(self):
+    def test_a_held_sampler_slot_opens_its_menu_on_the_rack_and_the_patch_screen(self):
         def check(b):
             b._engine_slot_press = {
-                "engine": "surge", "started": 0.0, "origin": (5, 5), "fired": False, "released": False,
+                "engine": "sampler_b", "started": 0.0, "origin": (5, 5), "fired": False, "released": False,
             }
-            with mock.patch.dict(b.providers, {"surge": mock.Mock()}), mock.patch.object(
+            with mock.patch.dict(b.providers, {"sampler_b": mock.Mock()}), mock.patch.object(
                 b, "_open_context_menu"
             ) as menu:
                 b._tick_engine_slot_press()
             return menu.called
 
-        self.assertEqual(self.both(check), (False, True))
+        self.assertEqual(self.both(check), (True, True))
 
     def test_a_finger_on_a_tab_rect_starts_no_tab_press_on_the_rack(self):
         from patch_browser.geometry import Rect
@@ -550,11 +550,11 @@ class RackTaps(_CardsCase):
         self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
         self.assertTrue(b._rack_view_up())
 
-    def test_a_tap_on_the_plus_or_bare_card_does_nothing_yet(self):
+    def test_a_tap_on_a_bare_card_or_the_unwired_expand_does_nothing(self):
         b = self.rack(2)
         card = b.rack_cards["surge"]
         bare = (card.rect.x + 2, card.fader_rect.y + 20)  # the card's own margin, left of its faders
-        for pos in (center(b.rack_plus_rect), bare, center(card.expand_rect)):
+        for pos in (bare, center(card.expand_rect)):
             b._handle_browser_tap(pos)
             self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
 

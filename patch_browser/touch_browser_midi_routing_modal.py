@@ -72,6 +72,7 @@ class TouchBrowserMidiRoutingModalMixin:
         self._midi_routing_sampler_on = live.sampler_enabled
         self._midi_routing_sampler_present = live.sampler_provisioned
         self._midi_routing_b_empty = engine_slots.effective_soundfont(slot=engine_slots.SLOT_B) is None
+        self._midi_routing_a_empty = engine_slots.effective_soundfont(slot=engine_slots.SLOT_A) is None
 
     def _refresh_midi_routing_rows(self) -> None:
         stamp = midi_routing.store_stamp(midi_routing.LIVE_DEVICES_FILE)
@@ -93,6 +94,8 @@ class TouchBrowserMidiRoutingModalMixin:
             return True
         if not self._midi_routing_sampler_on:
             return False
+        if target == midi_routing.TARGET_SAMPLER_A:
+            return not self._midi_routing_a_empty  # A emptied from the Rack: nothing plays it
         return target != midi_routing.TARGET_SAMPLER_B or not self._midi_routing_b_empty
 
     def _select_midi_route(self, key: str, target: str) -> None:

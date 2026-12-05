@@ -891,11 +891,12 @@ class PressureRemapDaemon:
         return True
 
     def _slot_ready(self, slot: str) -> bool:
-        """The engine is up and can be told about this slot. Sampler A always
-        can; Sampler B only when the engine has its font."""
+        """The engine is up and can be told about this slot: it has the slot's
+        font. Sampler A's is the engine's positional one until the Rack empties
+        it, so only an emptied A (or a marker without its font) is not ready."""
         if not self._sampler_connected:
             return False
-        return slot != TARGET_SAMPLER_B or self._slot_offset(slot) is not None
+        return self._slot_offset(slot) is not None
 
     def _deliver_to_slot_b(self, messages: list[list[int]]) -> bool:
         """Sampler B's way out: nothing is sent for a slot with no font, or its
@@ -954,7 +955,9 @@ class PressureRemapDaemon:
             fx.voice_cc = cc if isinstance(cc, int) and not isinstance(cc, bool) and 0 <= cc <= 127 else None
             fx.tail_tc = tail if isinstance(tail, int) and not isinstance(tail, bool) and abs(tail) <= 2400 else None
         channel = self._sampler_cfg.channel_for(fx.slot)
-        deliver = self._deliver_to_slot_b if fx.slot == TARGET_SAMPLER_B else self._deliver_to_sampler
+        def deliver(messages):
+            return self._slot_ready(fx.slot) and self._deliver_to_sampler(messages)
+
         if fx.voice_cc is not None and fx.voice_cc != fx.voice_sent:
             if deliver([[0xB0 | channel, 7, fx.voice_cc]]):
                 fx.voice_sent = fx.voice_cc

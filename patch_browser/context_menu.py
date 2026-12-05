@@ -18,6 +18,12 @@ class ContextTarget:
     inner_segments: tuple[str, ...] = ()
     folder_name: str = ""
     patch: dict | None = None
+    #: A Sampler slot's menu with the Rack on (A's and B's carry the same rows).
+    rack: bool = False
+    #: ...Sampler B is in use, so turning the Sampler off removes it too.
+    slot_removes_b: bool = False
+    #: ...the first row's text, with what emptying the slot frees.
+    empty_label: str = ""
 
 
 def build_context_actions(
@@ -28,7 +34,10 @@ def build_context_actions(
 ) -> list[tuple[str, str]]:
     """Return (action_id, label) rows for the primary context menu."""
     if target.kind == "slot":
-        return [("empty_slot", "Empty this slot")]
+        if not target.rack:
+            return [("empty_slot", "Empty this slot")]  # release 1: B's tab only
+        off = "Turn the Sampler off (removes A and B)" if target.slot_removes_b else "Turn the Sampler off"
+        return [("empty_slot", target.empty_label or "Empty this slot"), ("sampler_off", off)]
     if target.kind == "library_folder":
         return [
             ("add_all_qa", "Add folder to Quick Select"),

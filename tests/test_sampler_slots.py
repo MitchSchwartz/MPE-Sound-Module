@@ -566,6 +566,41 @@ class EmptyingB(SlotRouter):
         self.assertEqual(out.sent, [], "nothing plays on a slot with no font")
 
 
+class EmptyingA(SlotRouter):
+    def leg_a(self):
+        return mr.bind_source(KEYS, CLASSIC, sampler=self.daemon._sampler_cfg, target=es.SLOT_A)
+
+    def test_emptying_a_ends_its_notes_and_sends_nothing_to_it_while_b_still_plays(self):
+        self.pick(es.SLOT_A, 0, 0)
+        self.pick(es.SLOT_B, 8, 24)
+        self.write_marker((self.font_a, 0), (self.font_b, 4096))
+        out = self.start()
+        self.settled()
+        self.tick()
+        out.sent.clear()
+        es._write_choice_text(f"{es.A_EMPTY}\n", es.SLOT_A)  # what the Rack's "Empty this slot" writes
+        self.write_marker((self.font_b, 4096))  # ... and the engine's swap rewrites
+        self.daemon._slots[es.SLOT_A].stamp = -1
+        self.tick()
+        self.assertIn([0xB0, 123, 0], out.sent, "A's held notes end")
+        out.sent.clear()
+        self.daemon._emit_to_sampler(self.leg_a(), [0x90, 60, 100])
+        self.assertEqual(out.sent, [], "nothing plays on an emptied A: the first font is no longer A's")
+        cfg = self.daemon._sampler_cfg.with_routes({routing.device_key(KEYS): "sampler_b"})
+        self.daemon._emit_to_sampler(mr.bind_source(KEYS, CLASSIC, sampler=cfg, target=es.SLOT_B), [0x90, 60, 100])
+        self.assertTrue(out.sent, "B keeps playing")
+
+    def test_an_emptied_a_is_not_sent_its_level(self):
+        self.pick(es.SLOT_A, 0, 0)
+        self.write_marker((self.font_a, 0))
+        self.start()
+        es._write_choice_text(f"{es.A_EMPTY}\n", es.SLOT_A)
+        self.write_marker(("/elsewhere/b.sf2", 4096))
+        self.daemon._slots[es.SLOT_A].stamp = -1
+        self.tick()
+        self.assertFalse(self.daemon._slot_ready(es.SLOT_A))
+
+
 class BsNotesNeedBsFont(SlotRouter):
     def leg_b(self):
         cfg = self.daemon._sampler_cfg.with_routes({routing.device_key(KEYS): "sampler_b"})

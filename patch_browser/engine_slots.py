@@ -101,6 +101,14 @@ OFF_TITLE = "Off"
 
 # --- which SoundFont ----------------------------------------------------------
 
+#: What Sampler A's choice file says once its slot was emptied (the Rack's
+#: "Empty this slot"). A is the engine's positional font and has a default, so
+#: "no file" cannot mean empty for it, as it does for B. `start-sampler.sh` reads
+#: this as an unreadable font and loads the default at the next engine start;
+#: the slot stays empty (nothing is sent to it) until a preset is tapped.
+A_EMPTY = "@empty"
+
+
 def default_soundfont() -> Path:
     return Path((os.environ.get("MPE_SAMPLER_SF2") or "").strip() or DEFAULT_SF2)
 
@@ -173,10 +181,12 @@ class EffectiveSoundfont:
 
 
 def effective_soundfont(choice_path: Path | None = None, slot: str = SLOT_A) -> EffectiveSoundfont | None:
-    """What a slot plays. Sampler A always plays something: its saved choice, or
-    the default font. Sampler B has no default: None when nothing readable is
-    chosen (the slot is empty)."""
+    """What a slot plays. Sampler A plays something: its saved choice, or the
+    default font; None only once it was emptied (`A_EMPTY`). Sampler B has no
+    default: None when nothing readable is chosen (the slot is empty)."""
     chosen = load_choice(choice_path, slot)
+    if slot == SLOT_A and chosen is not None and str(chosen.font) == A_EMPTY:
+        return None
     if chosen is not None and _readable_file(chosen.font):
         font, fallback = chosen.font, False
     elif slot == SLOT_B:
@@ -332,19 +342,28 @@ class RackSlots:
     """Which slots the Rack shows, in tab order, and what its "+" does."""
 
     engines: tuple[str, ...]
-    #: None (no "+"), ADD_SAMPLER_ON (the Sampler is off), or ADD_SAMPLER_B (B has no preset).
+    #: None (no "+"), ADD_SAMPLER_ON (the Sampler is off), or ADD_SAMPLER_A /
+    #: ADD_SAMPLER_B (the first Sampler slot with no preset).
     add: str | None = None
 
 
+#: Both Sampler slots, in tab order.
+SAMPLER_ENGINES = (ENGINE_SAMPLER, ENGINE_SAMPLER_B)
+
 ADD_SAMPLER_ON = "sampler_on"
+ADD_SAMPLER_A = "sampler_a"
 ADD_SAMPLER_B = "sampler_b"
+
+#: The slot a "+" action opens a Patch screen for.
+ADD_ENGINE = {ADD_SAMPLER_A: ENGINE_SAMPLER, ADD_SAMPLER_B: ENGINE_SAMPLER_B}
 
 
 def rack_slots(providers, live: midi_routing.LiveDevices) -> RackSlots:
-    """The slots in use. Surge always. Sampler A while the unit has a sampler
-    and it is on; B while A is in use and B has a preset. The "+" is offered
-    while the unit has a sampler and a slot of it is not in use: turning the
-    Sampler on when it is off, otherwise filling B."""
+    """The slots in use. Surge always. A Sampler slot while the unit has a
+    sampler, it is on, and the slot has a preset (either slot can be emptied on
+    its own, and the other keeps playing). The "+" is offered while the unit has
+    a sampler: turning it on when it is off, otherwise filling the first empty
+    slot, A before B."""
     by_engine = {p.engine: p for p in providers}
     engines: list[str] = []
     if ENGINE_SURGE in by_engine:
@@ -354,12 +373,16 @@ def rack_slots(providers, live: midi_routing.LiveDevices) -> RackSlots:
         return RackSlots(tuple(engines))
     if sampler.off:
         return RackSlots(tuple(engines), ADD_SAMPLER_ON)
-    engines.append(ENGINE_SAMPLER)
-    sampler_b = by_engine.get(ENGINE_SAMPLER_B)
-    if sampler_b is not None and sampler_b.effective_font() is not None:
-        engines.append(ENGINE_SAMPLER_B)
-        return RackSlots(tuple(engines))
-    return RackSlots(tuple(engines), ADD_SAMPLER_B if sampler_b is not None else None)
+    add = None
+    for engine, action in ((ENGINE_SAMPLER, ADD_SAMPLER_A), (ENGINE_SAMPLER_B, ADD_SAMPLER_B)):
+        provider = by_engine.get(engine)
+        if provider is None:
+            continue
+        if provider.effective_font() is not None:
+            engines.append(engine)
+        elif add is None:
+            add = action
+    return RackSlots(tuple(engines), add)
 
 
 # --- geometry -----------------------------------------------------------------
@@ -856,14 +879,18 @@ def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool,
 
 
 def empty_slot(slot: str = SLOT_B, marker: Path | None = None) -> tuple[bool, str | None]:
-    """Sampler B's "Empty this slot": forget its choice, so the router stops
-    sending to it. B's font is unloaded only when it was loaded just for B
-    (listed at an offset, and not the font A plays), without touching A; a font
-    shared with A, or one A has since taken, stays loaded. Returns (done,
-    error)."""
+    """A Sampler slot's "Empty this slot": forget its choice, so the router stops
+    sending to it. The slot's font is unloaded only when it was loaded just for
+    this slot (listed in the marker, and not the font the other slot plays),
+    without touching the other slot; a font the other slot also plays stays
+    loaded. B's choice file is removed; A's is marked `A_EMPTY`, since A without
+    a file plays the default font. Returns (done, error)."""
     chosen = effective_soundfont(slot=slot)
     try:
-        choice_file(slot).unlink(missing_ok=True)
+        if slot == SLOT_A:
+            _write_choice_text(f"{A_EMPTY}\n", SLOT_A)
+        else:
+            choice_file(slot).unlink(missing_ok=True)
     except OSError:
         return False, "Could not empty the slot"
     if chosen is None:
@@ -875,6 +902,22 @@ def empty_slot(slot: str = SLOT_B, marker: Path | None = None) -> tuple[bool, st
     if only_for_this_slot and not _change_fonts():
         return False, "Could not restart the sampler"
     return True, None
+
+
+def _write_choice_text(text: str, slot: str) -> None:
+    """Replace a slot's choice file with `text`, atomically."""
+    target = choice_file(slot)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target)
+    except Exception:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def restart_sampler() -> bool:

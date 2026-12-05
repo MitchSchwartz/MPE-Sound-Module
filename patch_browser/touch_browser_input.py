@@ -223,6 +223,10 @@ class TouchBrowserInputMixin:
             self._show_rack_view()
             return
 
+        if self.slot_menu_btn.w > 0 and self.slot_menu_btn.contains(*pos):
+            self._open_slot_menu()
+            return
+
         if self._engine_slot_tap(pos):
             return
 
@@ -815,7 +819,8 @@ class TouchBrowserInputMixin:
         ):
             return
 
-        if self._patch_view_up() and getattr(event, "button", 1) == 1:
+        if (self._patch_view_up() or self._rack_view_up()) and getattr(event, "button", 1) == 1:
+            # The Patch screen's tabs, or the Rack's name blocks: one press logic.
             if event.type == pygame.MOUSEBUTTONDOWN:
                 self._engine_slot_pointer_down(event.pos)
             elif event.type == pygame.MOUSEMOTION:

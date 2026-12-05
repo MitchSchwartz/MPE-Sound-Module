@@ -255,6 +255,47 @@ class AFontChangeCutsOnlyThatSlot(SwapCase):
         self.restarted.assert_not_called()
 
 
+class EmptyingA(SwapCase):
+    """Sampler A can be emptied like B: only its font goes, B keeps playing."""
+
+    def setUp(self):
+        super().setUp()
+        self.choose(es.SLOT_A, self.font_a)
+        self.choose(es.SLOT_B, self.font_b, 8, 24)
+        self.shell = self.engine((self.font_a, 0), (self.font_b, 4096))
+
+    def test_emptying_a_unloads_as_font_and_leaves_bs_font_loaded_at_its_offset(self):
+        self.assertEqual(es.empty_slot(es.SLOT_A), (True, None))
+        self.settle()
+        self.assertEqual(self.shell.verbs(), ["fonts", "unload"])
+        self.assertIn("unload 1 0", self.shell.commands)
+        self.assertEqual(self.marker_text(), f"{self.font_b}\t4096\n", "B's font stays where B's bank select expects it")
+        self.assertIn(str(self.font_b), self.shell.table.values())
+        self.restarted.assert_not_called()
+
+    def test_b_keeps_its_font_and_preset_and_a_reads_empty(self):
+        es.empty_slot(es.SLOT_A)
+        self.settle()
+        self.assertIsNone(es.effective_soundfont(slot=es.SLOT_A), "A without a file would play the default font")
+        b = es.effective_soundfont(slot=es.SLOT_B)
+        self.assertEqual((b.path, b.preset.bank, b.preset.program), (self.font_b, 8, 24))
+        self.assertIsNone(es.sampler_preset(slot=es.SLOT_A))
+
+    def test_a_font_a_shares_with_b_stays_loaded_when_a_is_emptied(self):
+        self.choose(es.SLOT_B, self.font_a)
+        self.assertEqual(es.empty_slot(es.SLOT_A), (True, None))
+        self.settle()
+        self.assertNotIn("unload", self.shell.verbs())
+
+    def test_a_tap_on_a_preset_fills_the_emptied_a_again_at_the_free_offset(self):
+        es.empty_slot(es.SLOT_A)
+        self.settle()
+        self.assertEqual(self.select(es.SLOT_A, self.font_c, 0, 0), (True, None))
+        self.settle()
+        self.assertEqual(es.effective_soundfont(slot=es.SLOT_A).path, self.font_c)
+        self.assertEqual(self.marker_text(), f"{self.font_c}\n{self.font_b}\t4096\n")
+
+
 class OneFontInBothSlots(SwapCase):
     def setUp(self):
         super().setUp()

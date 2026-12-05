@@ -1048,6 +1048,8 @@ class TouchBrowserDrawMixin:
             border_radius=10,
         )
 
+        if self.slot_menu_btn.w > 0:
+            self._draw_dots_button(self.slot_menu_btn)
         if not self.detail_patch:
             hint = self.font_md.render("Select a patch", True, self.theme.muted)
             sub = self.font_sm.render("Patch controls appear here", True, self.theme.muted)
