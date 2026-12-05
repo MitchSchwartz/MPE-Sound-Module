@@ -104,8 +104,10 @@ OFF_TITLE = "Off"
 #: What Sampler A's choice file says once its slot was emptied (the Rack's
 #: "Empty this slot"). A is the engine's positional font and has a default, so
 #: "no file" cannot mean empty for it, as it does for B. `start-sampler.sh` reads
-#: this as an unreadable font and loads the default at the next engine start;
-#: the slot stays empty (nothing is sent to it) until a preset is tapped.
+#: it at engine start: B's font (if any) becomes the positional font at offset 0,
+#: and with B empty too the engine loads the default font that no slot plays
+#: (`sampler_fonts.plan_fonts_a_empty`). The slot stays empty (nothing is sent
+#: to it) until a preset is tapped.
 A_EMPTY = "@empty"
 
 

@@ -405,3 +405,38 @@ class EngineGenerationIgnoresWrites(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnEngineStartedWithAEmpty(SwapCase):
+    """`start-sampler.sh` with A's choice `@empty`: B's font is positional at
+    offset 0, or the default font sits at 0 with no slot playing it. The runtime
+    swap must still find a free offset for whichever slot is filled next."""
+
+    def test_b_on_the_positional_font_swaps_to_a_new_font_at_offset_zero(self):
+        es._write_choice_text(f"{es.A_EMPTY}\n", es.SLOT_A)
+        self.choose(es.SLOT_B, self.font_b)
+        shell = self.engine((self.font_b, 0))
+        self.assertEqual(self.select(es.SLOT_B, self.font_c, 8, 24), (True, None))
+        self.settle()
+        load = next(c for c in shell.commands if c.startswith("load"))
+        self.assertTrue(load.endswith(" 0 0"), load)
+        self.assertEqual(self.marker_text(), f"{self.font_c}\n")
+        self.restarted.assert_not_called()
+
+    def test_a_filled_while_b_holds_offset_zero_loads_at_the_bank_offset(self):
+        es._write_choice_text(f"{es.A_EMPTY}\n", es.SLOT_A)
+        self.choose(es.SLOT_B, self.font_b)
+        shell = self.engine((self.font_b, 0))
+        self.assertEqual(self.select(es.SLOT_A, self.font_a), (True, None))
+        self.settle()
+        self.assertTrue(next(c for c in shell.commands if c.startswith("load")).endswith(" 0 4096"))
+        self.assertEqual(self.marker_text(), f"{self.font_a}\t4096\n{self.font_b}\n")
+        self.restarted.assert_not_called()
+
+    def test_the_unused_default_font_is_unloaded_and_the_new_font_takes_offset_zero(self):
+        es._write_choice_text(f"{es.A_EMPTY}\n", es.SLOT_A)
+        shell = self.engine((self.font_c, 0))  # the default font nobody plays
+        self.assertEqual(self.select(es.SLOT_B, self.font_b, 8, 24), (True, None))
+        self.settle()
+        self.assertEqual(shell.verbs(), ["fonts", "unload", "load"])
+        self.assertEqual(self.marker_text(), f"{self.font_b}\n")

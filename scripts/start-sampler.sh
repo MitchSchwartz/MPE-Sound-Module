@@ -57,16 +57,22 @@ if ! [[ "$GAIN" =~ ^[0-9]+(\.[0-9]+)?$ ]] || awk -v g="$GAIN" 'BEGIN{exit !(g > 
     GAIN=0.2
 fi
 CHOICE_FILE="${MPE_SAMPLER_SF2_CHOICE:-$HOME/.patch_browser_sampler_soundfont}"
+# Sampler A emptied from the Rack: its choice file says `@empty` (engine_slots.
+# A_EMPTY). Not an unreadable font: the engine starts without a font for A.
+# patch_browser/sampler_fonts.py then makes B's font (if any) the positional one.
+A_EMPTY=0
 if [ -r "$CHOICE_FILE" ]; then
     CHOSEN=""
     read -r CHOSEN < "$CHOICE_FILE" || true
-    if [ -n "$CHOSEN" ] && [ -f "$CHOSEN" ] && [ -r "$CHOSEN" ]; then
+    if [ "$CHOSEN" = "@empty" ]; then
+        A_EMPTY=1
+    elif [ -n "$CHOSEN" ] && [ -f "$CHOSEN" ] && [ -r "$CHOSEN" ]; then
         SF2="$CHOSEN"
     else
         say "chosen soundfont unreadable: ${CHOSEN:-<empty>} — falling back to $SF2"
     fi
 fi
-if [ ! -r "$SF2" ]; then
+if [ "$A_EMPTY" -eq 0 ] && [ ! -r "$SF2" ]; then
     say "soundfont not found or unreadable: $SF2 — not starting (install fluid-soundfont-gm or set MPE_SAMPLER_SF2)"
     exit 0
 fi
@@ -77,7 +83,11 @@ if ! command -v fluidsynth >/dev/null 2>&1; then
 fi
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
-    say "enabled: $SF2"
+    if [ "$A_EMPTY" -eq 1 ]; then
+        say "enabled: Sampler A is empty"
+    else
+        say "enabled: $SF2"
+    fi
     exit 0
 fi
 
@@ -104,9 +114,20 @@ FONT_CFG="$RUN_DIR/sampler-fonts.cfg"
 FONT_MARKER="$RUN_DIR/sampler-fonts.marker"
 ENGINE_LOG="$RUN_DIR/sampler-engine.log"
 rm -f "$FONT_CFG" "$FONT_MARKER" "$ENGINE_LOG"
-PYTHONPATH="$SCRIPT_DIR/.." python3 -m patch_browser.sampler_fonts "$SF2" "$RUN_DIR" \
+PLAN_ARGS=()
+[ "$A_EMPTY" -eq 1 ] && PLAN_ARGS=(--a-empty)
+PYTHONPATH="$SCRIPT_DIR/.." python3 -m patch_browser.sampler_fonts "$SF2" "$RUN_DIR" "${PLAN_ARGS[@]}" \
     || say "font plan failed - Sampler B is not loaded"
 [ -s "$FONT_MARKER" ] || printf '%s\n' "$SF2" > "$FONT_MARKER"
+if [ "$A_EMPTY" -eq 1 ]; then
+    # The plan's first marker line is the positional font: B's, or the default
+    # when both slots are empty. Tab-split, as the marker is `path<TAB>offset`.
+    SF2="$(head -n 1 "$FONT_MARKER" | cut -f1)"
+    if [ ! -r "$SF2" ]; then
+        say "soundfont not found or unreadable: $SF2 - not starting (install fluid-soundfont-gm or set MPE_SAMPLER_SF2)"
+        exit 0
+    fi
+fi
 FONT_ARGS=()
 EXPECT_LOADS=0
 if [ -s "$FONT_CFG" ]; then
