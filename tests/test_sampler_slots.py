@@ -220,6 +220,13 @@ class SlotRouter(RoutingDaemon):
         self.font_a = make_sf2(tmp / "a.sf2", FONT_A)
         self.font_b = make_sf2(tmp / "b.sf2", FONT_B)
         self.marker = self.ready_file
+        self.remake_command_channel()
+
+    def remake_command_channel(self):
+        """What start-sampler.sh does at each engine start: a new FIFO."""
+        fifo = Path(os.environ["MPE_SAMPLER_CMD_FIFO"])
+        fifo.unlink(missing_ok=True)
+        os.mkfifo(fifo, 0o600)
 
     def pick(self, slot, bank, program, font=None):
         font = font or (self.font_b if slot == es.SLOT_B else self.font_a)
@@ -380,10 +387,9 @@ class PresetChangesAreIndependent(SlotRouter):
         self.tick()
         self.assertEqual([m for m in out.sent if m[0] & 0xF0 == 0xC0], [[0xC0, 0], [0xC1, 0]])
 
-    def test_a_font_change_on_b_reasserts_both_slots_while_the_unit_restarts(self):
-        """The unit restarts for either slot's font and cuts both: both are sent
-        again for the settle window, from the marker the restart wrote."""
-        out = self.started()
+    def swap_b_font(self, out):
+        """B's choice moves to a font not yet loaded, then the UI's swap lands
+        it in the running engine: the marker is rewritten, the port stays."""
         other = make_sf2(Path(self._tmp.name) / "c.sf2", FONT_B)
         self.pick(es.SLOT_B, 8, 24, font=other)
         self.daemon._clock = lambda: 100.0
@@ -391,8 +397,85 @@ class PresetChangesAreIndependent(SlotRouter):
         out.sent.clear()
         self.write_marker((self.font_a, 0), (other, 4096))
         self.daemon._clock = lambda: 101.0
+        return other
+
+    def test_a_font_swap_on_b_sends_a_nothing_at_all_while_a_note_is_held(self):
+        out = self.started()
+        cfg = self.daemon._sampler_cfg.with_routes({routing.device_key(KEYS): "sampler_a"})
+        leg = mr.bind_source(KEYS, CLASSIC, sampler=cfg, target=es.SLOT_A)
+        self.daemon._emit_to_sampler(leg, [0x90, 60, 90])
+        out.sent.clear()
+        self.swap_b_font(out)
+        for _ in range(3):  # through the settle window, each poll
+            self.tick()
+        self.assertEqual(self.on_channel(out.sent, 0), [], "A's channel heard something")
+        self.assertEqual([m for m in out.sent if m[0] & 0x0F == 0 and m[0] < 0xF0], [])
+        self.assertTrue(self.daemon._sampler_cfg.swell._held, "A's held-note tracker was cleared")
+
+    def test_a_font_swap_on_b_sends_b_its_preset_at_the_new_fonts_offset(self):
+        out = self.started()
+        self.swap_b_font(out)
         self.tick()
-        self.assertEqual([m for m in out.sent if m[0] & 0xF0 == 0xC0], [[0xC0, 0], [0xC1, 24]])
+        self.assertEqual([m for m in out.sent if m[0] & 0xF0 == 0xC0], [[0xC1, 24]])
+        self.assertIn([0xB1, 0, 32], out.sent)
+
+    def test_the_port_is_not_reopened_for_a_swap(self):
+        out = self.started()
+        sampler_out = self.daemon._sampler_out
+        with mock.patch.object(sampler_out, "close_port") as closed, \
+                mock.patch.object(sampler_out, "open_port") as opened:
+            self.swap_b_font(out)
+            self.tick()
+        closed.assert_not_called()
+        opened.assert_not_called()
+
+    def test_a_marker_rewritten_with_every_offset_unchanged_sends_nothing(self):
+        out = self.started()
+        self.write_marker((self.font_b, 4096), (self.font_a, 0))
+        self.tick()
+        self.assertEqual(out.sent, [])
+
+    def test_a_marker_that_loses_bs_font_stops_b_alone(self):
+        out = self.started()
+        self.write_marker((self.font_a, 0))
+        self.tick()
+        self.assertEqual(out.sent, [])
+        self.assertIsNone(self.daemon._slot_offset(es.SLOT_B))
+
+    def test_a_restart_with_the_same_port_name_still_reasserts_both_slots(self):
+        """A restart removes the marker before it writes a new one: the router
+        that saw it missing takes the full path, as before."""
+        out = self.started()
+        self.marker.unlink()
+        self.tick()
+        out.sent.clear()
+        self.write_marker((self.font_a, 0), (self.font_b, 4096))
+        self.daemon._clock = lambda: 102.0
+        self.tick()
+        self.assertEqual([m for m in out.sent if m[0] & 0xF0 == 0xC0], [[0xC0, 0], [0xC1, 0]])
+
+    def test_a_restart_that_keeps_the_port_name_and_never_shows_a_missing_marker_is_reopened(self):
+        """12-03: ALSA gave the restarted engine the same client id, so the port
+        name is unchanged and our subscription was gone. The marker rewrite alone
+        cannot tell that from a swap; the command channel, made anew at each
+        engine start, can."""
+        out = self.started()
+        self.remake_command_channel()          # the engine was restarted ...
+        self.write_marker((self.font_a, 0), (self.font_b, 4096))   # ... and wrote its marker
+        self.daemon._clock = lambda: 102.0
+        closed = out.closed
+        self.tick()
+        self.assertGreater(out.closed, closed, "the port is reopened")
+        self.assertEqual([m for m in out.sent if m[0] & 0xF0 == 0xC0], [[0xC0, 0], [0xC1, 0]])
+
+    def test_a_font_change_on_b_holds_back_no_other_slot(self):
+        out = self.started()
+        other = make_sf2(Path(self._tmp.name) / "c.sf2", FONT_B)
+        self.pick(es.SLOT_B, 8, 24, font=other)
+        self.daemon._clock = lambda: 100.0
+        self.tick()
+        self.assertEqual(self.daemon._slots[es.SLOT_A].settle_until, 0.0)
+        self.assertGreater(self.daemon._slots[es.SLOT_B].settle_until, 100.0)
 
     def test_a_drum_change_on_b_ends_notes_on_bs_channel_only(self):
         out = self.started()

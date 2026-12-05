@@ -163,7 +163,7 @@ READY_WAIT_S="${MPE_SAMPLER_READY_WAIT_S:-80}"
 # restarting the engine (engine_slots.swap_fonts). It is removed and made again
 # at each start, so a stale one from an earlier engine is never written to; its
 # permissions keep every other user out, and there is still no network shell.
-CMD_FIFO="$RUN_DIR/sampler-cmd"
+CMD_FIFO="${MPE_SAMPLER_CMD_FIFO:-$RUN_DIR/sampler-cmd}"
 rm -f "$CMD_FIFO"
 (umask 077 && mkfifo -m 600 "$CMD_FIFO")
 exec 3<>"$CMD_FIFO"

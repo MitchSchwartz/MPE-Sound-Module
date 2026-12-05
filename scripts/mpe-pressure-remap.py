@@ -272,6 +272,8 @@ class PressureRemapDaemon:
         # restarts the engine, and ALSA can hand it the same client id, so its
         # port name does not change -- but start-sampler.sh rewrites the marker.
         self._sampler_ready_mtime: float | None = None
+        #: The engine process the port was opened to (engine_slots.engine_generation).
+        self._sampler_engine: tuple[int, int] | None = None
         self._sampler_warned = False
         # Each slot's effects: the UI's route (sampler_fx.py), applied by the
         # router that applies Surge's (fx_policy.Cc1Router), sending CC 91 / 93
@@ -461,8 +463,25 @@ class PressureRemapDaemon:
                 self._sampler_outage("port not on the ALSA bus")
             return
         ready_mtime = _mtime(engine_slots.ready_path())
-        if self._sampler_port_name == ports[index] and ready_mtime == self._sampler_ready_mtime:
+        same_port = self._sampler_port_name == ports[index]
+        if same_port and ready_mtime == self._sampler_ready_mtime:
             return
+        generation = engine_slots.engine_generation()
+        if (same_port and self._sampler_connected and ready_mtime is not None
+                and self._sampler_ready_mtime is not None and self._marker_fonts is not None
+                and generation is not None and generation == self._sampler_engine):
+            # The same engine rewrote its marker: a font was swapped in it (the
+            # UI does that through the engine's command channel). "The same
+            # engine" is the command channel's identity, made anew at every start:
+            # a restart that kept the ALSA client id (and so the port name, and
+            # lost our subscription: 12-03) is a different engine and takes the
+            # full reopen below. Nothing is reopened or re-sent here; only a slot
+            # whose own font moved hears anything.
+            fonts = engine_slots.marker_offsets()
+            if fonts is not None:
+                self._sampler_ready_mtime = ready_mtime
+                self._marker_swapped(fonts)
+                return
         try:
             self._sampler_out.close_port()
         except Exception:
@@ -474,6 +493,7 @@ class PressureRemapDaemon:
             return
         self._sampler_port_name = ports[index]
         self._sampler_ready_mtime = ready_mtime
+        self._sampler_engine = generation
         self._sampler_warned = False
         self._fx_dirty = True
         self._marker_fonts = engine_slots.marker_offsets()
@@ -481,6 +501,27 @@ class PressureRemapDaemon:
             slot.preset_dirty = True  # a restarted engine is back on program 0
             slot.expression_dirty = True  # ... and may hold the last swell level
         print(f"Sampler: output → {ports[index]!r}", flush=True)
+
+    def _marker_swapped(self, fonts: dict[str, int]) -> None:
+        """The ready marker changed while the engine stayed: follow it per slot.
+        A slot whose font is at the same offset as before is left entirely alone
+        (no notes-off, no bank select, no program change, no effects resend). A
+        slot whose font moved, arrived, or is not in the marker is sent its preset
+        again for the settle window, and only that slot."""
+        before = self._marker_fonts or {}
+        self._marker_fonts = fonts
+        until = self._clock() + SAMPLER_RESTART_SETTLE_S
+        for slot, state in self._slots.items():
+            font = None if state.font is None else str(state.font)
+            was = before.get(font) if font is not None else None
+            now = fonts.get(font) if font is not None else None
+            if was == now and (font is None or now is not None):
+                continue
+            state.preset_dirty = True
+            state.expression_dirty = True
+            state.settle_until = until
+            self._slot_fx[slot].dirty = True
+        print("Sampler: fonts changed in the running engine", flush=True)
 
     def _emit_to_sampler(self, binding: SourceBinding, message: list[int]) -> None:
         if self._slot_offset(binding.target) is None:
@@ -957,7 +998,7 @@ class PressureRemapDaemon:
         """Follow the choice files: one stat() per file per reconnect check, a
         file is read only when its mtime moved. Whether the preset is a drum kit
         moves that slot's swell; its held notes end first, since their swell state
-        is forgotten. A font change restarts the unit and cuts both slots."""
+        is forgotten. A font change is swapped in the engine for that slot only."""
         for slot, state in self._slots.items():
             stamp = engine_slots.choice_stamp(slot=slot)
             if stamp == state.stamp:
@@ -973,11 +1014,10 @@ class PressureRemapDaemon:
                     # restart is implied, so the other slot is not held back.
                     self._slot_notes_off(slot, reset_expression=True)
                 elif str(font) not in (self._marker_fonts or {}):
-                    # Not loaded yet: the unit restarts and cuts both slots. A font
-                    # the marker lists is a program change, applied at once.
-                    until = self._clock() + SAMPLER_RESTART_SETTLE_S
-                    for other in self._slots.values():
-                        other.settle_until = until
+                    # Not loaded yet: it is being swapped in (or the unit is
+                    # restarting). Only this slot waits; the other is not touched.
+                    # A font the marker lists is a program change, applied at once.
+                    state.settle_until = self._clock() + SAMPLER_RESTART_SETTLE_S
             state.preset_dirty = True
             drum = self._preset_is_drum(slot)
             if drum == self._sampler_cfg.drum_for(slot):
@@ -996,7 +1036,8 @@ class PressureRemapDaemon:
             return
         for state in self._slots.values():
             if self._clock() < state.settle_until:
-                state.preset_dirty = state.expression_dirty = self._fx_dirty = True
+                state.preset_dirty = state.expression_dirty = True
+                self._slot_fx[state.slot].dirty = True
             self._apply_slot_preset(state)
 
     def _apply_slot_preset(self, state: SlotPreset) -> None:

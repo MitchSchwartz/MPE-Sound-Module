@@ -422,6 +422,30 @@ def ready_path() -> Path:
 LOAD_TIMEOUT_S = 90.0
 
 
+def cmd_fifo_path() -> Path:
+    """The engine's command channel: the FIFO `start-sampler.sh` makes in the run
+    directory and holds open as the engine's stdin."""
+    override = os.environ.get("MPE_SAMPLER_CMD_FIFO")
+    if override:
+        return Path(override)
+    from patch_browser.mpe_run_dir import run_dir
+
+    return run_dir() / "sampler-cmd"
+
+
+def engine_generation() -> tuple[int, int] | None:
+    """Which engine process the command channel belongs to. `start-sampler.sh`
+    makes the FIFO anew at every start and never touches it while the engine runs,
+    so its (inode, change time) is the same for the life of one engine and differs
+    for the next, even when ALSA gives the restarted engine the same client id.
+    None when there is no channel (an engine from before there was one)."""
+    try:
+        info = cmd_fifo_path().stat()
+    except OSError:
+        return None
+    return info.st_ino, info.st_ctime_ns
+
+
 def marker_offsets(marker: Path | None = None) -> dict[str, int] | None:
     """The fonts the engine has loaded, from the ready marker: {path: bank
     offset}. None when there is no marker (the engine is not ready, or never
