@@ -302,13 +302,14 @@ class TouchBrowserFxEffectModalMixin:
         return self.fx_model.chain_label(fits)
 
     def _mod_knob_switch_label(self) -> str:
-        """Where the knob goes, naming the chain only if it fits the switch's
-        label budget (`_toggle_label_budget`, what the draw wraps to)."""
+        """The current selection alone ("Patch mod" or the chain), naming the
+        chain only if it fits the switch's label budget (`_toggle_label_budget`,
+        what the draw wraps to)."""
         rect = getattr(self, "mod_wheel_switch_rect", None)
         if rect is None or rect.w <= 0:
-            return self.fx_model.knob_label()
+            return self.fx_model.switch_label()
         font, budget = self._toggle_label_budget(rect)
-        return self.fx_model.knob_label(lambda text: self._text_px(font, text) <= budget)
+        return self.fx_model.switch_label(lambda text: self._text_px(font, text) <= budget)
 
     # -- the panel -------------------------------------------------------------
 

@@ -63,17 +63,20 @@ SCREEN_W, SCREEN_H = 800, 480
 _PX = json.loads((Path(__file__).resolve().parent / "fixtures" / "fx-label-px.json").read_text())
 LABEL_PX = {22: _PX["mod_knob_22"], 18: _PX["mod_knob_18"]}
 FADER_LABEL_PX_18 = _PX["fader_18"]
+#: The switch's label is the selection alone: the bare chain names, counts and
+#: "Patch mod", measured at the switch's font sizes.
+SWITCH_PX = {22: _PX["switch_22"], 18: _PX["fader_18"]}
 #: The smallest touch target the picker's controls may have.
 MIN_TARGET_PX = 44
 
 #: (switch setting, patch routes the mod wheel) -> what the label says.
 LABEL_TRUTH = [
-    (MOD_WHEEL_PATCH_FIRST, True, "Mod knob \u2192 Patch mod"),
-    (MOD_WHEEL_PATCH_FIRST, None, "Mod knob \u2192 Patch mod"),  # unreadable patch: Surge
-    (MOD_WHEEL_PATCH_FIRST, False, "Mod knob \u2192 No FX"),  # factory default: no effect
-    (MOD_WHEEL_EFFECT, True, "Mod knob \u2192 No FX"),
-    (MOD_WHEEL_EFFECT, False, "Mod knob \u2192 No FX"),
-    (MOD_WHEEL_EFFECT, None, "Mod knob \u2192 No FX"),
+    (MOD_WHEEL_PATCH_FIRST, True, "Patch mod"),
+    (MOD_WHEEL_PATCH_FIRST, None, "Patch mod"),  # unreadable patch: Surge
+    (MOD_WHEEL_PATCH_FIRST, False, "No FX"),  # factory default: no effect
+    (MOD_WHEEL_EFFECT, True, "No FX"),
+    (MOD_WHEEL_EFFECT, False, "No FX"),
+    (MOD_WHEEL_EFFECT, None, "No FX"),
 ]
 
 
@@ -204,9 +207,10 @@ class _BrowserCase(unittest.TestCase):
         """Measure text as the appliance's font does (the tables above)."""
 
         def px(font, text: str) -> int:
-            return (FADER_LABEL_PX_18 if font is browser.font_sm and text in FADER_LABEL_PX_18 else LABEL_PX[
-                18 if font is browser.font_sm else 22
-            ])[text]
+            size = 18 if font is browser.font_sm else 22
+            if text in SWITCH_PX[size]:
+                return SWITCH_PX[size][text]
+            return (FADER_LABEL_PX_18 if font is browser.font_sm and text in FADER_LABEL_PX_18 else LABEL_PX[size])[text]
 
         patcher = mock.patch.object(browser, "_text_px", side_effect=px)
         patcher.start()
@@ -306,28 +310,41 @@ class PlayScreenLayoutTests(_BrowserCase):
                     self.policy.target = target
                     self.policy.set_mask(mask)
                     label = browser._mod_knob_switch_label()
-                    self.assertLessEqual(LABEL_PX[size][label], budget, (rect, size, label))
+                    self.assertLessEqual(SWITCH_PX[size][label], budget, (rect, size, label))
                     if target == MOD_WHEEL_PATCH_FIRST:
-                        self.assertEqual(label, "Mod knob \u2192 Patch mod")
+                        self.assertEqual(label, "Patch mod")
                         continue
-                    names = "Mod knob \u2192 " + chain_names(mask)
-                    want = names if LABEL_PX[size][names] <= budget else "Mod knob \u2192 " + chain_count(mask)
+                    names = chain_names(mask)
+                    want = names if SWITCH_PX[size][names] <= budget else chain_count(mask)
                     self.assertEqual(label, want)
 
-    def test_switch_names_one_effect_and_counts_two_or_more(self) -> None:
+    def test_the_switch_label_is_the_selection_alone_with_no_prefix(self) -> None:
+        browser = self._make_browser(fx_enabled=True)
+        self._measure(browser)
+        self.policy.uses_mod_wheel = True
+        self.policy.target = MOD_WHEEL_PATCH_FIRST
+        self.assertEqual(browser._mod_knob_switch_label(), "Patch mod")
+        self.policy.target = MOD_WHEEL_EFFECT
+        for mask in ALL_MASKS:
+            self.policy.set_mask(mask)
+            self.assertNotIn("Mod knob", browser._mod_knob_switch_label())
+            self.assertNotIn("\u2192", browser._mod_knob_switch_label())
+
+    def test_switch_names_effects_while_they_fit_and_counts_when_they_do_not(self) -> None:
         """What the measured budget comes to on the 800x480 screen today."""
         browser = self._make_browser(fx_enabled=True)
         self._measure(browser)
         self.policy.target = MOD_WHEEL_EFFECT
-        for mask, want in ((0, "No FX"), (T, "Tremolo"), (C | D, "2 FX"), (C | D | P | T, "4 FX")):
+        for mask, want in ((0, "No FX"), (T, "Tremolo"), (C | D, "Tube+Chorus"), (C | D | P | T, "4 FX")):
             with self.subTest(mask=mask):
                 self.policy.set_mask(mask)
-                self.assertEqual(browser._mod_knob_switch_label(), "Mod knob \u2192 " + want)
+                self.assertEqual(browser._mod_knob_switch_label(), want)
 
     def test_measured_widths_cover_every_label(self) -> None:
         for size, widths in LABEL_PX.items():
             self.assertEqual(set(widths), set(mod_knob_labels()), size)
         self.assertEqual(set(FADER_LABEL_PX_18), {"Patch mod"} | set(chain_labels()))
+        self.assertEqual(set(SWITCH_PX[22]), {"Patch mod"} | set(chain_labels()))
 
     def test_draw_does_not_raise(self) -> None:
         for enabled in (True, False):
@@ -396,15 +413,15 @@ class PlayScreenSwitchTests(_BrowserCase):
                 self.policy.set_mask(mask)
                 fader = browser._mixer_channel_label(next(c for c in browser.mixer_channels if c.channel_id == "effect"))
                 self.assertIn(fader, (chain_names(mask), chain_count(mask)))
-                tail = browser._mod_knob_switch_label().removeprefix("Mod knob \u2192 ")
+                tail = browser._mod_knob_switch_label()
                 self.assertIn(tail, (chain_names(mask), chain_count(mask)))
 
     def test_tap_relabels_the_switch(self) -> None:
         browser = self._make_browser(fx_enabled=True)
         self.policy.uses_mod_wheel = True
-        self.assertEqual(self._drawn_switch(browser)[1], "Mod knob \u2192 Patch mod")
+        self.assertEqual(self._drawn_switch(browser)[1], "Patch mod")
         browser._handle_browser_tap(_center(browser.mod_wheel_switch_rect))
-        self.assertEqual(self._drawn_switch(browser)[1], "Mod knob \u2192 No FX")
+        self.assertEqual(self._drawn_switch(browser)[1], "No FX")
 
     def test_no_explanation_text_on_the_play_screen(self) -> None:
         """The readout under the faders is gone, with FX on or off."""

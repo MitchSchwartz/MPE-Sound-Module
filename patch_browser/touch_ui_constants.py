@@ -59,7 +59,7 @@ NORM_ROW_W = 128
 NORM_ROW_H = 40
 NORM_CHECKBOX_SIZE = 22
 # Play-screen mod-knob switch (same row as Norm., left of it). Its label names
-# the fader the knob drives; this width holds "Mod knob -> Patch mod" on one
+# the fader the knob drives; this width holds the label (the selection alone) on one
 # line in the 22 px UI font, and the row narrows it if the screen cannot.
 MOD_WHEEL_SWITCH_W = 320
 SETTINGS_TOGGLE_W = 48
