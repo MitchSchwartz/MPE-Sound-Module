@@ -21,6 +21,7 @@ from patch_browser import midi_routing
 from patch_browser.context_menu import ContextTarget
 from patch_browser.engine_provider import LoadWatch, ToggleResult
 from patch_browser.geometry import Rect
+from patch_browser.rack_home import VIEW_RACK
 from patch_browser.touch_ui_constants import (
     LONG_PRESS_S,
     LOOPER_HUD_MIN_W,
@@ -152,8 +153,8 @@ class TouchBrowserEngineSlotsMixin:
         slots end (the looper HUD starts after it), or None with only one engine."""
         self._refresh_engine_slots(force=True, relayout=False)
         self.engine_slot_rects = {}
-        if len(self._engine_slot_list) < 2:
-            return None
+        if len(self._engine_slot_list) < 2 or self.home_view == VIEW_RACK:
+            return None  # one engine, or the Rack: no tabs, no tab targets
         x = self.status_title_x
         hud_on = getattr(self, "show_looper_hud", True)
         reserve = (LOOPER_HUD_MIN_W + LOOPER_HUD_TITLE_GAP) if hud_on else 0
@@ -279,7 +280,7 @@ class TouchBrowserEngineSlotsMixin:
         """A tab held for LONG_PRESS_S opens its menu, if its provider has one
         (`empty_slot`: Sampler B). Any other tab stays a plain tab press."""
         press = self._engine_slot_press
-        if press is None or press["fired"] or press["released"] or self.screen_state != Screen.BROWSER:
+        if press is None or press["fired"] or press["released"] or not self._patch_view_up():
             return
         if time.time() - press["started"] < LONG_PRESS_S:
             return

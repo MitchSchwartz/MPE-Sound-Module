@@ -55,6 +55,7 @@ from patch_browser.touch_ui_constants import (
     STATUS_SETTINGS_BTN_W,
 )
 from patch_browser.audio_profile import header_badge_label
+from patch_browser.rack_home import RACK_BACK_GAP, RACK_BACK_W, RACK_TITLE, VIEW_PATCH, VIEW_RACK
 from patch_browser.audio_engine import engine_hud_label, engine_hud_should_show
 from patch_browser.all_patches_index import AZ_RAIL_LETTERS
 from patch_browser.touch_ui_enums import LeftNavMode, Screen, audio_profile_display
@@ -130,6 +131,13 @@ class TouchBrowserLayoutMixin:
 
         self.status_rect = Rect(margin, margin, self.width - margin * 2, status_h)
         self.status_title_x = self.status_rect.x + 12
+        self.rack_back_btn = Rect(0, 0, 0, 0)
+        if self.rack_home_on and self.home_view == VIEW_PATCH:
+            # "‹ Rack" opens the Patch screen's bar; the slot tabs start after it.
+            self.rack_back_btn = Rect(
+                self.status_rect.x + 4, self.status_rect.y + 2, RACK_BACK_W, status_h - 4
+            )
+            self.status_title_x = self.rack_back_btn.right + RACK_BACK_GAP
         self.system_settings_btn = Rect(
             self.status_rect.right - STATUS_SETTINGS_BTN_W,
             self.status_rect.y,
@@ -179,10 +187,13 @@ class TouchBrowserLayoutMixin:
             # leading edge has more room to move, which is the whole reason
             # f069648 went to a single sweep in the first place.
             info = getattr(self, "loaded_patch_info", None) or {}
-            title_w = max(
-                self.font_md.size(info.get("name") or "No patch loaded")[0],
-                self.font_sm.size(info.get("category") or "")[0],
-            )
+            if self.home_view == VIEW_RACK:
+                title_w = self.font_md.size(RACK_TITLE)[0]
+            else:
+                title_w = max(
+                    self.font_md.size(info.get("name") or "No patch loaded")[0],
+                    self.font_sm.size(info.get("category") or "")[0],
+                )
             title_w = min(title_w, int(self.status_rect.w * LOOPER_HUD_TITLE_MAX_FRAC))
             hud_left = self.status_title_x + title_w + LOOPER_HUD_TITLE_GAP
             if slots_right is not None:

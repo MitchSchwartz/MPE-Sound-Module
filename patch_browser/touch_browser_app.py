@@ -58,6 +58,7 @@ from patch_browser.touch_browser_audio_output_modal import TouchBrowserAudioOutp
 from patch_browser.touch_browser_surge_audio_modal import TouchBrowserSurgeAudioModalMixin
 from patch_browser.touch_browser_midi_routing_modal import TouchBrowserMidiRoutingModalMixin
 from patch_browser.touch_browser_engine_slots import TouchBrowserEngineSlotsMixin
+from patch_browser.rack_home import RackHomeMixin
 from patch_browser.touch_browser_midi_sync_modal import TouchBrowserMidiSyncModalMixin
 from patch_browser.touch_browser_wifi_modal import TouchBrowserWifiModalMixin
 from patch_browser.touch_ui_constants import TAP_MOVE_THRESHOLD_PX
@@ -78,6 +79,7 @@ from patch_browser.ui_theme import DEFAULT_ACCENT_RGB, THEME_VIEW_COLORS, THEME_
 
 class TouchPatchBrowser(
     NavSessionsMixin,
+    RackHomeMixin,
     TerminalMixin,
     TouchBrowserEvdevMixin,
     TouchBrowserPrefsMixin,
@@ -131,6 +133,7 @@ class TouchPatchBrowser(
                 raise SystemExit(1) from exc
             pygame.display.set_caption("Pi-Surge-MPE Touch Browser")
         self._init_nav_sessions()
+        self._init_rack_home()
         self.width, self.height = self.screen.get_size()
         self._screen_recorder = ScreenRecorder.from_env()
         self._recorder_reload_requested = False
@@ -528,6 +531,29 @@ class TouchPatchBrowser(
     def _signal_stop_screen_record(self, _signum: int, _frame: object) -> None:
         self._recorder_stop_requested = True
 
+    def _nav_gesture_in_progress(self) -> bool:
+        """A finger is on the navigator, or on a rail or strip beside it. The
+        Rack has none of them, so a scan result is never held back there."""
+        return bool(
+            self._patch_view_up()
+            and not self.left_nav_collapsed
+            and (
+                self.nav_list.is_interacting()
+                or getattr(self, "_az_rail_capture", False)
+                or getattr(self, "_jump_strip_capture", False)
+            )
+        )
+
+    def _tick_nav_frame(self, dt: float) -> bool:
+        """One frame of the navigator: its scroll, and the row long press.
+        True while it is busy. Nothing runs on the Rack."""
+        if not (self._patch_view_up() and not self.left_nav_collapsed):
+            return False
+        busy = bool(self.nav_list.tick(dt))
+        busy |= bool(self.nav_list.is_interacting())
+        self._tick_long_press()
+        return busy
+
     def run(self) -> None:
         signal.signal(signal.SIGUSR1, self._signal_start_screen_record)
         signal.signal(signal.SIGUSR2, self._signal_stop_screen_record)
@@ -549,15 +575,7 @@ class TouchPatchBrowser(
                 self._complete_boot_splash()
                 clock.tick(60)
                 continue
-            if self._scan_dirty and not (
-                self.screen_state == Screen.BROWSER
-                and not self.left_nav_collapsed
-                and (
-                    self.nav_list.is_interacting()
-                    or getattr(self, "_az_rail_capture", False)
-                    or getattr(self, "_jump_strip_capture", False)
-                )
-            ):
+            if self._scan_dirty and not self._nav_gesture_in_progress():
                 self._scan_dirty = False
                 self._apply_scan_results()
             self._retry_pending_load()
@@ -615,10 +633,7 @@ class TouchPatchBrowser(
                 if scroll is not None:
                     scroll.tick_edge_hints(dt)
                     busy |= bool(scroll.tick(dt))
-            if self.screen_state == Screen.BROWSER and not self.left_nav_collapsed:
-                busy |= bool(self.nav_list.tick(dt))
-                busy |= bool(self.nav_list.is_interacting())
-                self._tick_long_press()
+            busy |= self._tick_nav_frame(dt)
             self._tick_engine_slot_press()
             self._draw()
             clock.tick(self._frame_rate_for(busy))

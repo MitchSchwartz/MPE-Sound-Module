@@ -37,7 +37,7 @@ class TouchBrowserEvdevMixin:
                 kind, pos = self._evdev_touch_queue.get_nowait()
             except queue.Empty:
                 break
-            if self.screen_state == Screen.BROWSER:
+            if self._patch_view_up():
                 self._handle_evdev_browser_touch(kind, pos)
             else:
                 self._inject_evdev_pointer_event(kind, pos)
@@ -139,7 +139,7 @@ class TouchBrowserEvdevMixin:
                 self._handle_browse_pointer_up(pos)
                 self._touch_list_capture = False
                 self._touch_browse_capture = False
-                if self.screen_state == Screen.BROWSER and self._try_looper_list_tap_at(pos):
+                if self._patch_view_up() and self._try_looper_list_tap_at(pos):
                     return
                 return
 
@@ -153,7 +153,7 @@ class TouchBrowserEvdevMixin:
             if not self.left_nav_collapsed and list_gesture:
                 self._cancel_long_press()
                 idx = self.nav_list.pointer_up(pos)
-                if idx is not None and self.screen_state == Screen.BROWSER:
+                if idx is not None and self._patch_view_up():
                     self._select_nav_index(idx)
             elif not was_mixer:
                 self._handle_browser_tap(pos)

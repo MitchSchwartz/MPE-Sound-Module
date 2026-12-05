@@ -211,6 +211,13 @@ class TouchBrowserInputMixin:
             self._open_settings_panel()
             return
 
+        if not self._patch_view_up():
+            return  # the Rack has the top bar and nothing under it
+
+        if self.rack_back_btn.w > 0 and self.rack_back_btn.contains(*pos):
+            self._show_rack_view()
+            return
+
         if self._engine_slot_tap(pos):
             return
 
@@ -796,7 +803,7 @@ class TouchBrowserInputMixin:
         ):
             return
 
-        if self.screen_state == Screen.BROWSER and getattr(event, "button", 1) == 1:
+        if self._patch_view_up() and getattr(event, "button", 1) == 1:
             if event.type == pygame.MOUSEBUTTONDOWN:
                 self._engine_slot_pointer_down(event.pos)
             elif event.type == pygame.MOUSEMOTION:
@@ -805,7 +812,7 @@ class TouchBrowserInputMixin:
                 self._engine_slot_pointer_up()
 
         if (
-            self.screen_state == Screen.BROWSER
+            self._patch_view_up()
             and not self.left_nav_collapsed
             and event.type
             in (
@@ -896,7 +903,7 @@ class TouchBrowserInputMixin:
                 self._handle_midi_routing_modal_pointer_down(event.pos)
             elif self.screen_state == Screen.FX_EFFECT_MODAL:
                 self._handle_fx_effect_modal_pointer_down(event.pos)
-            elif self.screen_state == Screen.BROWSER:
+            elif self._patch_view_up():
                 if self._handle_az_rail_touch("down", event.pos):
                     pass
                 elif self._handle_jump_strip_touch("down", event.pos):
@@ -945,14 +952,17 @@ class TouchBrowserInputMixin:
             elif self.screen_state == Screen.FX_EFFECT_MODAL:
                 self._handle_fx_effect_modal_pointer_up(event.pos)
             elif self.screen_state == Screen.BROWSER:
-                if self._handle_az_rail_touch("up", event.pos):
-                    return
-                if self._handle_jump_strip_touch("up", event.pos):
-                    return
+                # Home, either view: the top bar takes taps on both. The
+                # list and strip handlers below are the Patch screen's own.
+                if self._patch_view_up():
+                    if self._handle_az_rail_touch("up", event.pos):
+                        return
+                    if self._handle_jump_strip_touch("up", event.pos):
+                        return
                 if self.screen_state != Screen.BROWSER:
                     return
-                idx = self.nav_list.take_tap_index()
-                if idx is not None and self.screen_state == Screen.BROWSER:
+                idx = self.nav_list.take_tap_index() if self._patch_view_up() else None
+                if idx is not None and self._patch_view_up():
                     self._select_nav_index(idx)
                 elif not was_mixer:
                     self._handle_browser_tap(event.pos)

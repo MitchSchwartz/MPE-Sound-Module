@@ -19,6 +19,7 @@ from patch_browser.fx_policy import MOD_WHEEL_EFFECT
 from patch_browser.touch_browser_fx_effect_modal import EFFECT_CHANNEL_ID
 from patch_browser.peak_meter_math import peak_meter_color_dbfs
 from patch_browser.geometry import Rect
+from patch_browser.rack_home import RACK_TITLE, VIEW_RACK
 from patch_browser.mixer import FADER_NAME_DY, FADER_VALUE_DY, MixerChannel
 from patch_browser.patch_identity import (
     patch_browse_instrument_subtitle,
@@ -707,6 +708,15 @@ class TouchBrowserDrawMixin:
             subtitle = recovery_hint
 
         self._refresh_engine_slots()
+        if self.home_view == VIEW_RACK:
+            self.screen.blit(
+                self.font_md.render(RACK_TITLE, True, self.theme.text),
+                (self.status_title_x, self.status_rect.y + (self.status_rect.h - self.font_md.get_height()) // 2),
+            )
+            self._draw_status_bar_widgets()
+            return
+        if self.rack_back_btn.w > 0:
+            self._draw_button(self.rack_back_btn, "\u2039 Rack", small=True, muted=True)
         if self._engine_slots_visible():
             self._draw_engine_slots()
             self._draw_status_bar_widgets()
@@ -1089,6 +1099,8 @@ class TouchBrowserDrawMixin:
     def _draw_browser(self) -> None:
         self.screen.fill(self.theme.bg)
         self._draw_status_bar()
+        if self.home_view == VIEW_RACK:
+            return  # the Rack draws nothing under its top bar yet
         self._draw_browse_filter_pane()
 
         if self.left_nav_collapsed:

@@ -130,7 +130,7 @@ class TouchBrowserContextMixin:
     def _context_nav_pointer_down(self, pos: tuple[int, int]) -> bool:
         if (
             self.left_nav_collapsed
-            or self.screen_state != Screen.BROWSER
+            or not self._patch_view_up()
             or not self.nav_list.rect.contains(*pos)
         ):
             return False
@@ -167,7 +167,7 @@ class TouchBrowserContextMixin:
 
     def _tick_long_press(self) -> None:
         pending = self._long_press_pending
-        if pending is None or self.screen_state != Screen.BROWSER:
+        if pending is None or not self._patch_view_up():
             return
         if getattr(self.nav_list, "_pointer_scrolled", False):
             self._cancel_long_press()

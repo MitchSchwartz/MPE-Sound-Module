@@ -14,6 +14,7 @@ from patch_browser.context_menu import ContextTarget
 from patch_browser.geometry import Rect
 from patch_browser.touch_browser_app import TouchPatchBrowser
 from patch_browser.touch_browser_browse import TouchBrowserBrowseMixin
+from patch_browser.rack_home import RackHomeMixin
 from patch_browser.touch_browser_context import TouchBrowserContextMixin
 from patch_browser.touch_browser_instruments import TouchBrowserInstrumentsMixin
 from patch_browser.touch_browser_normalization import TouchBrowserNormalizationMixin
@@ -252,8 +253,9 @@ class _NestedBrowseHost(NavSessionsMixin, TouchBrowserPatchesMixin):
         pass
 
 
-class _LongPressHost(TouchBrowserContextMixin):
+class _LongPressHost(RackHomeMixin, TouchBrowserContextMixin):
     def __init__(self) -> None:
+        self._init_rack_home()
         self.left_nav_collapsed = False
         self.screen_state = Screen.BROWSER
         self.left_nav_mode = LeftNavMode.PATCHES
