@@ -372,11 +372,17 @@ def _remember(engine: str, off: bool) -> bool:
 
 
 def font_running(path: Path, *, sampler_off: bool, slot: str = SLOT_A) -> bool:
-    """`path` is the font the engine has loaded (or is loading) for the slot:
-    selecting a preset in it is a program change, instant, with nothing to wait
-    for. Sampler B, empty, has nothing running."""
+    """`path` is loaded by the engine (or is loading for the slot): selecting a
+    preset in it is a program change, instant, with nothing to wait for. A font
+    the ready marker lists counts at whichever offset it was loaded, so Sampler B
+    can take Sampler A's font (and the reverse) with no restart. Sampler B,
+    empty, has nothing running of its own."""
+    if sampler_off:
+        return False
     current = effective_soundfont(slot=slot)
-    return current is not None and not sampler_off and not current.fallback and current.path == path
+    if current is not None and not current.fallback and current.path == path:
+        return True
+    return str(path) in (marker_offsets() or {})
 
 
 def ready_path() -> Path:
@@ -438,12 +444,14 @@ def font_ready(path: Path, since: float, marker: Path | None = None) -> bool:
 def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool,
                   slot: str = SLOT_A) -> tuple[bool, str | None]:
     """Make a font (and preset) play: save the slot's choice, and restart the
-    unit only when the font is not the one already running for the slot (a preset
-    on the running font is applied over MIDI by the router). Returns (applied,
+    unit only when the engine does not hold the font at all (a preset on a loaded
+    font, at any offset, is applied over MIDI by the router, which reads the
+    offset from the ready marker). Returns (applied,
     error): (False, None) means it was already playing."""
     current = effective_soundfont(slot=slot)
     running = font_running(path, sampler_off=sampler_off, slot=slot)
-    if running and (preset is None or preset == current.preset):
+    same = (running and current is not None and not current.fallback and current.path == path)
+    if same and (preset is None or preset == current.preset):
         return False, None
     try:
         set_choice(path, preset=preset, slot=slot)

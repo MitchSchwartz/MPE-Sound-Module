@@ -118,6 +118,63 @@ class SlotChoiceFiles(unittest.TestCase):
         self.assertFalse(es.font_running(self.font_b, sampler_off=True, slot=es.SLOT_B))
 
 
+class LoadedFontIsInstant(unittest.TestCase):
+    """A font the engine already holds, at any offset, is never a restart."""
+
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.font_a = make_sf2(self.dir / "a.sf2", FONT_A)
+        self.font_b = make_sf2(self.dir / "b.sf2", FONT_B)
+        for name, value in (("CHOICE_FILE", self.dir / "a-choice"), ("CHOICE_FILE_B", self.dir / "b-choice")):
+            patcher = mock.patch.object(es, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.marker = self.dir / "ready"
+        patcher = mock.patch.dict(os.environ, {"MPE_SAMPLER_READY_FILE": str(self.marker)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.marker.write_text(f"{self.font_a}\t0\n{self.font_b}\t4096\n")
+        es.set_choice(self.font_a, preset=es.Preset(0, 0, "x"))
+        es.set_choice(self.font_b, preset=es.Preset(0, 0, "x"), slot=es.SLOT_B)
+
+    def select(self, font, slot, preset=es.Preset(0, 24, "x"), off=False):
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            result = es.select_preset(font, preset, sampler_off=off, slot=slot)
+        return result, restart
+
+    def test_b_picking_a_font_loaded_for_a_saves_and_restarts_nothing(self):
+        result, restart = self.select(self.font_a, es.SLOT_B)
+        self.assertEqual(result, (True, None))
+        restart.assert_not_called()
+        self.assertEqual(es.load_choice(slot=es.SLOT_B), es.Choice(self.font_a, 0, 24))
+
+    def test_a_picking_a_font_loaded_for_b_saves_and_restarts_nothing(self):
+        result, restart = self.select(self.font_b, es.SLOT_A)
+        self.assertEqual(result, (True, None))
+        restart.assert_not_called()
+        self.assertEqual(es.load_choice(), es.Choice(self.font_b, 0, 24))
+
+    def test_a_font_the_marker_does_not_list_still_restarts(self):
+        other = make_sf2(self.dir / "c.sf2", FONT_B)
+        result, restart = self.select(other, es.SLOT_B)
+        self.assertEqual(result, (True, None))
+        restart.assert_called_once()
+
+    def test_a_loaded_font_with_the_sampler_off_still_starts_it(self):
+        _result, restart = self.select(self.font_a, es.SLOT_B, off=True)
+        restart.assert_called_once()
+
+    def test_no_marker_means_nothing_is_known_to_be_loaded(self):
+        self.marker.unlink()
+        _result, restart = self.select(self.font_a, es.SLOT_B)
+        restart.assert_called_once()
+
+    def test_the_provider_reports_no_load_for_a_loaded_font(self):
+        self.assertTrue(es.font_running(self.font_a, sampler_off=False, slot=es.SLOT_B))
+        self.assertTrue(es.font_running(self.font_b, sampler_off=False, slot=es.SLOT_A))
+        self.assertFalse(es.font_running(self.font_a, sampler_off=True, slot=es.SLOT_B))
+
+
 class ReadyMarker(unittest.TestCase):
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -364,6 +421,39 @@ class PresetChangesAreIndependent(SlotRouter):
         out = self.started()
         self.daemon._close_inputs()
         self.assertEqual({m[0] & 0x0F for m in out.sent if m[1:2] == [123]}, set(range(16)))
+
+
+class AnInstantSwapUsesTheMarkersOffset(SlotRouter):
+    def started(self):
+        self.pick(es.SLOT_A, 0, 0)
+        self.pick(es.SLOT_B, 0, 0)
+        self.write_marker((self.font_a, 0), (self.font_b, 4096))
+        out = self.start()
+        self.settled()
+        self.tick()
+        out.sent.clear()
+        return out
+
+    def test_a_picking_bs_font_sends_the_offset_the_marker_gives_that_font(self):
+        out = self.started()
+        self.pick(es.SLOT_A, 8, 24, font=self.font_b)
+        self.daemon._clock = lambda: 10 ** 9 + 1
+        self.tick()
+        self.assertEqual(out.sent, self.preset(8, 24, 0, 4096))
+
+    def test_b_picking_as_font_sends_offset_zero_at_once(self):
+        out = self.started()
+        self.daemon._clock = lambda: 100.0
+        self.pick(es.SLOT_B, 0, 24, font=self.font_a)
+        self.tick()
+        self.assertEqual(out.sent, self.preset(0, 24, 1, 0))
+
+    def test_the_other_slot_is_not_held_back_or_resent(self):
+        out = self.started()
+        self.daemon._clock = lambda: 100.0
+        self.pick(es.SLOT_B, 0, 24, font=self.font_a)
+        self.tick()
+        self.assertEqual(self.on_channel(out.sent, 0), [])
 
 
 class BsNotesNeedBsFont(SlotRouter):

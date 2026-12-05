@@ -45,6 +45,14 @@ class FontPlan(unittest.TestCase):
         for other in (self.a, link):
             self.assertEqual(sf.plan_fonts(self.a, other).fonts, ((self.a, 0),))
 
+    def test_after_the_slots_swapped_fonts_each_distinct_font_loads_once(self):
+        """A and B picked each other's loaded font with no restart; the next
+        real restart plans from the choices alone."""
+        swapped = sf.plan_fonts(self.b, self.a)
+        self.assertEqual(swapped.fonts, ((self.b, 0), (self.a, 4096)))
+        both_a = sf.plan_fonts(self.a, self.a)
+        self.assertEqual(both_a.fonts, ((self.a, 0),))
+
     def test_a_font_with_a_bank_at_4096_or_above_is_refused_as_b(self):
         high = make_sf2(self.dir / "high.sf2", [(0, 0, "Low"), (4096, 0, "High")])
         plan = sf.plan_fonts(self.a, high)

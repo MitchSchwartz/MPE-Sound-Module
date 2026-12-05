@@ -962,9 +962,12 @@ class PressureRemapDaemon:
             font = effective.path if effective else None
             if font != state.font:
                 state.font = font
-                until = self._clock() + SAMPLER_RESTART_SETTLE_S
-                for other in self._slots.values():
-                    other.settle_until = until
+                if font is None or str(font) not in (self._marker_fonts or {}):
+                    # Not loaded yet: the unit restarts and cuts both slots. A font
+                    # the marker lists is a program change, applied at once.
+                    until = self._clock() + SAMPLER_RESTART_SETTLE_S
+                    for other in self._slots.values():
+                        other.settle_until = until
             state.preset_dirty = True
             drum = self._preset_is_drum(slot)
             if drum == self._sampler_cfg.drum_for(slot):
