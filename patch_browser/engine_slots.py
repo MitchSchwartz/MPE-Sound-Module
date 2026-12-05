@@ -429,7 +429,9 @@ def marker_offsets(marker: Path | None = None) -> dict[str, int] | None:
     offset 0. The one place the offsets are read: nothing recomputes them."""
     try:
         text = (marker or ready_path()).read_text()
-    except OSError:
+    except (OSError, ValueError):
+        # ValueError covers UnicodeDecodeError: a torn or garbled marker must not
+        # take the router daemon down, it is simply not a marker.
         return None
     fonts: dict[str, int] = {}
     for line in text.splitlines():

@@ -189,6 +189,11 @@ class ReadyMarker(unittest.TestCase):
         self.marker.write_text("/f/a.sf2\n")
         self.assertEqual(es.marker_offsets(self.marker), {"/f/a.sf2": 0})
 
+    def test_a_marker_that_is_not_text_is_no_marker_not_a_crash(self):
+        self.marker.write_bytes(b"/f/a.sf2\t0\n\xff\xfe\x80\n")
+        self.assertIsNone(es.marker_offsets(self.marker))
+        self.assertFalse(es.font_ready(Path("/f/a.sf2"), 0.0, self.marker))
+
     def test_a_font_is_ready_when_any_line_names_it(self):
         self.marker.write_text("/f/a.sf2\t0\n/f/b.sf2\t4096\n")
         for font in ("/f/a.sf2", "/f/b.sf2"):
