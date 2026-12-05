@@ -14,7 +14,8 @@ Python of its own to ask) and reads what it leaves in the run directory:
   sampler-font-b.<ext>  the symlink the config loads, so the config never carries
                         a path with a space in it
   sampler-fonts.marker  what the ready marker says once the engine has loaded
-                        everything: one `path<TAB>offset` line per font, A first
+                        everything: one line per font, A first: `path<TAB>offset`, or the bare path at offset 0
+                        (an older UI compares a whole line to one path)
 
 The router and the UI read the offsets from the marker (`engine_slots.
 marker_offsets`), never from here.
@@ -95,7 +96,7 @@ def write_plan(plan: FontPlan, directory: Path) -> None:
     if lines:
         (directory / CONFIG_NAME).write_text("".join(lines), encoding="utf-8")
     (directory / MARKER_NAME).write_text(
-        "".join(f"{path}\t{offset}\n" for path, offset in plan.fonts), encoding="utf-8"
+        "".join(f"{path}\t{offset}\n" if offset else f"{path}\n" for path, offset in plan.fonts), encoding="utf-8"
     )
 
 

@@ -88,8 +88,8 @@ fi
 # exist. A font from a -f config file is NOT: MEASURED 2026-12-05, the port was up
 # at 0.06 s and the offset font logged loaded at 0.18 s. So the marker waits for the
 # ports AND for each -f font's `loaded SoundFont has ID` line, found in the
-# engine's output (ENGINE_LOG). The marker lists each font, `path<TAB>offset`,
-# which is what the router and the touch UI read the bank offsets from. A stale
+# engine's output (ENGINE_LOG). The marker lists each font, `path<TAB>offset` (the bare path at offset 0, which
+# an older UI reads whole), which is what the router and the touch UI read the bank offsets from. A stale
 # marker from the last run is removed here so only this run can write one. The UI
 # (engine_slots.font_ready) accepts it only for a font it lists and only if it was
 # written after the request.
@@ -105,7 +105,7 @@ ENGINE_LOG="$RUN_DIR/sampler-engine.log"
 rm -f "$FONT_CFG" "$FONT_MARKER" "$ENGINE_LOG"
 PYTHONPATH="$SCRIPT_DIR/.." python3 -m patch_browser.sampler_fonts "$SF2" "$RUN_DIR" \
     || say "font plan failed - Sampler B is not loaded"
-[ -s "$FONT_MARKER" ] || printf '%s\t0\n' "$SF2" > "$FONT_MARKER"
+[ -s "$FONT_MARKER" ] || printf '%s\n' "$SF2" > "$FONT_MARKER"
 FONT_ARGS=()
 EXPECT_LOADS=0
 if [ -s "$FONT_CFG" ]; then

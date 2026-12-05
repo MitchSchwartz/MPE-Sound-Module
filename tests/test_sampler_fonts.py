@@ -77,7 +77,7 @@ class FontPlan(unittest.TestCase):
         self.assertEqual(cfg.split()[3], "4096")
         self.assertNotIn(" ", str(link))
         self.assertEqual(link.resolve(), self.b.resolve())
-        self.assertEqual((run / sf.MARKER_NAME).read_text(), f"{self.a}\t0\n{self.b}\t4096\n")
+        self.assertEqual((run / sf.MARKER_NAME).read_text(), f"{self.a}\n{self.b}\t4096\n")
 
     def test_a_plan_with_no_extra_font_leaves_no_config_and_clears_the_last_one(self):
         run = self.dir / "run"
@@ -86,7 +86,7 @@ class FontPlan(unittest.TestCase):
         sf.write_plan(sf.plan_fonts(self.a, None), run)
         self.assertFalse((run / sf.CONFIG_NAME).exists())
         self.assertEqual(list(run.glob(f"{sf.LINK_STEM}.*")), [])
-        self.assertEqual((run / sf.MARKER_NAME).read_text(), f"{self.a}\t0\n")
+        self.assertEqual((run / sf.MARKER_NAME).read_text(), f"{self.a}\n")
 
 
 class StartSamplerFonts(unittest.TestCase):
@@ -152,7 +152,7 @@ class StartSamplerFonts(unittest.TestCase):
         argv = self.argv()
         self.assertNotIn("-f", argv)
         self.assertEqual(argv[-1], str(self.a))
-        self.assertEqual(self.wait_marker(), f"{self.a}\t0\n")
+        self.assertEqual(self.wait_marker(), f"{self.a}\n")
 
     def test_a_different_b_font_is_loaded_through_a_config_at_4096_and_a_stays_last(self):
         self.choose_b()
@@ -162,14 +162,14 @@ class StartSamplerFonts(unittest.TestCase):
         self.assertEqual(argv[-1], str(self.a), "A loads before the ports, as before")
         self.assertLess(argv.index("-f"), len(argv) - 1)
         self.assertRegex(cfg.read_text(), r"^load \S+ 1 4096\n$")
-        self.assertEqual(self.wait_marker(), f"{self.a}\t0\n{self.b}\t4096\n")
+        self.assertEqual(self.wait_marker(), f"{self.a}\n{self.b}\t4096\n")
 
     def test_the_same_font_in_both_slots_is_loaded_once(self):
         es.set_choice(self.a, self.choice_b, preset=es.Preset(0, 0, "x"))  # B on A's file
         self.a.write_bytes(make_sf2(self.dir / "tmp.sf2", FONT_A).read_bytes())
         self.start()
         self.assertNotIn("-f", self.argv())
-        self.assertEqual(self.wait_marker(), f"{self.a}\t0\n")
+        self.assertEqual(self.wait_marker(), f"{self.a}\n")
 
     def test_a_font_with_a_bank_at_4096_is_refused_and_b_is_left_out(self):
         high = make_sf2(self.dir / "high.sf2", [(0, 0, "Low"), (4096, 0, "High")])
@@ -177,7 +177,7 @@ class StartSamplerFonts(unittest.TestCase):
         p = self.start()
         self.assertNotIn("-f", self.argv())
         self.assertIn("silent", p.stderr + p.stdout)
-        self.assertEqual(self.wait_marker(), f"{self.a}\t0\n")
+        self.assertEqual(self.wait_marker(), f"{self.a}\n")
 
     def test_the_marker_waits_for_the_extra_fonts_load_line_not_just_the_port(self):
         """The ALSA port and JACK ports are up before a -f font has loaded."""
@@ -192,12 +192,12 @@ class StartSamplerFonts(unittest.TestCase):
             time.sleep(0.05)
         time.sleep(1.5)  # ports "up" (jack_lsp answers), the load line not yet printed
         self.assertFalse(self.marker.exists(), "ready before the font finished loading")
-        self.assertEqual(self.wait_marker(), f"{self.a}\t0\n{self.b}\t4096\n")
+        self.assertEqual(self.wait_marker(), f"{self.a}\n{self.b}\t4096\n")
 
     def test_a_font_that_never_logs_its_load_leaves_a_marker_for_a_alone(self):
         self.choose_b()
         p = self.start(FAKE_NOLOAD="1", MPE_SAMPLER_READY_WAIT_S="2")
-        self.assertEqual(self.wait_marker(6), f"{self.a}\t0\n")
+        self.assertEqual(self.wait_marker(6), f"{self.a}\n")
         self.assertIn("did not load", p.stdout + p.stderr)
 
     def test_the_engine_stdout_is_still_visible_to_the_unit(self):

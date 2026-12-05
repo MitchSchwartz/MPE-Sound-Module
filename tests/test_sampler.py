@@ -686,7 +686,7 @@ class StartSamplerScript(unittest.TestCase):
         self._with_jack_ports()
         marker = self._marker_after()  # MPE_SAMPLER_WIRE=0 from run_script
         self.assertTrue(marker.exists(), "no marker with wiring off")
-        self.assertEqual(marker.read_text(), f"{self.sf2}\t0\n")
+        self.assertEqual(marker.read_text(), f"{self.sf2}\n")
 
     def test_the_script_never_waits_longer_than_the_ui_does(self):
         """P8: two deadlines for one fact. The UI's must not be the shorter."""
