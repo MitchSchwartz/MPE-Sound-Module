@@ -346,15 +346,25 @@ class SamplerChannels(unittest.TestCase):
         self.assertEqual((c.channel, c.channel_b), (0, 1))
         self.assertIn("MPE_SAMPLER_B_CHANNEL", log)
 
-    def test_the_same_channel_for_both_slots_falls_back_to_the_defaults(self):
+    def test_the_same_channel_for_both_slots_keeps_a_and_moves_b(self):
         c, log = self.env(MPE_SAMPLER_CHANNEL="5", MPE_SAMPLER_B_CHANNEL="5")
-        self.assertEqual((c.channel, c.channel_b), (0, 1))
+        self.assertEqual((c.channel, c.channel_b), (4, 0))
         self.assertIn("MPE_SAMPLER_B_CHANNEL", log)
+        self.assertIn("channel 1", log)
 
-    def test_a_on_bs_default_channel_collides_and_both_fall_back(self):
+    def test_a_on_bs_default_channel_keeps_a_and_moves_b_to_the_lowest_free(self):
         c, log = self.env(MPE_SAMPLER_CHANNEL="2")
-        self.assertEqual((c.channel, c.channel_b), (0, 1))
+        self.assertEqual((c.channel, c.channel_b), (1, 0))
         self.assertNotEqual(log, "")
+
+    def test_b_moves_past_a_when_a_is_channel_1(self):
+        # A on 1 with B explicitly on 1 -> B takes channel 2.
+        c, _ = self.env(MPE_SAMPLER_CHANNEL="1", MPE_SAMPLER_B_CHANNEL="1")
+        self.assertEqual((c.channel, c.channel_b), (0, 1))
+
+    def test_b_never_lands_on_channel_10(self):
+        # Only reachable if channels 1-9 were all taken; the rule skips 10 anyway.
+        self.assertEqual(mr.lowest_free_channel(taken=set(range(9))), 10)
 
     def test_a_bad_b_channel_is_bs_default_and_says_so(self):
         c, log = self.env(MPE_SAMPLER_B_CHANNEL="ten")

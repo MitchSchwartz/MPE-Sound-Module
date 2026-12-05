@@ -148,12 +148,13 @@ class SamplerConfig:
             env.get("MPE_SAMPLER_B_CHANNEL"), "MPE_SAMPLER_B_CHANNEL", DEFAULT_SAMPLER_B_CHANNEL
         )
         if channel == channel_b:
+            moved = lowest_free_channel(taken={channel})
             print(
                 f"midi_router: MPE_SAMPLER_CHANNEL and MPE_SAMPLER_B_CHANNEL are both channel {channel + 1}; "
-                "the slots need different channels, using the defaults",
+                f"Sampler A keeps it, Sampler B moves to channel {moved + 1}",
                 file=sys.stderr, flush=True,
             )
-            channel, channel_b = DEFAULT_SAMPLER_CHANNEL, DEFAULT_SAMPLER_B_CHANNEL
+            channel_b = moved
         return cls(
             enabled=engine_switch.decide(engine_switch.ENGINE_SAMPLER, env=env) is engine_switch.Decision.RUN,
             sources=parse_extra_exclusions(env.get("MPE_SAMPLER_SOURCES")),
@@ -161,6 +162,11 @@ class SamplerConfig:
             channel_b=channel_b,
             soundfont=(env.get("MPE_SAMPLER_SF2") or "").strip() or DEFAULT_SAMPLER_SF2,
         )
+
+
+def lowest_free_channel(taken: set[int]) -> int:
+    """The lowest zero-based channel not in `taken` and not the drum channel."""
+    return next(c for c in range(16) if c not in taken and c != PERCUSSION_CHANNEL)
 
 
 def _parse_channel(spec: str | None, name: str, default: int) -> int:
