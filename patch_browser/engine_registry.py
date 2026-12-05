@@ -9,11 +9,12 @@ list; nothing else names an engine.
 from __future__ import annotations
 
 from patch_browser.engine_provider import LooperSwitch, SurgeProvider
-from patch_browser.sampler_provider import SamplerProvider
+from patch_browser.sampler_provider import SamplerBProvider, SamplerProvider
 
 PROVIDERS: list[type] = [
     SurgeProvider,
     SamplerProvider,
+    SamplerBProvider,
 ]
 
 #: Engines with a Settings switch but no tab, after the providers' own rows.
@@ -27,4 +28,10 @@ def build_switches(host) -> dict[str, object]:
 
 
 def build_providers(host) -> dict[str, object]:
-    return {cls.engine: cls.build(host) for cls in PROVIDERS}
+    """In tab order. `host.providers` is the dict while it fills, so a provider
+    that builds on an earlier one (Sampler B on Sampler A) can find it."""
+    built: dict[str, object] = {}
+    host.providers = built
+    for cls in PROVIDERS:
+        built[cls.engine] = cls.build(host)
+    return built

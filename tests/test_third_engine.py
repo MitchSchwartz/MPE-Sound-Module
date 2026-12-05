@@ -192,7 +192,7 @@ class AThirdEngineIsOneProviderAndOneLine(ProviderCase):
 
     def test_it_gets_a_tab_in_the_top_bar(self):
         b = self.browser()
-        self.assertEqual([s.engine for s in b._engine_slot_list], ["surge", "sampler", "third"])
+        self.assertEqual([s.engine for s in b._engine_slot_list], ["surge", "sampler", "sampler_b", "third"])
         self.assertIn("third", b.engine_slot_rects)
         rect = b.engine_slot_rects["third"]
         b._handle_browser_tap((rect.x + rect.w // 2, rect.y + rect.h // 2))
@@ -243,7 +243,7 @@ class AThirdEngineIsOneProviderAndOneLine(ProviderCase):
         self.assertFalse(self.third.on)
         self.assertEqual(b.toast_message, "Third off")
         b._refresh_engine_slots(force=True)
-        self.assertEqual(b._engine_slot_list[2].subtitle, "off")
+        self.assertEqual(b._engine_slot_list[3].subtitle, "off")
 
 
 class NothingElseNamesAnEngine(unittest.TestCase):
@@ -259,7 +259,7 @@ class NothingElseNamesAnEngine(unittest.TestCase):
         self.assertEqual(sorted(found), ["engine_switch.py"], found)
 
     def test_the_registry_is_the_one_list_of_providers(self):
-        self.assertEqual([cls.engine for cls in engine_registry.PROVIDERS], ["surge", "sampler"])
+        self.assertEqual([cls.engine for cls in engine_registry.PROVIDERS], ["surge", "sampler", "sampler_b"])
         for module in ("nav_session", "mixer_controls", "touch_browser_engine_slots", "touch_browser_settings"):
             text = (REPO / "patch_browser" / f"{module}.py").read_text()
             self.assertNotRegex(text, r"SamplerProvider|SoundfontCatalog|SAMPLER_CONTROLS|sampler_engine", module)

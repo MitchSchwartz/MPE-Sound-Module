@@ -18,6 +18,8 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+from patch_browser import midi_routing
+
 #: Bit positions in the route's enable mask, and the order the modal lists them.
 EFFECT_REVERB = 0
 EFFECT_CHORUS = 1
@@ -26,6 +28,11 @@ EFFECT_IDS = (EFFECT_REVERB, EFFECT_CHORUS)
 CC_REVERB = 91
 CC_CHORUS = 93
 EFFECT_CCS = {EFFECT_REVERB: CC_REVERB, EFFECT_CHORUS: CC_CHORUS}
+
+#: The two Sampler slots, named as `midi_routing` names them (A is today's
+#: sampler: the default everywhere, its file names unchanged).
+SLOT_A = midi_routing.TARGET_SAMPLER_A
+SLOT_B = midi_routing.TARGET_SAMPLER_B
 
 FX_ROUTE_FILE_NAME = "sampler-fx-route.json"
 FX_LEVELS_FILE_NAME = "sampler-fx-levels.json"
@@ -38,26 +45,32 @@ VOICE_FILE_NAME = "sampler-voice.json"
 UNITY_CC7 = 100
 
 
-def fx_route_path() -> Path:
-    """UI -> router: the sampler's effect route, in the same shape as Surge's
+#: Sampler B's files are A's names with this before the extension.
+SLOT_B_SUFFIX = "-b"
+
+
+def _slot_file(name: str, slot: str) -> Path:
+    from patch_browser.mpe_run_dir import run_dir
+
+    if slot == SLOT_B:
+        name = f"{Path(name).stem}{SLOT_B_SUFFIX}{Path(name).suffix}"
+    return run_dir() / name
+
+
+def fx_route_path(slot: str = SLOT_A) -> Path:
+    """UI -> router: the slot's effect route, in the same shape as Surge's
     fx-route.json (`fx_policy.Route`)."""
-    from patch_browser.mpe_run_dir import run_dir
-
-    return run_dir() / FX_ROUTE_FILE_NAME
+    return _slot_file(FX_ROUTE_FILE_NAME, slot)
 
 
-def fx_levels_path() -> Path:
+def fx_levels_path(slot: str = SLOT_A) -> Path:
     """Router -> UI: the depth in force and the last CC 1 sent (`fx_policy.Levels`)."""
-    from patch_browser.mpe_run_dir import run_dir
-
-    return run_dir() / FX_LEVELS_FILE_NAME
+    return _slot_file(FX_LEVELS_FILE_NAME, slot)
 
 
-def voice_path() -> Path:
+def voice_path(slot: str = SLOT_A) -> Path:
     """UI -> router: what a preset's level should be, as the CC 7 to send."""
-    from patch_browser.mpe_run_dir import run_dir
-
-    return run_dir() / VOICE_FILE_NAME
+    return _slot_file(VOICE_FILE_NAME, slot)
 
 
 def volume_cc(trim_db: float | None, norm_db: float) -> int:

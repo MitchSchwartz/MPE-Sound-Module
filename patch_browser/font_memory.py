@@ -1,0 +1,250 @@
+"""How much memory a SoundFont takes once the engine has loaded it, and whether a
+font fits.
+
+FluidSynth holds every loaded font's samples decoded, as 16-bit frames:
+
+  sf2   the samples are stored as they are held, so the file size is the
+        estimate (measured on the device: within a few percent; +5% for the
+        presets and the engine's own tables)
+  sf3   the samples are stored as Ogg Vorbis and decoded on load, about 6x the
+        file. The estimate is the decoded frames x 2 bytes, the frames read from
+        the last Ogg page of each sample (its granule position); a file that
+        cannot be parsed is estimated as 6 x its size
+
+The budget is what the engine could hold after a restart: MemAvailable, plus
+what the fonts it holds now use (a restart frees them), less a reserve for
+everything else. A font is refused when it does not fit beside the font the
+other Sampler slot keeps (`OVER_MEMORY`), or does not fit at all (`TOO_LARGE`).
+
+Estimates are cached per (path, mtime, size). An sf2 costs a stat; an sf3 is
+parsed once on a daemon thread, and counts as unknown (never refused) until it
+has been. Nothing here starts a process.
+"""
+
+from __future__ import annotations
+
+import struct
+import threading
+import time
+from pathlib import Path
+
+MB = 1024 * 1024
+#: Left for the OS, the UI, Surge and the looper.
+RESERVE_BYTES = 400 * MB
+SF2_FACTOR = 1.05
+#: What a font that cannot be parsed is assumed to decode to, as a multiple of its size.
+SF3_FALLBACK_FACTOR = 6
+BYTES_PER_FRAME = 2
+
+OVER_MEMORY = "over memory"
+TOO_LARGE = "too large"
+
+MEMINFO = Path("/proc/meminfo")
+#: A meminfo read is shared by every row of a list rebuild.
+MEMINFO_MAX_AGE_S = 2.0
+
+_SHDR_RECORD = 46
+_SAMPLE_TYPE_VORBIS = 0x10
+_OGG_PAGE_MAX = 65307
+_MAX_CHUNK_WALK = 64
+
+_cache: dict[tuple[str, int, int], int] = {}
+_pending: set[tuple[str, int, int]] = set()
+_lock = threading.Lock()
+
+
+# --- the estimate ----------------------------------------------------------------
+
+def _frames_of_last_page(f, start: int, end: int) -> int | None:
+    """The decoded length of the Ogg stream in bytes [start, end) of the file:
+    the granule position of its last page. None when no page is found."""
+    window = 4096
+    while True:
+        size = min(end - start, window)
+        f.seek(end - size)
+        data = f.read(size)
+        at = data.rfind(b"OggS")
+        if at >= 0 and at + 14 <= len(data):
+            return struct.unpack_from("<q", data, at + 6)[0]
+        if size >= end - start or window >= _OGG_PAGE_MAX:
+            return None
+        window *= 4
+
+
+def _sf3_bytes(path: Path) -> int | None:
+    """Decoded size of an sf3 from its sample headers, or None if the file does
+    not parse. Samples flagged as Vorbis give their stream's frame count; any
+    other sample counts as its own frames (start/end are in frames then)."""
+    with open(path, "rb") as f:
+        head = f.read(12)
+        if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"sfbk":
+            return None
+        smpl_at = shdr = None
+        for _ in range(_MAX_CHUNK_WALK):
+            chunk = f.read(8)
+            if len(chunk) < 8:
+                break
+            tag, size = struct.unpack("<4sI", chunk)
+            if tag != b"LIST":
+                f.seek(size + (size & 1), 1)
+                continue
+            kind = f.read(4)
+            body_start, body_len = f.tell(), size - 4
+            if kind in (b"sdta", b"pdta"):
+                found = _walk_list(f, body_start, body_len)
+                if kind == b"sdta":
+                    smpl_at = found.get(b"smpl")
+                else:
+                    shdr = found.get(b"shdr")
+            f.seek(body_start + body_len + (body_len & 1))
+        if smpl_at is None or shdr is None:
+            return None
+        f.seek(shdr[0])
+        records = f.read(shdr[1])
+        count = len(records) // _SHDR_RECORD - 1  # the last record is the terminal "EOS"
+        if count < 1:
+            return None
+        frames = 0
+        for i in range(count):
+            start, end = struct.unpack_from("<II", records, i * _SHDR_RECORD + 20)
+            sample_type = struct.unpack_from("<H", records, i * _SHDR_RECORD + 44)[0]
+            if sample_type & _SAMPLE_TYPE_VORBIS:
+                if end <= start or smpl_at[0] + end > smpl_at[0] + smpl_at[1]:
+                    return None
+                got = _frames_of_last_page(f, smpl_at[0] + start, smpl_at[0] + end)
+                if got is None or got < 0:
+                    return None
+                frames += got
+            else:
+                frames += max(0, end - start)
+        return frames * BYTES_PER_FRAME
+
+
+def _walk_list(f, start: int, length: int) -> dict[bytes, tuple[int, int]]:
+    """{chunk id: (data offset, size)} of the chunks inside a LIST."""
+    found: dict[bytes, tuple[int, int]] = {}
+    pos, stop = start, start + length
+    while pos + 8 <= stop:
+        f.seek(pos)
+        tag, size = struct.unpack("<4sI", f.read(8))
+        found[tag] = (pos + 8, size)
+        pos += 8 + size + (size & 1)
+    return found
+
+
+def _compute(path: Path, size: int) -> int:
+    if path.suffix.lower() != ".sf3":
+        return int(size * SF2_FACTOR)
+    try:
+        parsed = _sf3_bytes(path)
+    except (OSError, struct.error):
+        parsed = None
+    return parsed if parsed is not None else size * SF3_FALLBACK_FACTOR
+
+
+def estimate_bytes(path: Path, *, wait: bool = True) -> int | None:
+    """Memory the engine needs for the font, cached on (path, mtime, size). None
+    when the file cannot be stat'ed, or, with `wait=False`, while an sf3 is still
+    being parsed in the background."""
+    path = Path(path)
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _lock:
+        if key in _cache:
+            return _cache[key]
+    if path.suffix.lower() != ".sf3" or wait:
+        value = _compute(path, st.st_size)
+        with _lock:
+            _cache[key] = value
+        return value
+    with _lock:
+        if key in _pending:
+            return None
+        _pending.add(key)
+
+    def work() -> None:
+        value = _compute(path, st.st_size)
+        with _lock:
+            _cache[key] = value
+            _pending.discard(key)
+
+    threading.Thread(target=work, name="FontMemory", daemon=True).start()
+    return None
+
+
+# --- the budget ------------------------------------------------------------------
+
+def available_bytes(meminfo: Path | str = MEMINFO) -> int | None:
+    """MemAvailable, in bytes; None when it cannot be read. `meminfo` is a path,
+    or the file's text (a test's)."""
+    try:
+        text = meminfo if isinstance(meminfo, str) and "\n" in meminfo else Path(meminfo).read_text()
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith("MemAvailable:"):
+            try:
+                return int(line.split()[1]) * 1024
+            except (IndexError, ValueError):
+                return None
+    return None
+
+
+def budget_bytes(available: int, loaded: int) -> int:
+    """What the engine can hold after a restart: what is free, plus what its
+    current fonts give back, less the reserve."""
+    return available + loaded - RESERVE_BYTES
+
+
+def verdict(font: int, other: int, budget: int) -> str | None:
+    """None when the font fits beside the other slot's, else why not. `other` is
+    0 when the other slot has no font or the same one (loaded once)."""
+    if font > budget:
+        return TOO_LARGE
+    if font + other > budget:
+        return OVER_MEMORY
+    return None
+
+
+class MemoryGuard:
+    """Answers "may this font be loaded into a slot" from the current memory.
+    Meminfo and the ready marker are re-read at most every `MEMINFO_MAX_AGE_S`,
+    so a list rebuild with hundreds of rows reads each once."""
+
+    def __init__(self, *, available=available_bytes, loaded_fonts=None, clock=time.monotonic) -> None:
+        self._available = available
+        #: () -> the paths the engine holds now (the ready marker's fonts).
+        self._loaded_fonts = loaded_fonts or (lambda: ())
+        self._clock = clock
+        self._read_at = -1e9
+        self._free: int | None = None
+        self._loaded: list[Path] = []
+
+    def _state(self) -> tuple[int | None, list[Path]]:
+        """Free memory and the fonts the engine holds, read together at most
+        every `MEMINFO_MAX_AGE_S`."""
+        now = self._clock()
+        if now - self._read_at >= MEMINFO_MAX_AGE_S:
+            self._read_at = now
+            self._free = self._available()
+            self._loaded = [Path(p) for p in self._loaded_fonts()]
+        return self._free, self._loaded
+
+    def hold_reason(self, font: Path, other: Path | None) -> str | None:
+        """Why `font` cannot go into a slot whose neighbour keeps `other`
+        (None for no font); None when it fits, or when it is already loaded
+        (a pick is then instant and needs no memory), or when nothing is known."""
+        free, loaded = self._state()
+        if Path(font) in loaded:
+            return None
+        wanted = estimate_bytes(font, wait=False)
+        if free is None or wanted is None:
+            return None
+        held = sum(estimate_bytes(p, wait=False) or 0 for p in loaded)
+        beside = 0
+        if other is not None and Path(other) != Path(font):
+            beside = estimate_bytes(other, wait=False) or 0
+        return verdict(wanted, beside, budget_bytes(free, held))

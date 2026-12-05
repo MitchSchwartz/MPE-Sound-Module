@@ -219,6 +219,8 @@ class TouchBrowserContextMixin:
         self.screen_state = Screen.CONTEXT_MENU
 
     def _context_menu_heading(self, target: ContextTarget) -> str:
+        if target.kind == "slot":
+            return self._slot_menu_title(target.category)
         if target.kind == "patch" and target.patch:
             return target.patch.get("name", "Patch")
         if target.kind == "library_folder":
@@ -298,6 +300,9 @@ class TouchBrowserContextMixin:
         target = self._context_target
         if target is None:
             self._close_context_menu()
+            return
+        if target.kind == "slot":
+            self._run_slot_action(action_id, target.category)
             return
 
         if action_id == "add_all_qa":

@@ -32,6 +32,9 @@ from patch_browser import engine_slots, engine_switch, sampler_fx  # noqa: E402
 from patch_browser.json_store import read_json_dict  # noqa: E402
 from patch_browser.soundfont_presets import is_drum_kit  # noqa: E402
 from patch_browser.midi_routing import (  # noqa: E402
+    SAMPLER_TARGETS,
+    TARGET_SAMPLER_A,
+    TARGET_SAMPLER_B,
     load_routes,
     store_stamp,
     write_live_devices,
@@ -70,13 +73,17 @@ from midi_router import (  # noqa: E402
     SourceBinding,
     all_notes_off_messages,
     bind_source,
+    bind_sources,
     find_sampler_port_index,
-    is_sampler_source,
     reconnect_decision,
+    route_targets,
     routable_devices,
+    CC_SUSTAIN,
     sampler_all_notes_off_messages,
     sampler_expression_reset_messages,
     sampler_preset_messages,
+    sampler_slot_notes_off_messages,
+    sampler_targets,
     select_router_ports,
     startup_report,
 )
@@ -136,12 +143,80 @@ def _mtime(path: Path) -> float | None:
         return None
 
 
+class SlotPreset:
+    """What the router tracks for one Sampler slot's preset: the choice file's
+    stamp, the preset and font in force, whether it must be sent again, and the
+    window after a font change in which it is sent again each poll."""
+
+    def __init__(self, slot: str) -> None:
+        self.slot = slot
+        self.stamp = engine_slots.choice_stamp(slot=slot)
+        effective = engine_slots.effective_soundfont(slot=slot)
+        self.preset = effective.preset if effective else None
+        self.font = effective.path if effective else None
+        self.settle_until = 0.0
+        self.preset_dirty = True
+        self.expression_dirty = True
+
+
+class SlotFx:
+    """What the router tracks for one Sampler slot's effects and level: its wheel
+    router and effect sender, and the level (CC 7) and tail the UI published for
+    its preset, with what the engine was last sent."""
+
+    def __init__(self, slot: str, sender, router) -> None:
+        self.slot = slot
+        self.sender = sender
+        self.router = router
+        #: The effects, level and tail must be sent again (an engine that just
+        #: appeared holds its own defaults).
+        self.dirty = True
+        #: The slot was able to take sends at the last check: a slot that
+        #: becomes able (its font arrives) is sent everything.
+        self.ready = False
+        self.voice_ident: tuple | None = None
+        self.voice_cc: int | None = None
+        self.voice_sent: int | None = None
+        self.tail_tc: int | None = None
+        self.tail_sent: int | None = None
+
+
+def _slot_attr(name: str):
+    """Sampler A's `SlotPreset` field as a daemon attribute: what the daemon
+    called these before there were two slots."""
+    return property(
+        lambda self: getattr(self._slots[TARGET_SAMPLER_A], name),
+        lambda self, value: setattr(self._slots[TARGET_SAMPLER_A], name, value),
+    )
+
+
 class PressureRemapDaemon:
+    _preset_dirty = _slot_attr("preset_dirty")
+    _settle_until = _slot_attr("settle_until")
+
+    @property
+    def _fx_dirty(self) -> bool:
+        return self._slot_fx[TARGET_SAMPLER_A].dirty
+
+    @_fx_dirty.setter
+    def _fx_dirty(self, value: bool) -> None:
+        for fx in self._slot_fx.values():
+            fx.dirty = value
+
+    @property
+    def _sampler_fx(self):
+        """Sampler A's wheel router."""
+        return self._slot_fx[TARGET_SAMPLER_A].router
+
     def __init__(self) -> None:
         self._floor = PatchPressureStore.read_live_floor()
         self._live_mtime = 0.0
         self._out = None
         self._inputs: list = []
+        #: One list of legs per open input, parallel to `_inputs`: a port that
+        #: plays several targets has a binding per target. `_bindings` is the
+        #: same legs flat.
+        self._legs: list[list[SourceBinding]] = []
         self._bindings: list[SourceBinding] = []
         self._queue: queue.SimpleQueue = queue.SimpleQueue()
         self._connected_port_names: tuple[str, ...] = ()
@@ -174,20 +249,19 @@ class PressureRemapDaemon:
         # Env first, then the routes saved from the touch menu on top
         # (patch_browser.midi_routing): saved route > env list > Surge.
         self._routes_stamp = store_stamp()
-        # The preset the engine should be playing, from the same choice file the
-        # UI writes. Applied over MIDI on connect and when the file's mtime moves.
-        self._preset_stamp = engine_slots.choice_stamp()
-        effective = engine_slots.effective_soundfont()
-        self._preset = effective.preset
-        self._font = effective.path
+        # The preset each slot should be playing, from the same choice files the
+        # UI writes. Applied over MIDI on connect and when a file's mtime moves.
+        self._slots = {slot: SlotPreset(slot) for slot in SAMPLER_TARGETS}
+        # The fonts the engine has loaded and each one's bank offset, from the
+        # ready marker as of the port's last (re)open. None: no marker yet.
+        self._marker_fonts: dict[str, int] | None = None
         self._clock = time.monotonic
-        self._settle_until = 0.0
-        self._preset_dirty = True
         self._sampler_switch = engine_switch.CachedDecision(engine_switch.ENGINE_SAMPLER)
         self._sampler_cfg = (
             SamplerConfig.from_env()
             .with_routes(load_routes())
-            .with_drum(self._preset_is_drum())
+            .with_drum(self._preset_is_drum(TARGET_SAMPLER_A))
+            .with_drum_b(self._preset_is_drum(TARGET_SAMPLER_B))
         )
         # What the menu was last told (None = never, or the write failed).
         self._published_devices: tuple | None = None
@@ -198,32 +272,33 @@ class PressureRemapDaemon:
         # restarts the engine, and ALSA can hand it the same client id, so its
         # port name does not change -- but start-sampler.sh rewrites the marker.
         self._sampler_ready_mtime: float | None = None
+        #: The engine process the port was opened to (engine_slots.engine_generation).
+        self._sampler_engine: str | None = None
         self._sampler_warned = False
-        # The sampler's effects: the UI's route (sampler_fx.py), applied by the
+        # Each slot's effects: the UI's route (sampler_fx.py), applied by the
         # router that applies Surge's (fx_policy.Cc1Router), sending CC 91 / 93
-        # instead of UDP. Re-asserted whenever the engine's port appears or its
-        # channel changes (a restarted engine is back on its own defaults).
-        self._sampler_fx_sender = SamplerFxSender(
-            self._deliver_to_sampler, lambda: self._sampler_cfg.channel
+        # instead of UDP, on the slot's own channel. Re-asserted whenever the
+        # engine's port appears or the slot's channel changes (a restarted engine
+        # is back on its own defaults). Each slot has its own route, levels and
+        # voice files, its own wheel router and its own sender.
+        self._slot_fx = {}
+        for slot in SAMPLER_TARGETS:
+            deliver = self._deliver_to_sampler if slot == TARGET_SAMPLER_A else self._deliver_to_slot_b
+            sender = SamplerFxSender(deliver, lambda slot=slot: self._sampler_cfg.channel_for(slot))
+            router = Cc1Router(
+                sender=sender,
+                route_path=sampler_fx.fx_route_path(slot),
+                levels_path=sampler_fx.fx_levels_path(slot),
+                on_patch_mod=lambda value, slot=slot: self._send_sampler_patch_mod(value, slot),
+            )
+            self._slot_fx[slot] = SlotFx(slot, sender, router)
+        # One wheel router per slot, shared by every controller on that slot.
+        self._sampler_cfg = (
+            self._sampler_cfg
+            .with_wheel(self._slot_fx[TARGET_SAMPLER_A].router)
+            .with_wheel_b(self._slot_fx[TARGET_SAMPLER_B].router)
         )
-        self._sampler_fx = Cc1Router(
-            sender=self._sampler_fx_sender,
-            route_path=sampler_fx.fx_route_path(),
-            levels_path=sampler_fx.fx_levels_path(),
-            on_patch_mod=self._send_sampler_patch_mod,
-        )
-        # The one wheel router for every controller on the sampler.
-        self._sampler_cfg = self._sampler_cfg.with_wheel(self._sampler_fx)
-        self._fx_dirty = True
-        # The level the UI published (Vol trim x Norm as one CC 7) and what the
-        # engine was last sent; None sent = send it again.
-        self._voice_ident: tuple | None = None
-        self._voice_cc: int | None = None
-        self._voice_sent: int | None = None
-        self._tail_tc: int | None = None
-        self._tail_sent: int | None = None
         self._next_voice_check = 0.0
-        self._expression_dirty = True
 
     @property
     def _sampler_connected(self) -> bool:
@@ -285,16 +360,21 @@ class PressureRemapDaemon:
         self._next_clock_refresh = now + CLOCK_REFRESH_S
         self._clock_snap = read_clock_state()
 
-    def _make_callback(self, binding: SourceBinding):
+    def _make_callback(self, legs: "SourceBinding | list[SourceBinding]"):
         """One callback per port. rtmidi hands the callback no source
-        identity, so the binding has to be closed over here -- otherwise
+        identity, so the legs have to be closed over here -- otherwise
         every device's messages arrive indistinguishable and the router
-        cannot pick a transform."""
+        cannot pick a transform. A message is queued once per leg."""
+        legs = [legs] if isinstance(legs, SourceBinding) else list(legs)
 
         def _enqueue(message, _data=None) -> None:
             flat = prepare_incoming(message)
             if flat:
-                self._queue.put((binding, flat))
+                # Each leg gets its own copy: Surge's CC 1 router rewrites the
+                # value in place, and a Sampler leg must see what the
+                # controller sent.
+                for leg in legs:
+                    self._queue.put((leg, list(flat)))
 
         return _enqueue
 
@@ -383,8 +463,25 @@ class PressureRemapDaemon:
                 self._sampler_outage("port not on the ALSA bus")
             return
         ready_mtime = _mtime(engine_slots.ready_path())
-        if self._sampler_port_name == ports[index] and ready_mtime == self._sampler_ready_mtime:
+        same_port = self._sampler_port_name == ports[index]
+        if same_port and ready_mtime == self._sampler_ready_mtime:
             return
+        generation = engine_slots.engine_generation()
+        if (same_port and self._sampler_connected and ready_mtime is not None
+                and self._sampler_ready_mtime is not None and self._marker_fonts is not None
+                and generation is not None and generation == self._sampler_engine):
+            # The same engine rewrote its marker: a font was swapped in it (the
+            # UI does that through the engine's command channel). "The same
+            # engine" is the command channel's identity, made anew at every start:
+            # a restart that kept the ALSA client id (and so the port name, and
+            # lost our subscription: 12-03) is a different engine and takes the
+            # full reopen below. Nothing is reopened or re-sent here; only a slot
+            # whose own font moved hears anything.
+            fonts = engine_slots.marker_offsets()
+            if fonts is not None:
+                self._sampler_ready_mtime = ready_mtime
+                self._marker_swapped(fonts)
+                return
         try:
             self._sampler_out.close_port()
         except Exception:
@@ -396,13 +493,41 @@ class PressureRemapDaemon:
             return
         self._sampler_port_name = ports[index]
         self._sampler_ready_mtime = ready_mtime
+        self._sampler_engine = generation
         self._sampler_warned = False
         self._fx_dirty = True
-        self._preset_dirty = True  # a restarted engine is back on program 0
-        self._expression_dirty = True  # ... and may hold the last swell level
+        self._marker_fonts = engine_slots.marker_offsets()
+        for slot in self._slots.values():
+            slot.preset_dirty = True  # a restarted engine is back on program 0
+            slot.expression_dirty = True  # ... and may hold the last swell level
         print(f"Sampler: output → {ports[index]!r}", flush=True)
 
+    def _marker_swapped(self, fonts: dict[str, int]) -> None:
+        """The ready marker changed while the engine stayed: follow it per slot.
+        A slot whose font is at the same offset as before is left entirely alone
+        (no notes-off, no bank select, no program change, no effects resend). A
+        slot whose font moved, arrived, or is not in the marker is sent its preset
+        again for the settle window, and only that slot."""
+        before = self._marker_fonts or {}
+        self._marker_fonts = fonts
+        until = self._clock() + SAMPLER_RESTART_SETTLE_S
+        for slot, state in self._slots.items():
+            font = None if state.font is None else str(state.font)
+            was = before.get(font) if font is not None else None
+            now = fonts.get(font) if font is not None else None
+            if was == now and (font is None or now is not None):
+                continue
+            state.preset_dirty = True
+            state.expression_dirty = True
+            state.settle_until = until
+            self._slot_fx[slot].dirty = True
+        print("Sampler: fonts changed in the running engine", flush=True)
+
     def _emit_to_sampler(self, binding: SourceBinding, message: list[int]) -> None:
+        if self._slot_offset(binding.target) is None:
+            # Sampler B with no font in the engine: its channel would play the
+            # first font, the wrong sound. Silent rather than wrong.
+            return
         try:
             out_msgs = binding.apply(message, self._floor)
         except (TypeError, ValueError, IndexError) as exc:
@@ -426,6 +551,7 @@ class PressureRemapDaemon:
         # back to full as well (a preset or drum change), otherwise the tails keep
         # the level they were played at.
         self._sampler_cfg.swell.clear()
+        self._sampler_cfg.swell_b.clear()
         if not self._sampler_connected:
             return
         for msg in sampler_all_notes_off_messages(reset_expression=reset_expression):
@@ -446,6 +572,8 @@ class PressureRemapDaemon:
         self._sampler_port_name = None
 
     def _emit_message(self, binding: SourceBinding, message: list[int]) -> None:
+        if getattr(binding, "retired", False):
+            return
         if getattr(binding, "targets_sampler", False):
             self._emit_to_sampler(binding, message)
             return
@@ -605,6 +733,7 @@ class PressureRemapDaemon:
         # Same reason for the sampler: nothing else would end a held sample.
         self._sampler_all_notes_off()
         self._bindings = []
+        self._legs = []
         for midi_in in self._inputs:
             # close_port() does NOT free the ALSA sequencer client — that is
             # owned by the MidiIn object, and rtmidi's callback keeps a
@@ -634,6 +763,7 @@ class PressureRemapDaemon:
         opened = 0
         connected: list[str] = []
         self._bindings = []
+        self._legs = []
         # One place decides which ports are wanted. This used to compute
         # its own selection, and an exclusion added to the other call site
         # silently did not apply here -- the router kept binding a port the
@@ -651,34 +781,53 @@ class PressureRemapDaemon:
             except Exception as exc:
                 print(f"Warning: could not open MIDI in {name!r}: {exc}", flush=True)
                 continue
-            binding = self._make_binding(name, classification)
-            midi_in.set_callback(self._make_callback(binding))
+            legs = self._make_legs(name, classification)
+            midi_in.set_callback(self._make_callback(legs))
             self._inputs.append(midi_in)
-            self._bindings.append(binding)
+            self._legs.append(legs)
+            self._bindings.extend(legs)
             opened += 1
             connected.append(name)
-            label = (
+            labels = [
                 "sampler: all output goes to FluidSynth"
-                if binding.targets_sampler
+                if leg.targets_sampler and len(legs) == 1
+                else f"{leg.target}: output goes to that slot"
+                if leg.targets_sampler
                 else f"{classification.kind}: {classification.reason}"
-            )
-            print(f"  Listening: {name}  [{label}]", flush=True)
-            self._reset_surge_zone(binding)
+                for leg in legs
+            ]
+            print(f"  Listening: {name}  [{'; '.join(labels)}]", flush=True)
+            for leg in legs:
+                self._reset_surge_zone(leg)
         self._connected_port_names = tuple(sorted(connected))
         return opened
 
-    def _make_binding(self, name: str, classification) -> SourceBinding:
+    def _on_promote(self, port: str) -> None:
+        print(
+            f"  Reclassified: {port} → mpe "
+            "(per-note bend on separate channels; it never announced "
+            "itself, so it was bound as classic)",
+            flush=True,
+        )
+
+    def _make_binding(self, name: str, classification, target: str | None = None) -> SourceBinding:
+        """One leg: the one for `target`, or for the port's first target."""
         return bind_source(
             name,
             classification,
             sampler=self._sampler_cfg,
             extra_exclusions=EXTRA_EXCLUSIONS,
-            on_promote=lambda port: print(
-                f"  Reclassified: {port} → mpe "
-                "(per-note bend on separate channels; it never announced "
-                "itself, so it was bound as classic)",
-                flush=True,
-            ),
+            on_promote=self._on_promote,
+            target=target,
+        )
+
+    def _make_legs(self, name: str, classification) -> list[SourceBinding]:
+        return bind_sources(
+            name,
+            classification,
+            sampler=self._sampler_cfg,
+            extra_exclusions=EXTRA_EXCLUSIONS,
+            on_promote=self._on_promote,
         )
 
     def _reset_surge_zone(self, binding: SourceBinding) -> None:
@@ -712,9 +861,10 @@ class PressureRemapDaemon:
             # restarted engine is on program 0 with dry effects: reopen its port
             # and re-assert the preset and the effects whatever its name says.
             self._sampler_port_name = None
-            self._preset_dirty = True
+            for slot in self._slots.values():
+                slot.preset_dirty = True
+                slot.expression_dirty = True
             self._fx_dirty = True
-            self._expression_dirty = True
         return True
 
     def _refresh_routes(self) -> bool:
@@ -740,101 +890,183 @@ class PressureRemapDaemon:
                 return False
         return True
 
-    def _send_sampler_patch_mod(self, value: int) -> None:
+    def _slot_ready(self, slot: str) -> bool:
+        """The engine is up and can be told about this slot. Sampler A always
+        can; Sampler B only when the engine has its font."""
+        if not self._sampler_connected:
+            return False
+        return slot != TARGET_SAMPLER_B or self._slot_offset(slot) is not None
+
+    def _deliver_to_slot_b(self, messages: list[list[int]]) -> bool:
+        """Sampler B's way out: nothing is sent for a slot with no font, or its
+        channel would be set up on the wrong sound."""
+        return self._slot_ready(TARGET_SAMPLER_B) and self._deliver_to_sampler(messages)
+
+    def _send_sampler_patch_mod(self, value: int, slot: str = TARGET_SAMPLER_A) -> None:
         """The Patch mod fader moved: the wheel's value, as CC 1 to the engine."""
-        self._deliver_to_sampler([[0xB0 | self._sampler_cfg.channel, 1, int(value)]])
+        message = [[0xB0 | self._sampler_cfg.channel_for(slot), 1, int(value)]]
+        if slot == TARGET_SAMPLER_B:
+            self._deliver_to_slot_b(message)
+        else:
+            self._deliver_to_sampler(message)
 
     def _refresh_sampler_fx(self, now: float) -> None:
         """Apply the UI's sampler effects: `Cc1Router` reads the route when its
         file was rewritten (one stat() per tick) and sends what changed. A
-        (re)started engine gets everything again."""
-        self._sampler_fx.refresh(now)
-        if self._fx_dirty and self._sampler_connected:
-            self._fx_dirty = False
-            self._sampler_fx_sender.forget()
-            self._sampler_fx.reassert()
-            self._voice_sent = None
-            self._tail_sent = None
+        (re)started engine gets everything again, and so does a slot that has
+        just become able to take it."""
+        for fx in self._slot_fx.values():
+            fx.router.refresh(now)
+            ready = self._slot_ready(fx.slot)
+            if ready and not fx.ready:
+                fx.dirty = True
+            fx.ready = ready
+            if fx.dirty and ready:
+                fx.dirty = False
+                fx.sender.forget()
+                fx.router.reassert()
+                fx.voice_sent = None
+                fx.tail_sent = None
         self._refresh_sampler_voice(now)
 
     def _refresh_sampler_voice(self, now: float) -> None:
-        """CC 7 = the Vol trim x the preset's Norm, as the UI worked it out.
-        One stat() per tick; the read only when the file was rewritten; a send
-        only when it differs from what the engine holds."""
+        """CC 7 = the Vol trim x the preset's Norm, as the UI worked it out, and
+        the preset's Tail, for each slot. One stat() per slot per tick; the read
+        only when the file was rewritten; a send only when it differs from what
+        the engine holds."""
         if now < self._next_voice_check:
             return
         self._next_voice_check = now + 0.05
-        path = sampler_fx.voice_path()
+        for fx in self._slot_fx.values():
+            self._refresh_slot_voice(fx)
+
+    def _refresh_slot_voice(self, fx: SlotFx) -> None:
+        path = sampler_fx.voice_path(fx.slot)
         try:
             st = path.stat()
             ident = (st.st_ino, st.st_mtime_ns)
         except OSError:
             ident = None
-        if ident != self._voice_ident:
-            self._voice_ident = ident
+        if ident != fx.voice_ident:
+            fx.voice_ident = ident
             data = read_json_dict(path) if ident is not None else {}
             cc, tail = data.get("cc7"), data.get("tail_tc")
-            self._voice_cc = cc if isinstance(cc, int) and not isinstance(cc, bool) and 0 <= cc <= 127 else None
-            self._tail_tc = tail if isinstance(tail, int) and not isinstance(tail, bool) and abs(tail) <= 2400 else None
-        channel = self._sampler_cfg.channel
-        if self._voice_cc is not None and self._voice_cc != self._voice_sent:
-            if self._deliver_to_sampler([[0xB0 | channel, 7, self._voice_cc]]):
-                self._voice_sent = self._voice_cc
-        if self._tail_tc is not None and self._tail_tc != self._tail_sent:
-            if self._deliver_to_sampler(sampler_fx.tail_messages(self._tail_tc, channel)):
-                self._tail_sent = self._tail_tc
+            fx.voice_cc = cc if isinstance(cc, int) and not isinstance(cc, bool) and 0 <= cc <= 127 else None
+            fx.tail_tc = tail if isinstance(tail, int) and not isinstance(tail, bool) and abs(tail) <= 2400 else None
+        channel = self._sampler_cfg.channel_for(fx.slot)
+        deliver = self._deliver_to_slot_b if fx.slot == TARGET_SAMPLER_B else self._deliver_to_sampler
+        if fx.voice_cc is not None and fx.voice_cc != fx.voice_sent:
+            if deliver([[0xB0 | channel, 7, fx.voice_cc]]):
+                fx.voice_sent = fx.voice_cc
+        if fx.tail_tc is not None and fx.tail_tc != fx.tail_sent:
+            if deliver(sampler_fx.tail_messages(fx.tail_tc, channel)):
+                fx.tail_sent = fx.tail_tc
 
-    def _preset_is_drum(self) -> bool:
-        return self._preset is not None and is_drum_kit(self._preset.bank)
+    def _preset_is_drum(self, slot: str) -> bool:
+        preset = self._slots[slot].preset
+        return preset is not None and is_drum_kit(preset.bank)
+
+    def _slot_offset(self, slot: str) -> int | None:
+        """The bank offset of the font a slot plays, as the engine's ready marker
+        lists it; None when the engine does not have that font, so nothing may be
+        requested of it (a miss silently plays the first font). Sampler A's font
+        is the engine's positional one: with no marker yet it is offset 0, as it
+        was before there was a marker to ask. Sampler B has a font only once the
+        marker says so."""
+        font = self._slots[slot].font
+        fonts = self._marker_fonts
+        if slot != TARGET_SAMPLER_B and fonts is None:
+            return 0
+        if font is None or fonts is None:
+            return None
+        return fonts.get(str(font))
+
+    def _slot_notes_off(self, slot: str, *, reset_expression: bool = False) -> None:
+        """End the notes on one slot's channel only: a preset change on one slot
+        must not cut the other's. The slot's swell forgets what it held."""
+        self._sampler_cfg.swell_for(slot).clear()
+        if not self._sampler_connected:
+            return
+        channel = self._sampler_cfg.channel_for(slot)
+        for msg in sampler_slot_notes_off_messages(channel, reset_expression=reset_expression):
+            try:
+                self._sampler_out.send_message(msg)
+            except Exception:
+                return
 
     def _refresh_preset(self) -> None:
-        """Follow the choice file: one stat() per reconnect check, the file is
-        read only when its mtime moved. Whether the preset is a drum kit moves
-        the swell; held notes end first, since their swell state is forgotten."""
-        stamp = engine_slots.choice_stamp()
-        if stamp == self._preset_stamp:
-            return
-        self._preset_stamp = stamp
-        effective = engine_slots.effective_soundfont()
-        self._preset = effective.preset
-        if effective.path != self._font:
-            self._font = effective.path
-            self._settle_until = self._clock() + SAMPLER_RESTART_SETTLE_S
-        self._preset_dirty = True
-        drum = self._preset_is_drum()
-        if drum == self._sampler_cfg.drum:
-            return
-        self._sampler_cfg = self._sampler_cfg.with_drum(drum)
-        self._sampler_all_notes_off(reset_expression=True)
-        self._sampler_cfg.swell.set_drum(drum)
+        """Follow the choice files: one stat() per file per reconnect check, a
+        file is read only when its mtime moved. Whether the preset is a drum kit
+        moves that slot's swell; its held notes end first, since their swell state
+        is forgotten. A font change is swapped in the engine for that slot only."""
+        for slot, state in self._slots.items():
+            stamp = engine_slots.choice_stamp(slot=slot)
+            if stamp == state.stamp:
+                continue
+            state.stamp = stamp
+            effective = engine_slots.effective_soundfont(slot=slot)
+            state.preset = effective.preset if effective else None
+            font = effective.path if effective else None
+            if font != state.font:
+                state.font = font
+                if font is None:
+                    # Emptied: its notes end and nothing more is sent to it. No
+                    # restart is implied, so the other slot is not held back.
+                    self._slot_notes_off(slot, reset_expression=True)
+                elif str(font) not in (self._marker_fonts or {}):
+                    # Not loaded yet: it is being swapped in (or the unit is
+                    # restarting). Only this slot waits; the other is not touched.
+                    # A font the marker lists is a program change, applied at once.
+                    state.settle_until = self._clock() + SAMPLER_RESTART_SETTLE_S
+            state.preset_dirty = True
+            drum = self._preset_is_drum(slot)
+            if drum == self._sampler_cfg.drum_for(slot):
+                continue
+            self._sampler_cfg = (
+                self._sampler_cfg.with_drum_b(drum) if slot == TARGET_SAMPLER_B
+                else self._sampler_cfg.with_drum(drum)
+            )
+            self._slot_notes_off(slot, reset_expression=True)
+            self._sampler_cfg.swell_for(slot).set_drum(drum)
 
     def _apply_preset(self) -> None:
         """Send bank select and program change when the engine just appeared or
-        the choice changed; otherwise nothing."""
-        if self._sampler_connected and self._clock() < self._settle_until:
-            self._preset_dirty = self._fx_dirty = self._expression_dirty = True
-        if not self._sampler_connected or not self._preset_dirty:
+        a choice changed; otherwise nothing."""
+        if not self._sampler_connected:
             return
-        if self._expression_dirty:
-            for msg in sampler_expression_reset_messages(self._sampler_cfg.channel):
+        for state in self._slots.values():
+            if self._clock() < state.settle_until:
+                state.preset_dirty = state.expression_dirty = True
+                self._slot_fx[state.slot].dirty = True
+            self._apply_slot_preset(state)
+
+    def _apply_slot_preset(self, state: SlotPreset) -> None:
+        if not self._sampler_connected or not state.preset_dirty:
+            return
+        offset = self._slot_offset(state.slot)
+        if offset is None:
+            return  # the engine has no such font (yet): ask again next poll
+        slot, channel = state.slot, self._sampler_cfg.channel_for(state.slot)
+        if state.expression_dirty:
+            for msg in sampler_expression_reset_messages(channel):
                 try:
                     self._sampler_out.send_message(msg)
                 except Exception as exc:
                     self._sampler_outage(f"send failed: {exc!r}")
                     return
-            self._sampler_cfg.swell.clear()
-            self._expression_dirty = False
-        if self._preset is not None:
-            for msg in sampler_preset_messages(
-                self._preset.bank, self._preset.program, self._sampler_cfg.channel
-            ):
+            self._sampler_cfg.swell_for(slot).clear()
+            state.expression_dirty = False
+        preset = state.preset
+        if preset is not None:
+            for msg in sampler_preset_messages(preset.bank, preset.program, channel, offset):
                 try:
                     self._sampler_out.send_message(msg)
                 except Exception as exc:
                     self._sampler_outage(f"send failed: {exc!r}")
                     return
-            print(f"Sampler preset: {self._preset.bank}:{self._preset.program} {self._preset.name}", flush=True)
-        self._preset_dirty = False
+            label = "Sampler" if slot == TARGET_SAMPLER_A else "Sampler B"
+            print(f"{label} preset: {preset.bank}:{preset.program} {preset.name}", flush=True)
+        state.preset_dirty = False
 
     def _release_binding(self, binding: SourceBinding) -> None:
         """End whatever a device is holding on its OLD target, before its next
@@ -844,13 +1076,24 @@ class PressureRemapDaemon:
             # Only this device's notes: another controller on the sampler keeps
             # what it is holding, and so does its swell.
             if self._sampler_connected:
-                for msg in self._sampler_cfg.swell.release_owner(binding.port_name, binding.channel):
+                offs = self._sampler_cfg.swell_for(binding.target).release_owner(
+                    binding.port_name, binding.channel
+                )
+                # Pedal up on the slot first when there is anything to end: a
+                # note-off while the pedal is down is held by it, and nothing
+                # would lift it once the leg is gone.
+                if offs:
+                    channel = self._sampler_cfg.channel_for(binding.target)
+                    offs = [[0xB0 | channel, CC_SUSTAIN, 0]] + offs
+                for msg in offs:
                     try:
                         self._sampler_out.send_message(msg)
                     except Exception:
                         break
             else:
-                self._sampler_cfg.swell.release_owner(binding.port_name, binding.channel)
+                self._sampler_cfg.swell_for(binding.target).release_owner(
+                    binding.port_name, binding.channel
+                )
             return
         for msg in binding.reset():
             self._send(msg)
@@ -864,38 +1107,48 @@ class PressureRemapDaemon:
                 self._send_to_surge(msg)
 
     def _rebind_changed_targets(self) -> None:
-        """Move only the devices whose target changed; the others keep their
-        open port, binding and held notes. The ports stay open: only the
-        callback's binding is swapped."""
-        for index, old in enumerate(self._bindings):
-            wants_sampler = is_sampler_source(
-                old.port_name, self._sampler_cfg, EXTRA_EXCLUSIONS
-            )
-            if wants_sampler == old.targets_sampler:
+        """Move only the devices whose targets changed, and within one, only
+        the legs that went away or are new: a leg that stays keeps its binding
+        and its held notes, and a leg that went away is released before its
+        device's next message can go anywhere else. The ports stay open: only
+        the callback's legs are swapped."""
+        for index, old_legs in enumerate(self._legs):
+            port = old_legs[0].port_name
+            wanted = route_targets(port, self._sampler_cfg, EXTRA_EXCLUSIONS)
+            if set(wanted) == {leg.target for leg in old_legs}:
                 continue
-            self._release_binding(old)
-            classification = classify_port(
-                old.port_name, override=override_for(old.port_name, MIDI_OVERRIDES)
-            )
-            new = self._make_binding(old.port_name, classification)
+            kept = {leg.target: leg for leg in old_legs if leg.target in wanted}
+            for leg in old_legs:
+                if leg.target not in wanted:
+                    self._release_binding(leg)
+                    leg.retired = True
+            classification = classify_port(port, override=override_for(port, MIDI_OVERRIDES))
+            new_legs = []
+            for target in wanted:
+                leg = kept.get(target)
+                if leg is None:
+                    leg = self._make_binding(port, classification, target)
+                    self._reset_surge_zone(leg)
+                new_legs.append(leg)
             midi_in = self._inputs[index]
             try:
                 midi_in.cancel_callback()
             except Exception:
                 pass
-            midi_in.set_callback(self._make_callback(new))
-            self._bindings[index] = new
-            self._reset_surge_zone(new)
+            midi_in.set_callback(self._make_callback(new_legs))
+            self._legs[index] = new_legs
+            self._bindings = [leg for legs in self._legs for leg in legs]
             print(
-                f"  Routed: {old.port_name}  → "
-                f"{'sampler' if new.targets_sampler else 'surge'}",
+                f"  Routed: {port}  → {' + '.join(wanted)}",
                 flush=True,
             )
 
     def _publish_devices(self, ports) -> None:
         """Tell the touch menu what is connected and where it goes. Written
         only when it changed, and never allowed to take the router down."""
-        bound = {b.port_name: b for b in self._bindings}
+        bound: dict[str, list[SourceBinding]] = {}
+        for leg in self._bindings:
+            bound.setdefault(leg.port_name, []).append(leg)
         rows = routable_devices(
             list(ports),
             bound,

@@ -79,7 +79,7 @@ _classify() {
             KIND=synced NAME="${1#.}" ;;
         ".local/share/Surge XT")
             KIND=synced NAME=SurgeXTUserDefaults.xml LIVE="$1/SurgeXTUserDefaults.xml" ;;
-        .patch_browser_device_volume.json|.patch_browser_brightness.json|.patch_browser_midi_routing.json|.patch_browser_sampler_soundfont|.patch_browser_engines_off)
+        .patch_browser_device_volume.json|.patch_browser_brightness.json|.patch_browser_midi_routing.json|.patch_browser_sampler_soundfont|.patch_browser_sampler_b_soundfont|.patch_browser_engines_off)
             KIND=device NAME="${1#.}" ;;
         /etc/mpe/mpe.env)
             KIND=device NAME=mpe.env ;;

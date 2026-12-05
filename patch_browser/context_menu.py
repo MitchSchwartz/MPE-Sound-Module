@@ -8,7 +8,7 @@ from typing import Literal
 from patch_browser.favorites_index import is_protected_qa_folder
 from patch_browser.patch_metadata import INSTRUMENT_DISPLAY_ORDER
 
-ContextKind = Literal["library_folder", "patch", "qa_folder"]
+ContextKind = Literal["library_folder", "patch", "qa_folder", "slot"]
 
 
 @dataclass(frozen=True)
@@ -27,6 +27,8 @@ def build_context_actions(
     qa_patch_count: int = 0,
 ) -> list[tuple[str, str]]:
     """Return (action_id, label) rows for the primary context menu."""
+    if target.kind == "slot":
+        return [("empty_slot", "Empty this slot")]
     if target.kind == "library_folder":
         return [
             ("add_all_qa", "Add folder to Quick Select"),

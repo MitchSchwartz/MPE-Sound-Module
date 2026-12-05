@@ -56,6 +56,12 @@ class NavSession:
             pass
         self.loaded_inner_segments = tuple(item.get("inner_segments") or ())
 
+    def clear_loaded(self) -> None:
+        """Nothing is loaded here any more (a slot emptied): no loaded row, no
+        selection."""
+        self.loaded_patch_info = None
+        self.detail_patch = None
+
     def open_on(self, item: dict) -> None:
         """Open on a row: its folder, with the row selected. How an engine's
         session starts (Surge's boot restore, the Sampler's first visit). Needs

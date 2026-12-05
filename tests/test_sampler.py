@@ -67,7 +67,7 @@ class SamplerConfigFromEnv(unittest.TestCase):
         self.assertEqual(cfg.sources, ("drum pad", "apc"))
 
     def test_channel_is_one_based_in_the_env_and_zero_based_inside(self):
-        self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "10"}).channel, 9)
+        self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "3"}).channel, 2)
         self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "1"}).channel, 0)
         self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "16"}).channel, 15)
 
@@ -95,18 +95,18 @@ class SamplerConfigFromEnv(unittest.TestCase):
 
 class IsSamplerSource(unittest.TestCase):
     def test_substring_match_is_case_insensitive(self):
-        self.assertTrue(mr.is_sampler_source("DRUM PAD MIDI 1", sampler_cfg(("drum pad",))))
+        self.assertTrue(mr.sampler_targets("DRUM PAD MIDI 1", sampler_cfg(("drum pad",))))
 
     def test_a_non_match_is_not_a_source(self):
-        self.assertFalse(mr.is_sampler_source(KEYS, sampler_cfg()))
+        self.assertFalse(mr.sampler_targets(KEYS, sampler_cfg()))
 
     def test_off_means_nothing_is_a_source_whatever_the_list_says(self):
-        self.assertFalse(mr.is_sampler_source(PADS, sampler_cfg(enabled=False)))
+        self.assertFalse(mr.sampler_targets(PADS, sampler_cfg(enabled=False)))
 
     def test_exclusion_beats_the_sampler_match(self):
-        self.assertFalse(mr.is_sampler_source(PADS, sampler_cfg(), ("drum",)))
+        self.assertFalse(mr.sampler_targets(PADS, sampler_cfg(), ("drum",)))
         # ... and the built-in exclusions, which no setting can lift.
-        self.assertFalse(mr.is_sampler_source("Midi Through:Midi Through Port-0 14:0",
+        self.assertFalse(mr.sampler_targets("Midi Through:Midi Through Port-0 14:0",
                                               sampler_cfg(("midi through",))))
 
 
@@ -139,7 +139,7 @@ class SelectPorts(unittest.TestCase):
 class SamplerBinding(unittest.TestCase):
     def test_a_sampler_source_gets_a_sampler_binding(self):
         b = sampler_binding()
-        self.assertEqual(b.target, mr.TARGET_SAMPLER)
+        self.assertEqual(b.target, mr.TARGET_SAMPLER_A)
         self.assertTrue(b.targets_sampler)
 
     def test_everything_else_still_targets_surge(self):
@@ -159,6 +159,11 @@ class SamplerBinding(unittest.TestCase):
                 raw = [status] + [rng.randrange(128) for _ in range(2)]
                 out = b.apply(list(raw), 0.9)
                 kind = status & 0xF0
+                if mr.is_preset_selection(raw):
+                    # Bank select and program change never reach a slot.
+                    self.assertEqual(out, [], raw)
+                    checked += 1
+                    continue
                 is_note_on = kind == 0x90 and raw[2] > 0
                 is_all_off = kind == 0xB0 and raw[1] == 123
                 self.assertEqual(out.count(raw), 1, raw)  # the bytes are untouched
@@ -192,7 +197,7 @@ class SamplerBinding(unittest.TestCase):
         for _ in range(200):  # an MPE-looking stream must not promote it
             b.apply([0xE1, 0, 70], 0.0)
             b.apply([0xE2, 0, 70], 0.0)
-        self.assertEqual(b.target, mr.TARGET_SAMPLER)
+        self.assertEqual(b.target, mr.TARGET_SAMPLER_A)
         self.assertFalse(b.was_promoted)
         self.assertEqual(b.reset(), [])
 
@@ -203,10 +208,11 @@ class SamplerBinding(unittest.TestCase):
             "note off": ([0x83, 36, 0], [0x89, 36, 0]),
             "cc": ([0xB0, 64, 127], [0xB9, 64, 127]),
             "pitch bend": ([0xEF, 1, 2], [0xE9, 1, 2]),
-            "program change": ([0xC1, 5], [0xC9, 5]),
         }
         for name, (raw, expected) in cases.items():
             self.assertEqual(b.apply(list(raw), 0.0), [expected], name)
+        # Not on the list: a controller's program change never reaches a slot.
+        self.assertEqual(b.apply([0xC1, 5], 0.0), [])
 
     def test_channel_rewrite_leaves_system_messages_alone(self):
         b = sampler_binding(channel=9)
@@ -287,7 +293,8 @@ class DaemonCase(unittest.TestCase):
         self.live_devices_file = tmp / "devices.state"
         self.ready_file = tmp / "sampler-ready"
         env = {"MPE_PEDAL_FADE_S": "3", "MPE_PEDAL_RELEASE_FADE_S": "0",
-               "MPE_SAMPLER_READY_FILE": str(self.ready_file)}
+               "MPE_SAMPLER_READY_FILE": str(self.ready_file),
+               "MPE_SAMPLER_CMD_FIFO": str(tmp / "sampler-cmd")}
         env.update(self.env)
         self.module = _load_daemon()
         fake_rtmidi = types.SimpleNamespace(MidiOut=FakeMidiOut)
@@ -680,7 +687,7 @@ class StartSamplerScript(unittest.TestCase):
         self._with_jack_ports()
         marker = self._marker_after()  # MPE_SAMPLER_WIRE=0 from run_script
         self.assertTrue(marker.exists(), "no marker with wiring off")
-        self.assertEqual(marker.read_text().strip(), str(self.sf2))
+        self.assertEqual(marker.read_text(), f"{self.sf2}\n")
 
     def test_the_script_never_waits_longer_than_the_ui_does(self):
         """P8: two deadlines for one fact. The UI's must not be the shorter."""

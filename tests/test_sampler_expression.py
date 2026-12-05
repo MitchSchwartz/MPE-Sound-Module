@@ -321,7 +321,7 @@ class RouterAppliesThePreset(RoutingDaemon):
         channel. Whatever the font env names and whatever preset is saved, the
         channel is the env's own."""
         names = ("", "FluidR3_GM.sf2", "/x/Drum Kit.sf2", "/x/drums.sf3", "/x/GM_Percussion.sf2", "/x/piano.sf2")
-        for env_channel, wanted in ((None, mr.DEFAULT_SAMPLER_CHANNEL), ("3", 2), ("10", 9), ("bogus", mr.DEFAULT_SAMPLER_CHANNEL)):
+        for env_channel, wanted in ((None, mr.DEFAULT_SAMPLER_CHANNEL), ("3", 2), ("10", mr.DEFAULT_SAMPLER_CHANNEL), ("bogus", mr.DEFAULT_SAMPLER_CHANNEL)):
             for name in names:
                 for bank, program in ((0, 0), (128, 0), (128, 40)):
                     self.pick(bank, program)
@@ -331,7 +331,7 @@ class RouterAppliesThePreset(RoutingDaemon):
                     self.assertEqual(mr.SamplerConfig.from_env(env).channel, wanted, (env, bank))
 
     def test_the_env_channel_still_overrides(self):
-        self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "10"}).channel, 9)
+        self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "3"}).channel, 2)
 
     def test_a_connecting_engine_is_sent_the_saved_preset_once(self):
         self.pick(8, 24)
@@ -801,7 +801,7 @@ class SendsAreDepthTimesLevel(unittest.TestCase):
 
 
 class RouterAppliesSamplerFx(DaemonCase):
-    env = {"MPE_SAMPLER": "1", "MPE_SAMPLER_SOURCES": "drum pad", "MPE_SAMPLER_CHANNEL": "10"}
+    env = {"MPE_SAMPLER": "1", "MPE_SAMPLER_SOURCES": "drum pad", "MPE_SAMPLER_CHANNEL": "3"}
 
     def setUp(self):
         self._files = tempfile.TemporaryDirectory()
@@ -837,19 +837,19 @@ class RouterAppliesSamplerFx(DaemonCase):
 
     def test_a_fresh_engine_is_told_dry_with_no_file_at_all(self):
         self.tick()
-        self.assertEqual(self.out.sent, mr.sampler_fx_messages(0, 0, 9))
+        self.assertEqual(self.out.sent, mr.sampler_fx_messages(0, 0, 2))
 
     def test_the_route_is_sent_as_depth_times_level_on_the_sampler_channel(self):
         self.tick()
         self.out.sent.clear()
         self.publish(levels=(1.0, 0.5), depth=0.5)
         self.tick()
-        self.assertEqual(self.out.sent, [[0xB9, 91, 64], [0xB9, 93, 32]])
+        self.assertEqual(self.out.sent, [[0xB2, 91, 64], [0xB2, 93, 32]])
 
     def test_an_effect_that_is_off_is_sent_zero(self):
         self.publish(mask=0b01, depth=1.0)
         self.tick()
-        self.assertEqual(self.out.sent[-2:], [[0xB9, 91, 127], [0xB9, 93, 0]])
+        self.assertEqual(self.out.sent[-2:], [[0xB2, 91, 127], [0xB2, 93, 0]])
 
     def test_an_unchanged_route_is_not_reread_or_resent(self):
         self.publish(depth=0.5)
@@ -874,7 +874,7 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.daemon._sampler_outage("engine restarted")
         self.connect_sampler()
         self.tick()
-        self.assertEqual(self.out.sent, [[0xB9, 91, 64], [0xB9, 93, 64]])
+        self.assertEqual(self.out.sent, [[0xB2, 91, 64], [0xB2, 93, 64]])
 
     def test_nothing_is_sent_without_a_sampler_and_it_is_all_sent_when_it_returns(self):
         self.daemon._sampler_outage("gone")
@@ -884,7 +884,7 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.assertEqual(self.out.sent, [])
         self.connect_sampler()
         self.tick()
-        self.assertEqual(self.out.sent, [[0xB9, 91, 64], [0xB9, 93, 64]])
+        self.assertEqual(self.out.sent, [[0xB2, 91, 64], [0xB2, 93, 64]])
 
     def test_the_depth_in_force_is_published_for_the_ui(self):
         self.publish(depth=0.25)
@@ -908,7 +908,7 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.tick()
         self.out.sent.clear()
         self.wheel(64)
-        self.assertEqual(self.out.sent, [[0xB9, 91, 64], [0xB9, 93, 32]])
+        self.assertEqual(self.out.sent, [[0xB2, 91, 64], [0xB2, 93, 32]])
         self.assertNotIn(1, [m[1] for m in self.out.sent], "CC 1 itself never reaches the engine")
 
     def test_in_patch_mod_mode_cc1_passes_through_on_the_sampler_channel(self):
@@ -916,7 +916,7 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.tick()
         self.out.sent.clear()
         self.wheel(64, channel=3)
-        self.assertIn([0xB9, 1, 64], self.out.sent)
+        self.assertIn([0xB2, 1, 64], self.out.sent)
         self.assertNotIn(91, [m[1] for m in self.out.sent])
 
     def test_the_patch_mod_fader_sends_cc1(self):
@@ -926,7 +926,7 @@ class RouterAppliesSamplerFx(DaemonCase):
         route.update(cc1="surge", mask=0, patch_mod=80, patch_mod_stamp="p1", patch_mod_at=1.0)
         atomic_write_json(self.route, route)
         self.tick()
-        self.assertIn([0xB9, 1, 80], self.out.sent)
+        self.assertIn([0xB2, 1, 80], self.out.sent)
 
     def test_a_restarted_engine_is_given_the_wheel_value_again(self):
         route = {"cc1": "surge", "mask": 0, "patch_mod": 80, "patch_mod_stamp": "p1", "patch_mod_at": 1.0}
@@ -936,7 +936,7 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.daemon._sampler_outage("engine restarted")
         self.connect_sampler()
         self.tick()
-        self.assertIn([0xB9, 1, 80], self.out.sent)
+        self.assertIn([0xB2, 1, 80], self.out.sent)
 
     def test_every_controller_shares_one_wheel(self):
         self.assertIs(self.daemon._make_binding(PADS, CLASSIC).wheel, self.daemon._sampler_fx)
@@ -946,7 +946,7 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.out.sent.clear()
         atomic_write_json(self.voice, {"cc7": 50})
         self.tick()
-        self.assertEqual(self.out.sent, [[0xB9, 7, 50]])
+        self.assertEqual(self.out.sent, [[0xB2, 7, 50]])
         self.out.sent.clear()
         self.tick()
         self.assertEqual(self.out.sent, [], "unchanged: not sent again")
@@ -962,7 +962,7 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.daemon._sampler_outage("engine restarted")
         self.connect_sampler()
         self.tick()
-        self.assertIn([0xB9, 7, 70], self.out.sent)
+        self.assertIn([0xB2, 7, 70], self.out.sent)
 
     def test_the_tail_is_sent_as_a_soundfont_nrpn_on_decay_and_release(self):
         self.tick()
@@ -970,7 +970,7 @@ class RouterAppliesSamplerFx(DaemonCase):
         atomic_write_json(self.voice, {"cc7": 100, "tail_tc": 1200})  # 2x
         self.tick()
         self.assertEqual([m for m in self.out.sent if m[1] != 7][:6], [
-            [0xB9, 101, 127], [0xB9, 100, 127], [0xB9, 38, 88], [0xB9, 99, 120], [0xB9, 98, 36], [0xB9, 6, 68]])
+            [0xB2, 101, 127], [0xB2, 100, 127], [0xB2, 38, 88], [0xB2, 99, 120], [0xB2, 98, 36], [0xB2, 6, 68]])
         self.assertEqual([m[2] for m in self.out.sent if m[1] == 98], [36, 38])
         self.out.sent.clear()
         self.tick()

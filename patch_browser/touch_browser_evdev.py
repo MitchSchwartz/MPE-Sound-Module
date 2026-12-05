@@ -56,6 +56,7 @@ class TouchBrowserEvdevMixin:
         if self._toast_action_touch(kind, pos):
             return
         if kind == "down":
+            self._engine_slot_pointer_down(pos)
             self._touch_list_capture = False
             self._touch_browse_capture = False
             self._az_rail_capture = False
@@ -83,6 +84,7 @@ class TouchBrowserEvdevMixin:
             elif self.left_nav_mode != LeftNavMode.ALL_PATCHES:
                 self._handle_mixer_down(pos)
         elif kind == "motion":
+            self._engine_slot_pointer_move(pos)
             if self._handle_az_rail_touch("motion", pos):
                 return
             if self._handle_jump_strip_touch("motion", pos):
@@ -98,6 +100,7 @@ class TouchBrowserEvdevMixin:
             elif self.left_nav_mode != LeftNavMode.ALL_PATCHES:
                 self._handle_mixer_motion(pos)
         elif kind == "up":
+            self._engine_slot_pointer_up()
             was_mixer = self._dragging_mixer_id is not None
             if was_mixer:
                 if self._mixer_drag_moved:

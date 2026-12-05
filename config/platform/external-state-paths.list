@@ -37,6 +37,7 @@ surge-cli-calibration.log
 .patch_browser_sampler_preset_fx.json
 .patch_browser_sampler_preset_hold.json
 .patch_browser_sampler_preset_norm.json
+.patch_browser_sampler_b_soundfont
 .patch_browser_sampler_soundfont
 .patch_browser_ui.json
 .patch_browser_volume.json

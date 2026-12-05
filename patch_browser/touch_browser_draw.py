@@ -849,8 +849,8 @@ class TouchBrowserDrawMixin:
                 pygame.draw.rect(self.screen, self.theme.surface_alt, row_rect, border_radius=8)
 
             text_color = self.theme.text if is_highlight or is_loaded else self.theme.muted
-            if entry["kind"] == "patch" and entry["patch"].get("missing"):
-                text_color = self.theme.muted  # greyed: nothing to load
+            if entry["kind"] == "patch" and (entry["patch"].get("missing") or entry.get("blocked")):
+                text_color = self.theme.muted  # greyed: nothing to load, or no room for it
             name_max_w = max(1, row_rect.w - 28)
             if entry["kind"] == "folder":
                 clipped = ellipsize_text(self.font_md, entry["label"], name_max_w)
@@ -861,6 +861,8 @@ class TouchBrowserDrawMixin:
                 patch = entry["patch"]
                 if patch.get("missing"):
                     subtitle = "Missing - hold to remove"
+                elif entry.get("blocked"):
+                    subtitle = entry["blocked"]
                 elif entry.get("sectioned"):
                     # Under a section header the instrument line would repeat
                     # the header (Mitch, 2026-10-13): the name alone, centred

@@ -18,13 +18,17 @@ import pygame
 from patch_browser import engine_slots as slots
 from patch_browser import engine_switch
 from patch_browser import midi_routing
+from patch_browser.context_menu import ContextTarget
 from patch_browser.engine_provider import LoadWatch, ToggleResult
 from patch_browser.geometry import Rect
 from patch_browser.touch_ui_constants import (
+    LONG_PRESS_S,
     LOOPER_HUD_MIN_W,
     LOOPER_HUD_TITLE_GAP,
+    TAP_MOVE_THRESHOLD_PX,
 )
-from patch_browser.ui_text import wrap_text_lines
+from patch_browser.touch_ui_enums import Screen
+from patch_browser.ui_text import ellipsize_text
 
 ACTIVE_BG = (0x2A, 0x13, 0x40)
 ACTIVE_EDGE = (0xA4, 0x3B, 0xE6)
@@ -48,6 +52,8 @@ class TouchBrowserEngineSlotsMixin:
         self.engine_toggle_rects: dict[str, Rect] = {}
         #: (what is loading, deadline) while an engine loads what a tap asked for.
         self._engine_load: tuple[LoadWatch, float] | None = None
+        #: A finger down on a slot tab, until it is lifted (see `_tick_engine_slot_press`).
+        self._engine_slot_press: dict | None = None
 
     # --- state -------------------------------------------------------------
 
@@ -185,10 +191,12 @@ class TouchBrowserEngineSlotsMixin:
                 )
             inner_w = max(1, rect.w - SLOT_PAD_X * 2)
             title_color = self.theme.text if active else self.theme.muted
-            title = wrap_text_lines(self.font_md, slot.title, inner_w, max_lines=1)[0]
+            # Cut with an ellipsis: word-wrapping to one line kept only the words
+            # that fit ("Bass" for "Bass Ocarina") and gave no sign of the rest.
+            title = ellipsize_text(self.font_md, slot.title, inner_w)
             title_surf = self.font_md.render(title, True, title_color)
             self.screen.blit(title_surf, (rect.x + SLOT_PAD_X, rect.y + 1))
-            sub = wrap_text_lines(self.font_xs, slot.subtitle, inner_w, max_lines=1)[0]
+            sub = self._slot_line_text(slot, inner_w)
             self.screen.blit(
                 self.font_xs.render(sub, True, self.theme.muted),
                 (rect.x + SLOT_PAD_X, rect.y + rect.h - self.font_xs.get_height() - 1),
@@ -197,7 +205,37 @@ class TouchBrowserEngineSlotsMixin:
             if title_surf.get_width() + label.get_width() + SLOT_PAD_X * 3 <= rect.w:
                 self.screen.blit(label, (rect.right - SLOT_PAD_X - label.get_width(), rect.y + 3))
 
+    def _slot_line_text(self, slot: slots.Slot, inner_w: int) -> str:
+        """The small line. When it ends with the controllers it is shortened from
+        the front part, so the controllers, which the line opens the routing
+        sheet for, are the last thing to be cut."""
+        ctl = slot.controllers
+        if not ctl or not slot.subtitle.endswith(ctl):
+            return ellipsize_text(self.font_xs, slot.subtitle, inner_w)
+        detail = slot.subtitle[: len(slot.subtitle) - len(ctl)].rstrip(" \u00b7")
+        tail = f" \u00b7 {ctl}" if detail else ctl
+        room = inner_w - self.font_xs.size(tail)[0]
+        if not detail or room < 24:
+            return ellipsize_text(self.font_xs, ctl, inner_w)
+        return ellipsize_text(self.font_xs, detail, room) + tail
+
     # --- taps ------------------------------------------------------------------
+
+    def _slot_controller_rect(self, engine: str) -> Rect | None:
+        """The controller line of a tab: its lower part, below the title."""
+        rect = self.engine_slot_rects.get(engine)
+        if rect is None:
+            return None
+        top = rect.y + self.font_md.get_height() + 2
+        return Rect(rect.x, top, rect.w, rect.bottom - top)
+
+    def _controller_line_hit(self, engine: str, pos: tuple[int, int]) -> bool:
+        """On the active tab only, and only while the line names controllers."""
+        if engine != self.active_engine:
+            return False
+        slot = next((s for s in self._engine_slot_list if s.engine == engine), None)
+        line = self._slot_controller_rect(engine)
+        return bool(slot and slot.controllers and line is not None and line.contains(*pos))
 
     def _engine_slot_hit(self, pos: tuple[int, int]) -> str | None:
         for engine, rect in self.engine_slot_rects.items():
@@ -208,10 +246,56 @@ class TouchBrowserEngineSlotsMixin:
     def _engine_slot_tap(self, pos: tuple[int, int]) -> bool:
         """True when the tap landed on a slot (and was handled)."""
         engine = self._engine_slot_hit(pos)
+        press, self._engine_slot_press = self._engine_slot_press, None
         if engine is None:
             return False
+        if press is not None and press["fired"]:
+            return True  # the finger that opened the slot's menu, lifted late: not a tab tap
+        if self._controller_line_hit(engine, pos):
+            self._open_midi_routing_modal(from_browser=True)
+            return True
         self._set_active_engine(engine)
         return True
+
+    # --- long-press on a tab -----------------------------------------------------
+
+    def _engine_slot_pointer_down(self, pos: tuple[int, int]) -> None:
+        engine = self._engine_slot_hit(pos)
+        self._engine_slot_press = None if engine is None else {
+            "engine": engine, "started": time.time(), "origin": pos, "fired": False, "released": False,
+        }
+
+    def _engine_slot_pointer_move(self, pos: tuple[int, int]) -> None:
+        press = self._engine_slot_press
+        if press is not None and not press["fired"]:
+            if self._pointer_move_distance(press["origin"], pos) > TAP_MOVE_THRESHOLD_PX:
+                self._engine_slot_press = None
+
+    def _engine_slot_pointer_up(self) -> None:
+        if self._engine_slot_press is not None:
+            self._engine_slot_press["released"] = True
+
+    def _tick_engine_slot_press(self) -> None:
+        """A tab held for LONG_PRESS_S opens its menu, if its provider has one
+        (`empty_slot`: Sampler B). Any other tab stays a plain tab press."""
+        press = self._engine_slot_press
+        if press is None or press["fired"] or press["released"] or self.screen_state != Screen.BROWSER:
+            return
+        if time.time() - press["started"] < LONG_PRESS_S:
+            return
+        if not hasattr(self.providers.get(press["engine"]), "empty_slot"):
+            return
+        press["fired"] = True
+        self._open_context_menu(ContextTarget(kind="slot", category=press["engine"]))
+
+    def _slot_menu_title(self, engine: str) -> str:
+        slot = next((s for s in self._engine_slot_list if s.engine == engine), None)
+        return slot.label.capitalize() if slot else "Slot"
+
+    def _run_slot_action(self, action_id: str, engine: str) -> None:
+        if action_id == "empty_slot":
+            self._show_toggle(self.providers[engine].empty_slot())
+        self._close_context_menu()
 
     # --- engine switches (Settings) -----------------------------------------------
 
