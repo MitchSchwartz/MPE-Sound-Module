@@ -115,6 +115,8 @@ class SamplerConfig:
     #: the engine) or the overall effect depth exactly as on Surge. None: CC 1
     #: reaches the engine untouched.
     wheel: object = field(default=None, compare=False, repr=False)
+    #: Sampler B's own wheel router: its own Patch mod / Effect switch.
+    wheel_b: object = field(default=None, compare=False, repr=False)
     routes: Mapping[str, tuple[str, ...]] = field(default_factory=dict, compare=False)
     #: One swell tracker for every controller on the sampler. `replace` copies
     #: the reference, so the daemon's updated configs all share it.
@@ -138,6 +140,13 @@ class SamplerConfig:
 
     def with_wheel(self, wheel) -> "SamplerConfig":
         return replace(self, wheel=wheel)
+
+    def with_wheel_b(self, wheel) -> "SamplerConfig":
+        return replace(self, wheel_b=wheel)
+
+    def wheel_for(self, slot: str):
+        """The mod-wheel router of a slot (`slot` is a sampler target)."""
+        return self.wheel_b if slot == TARGET_SAMPLER_B else self.wheel
 
     def with_drum(self, drum: bool) -> "SamplerConfig":
         return replace(self, drum=drum)
@@ -663,16 +672,12 @@ def bind_source(
     if target is None:
         target = route_targets(port_name, sampler, extra_exclusions)[0]
     if target in SAMPLER_TARGETS:
-        # Only Sampler A has the mod-wheel router and the drum flag so far;
-        # Sampler B's per-slot FX and voice come later, so B's wheel is the
-        # controller's own CC 1.
-        is_a = target == TARGET_SAMPLER_A
         binding = SourceBinding(
             port_name=port_name,
             kind=KIND_SAMPLER,
             target=target,
             channel=sampler.channel_for(target),
-            wheel=sampler.wheel if is_a else None,
+            wheel=sampler.wheel_for(target),
             _swell=sampler.swell_for(target),
         )
         binding.set_sampler_drum(sampler.drum_for(target))

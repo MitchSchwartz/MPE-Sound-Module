@@ -158,6 +158,28 @@ class SlotPreset:
         self.expression_dirty = True
 
 
+class SlotFx:
+    """What the router tracks for one Sampler slot's effects and level: its wheel
+    router and effect sender, and the level (CC 7) and tail the UI published for
+    its preset, with what the engine was last sent."""
+
+    def __init__(self, slot: str, sender, router) -> None:
+        self.slot = slot
+        self.sender = sender
+        self.router = router
+        #: The effects, level and tail must be sent again (an engine that just
+        #: appeared holds its own defaults).
+        self.dirty = True
+        #: The slot was able to take sends at the last check: a slot that
+        #: becomes able (its font arrives) is sent everything.
+        self.ready = False
+        self.voice_ident: tuple | None = None
+        self.voice_cc: int | None = None
+        self.voice_sent: int | None = None
+        self.tail_tc: int | None = None
+        self.tail_sent: int | None = None
+
+
 def _slot_attr(name: str):
     """Sampler A's `SlotPreset` field as a daemon attribute: what the daemon
     called these before there were two slots."""
@@ -170,6 +192,20 @@ def _slot_attr(name: str):
 class PressureRemapDaemon:
     _preset_dirty = _slot_attr("preset_dirty")
     _settle_until = _slot_attr("settle_until")
+
+    @property
+    def _fx_dirty(self) -> bool:
+        return self._slot_fx[TARGET_SAMPLER_A].dirty
+
+    @_fx_dirty.setter
+    def _fx_dirty(self, value: bool) -> None:
+        for fx in self._slot_fx.values():
+            fx.dirty = value
+
+    @property
+    def _sampler_fx(self):
+        """Sampler A's wheel router."""
+        return self._slot_fx[TARGET_SAMPLER_A].router
 
     def __init__(self) -> None:
         self._floor = PatchPressureStore.read_live_floor()
@@ -236,29 +272,29 @@ class PressureRemapDaemon:
         # port name does not change -- but start-sampler.sh rewrites the marker.
         self._sampler_ready_mtime: float | None = None
         self._sampler_warned = False
-        # The sampler's effects: the UI's route (sampler_fx.py), applied by the
+        # Each slot's effects: the UI's route (sampler_fx.py), applied by the
         # router that applies Surge's (fx_policy.Cc1Router), sending CC 91 / 93
-        # instead of UDP. Re-asserted whenever the engine's port appears or its
-        # channel changes (a restarted engine is back on its own defaults).
-        self._sampler_fx_sender = SamplerFxSender(
-            self._deliver_to_sampler, lambda: self._sampler_cfg.channel
+        # instead of UDP, on the slot's own channel. Re-asserted whenever the
+        # engine's port appears or the slot's channel changes (a restarted engine
+        # is back on its own defaults). Each slot has its own route, levels and
+        # voice files, its own wheel router and its own sender.
+        self._slot_fx = {}
+        for slot in SAMPLER_TARGETS:
+            deliver = self._deliver_to_sampler if slot == TARGET_SAMPLER_A else self._deliver_to_slot_b
+            sender = SamplerFxSender(deliver, lambda slot=slot: self._sampler_cfg.channel_for(slot))
+            router = Cc1Router(
+                sender=sender,
+                route_path=sampler_fx.fx_route_path(slot),
+                levels_path=sampler_fx.fx_levels_path(slot),
+                on_patch_mod=lambda value, slot=slot: self._send_sampler_patch_mod(value, slot),
+            )
+            self._slot_fx[slot] = SlotFx(slot, sender, router)
+        # One wheel router per slot, shared by every controller on that slot.
+        self._sampler_cfg = (
+            self._sampler_cfg
+            .with_wheel(self._slot_fx[TARGET_SAMPLER_A].router)
+            .with_wheel_b(self._slot_fx[TARGET_SAMPLER_B].router)
         )
-        self._sampler_fx = Cc1Router(
-            sender=self._sampler_fx_sender,
-            route_path=sampler_fx.fx_route_path(),
-            levels_path=sampler_fx.fx_levels_path(),
-            on_patch_mod=self._send_sampler_patch_mod,
-        )
-        # The one wheel router for every controller on the sampler.
-        self._sampler_cfg = self._sampler_cfg.with_wheel(self._sampler_fx)
-        self._fx_dirty = True
-        # The level the UI published (Vol trim x Norm as one CC 7) and what the
-        # engine was last sent; None sent = send it again.
-        self._voice_ident: tuple | None = None
-        self._voice_cc: int | None = None
-        self._voice_sent: int | None = None
-        self._tail_tc: int | None = None
-        self._tail_sent: int | None = None
         self._next_voice_check = 0.0
 
     @property
@@ -807,49 +843,77 @@ class PressureRemapDaemon:
                 return False
         return True
 
-    def _send_sampler_patch_mod(self, value: int) -> None:
+    def _slot_ready(self, slot: str) -> bool:
+        """The engine is up and can be told about this slot. Sampler A always
+        can; Sampler B only when the engine has its font."""
+        if not self._sampler_connected:
+            return False
+        return slot != TARGET_SAMPLER_B or self._slot_offset(slot) is not None
+
+    def _deliver_to_slot_b(self, messages: list[list[int]]) -> bool:
+        """Sampler B's way out: nothing is sent for a slot with no font, or its
+        channel would be set up on the wrong sound."""
+        return self._slot_ready(TARGET_SAMPLER_B) and self._deliver_to_sampler(messages)
+
+    def _send_sampler_patch_mod(self, value: int, slot: str = TARGET_SAMPLER_A) -> None:
         """The Patch mod fader moved: the wheel's value, as CC 1 to the engine."""
-        self._deliver_to_sampler([[0xB0 | self._sampler_cfg.channel, 1, int(value)]])
+        message = [[0xB0 | self._sampler_cfg.channel_for(slot), 1, int(value)]]
+        if slot == TARGET_SAMPLER_B:
+            self._deliver_to_slot_b(message)
+        else:
+            self._deliver_to_sampler(message)
 
     def _refresh_sampler_fx(self, now: float) -> None:
         """Apply the UI's sampler effects: `Cc1Router` reads the route when its
         file was rewritten (one stat() per tick) and sends what changed. A
-        (re)started engine gets everything again."""
-        self._sampler_fx.refresh(now)
-        if self._fx_dirty and self._sampler_connected:
-            self._fx_dirty = False
-            self._sampler_fx_sender.forget()
-            self._sampler_fx.reassert()
-            self._voice_sent = None
-            self._tail_sent = None
+        (re)started engine gets everything again, and so does a slot that has
+        just become able to take it."""
+        for fx in self._slot_fx.values():
+            fx.router.refresh(now)
+            ready = self._slot_ready(fx.slot)
+            if ready and not fx.ready:
+                fx.dirty = True
+            fx.ready = ready
+            if fx.dirty and ready:
+                fx.dirty = False
+                fx.sender.forget()
+                fx.router.reassert()
+                fx.voice_sent = None
+                fx.tail_sent = None
         self._refresh_sampler_voice(now)
 
     def _refresh_sampler_voice(self, now: float) -> None:
-        """CC 7 = the Vol trim x the preset's Norm, as the UI worked it out.
-        One stat() per tick; the read only when the file was rewritten; a send
-        only when it differs from what the engine holds."""
+        """CC 7 = the Vol trim x the preset's Norm, as the UI worked it out, and
+        the preset's Tail, for each slot. One stat() per slot per tick; the read
+        only when the file was rewritten; a send only when it differs from what
+        the engine holds."""
         if now < self._next_voice_check:
             return
         self._next_voice_check = now + 0.05
-        path = sampler_fx.voice_path()
+        for fx in self._slot_fx.values():
+            self._refresh_slot_voice(fx)
+
+    def _refresh_slot_voice(self, fx: SlotFx) -> None:
+        path = sampler_fx.voice_path(fx.slot)
         try:
             st = path.stat()
             ident = (st.st_ino, st.st_mtime_ns)
         except OSError:
             ident = None
-        if ident != self._voice_ident:
-            self._voice_ident = ident
+        if ident != fx.voice_ident:
+            fx.voice_ident = ident
             data = read_json_dict(path) if ident is not None else {}
             cc, tail = data.get("cc7"), data.get("tail_tc")
-            self._voice_cc = cc if isinstance(cc, int) and not isinstance(cc, bool) and 0 <= cc <= 127 else None
-            self._tail_tc = tail if isinstance(tail, int) and not isinstance(tail, bool) and abs(tail) <= 2400 else None
-        channel = self._sampler_cfg.channel
-        if self._voice_cc is not None and self._voice_cc != self._voice_sent:
-            if self._deliver_to_sampler([[0xB0 | channel, 7, self._voice_cc]]):
-                self._voice_sent = self._voice_cc
-        if self._tail_tc is not None and self._tail_tc != self._tail_sent:
-            if self._deliver_to_sampler(sampler_fx.tail_messages(self._tail_tc, channel)):
-                self._tail_sent = self._tail_tc
+            fx.voice_cc = cc if isinstance(cc, int) and not isinstance(cc, bool) and 0 <= cc <= 127 else None
+            fx.tail_tc = tail if isinstance(tail, int) and not isinstance(tail, bool) and abs(tail) <= 2400 else None
+        channel = self._sampler_cfg.channel_for(fx.slot)
+        deliver = self._deliver_to_slot_b if fx.slot == TARGET_SAMPLER_B else self._deliver_to_sampler
+        if fx.voice_cc is not None and fx.voice_cc != fx.voice_sent:
+            if deliver([[0xB0 | channel, 7, fx.voice_cc]]):
+                fx.voice_sent = fx.voice_cc
+        if fx.tail_tc is not None and fx.tail_tc != fx.tail_sent:
+            if deliver(sampler_fx.tail_messages(fx.tail_tc, channel)):
+                fx.tail_sent = fx.tail_tc
 
     def _preset_is_drum(self, slot: str) -> bool:
         preset = self._slots[slot].preset
