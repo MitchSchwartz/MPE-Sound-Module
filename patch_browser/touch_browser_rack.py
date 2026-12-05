@@ -414,5 +414,7 @@ class TouchBrowserRackMixin:
         plus = self.font_md.render("+", True, self.theme.muted)
         self.screen.blit(plus, (rect.x + (rect.w - plus.get_width()) // 2, rect.centery - plus.get_height()))
         text = PLUS_LABELS.get(self._rack_slots.add, "Add Sampler")
+        if not any(e in slots.SAMPLER_ENGINES for e in self._rack_slots.engines):
+            text = PLUS_LABELS[slots.ADD_SAMPLER_ON]  # neither slot exists: add "the Sampler", not "A"
         label = self.font_xs.render(ellipsize_text(self.font_xs, text, rect.w - 8), True, self.theme.muted)
         self.screen.blit(label, (rect.x + (rect.w - label.get_width()) // 2, rect.centery + 4))

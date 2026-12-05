@@ -123,6 +123,17 @@ class PlusAddsASlot(_AddRemove):
         self.settle(b)
         self.assertEqual(b._rack_slots.engines, ("surge", "sampler", "sampler_b"))
 
+    def test_the_plus_label_says_add_sampler_when_both_slots_are_empty(self):
+        self.empty_a()
+        b = self.rack(2)
+        self.assertEqual(b._rack_slots, es.RackSlots(("surge",), es.ADD_SAMPLER_A))
+        seen = []
+        real = b.font_xs.render
+        with mock.patch.object(b.font_xs, "render", side_effect=lambda t, *a, **k: seen.append(t) or real(t, *a, **k)):
+            b._draw_browser()
+        self.assertIn("Add Sampler", seen)
+        self.assertNotIn("Add A", seen)
+
     def test_the_plus_label_says_add_a_when_a_is_empty(self):
         self.give_b_a_preset()
         self.empty_a()
