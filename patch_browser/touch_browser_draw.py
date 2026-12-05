@@ -1100,7 +1100,8 @@ class TouchBrowserDrawMixin:
         self.screen.fill(self.theme.bg)
         self._draw_status_bar()
         if self.home_view == VIEW_RACK:
-            return  # the Rack draws nothing under its top bar yet
+            self._draw_rack()
+            return
         self._draw_browse_filter_pane()
 
         if self.left_nav_collapsed:

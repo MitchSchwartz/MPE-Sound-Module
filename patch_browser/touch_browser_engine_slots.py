@@ -95,6 +95,8 @@ class TouchBrowserEngineSlotsMixin:
         for switch in self.switches.values():
             switch.refresh(live)
         old = [(s.title, s.subtitle) for s in self._engine_slot_list]
+        rack_before = self._rack_slots
+        self._rack_slots = slots.rack_slots(providers, live)
         for provider in providers:
             provider.refresh(live)
         self._engine_slot_list = slots.build_slots(providers, live, hint)
@@ -105,6 +107,8 @@ class TouchBrowserEngineSlotsMixin:
         # change. With more, slot text sets the slot widths, so it relays out.
         if relayout and old != new and (len(old) != len(new) or len(new) > 1):
             self._layout()
+        elif relayout and self.home_view == VIEW_RACK and (rack_before != self._rack_slots or old != new):
+            self._layout()  # the Rack's cards follow the slots in use and their text
 
     def _set_active_engine(self, engine: str) -> None:
         """The play screen and the navigator follow the engine: the tab's own

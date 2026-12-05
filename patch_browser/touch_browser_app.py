@@ -59,6 +59,7 @@ from patch_browser.touch_browser_surge_audio_modal import TouchBrowserSurgeAudio
 from patch_browser.touch_browser_midi_routing_modal import TouchBrowserMidiRoutingModalMixin
 from patch_browser.touch_browser_engine_slots import TouchBrowserEngineSlotsMixin
 from patch_browser.rack_home import RackHomeMixin
+from patch_browser.touch_browser_rack import TouchBrowserRackMixin
 from patch_browser.touch_browser_midi_sync_modal import TouchBrowserMidiSyncModalMixin
 from patch_browser.touch_browser_wifi_modal import TouchBrowserWifiModalMixin
 from patch_browser.touch_ui_constants import TAP_MOVE_THRESHOLD_PX
@@ -80,6 +81,7 @@ from patch_browser.ui_theme import DEFAULT_ACCENT_RGB, THEME_VIEW_COLORS, THEME_
 class TouchPatchBrowser(
     NavSessionsMixin,
     RackHomeMixin,
+    TouchBrowserRackMixin,
     TerminalMixin,
     TouchBrowserEvdevMixin,
     TouchBrowserPrefsMixin,
@@ -134,6 +136,7 @@ class TouchPatchBrowser(
             pygame.display.set_caption("Pi-Surge-MPE Touch Browser")
         self._init_nav_sessions()
         self._init_rack_home()
+        self._init_rack()
         self.width, self.height = self.screen.get_size()
         self._screen_recorder = ScreenRecorder.from_env()
         self._recorder_reload_requested = False

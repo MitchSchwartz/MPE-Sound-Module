@@ -12,6 +12,7 @@ always the Patch screen and nothing here draws or takes a touch.
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 
 from patch_browser.geometry import Rect
 from patch_browser.touch_ui_enums import Screen
@@ -63,3 +64,54 @@ class RackHomeMixin:
         self.home_view = VIEW_RACK
         self._layout()
 
+
+# --- Rack geometry (800x480; pure, so the layout is tested without a browser) ---
+
+RACK_GAP = 8
+PLUS_W = 104
+CARD_PAD = 8
+EXPAND_W = 44
+EXPAND_H = 40
+CHIP_H = 40
+PATCH_BTN_H = 46
+SCENES_W = 150  # release 3's Scenes button; the Rack bar keeps the place, empty
+MIN_TARGET = 40
+
+
+@dataclass(frozen=True)
+class RackCard:
+    """One slot's card and the targets in it. `fader_rect` is the area under
+    the chip, left empty here. `expand_rect` is reserved at the card's top
+    right (the name block stops short of it) and takes no tap yet."""
+
+    engine: str
+    rect: Rect
+    name_rect: Rect
+    chip_rect: Rect
+    expand_rect: Rect
+    fader_rect: Rect
+    patch_rect: Rect
+
+
+def rack_columns(content: Rect, cards: int, plus: bool) -> tuple[list[Rect], Rect | None]:
+    """`cards` cards sharing the width, then the "+" column when a slot can be
+    added. The master volume is not a column: it opens from the top bar."""
+    plus_rect = Rect(content.right - PLUS_W, content.y, PLUS_W, content.h) if plus else None
+    right = (plus_rect.x - RACK_GAP) if plus_rect is not None else content.right
+    count = max(1, cards)
+    each = (right - content.x - RACK_GAP * (count - 1)) // count
+    rects = [Rect(content.x + i * (each + RACK_GAP), content.y, each, content.h) for i in range(cards)]
+    if rects:  # the pixels the division left over go to the last card
+        rects[-1] = Rect(rects[-1].x, rects[-1].y, right - rects[-1].x, content.h)
+    return rects, plus_rect
+
+
+def card_parts(engine: str, card: Rect, header_h: int) -> RackCard:
+    """The targets inside one card, from its top: the name block, the chip
+    (CHIP_H tall), the faders' area, then "Patch ›" across the bottom."""
+    chip = Rect(card.x + CARD_PAD, card.y + header_h, card.w - CARD_PAD * 2, CHIP_H)
+    patch = Rect(card.x + CARD_PAD, card.bottom - CARD_PAD - PATCH_BTN_H, card.w - CARD_PAD * 2, PATCH_BTN_H)
+    expand = Rect(card.right - CARD_PAD - EXPAND_W, card.y + 6, EXPAND_W, EXPAND_H)
+    name = Rect(card.x, card.y, expand.x - card.x, header_h)
+    faders = Rect(chip.x, chip.bottom + CARD_PAD, chip.w, max(0, patch.y - CARD_PAD - (chip.bottom + CARD_PAD)))
+    return RackCard(engine, card, name, chip, expand, faders, patch)

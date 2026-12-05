@@ -55,7 +55,7 @@ from patch_browser.touch_ui_constants import (
     STATUS_SETTINGS_BTN_W,
 )
 from patch_browser.audio_profile import header_badge_label
-from patch_browser.rack_home import RACK_BACK_GAP, RACK_BACK_W, RACK_TITLE, VIEW_PATCH, VIEW_RACK
+from patch_browser.rack_home import RACK_BACK_GAP, RACK_BACK_W, RACK_TITLE, SCENES_W, VIEW_PATCH, VIEW_RACK
 from patch_browser.audio_engine import engine_hud_label, engine_hud_should_show
 from patch_browser.all_patches_index import AZ_RAIL_LETTERS
 from patch_browser.touch_ui_enums import LeftNavMode, Screen, audio_profile_display
@@ -214,6 +214,24 @@ class TouchBrowserLayoutMixin:
             right_cursor = hud_left - STATUS_BAR_ITEM_GAP
         else:
             self.looper_hud_rect = Rect(right_cursor, self.status_rect.y + 10, 0, 0)
+        self.scenes_btn_rect = Rect(0, 0, 0, 0)
+        if self.home_view == VIEW_RACK:
+            # Release 3's Scenes button keeps its place left of the Looper tab:
+            # nothing is drawn there and it takes no tap. The HUD gives up the width.
+            self.scenes_btn_rect = Rect(
+                self.looper_hud_rect.x, self.status_rect.y + 2, SCENES_W, status_h - 4
+            )
+            if self.looper_hud_rect.w > 0:
+                self.looper_hud_rect = Rect(
+                    self.scenes_btn_rect.right + STATUS_BAR_ITEM_GAP,
+                    self.looper_hud_rect.y,
+                    max(0, self.looper_hud_rect.right - self.scenes_btn_rect.right - STATUS_BAR_ITEM_GAP),
+                    self.looper_hud_rect.h,
+                )
+            else:
+                self.scenes_btn_rect = Rect(
+                    right_cursor - SCENES_W, self.scenes_btn_rect.y, SCENES_W, status_h - 4
+                )
         right_cursor -= STATUS_BAR_ITEM_GAP
         # Engine HUD retired: it read "JACK" permanently, which is not news, and
         # it occupied the space left of Analog where the beat counter belongs.
@@ -282,6 +300,8 @@ class TouchBrowserLayoutMixin:
         panel_w = min(SETTINGS_PANEL_W, self.width - margin)
         self.settings_panel_rect = Rect(self.width - panel_w, margin, panel_w, self.height - margin * 2)
         self._layout_settings_content()
+        if self.home_view == VIEW_RACK:
+            self._layout_rack()
     def _layout_mod_wheel_row(self, bottom_row_y: int, action_row_h: int) -> None:
         """Mod-knob switch left of Norm. Only with MPE_FX_HOST on."""
         policy = getattr(self, "fx_model", None)

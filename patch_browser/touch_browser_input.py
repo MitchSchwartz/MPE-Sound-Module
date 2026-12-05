@@ -212,7 +212,9 @@ class TouchBrowserInputMixin:
             return
 
         if not self._patch_view_up():
-            return  # the Rack has the top bar and nothing under it
+            if self._rack_view_up():
+                self._rack_tap(pos)
+            return  # the Rack has the top bar and its cards, nothing under them
 
         if self.rack_back_btn.w > 0 and self.rack_back_btn.contains(*pos):
             self._show_rack_view()

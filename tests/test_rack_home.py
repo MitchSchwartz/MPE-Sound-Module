@@ -26,6 +26,19 @@ class _RackCase(_BrowserCase):
 
     def setUp(self):
         super().setUp()
+        # In a full-suite run an earlier module (test_calibration_handoff) puts a
+        # MagicMock in sys.modules["pygame"] before the nav list's module is first
+        # imported, so that module keeps the mock, whose `event.type == ...` is
+        # never true, and a real tap on the list is silently ignored. These
+        # cases drive real events, so every browser module uses the one pygame.
+        import sys
+
+        for name, module in list(sys.modules.items()):
+            if name.startswith("patch_browser.") and getattr(module, "pygame", None) is not sys.modules["pygame"]:
+                if hasattr(module, "pygame"):
+                    patcher = mock.patch.object(module, "pygame", sys.modules["pygame"])
+                    patcher.start()
+                    self.addCleanup(patcher.stop)
         env = {} if self.SWITCH is None else {rack_home.RACK_HOME_ENV: self.SWITCH}
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
@@ -255,10 +268,13 @@ class PatchControlsAreDeadOnTheRack(_RackCase):
                 write.assert_called()
 
     def test_buttons_of_the_patch_screen_do_nothing_from_the_rack(self):
-        b = self.make()
-        b.detail_patch = {"name": "P", "category": "K", "path": "/p/P.fxp"}
-        b._layout()
         for name in ("favorites_btn", "normalize_btn", "nav_collapse_btn", "nav_all_btn", "nav_back_btn"):
+            # A fresh Rack each time: a tap that lands on a card's "Patch ›" (the
+            # stale rect can sit under one) leaves the Rack, and the next tap
+            # would then meet a live Patch screen.
+            b = self.make()
+            b.detail_patch = {"name": "P", "category": "K", "path": "/p/P.fxp"}
+            b._layout()
             rect = getattr(b, name)
             if rect.w <= 0:
                 continue
@@ -401,6 +417,154 @@ class EachGuardedSite(_RackCase):
             return b._nav_gesture_in_progress()
 
         self.assertEqual(self.both(check), (False, True))
+
+from tests.test_engine_provider import ProviderCase  # noqa: E402
+from patch_browser import engine_slots as es  # noqa: E402,F811
+from patch_browser.geometry import Rect  # noqa: E402
+
+
+class _CardsCase(ProviderCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, {rack_home.RACK_HOME_ENV: "1"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def give_b_a_preset(self):
+        es.set_choice(self.big, slot=es.SLOT_B)
+
+    def rack(self, slots):
+        """`slots` is 1 (no sampler), 2 (Sampler on, B empty) or 3 (B has a preset)."""
+        if slots == 1:
+            self.publish(sampler=False)
+            b = self._make_browser(fx_enabled=False)
+        else:
+            if slots == 3:
+                self.give_b_a_preset()
+            b = self.sampler_browser()
+        b.loaded_patch_info = {"name": "Kick", "category": "Argitoth", "path": "/p/Kick.fxp"}
+        b.screen_state = Screen.BROWSER
+        b._refresh_engine_slots(force=True)
+        b._layout()
+        return b
+
+
+class RackLayout(_CardsCase):
+    def test_one_two_and_three_slots_fill_the_width_and_the_plus_shows_below_three(self):
+        for slots, plus in ((1, False), (2, True), (3, False)):
+            with self.subTest(slots=slots):
+                b = self.rack(slots)
+                self.assertEqual(b.home_view, "rack")
+                self.assertEqual(len(b.rack_cards), slots)
+                content = b._rack_content_rect()
+                rects = [c.rect for c in b.rack_cards.values()]
+                self.assertEqual(rects[0].x, content.x, "no master column: the cards start at the left edge")
+                self.assertEqual(b.rack_plus_rect.w > 0, plus)
+                self.assertEqual(rects[-1].right, b.rack_plus_rect.x - rack_home.RACK_GAP if plus else content.right)
+                for a, c in zip(rects, rects[1:]):
+                    self.assertEqual(c.x - a.right, rack_home.RACK_GAP)
+                if slots == 3:
+                    self.assertGreaterEqual(min(r.w for r in rects), 240)
+
+    def test_every_target_is_at_least_40_px(self):
+        for slots in (1, 2, 3):  # in this order: 3 saves B's preset, which stays
+            b = self.rack(slots)
+            if slots == 2:
+                self.assertGreaterEqual(b.rack_plus_rect.w, 40)
+            for card in b.rack_cards.values():
+                for name in ("name_rect", "chip_rect", "expand_rect", "patch_rect"):
+                    r = getattr(card, name)
+                    with self.subTest(slots=slots, target=name):
+                        self.assertGreaterEqual(r.h, 40)
+                        self.assertGreaterEqual(r.w, 40)
+
+    def test_the_rack_draws_every_card_and_the_plus(self):
+        for slots in (1, 2, 3):
+            b = self.rack(slots)
+            b._draw_browser()
+
+    def test_the_scenes_place_is_150_px_inside_the_bar_clear_of_the_hud_and_empty(self):
+        b = self.rack(2)
+        r = b.scenes_btn_rect
+        self.assertEqual(r.w, 150)
+        self.assertTrue(b.status_rect.x <= r.x and r.right <= b.status_rect.right)
+        self.assertTrue(b.status_rect.y <= r.y and r.bottom <= b.status_rect.bottom)
+        self.assertLessEqual(r.right, b.looper_hud_rect.x)
+        self.assertLessEqual(b.looper_hud_rect.right, b.audio_profile_badge_rect.x)
+        b._show_patch_view()
+        self.assertEqual(b.scenes_btn_rect.w, 0, "only the Rack's bar has it")
+
+    def test_a_tap_on_the_scenes_place_does_nothing(self):
+        b = self.rack(2)
+        with mock.patch.object(b, "_open_patch_screen") as patch, mock.patch.object(
+            b, "_open_midi_routing_modal"
+        ) as sheet, mock.patch.object(b, "_open_settings_panel") as settings:
+            b._handle_browser_tap(center(b.scenes_btn_rect))
+        for spy in (patch, sheet, settings):
+            spy.assert_not_called()
+        self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
+
+    def test_the_slots_in_use_follow_the_providers_and_the_cards_relayout(self):
+        b = self.rack(2)
+        self.assertEqual(len(b.rack_cards), 2)
+        self.give_b_a_preset()
+        b._refresh_engine_slots(force=True)
+        self.assertEqual(b._rack_slots.engines, ("surge", "sampler", "sampler_b"))
+        self.assertEqual(len(b.rack_cards), 3)
+        self.assertEqual(b.rack_plus_rect.w, 0)
+
+
+class RackTaps(_CardsCase):
+    def test_each_cards_patch_button_opens_its_own_slot(self):
+        for engine in ("surge", "sampler", "sampler_b"):
+            b = self.rack(3)
+            with self.subTest(engine=engine):
+                b._handle_browser_tap(center(b.rack_cards[engine].patch_rect))
+                self.assertEqual(b.home_view, "patch")
+                self.assertEqual(b.active_engine, engine)
+                self.assertEqual(b.screen_state, Screen.BROWSER)
+
+    def test_the_name_block_opens_that_slot_too(self):
+        b = self.rack(3)
+        b._handle_browser_tap(center(b.rack_cards["sampler"].name_rect))
+        self.assertEqual((b.home_view, b.active_engine), ("patch", "sampler"))
+
+    def test_the_chip_on_a_slot_that_is_not_active_opens_the_routing_sheet(self):
+        b = self.rack(3)
+        self.assertEqual(b.active_engine, "surge")
+        for engine in ("sampler", "sampler_b"):
+            b.screen_state = Screen.BROWSER
+            with self.subTest(engine=engine):
+                b._handle_browser_tap(center(b.rack_cards[engine].chip_rect))
+                self.assertEqual(b.screen_state, Screen.MIDI_ROUTING_MODAL)
+                self.assertEqual(b.active_engine, "surge", "the sheet does not switch slots")
+                self.assertEqual(b.home_view, "rack")
+
+    def test_done_on_the_sheet_returns_to_the_rack(self):
+        b = self.rack(2)
+        b._handle_browser_tap(center(b.rack_cards["sampler"].chip_rect))
+        b._draw_midi_routing_modal()
+        done = center(b._midi_routing_done_rect)
+        b._handle_midi_routing_modal_pointer_down(done)
+        b._handle_midi_routing_modal_pointer_up(done)
+        self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
+        self.assertTrue(b._rack_view_up())
+
+    def test_a_tap_on_the_plus_or_bare_card_does_nothing_yet(self):
+        b = self.rack(2)
+        faders = b.rack_cards["surge"].fader_rect
+        for pos in (center(b.rack_plus_rect), center(faders), center(b.rack_cards["surge"].expand_rect)):
+            b._handle_browser_tap(pos)
+            self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
+
+    def test_with_the_switch_off_nothing_of_the_rack_exists(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(rack_home.RACK_HOME_ENV, None)
+            self.publish(sampler=False)
+            b = self._make_browser(fx_enabled=False)
+            b._layout()
+            self.assertEqual(b.rack_cards, {})
+            self.assertEqual(b.scenes_btn_rect.w, 0)
 
 
 if __name__ == "__main__":
