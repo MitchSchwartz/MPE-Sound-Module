@@ -150,6 +150,7 @@ class TouchBrowserEngineSlotsMixin:
             return
         self.session.scroll_pixels = float(self.nav_list.scroll_pixels)
         self.active_engine = engine
+        self._follow_expanded(engine)
         first_visit = not self.session.categories
         if first_visit:
             self._sync_session_catalog(engine)

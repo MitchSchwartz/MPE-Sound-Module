@@ -139,7 +139,11 @@ class TouchBrowserMixerMixin:
         Patch screen's. Touch lands on these only."""
         if self._vol_popover_up():
             return [self.vol_channel]  # the open Vol popover owns every touch
-        return self.rack_channels if self._rack_view_up() else self.mixer_channels
+        if self._rack_view_up():
+            # An open card holds the Patch pane's faders (engine None: the active
+            # slot's, which is the open one) as well as the strips' Norm faders.
+            return [*self.mixer_channels, *self.rack_channels] if self.rack_expanded_card is not None else self.rack_channels
+        return self.mixer_channels
 
     def _mixer_channel_at(self, pos: tuple[int, int]) -> MixerChannel | None:
         for channel in self._live_mixer_channels():
@@ -150,9 +154,10 @@ class TouchBrowserMixerMixin:
     def _handle_mixer_down(self, pos: tuple[int, int]) -> bool:
         # The Effect fader's label opens the effect picker on release; it must
         # not start a drag, which would set the depth from below the track (0).
-        # (Not on the Rack: its FX label is no button, and the Patch screen's
-        # hidden one must not take a touch there.)
-        if not (self._rack_view_up() or self._vol_popover_up()) and self._effect_label_pointer_down(pos):
+        # (Not on the Rack's cards: their FX label is no button, and the Patch
+        # screen's hidden one must not take a touch there. The open card's is.)
+        if not (self._rack_view_up() and self.rack_expanded_card is None or self._vol_popover_up()) \
+                and self._effect_label_pointer_down(pos):
             return False
         channel = self._mixer_channel_at(pos)
         if channel is None:

@@ -1,0 +1,248 @@
+"""The expanded slot: one card holds today's fader pane, the others are strips."""
+
+from __future__ import annotations
+
+import unittest
+from unittest import mock
+
+from tests.fake_pygame import install_fake_pygame
+
+install_fake_pygame()
+
+from patch_browser import rack_home  # noqa: E402
+from patch_browser.touch_ui_enums import Screen  # noqa: E402
+from tests.test_rack_faders import ENGINES, SURGE_MOD, _FadersCase, center  # noqa: E402
+
+#: The Patch screen's rects for the standard fixture (800x480, FX on), taken
+#: before `_layout_detail_panel` was split out of `_layout`: the move must not
+#: shift a pixel.
+GOLDEN_MAIN = (250, 70, 550, 402)
+GOLDEN_FAV = (752, 424, 40, 40)
+GOLDEN_NORM = (614, 424, 128, 40)
+GOLDEN_MOD = (284, 424, 320, 40)
+GOLDEN_FADERS = [
+    ("volume", (299, 128, 54, 288), (321, 128, 10, 244)),
+    ("tail", (378, 128, 54, 288), (400, 128, 10, 244)),
+    ("touch", (457, 128, 54, 288), (479, 128, 10, 244)),
+    ("norm", (536, 128, 54, 288), (558, 128, 10, 244)),
+    ("patch_mod", (615, 128, 54, 288), (637, 128, 10, 244)),
+    ("effect", (694, 128, 54, 288), (716, 128, 10, 244)),
+]
+
+
+def box(r):
+    return (r.x, r.y, r.w, r.h)
+
+
+def inside(inner, outer):
+    return outer.x <= inner.x and outer.y <= inner.y and inner.right <= outer.right and inner.bottom <= outer.bottom
+
+
+class _Expanded(_FadersCase):
+    def open(self, engine="sampler_b"):
+        b = self.rack()
+        b._handle_browser_tap(center(b.rack_cards[engine].expand_rect))
+        return b
+
+    def patch_ids(self, engine):
+        """What the Patch screen shows for a slot."""
+        b = self.rack()
+        b._open_patch_screen(engine)
+        return [c.channel_id for c in b.mixer_channels]
+
+
+class Expanding(_Expanded):
+    def test_the_expand_target_opens_that_slot_and_makes_it_the_active_one(self):
+        for engine in ENGINES:
+            with self.subTest(engine=engine):
+                b = self.open(engine)
+                self.assertEqual((b.rack_expanded, b.active_engine, b.home_view), (engine, engine, "rack"))
+                self.assertEqual(b.rack_cards, {})
+                self.assertEqual(b.rack_plus_rect.w, 0, "the + column hides while a slot is open")
+
+    def test_the_other_slots_are_138_px_strips_with_their_name_and_norm(self):
+        b = self.open("sampler")
+        self.assertEqual(set(b.rack_strips), {"surge", "sampler_b"})
+        for engine, strip in b.rack_strips.items():
+            self.assertEqual(strip.rect.w, rack_home.STRIP_W)
+            norm = [c for c in b.rack_channels if c.engine == engine]
+            self.assertEqual([c.channel_id for c in norm], ["norm"], "a strip shows Norm alone")
+            self.assertTrue(inside(norm[0].column_rect, strip.rect))
+        content = b._rack_content_rect()
+        card = b.rack_expanded_card
+        self.assertEqual(card.rect.w, content.w - 2 * (rack_home.STRIP_W + rack_home.RACK_GAP))
+        self.assertEqual(max(r.rect.right for r in b.rack_strips.values()), content.right)
+
+    def test_the_expanded_card_has_every_fader_the_patch_screen_shows_for_that_slot(self):
+        for engine in ENGINES:
+            with self.subTest(engine=engine):
+                shown = self.patch_ids(engine)
+                b = self.open(engine)
+                self.assertEqual([c.channel_id for c in b.mixer_channels], shown)
+                self.assertIn("volume", shown, "master Vol is in the expanded slot")
+                card = b.rack_expanded_card
+                for c in b.mixer_channels:
+                    self.assertTrue(inside(c.column_rect, card.panel_rect), c.channel_id)
+
+    def test_the_star_and_the_mod_switch_and_norm_toggle_are_in_the_card(self):
+        b = self.open("surge")
+        card = b.rack_expanded_card
+        self.assertTrue(inside(b.favorites_btn, card.panel_rect))
+        self.assertTrue(inside(b.normalize_btn, card.panel_rect))
+        self.assertGreater(b.mod_wheel_switch_rect.w, 0)
+        self.assertTrue(inside(b.mod_wheel_switch_rect, card.panel_rect))
+
+    def test_patch_and_collapse_sit_in_the_header_and_are_big_enough(self):
+        b = self.open("sampler")
+        card = b.rack_expanded_card
+        for r in (card.patch_rect, card.collapse_rect, card.menu_rect):
+            self.assertGreaterEqual((r.w, r.h), (40, 40))
+            self.assertLessEqual(r.bottom, card.panel_rect.y)
+        b = self.open("surge")
+        self.assertEqual(b.rack_expanded_card.menu_rect.w, 0, "Surge has no dots")
+
+    def test_the_expanded_rack_draws(self):
+        for engine in ENGINES:
+            b = self.open(engine)
+            b._draw_browser()
+
+    def test_the_panel_is_the_active_slots_so_a_patch_load_moves_the_open_card(self):
+        b = self.open("sampler")
+        b._set_active_engine("sampler_b")  # a patch loaded on B
+        self.assertEqual(b.rack_expanded, "sampler_b")
+
+
+class CollapsingAndStrips(_Expanded):
+    def test_the_collapse_target_restores_the_rack(self):
+        b = self.open("sampler_b")
+        b._handle_browser_tap(center(b.rack_expanded_card.collapse_rect))
+        self.assertIsNone(b.rack_expanded)
+        self.assertEqual(tuple(b.rack_cards), ENGINES)
+        self.assertEqual(b.rack_strips, {})
+        self.assertIsNone(b.rack_expanded_card)
+
+    def test_a_strip_tap_expands_that_slot(self):
+        b = self.open("sampler")
+        strip = b.rack_strips["surge"]
+        b._handle_browser_tap((strip.name_rect.x + 10, strip.name_rect.y + 10))
+        self.assertEqual((b.rack_expanded, b.active_engine), ("surge", "surge"))
+        self.assertEqual(set(b.rack_strips), {"sampler", "sampler_b"})
+
+    def test_a_tap_on_a_strips_norm_fader_does_not_expand_it(self):
+        b = self.open("sampler")
+        norm = next(c for c in b.rack_channels if c.engine == "surge")
+        self.touch("pygame", b, center(norm.column_rect))
+        self.assertEqual(b.rack_expanded, "sampler")
+
+    def test_back_from_the_patch_screen_returns_to_the_open_card(self):
+        b = self.open("sampler")
+        b._handle_browser_tap(center(b.rack_expanded_card.patch_rect))
+        self.assertEqual((b.home_view, b.active_engine), ("patch", "sampler"))
+        b._handle_browser_tap(center(b.rack_back_btn))
+        self.assertEqual((b.home_view, b.rack_expanded), ("rack", "sampler"))
+
+    def test_a_slot_that_goes_away_hands_the_open_card_to_surge(self):
+        b = self.open("sampler_b")
+        b.providers["sampler"].off = True  # the Sampler is turned off: B leaves the rack with A
+        b._refresh_engine_slots(force=True)
+        self.assertEqual((b.rack_expanded, b.active_engine), ("surge", "surge"))
+        self.assertEqual(tuple(b.rack_strips), ())
+
+
+class PanelControlsRunAgainstTheOpenSlot(_Expanded):
+    def test_dragging_the_panels_fx_on_b_moves_b_alone(self):
+        b = self.open("sampler_b")
+        before = self.depths(b)
+        effect = next(c for c in b.mixer_channels if c.channel_id == "effect")
+        for path in ("pygame", "evdev"):
+            self.drag(path, b, effect, 0.1, 0.9)
+        after = self.depths(b)
+        self.assertNotEqual(after["sampler_b"], before["sampler_b"])
+        self.assertEqual((after["surge"], after["sampler"]), (before["surge"], before["sampler"]))
+
+    def test_dragging_a_strips_norm_writes_that_slots_norm_not_the_open_ones(self):
+        b = self.open("sampler")
+        before = self.norms(b)
+        norm = next(c for c in b.rack_channels if c.engine == "sampler_b")
+        self.drag("pygame", b, norm, 0.2, 0.7)
+        after = self.norms(b)
+        self.assertNotEqual(after["sampler_b"], before["sampler_b"])
+        self.assertEqual(after["sampler"], before["sampler"])
+
+    def test_the_star_toggles_the_open_slots_favourite(self):
+        b = self.open("sampler")
+        with mock.patch.object(b, "_toggle_favorites") as toggle:
+            b._handle_browser_tap(center(b.favorites_btn))
+        toggle.assert_called_once()
+
+    def test_the_fx_label_opens_the_picker_and_done_returns_to_the_open_card(self):
+        b = self.open("surge")
+        label = b._effect_label_rect()
+        self.assertGreater(label.w, 0)
+        self.touch("pygame", b, center(label))
+        self.assertEqual(b.screen_state, Screen.FX_EFFECT_MODAL)
+        b._close_fx_effect_modal()
+        self.assertEqual((b.screen_state, b.home_view, b.rack_expanded), (Screen.BROWSER, "rack", "surge"))
+
+    def test_the_mod_switch_flips_the_open_slots_knob(self):
+        b = self.open("surge")
+        with mock.patch.object(b, "_toggle_mod_wheel_target") as toggle:
+            b._handle_browser_tap(center(b.mod_wheel_switch_rect))
+        toggle.assert_called_once()
+
+    def test_collapsed_the_panels_controls_take_no_touch_again(self):
+        b = self.open("surge")
+        star = center(b.favorites_btn)
+        b._handle_browser_tap(center(b.rack_expanded_card.collapse_rect))
+        with mock.patch.object(b, "_toggle_favorites") as toggle:
+            b._handle_browser_tap(star)
+        toggle.assert_not_called()
+
+
+class PatchScreenIsUnchangedByTheMove(_FadersCase):
+    def rects(self, b):
+        return {
+            "main": box(b.main_rect), "fav": box(b.favorites_btn), "norm": box(b.normalize_btn),
+            "mod": box(b.mod_wheel_switch_rect),
+            "faders": [(c.channel_id, box(c.column_rect), box(c.track_rect)) for c in b.mixer_channels],
+        }
+
+    def test_the_patch_screens_rects_are_what_they_were_before_the_split(self):
+        from tests.test_rack_home import _RackCase
+
+        class Case(_RackCase):
+            def runTest(self):
+                pass
+
+        for switch in (None, "1"):
+            case = Case()
+            case.SWITCH = switch
+            case.setUp()
+            try:
+                b = case.make()
+                if switch:
+                    b._show_patch_view()
+                with self.subTest(switch=switch):
+                    got = self.rects(b)
+                    self.assertEqual(got["main"], GOLDEN_MAIN)
+                    self.assertEqual((got["fav"], got["norm"], got["mod"]), (GOLDEN_FAV, GOLDEN_NORM, GOLDEN_MOD))
+                    self.assertEqual(got["faders"], GOLDEN_FADERS)
+                    b._layout_detail_panel()  # the split-out method, run again: nothing moves
+                    self.assertEqual(self.rects(b), got)
+            finally:
+                case.doCleanups()
+
+    def test_an_open_card_does_not_leave_its_panel_rects_on_the_patch_screen(self):
+        b = self.rack()
+        b._show_patch_view()
+        before = self.rects(b)
+        b._show_rack_view()
+        b._handle_browser_tap(center(b.rack_cards["sampler"].expand_rect))
+        b._handle_browser_tap(center(b.rack_expanded_card.patch_rect))
+        b._open_patch_screen("surge")
+        self.assertEqual(b.rack_expanded, "surge")
+        self.assertEqual(box(b.main_rect), before["main"])
+
+
+if __name__ == "__main__":
+    unittest.main()

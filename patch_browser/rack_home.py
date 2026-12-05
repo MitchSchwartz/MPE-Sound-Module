@@ -144,3 +144,75 @@ def card_parts(engine: str, card: Rect, header_h: int, menu: bool = False) -> Ra
     name = Rect(card.x, card.y, (menu_rect.x if menu else expand.x) - card.x, header_h)
     faders = Rect(chip.x, chip.bottom + CARD_PAD, chip.w, max(0, patch.y - CARD_PAD - (chip.bottom + CARD_PAD)))
     return RackCard(engine, card, name, chip, expand, faders, patch, menu_rect)
+
+
+# --- The expanded slot (pure) ---
+
+#: The other slots shrink to strips this wide while one slot is expanded.
+STRIP_W = 138
+#: The expanded card's header: label and name at the left; "Patch ›", the
+#: dots (Sampler slots) and the collapse target at the right.
+EXPANDED_HEADER_H = 52
+PATCH_BTN_W = 96
+
+
+@dataclass(frozen=True)
+class RackStrip:
+    """A slot that is not the expanded one: its name, and its Norm fader below.
+    A tap anywhere on the strip but the fader expands that slot."""
+
+    engine: str
+    rect: Rect
+    name_rect: Rect
+    fader_rect: Rect
+
+
+@dataclass(frozen=True)
+class RackExpanded:
+    """The expanded slot: a header with its targets, and the fader panel
+    (today's Patch screen pane) in `panel_rect` under it."""
+
+    engine: str
+    rect: Rect
+    name_rect: Rect
+    patch_rect: Rect
+    collapse_rect: Rect
+    panel_rect: Rect
+    menu_rect: Rect = field(default_factory=lambda: Rect(0, 0, 0, 0))
+
+
+def expanded_columns(content: Rect, engines: list[str], expanded: str) -> dict[str, Rect]:
+    """Each slot's rect while `expanded` is open: strips STRIP_W wide, the
+    expanded one taking the rest. The "+" column is not laid out."""
+    count = len(engines)
+    wide = content.w - (count - 1) * (STRIP_W + RACK_GAP)
+    out: dict[str, Rect] = {}
+    x = content.x
+    for engine in engines:
+        w = wide if engine == expanded else STRIP_W
+        out[engine] = Rect(x, content.y, w, content.h)
+        x += w + RACK_GAP
+    return out
+
+
+def strip_parts(engine: str, rect: Rect, header_h: int) -> RackStrip:
+    name = Rect(rect.x, rect.y, rect.w, header_h)
+    faders = Rect(rect.x + CARD_PAD, rect.y + header_h + CARD_PAD, rect.w - CARD_PAD * 2,
+                  max(0, rect.h - header_h - CARD_PAD * 2))
+    return RackStrip(engine, rect, name, faders)
+
+
+def expanded_parts(engine: str, rect: Rect, menu: bool = False) -> RackExpanded:
+    """The header's targets right to left: collapse, the dots (`menu`), "Patch ›";
+    the name block takes what is left."""
+    top = rect.y + (EXPANDED_HEADER_H - EXPAND_H) // 2
+    collapse = Rect(rect.right - CARD_PAD - EXPAND_W, top, EXPAND_W, EXPAND_H)
+    x = collapse.x - MENU_GAP
+    menu_rect = Rect(0, 0, 0, 0)
+    if menu:
+        menu_rect = Rect(x - MENU_W, top, MENU_W, EXPAND_H)
+        x = menu_rect.x - MENU_GAP
+    patch = Rect(x - PATCH_BTN_W, top, PATCH_BTN_W, EXPAND_H)
+    name = Rect(rect.x, rect.y, patch.x - rect.x - MENU_GAP, EXPANDED_HEADER_H)
+    panel = Rect(rect.x, rect.y + EXPANDED_HEADER_H, rect.w, rect.h - EXPANDED_HEADER_H)
+    return RackExpanded(engine, rect, name, patch, collapse, panel, menu_rect)

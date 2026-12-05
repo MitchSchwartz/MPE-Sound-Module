@@ -18,10 +18,16 @@ from patch_browser.mixer import MixerChannel
 from patch_browser.mixer_controls import SlotView
 from patch_browser.rack_home import (
     CARD_PAD,
+    EXPANDED_HEADER_H,
     RackCard,
+    RackExpanded,
+    RackStrip,
     card_fill,
     card_parts,
+    expanded_columns,
+    expanded_parts,
     rack_columns,
+    strip_parts,
 )
 from patch_browser.touch_ui_constants import FADER_COLUMN_W, FADER_TRACK_H, FADER_TRACK_W, MIXER_LABEL_H
 from patch_browser.ui_text import ellipsize_text
@@ -49,6 +55,11 @@ class TouchBrowserRackMixin:
         #: The slot the Patch screen was on before "+" opened B's font list, so
         #: that backing out of it without a preset leaves the Rack as it was.
         self._rack_return_engine: str | None = None
+        #: The slot expanded into today's fader panel (decision 6), or None. The
+        #: other slots are `rack_strips`; `rack_cards` is empty while one is open.
+        self.rack_expanded: str | None = None
+        self.rack_expanded_card: RackExpanded | None = None
+        self.rack_strips: dict[str, RackStrip] = {}
         #: Each card's live faders: the Patch screen's own controls, run
         #: against the card's slot (`SlotView`), never the active tab.
         self.rack_channels: list[MixerChannel] = []
@@ -67,39 +78,86 @@ class TouchBrowserRackMixin:
         """Rects for the slots in use. Called from `_layout` while the Rack is up."""
         by_engine = {s.engine: s for s in self._engine_slot_list}
         engines = [e for e in self._rack_slots.engines if e in by_engine]
+        if self.rack_expanded not in engines:
+            self.rack_expanded = None
+        header_h = 8 + self.font_xs.get_height() + self.font_md.get_height() + self.font_xs.get_height() + 8
+        self.rack_strips, self.rack_expanded_card = {}, None
+        if self.rack_expanded is not None:
+            self._layout_rack_expanded(engines, header_h)
+            return
         cards, plus = rack_columns(
             self._rack_content_rect(), len(engines), self._rack_slots.add is not None
         )
         self.rack_plus_rect = plus if plus is not None else Rect(0, 0, 0, 0)
-        header_h = 8 + self.font_xs.get_height() + self.font_md.get_height() + self.font_xs.get_height() + 8
         self.rack_cards = {
             engine: card_parts(engine, rect, header_h, menu=engine in slots.SAMPLER_ENGINES)
             for engine, rect in zip(engines, cards)
         }
         self._layout_rack_faders()
 
-    def _rack_fader_defs(self, engine: str) -> list[tuple[str, str, float, float]]:
+    def _layout_rack_expanded(self, engines: list[str], header_h: int) -> None:
+        """One slot open: the others are strips with their Norm, the "+" column
+        is hidden, and the open card holds today's fader pane, laid out by the
+        Patch screen's own `_layout_detail_panel` with `main_rect` set to the card."""
+        expanded = self.rack_expanded
+        rects = expanded_columns(self._rack_content_rect(), engines, expanded)
+        self.rack_plus_rect = Rect(0, 0, 0, 0)
+        self.rack_cards = {}
+        self.rack_strips = {e: strip_parts(e, r, header_h) for e, r in rects.items() if e != expanded}
+        card = expanded_parts(expanded, rects[expanded], menu=expanded in slots.SAMPLER_ENGINES)
+        self.rack_expanded_card = card
+        self.main_rect = card.panel_rect
+        self._layout_detail_panel()
+        self._layout_rack_faders()
+
+    def _expand_slot(self, engine: str) -> None:
+        """Open a slot: it becomes the active one, which is how the panel code
+        already knows whose faders to draw."""
+        self.rack_expanded = engine
+        self._set_active_engine(engine)
+        self._layout()
+
+    def _collapse_rack(self) -> None:
+        self.rack_expanded = None
+        self._layout()
+
+    def _follow_expanded(self, engine: str) -> None:
+        """The active slot changed (a patch loaded, or a Patch screen was opened):
+        an open card follows it, so the panel is always the open card's slot."""
+        if getattr(self, "rack_expanded", None) is not None and engine != self.rack_expanded:
+            self.rack_expanded = engine if engine in self._rack_slots.engines else None
+
+    def _rack_fader_defs(self, engine: str, only: tuple[str, ...] | None = None) -> list[tuple[str, str, float, float]]:
         """(id, label, min, max) of each fader this slot shows now: the controls
         that are visible for ITS patch (a Surge patch with Norm switched off has
-        no Norm fader; FX needs MPE_FX_HOST)."""
+        no Norm fader; FX needs MPE_FX_HOST). `only` limits it to those ids (a
+        strip shows Norm alone)."""
         view = SlotView(self, engine)
         controls = {c.spec.channel_id: c for c in self.providers[engine].mixer_controls()}
         defs = []
         for channel_id, label in RACK_FADERS:
+            if only is not None and channel_id not in only:
+                continue
             control = controls.get(channel_id)
             if control is not None and control.visible(view):
                 defs.append((channel_id, label, control.spec.min_value, control.spec.max_value))
         return defs
 
+    def _rack_fader_areas(self) -> list[tuple[str, Rect, tuple[str, ...] | None]]:
+        """Where the Rack's own faders go: each card's area (all three), each
+        strip's (Norm)."""
+        areas = [(e, c.fader_rect, None) for e, c in self.rack_cards.items()]
+        areas += [(e, s.fader_rect, ("norm",)) for e, s in self.rack_strips.items()]
+        return areas
+
     def _layout_rack_faders(self) -> None:
         """One MixerChannel per visible fader per card, spread across the card
-        under the controller chip."""
+        under the controller chip (and a strip's Norm under its name)."""
         channels: list[MixerChannel] = []
         sig = []
-        for engine, card in self.rack_cards.items():
-            defs = self._rack_fader_defs(engine)
+        for engine, area, only in self._rack_fader_areas():
+            defs = self._rack_fader_defs(engine, only)
             sig.append((engine, tuple(d[0] for d in defs)))
-            area = card.fader_rect
             count = len(defs)
             if count == 0 or area.h <= MIXER_LABEL_H + 40:
                 continue
@@ -125,7 +183,7 @@ class TouchBrowserRackMixin:
     def _rack_faders_changed(self) -> bool:
         """A patch load can show or hide a fader (Norm, FX) with no relayout."""
         return self._rack_fader_sig != tuple(
-            (e, tuple(d[0] for d in self._rack_fader_defs(e))) for e in self.rack_cards
+            (e, tuple(d[0] for d in self._rack_fader_defs(e, only))) for e, _a, only in self._rack_fader_areas()
         )
 
     # --- taps --------------------------------------------------------------------
@@ -136,6 +194,8 @@ class TouchBrowserRackMixin:
         press, self._engine_slot_press = self._engine_slot_press, None
         if press is not None and press["fired"]:
             return True  # the finger that opened a card's menu, lifted late: not a tap
+        if self.rack_expanded_card is not None:
+            return self._rack_expanded_tap(pos)
         if self.rack_plus_rect.w > 0 and self.rack_plus_rect.contains(*pos):
             self._rack_plus_tap()
             return True
@@ -143,12 +203,46 @@ class TouchBrowserRackMixin:
             if card.menu_rect.w > 0 and card.menu_rect.contains(*pos):
                 self._open_slot_menu(engine)
                 return True
+            if card.expand_rect.contains(*pos):
+                self._expand_slot(engine)
+                return True
             if card.chip_rect.contains(*pos):
                 self._open_midi_routing_modal(from_browser=True)
                 return True
             if card.name_rect.contains(*pos) or card.patch_rect.contains(*pos):
                 self._open_patch_screen(engine)
                 return True
+        return False
+
+    def _rack_expanded_tap(self, pos: tuple[int, int]) -> bool:
+        """A tap while a slot is open: its header, a strip, or the panel's own
+        buttons (the star, Norm., the mod-knob switch, the FX label)."""
+        card = self.rack_expanded_card
+        if card.collapse_rect.contains(*pos):
+            self._collapse_rack()
+            return True
+        if card.menu_rect.w > 0 and card.menu_rect.contains(*pos):
+            self._open_slot_menu(card.engine)
+            return True
+        if card.patch_rect.contains(*pos) or card.name_rect.contains(*pos):
+            self._open_patch_screen(card.engine)
+            return True
+        for engine, strip in self.rack_strips.items():
+            if strip.rect.contains(*pos):
+                self._expand_slot(engine)
+                return True
+        if self._normalize_toggle_shown() and self.normalize_btn.contains(*pos):
+            self._toggle_normalization()
+            return True
+        if self.detail_patch and self.favorites_btn.contains(*pos):
+            self._toggle_favorites()
+            return True
+        if self.detail_patch and self._mod_wheel_switch_hit(pos):
+            self._toggle_mod_wheel_target()
+            return True
+        if self._effect_label_tapped(pos):
+            self._open_fx_effect_modal()
+            return True
         return False
 
     def _rack_plus_tap(self) -> None:
@@ -182,9 +276,14 @@ class TouchBrowserRackMixin:
         self._set_active_engine(back if back in self._rack_slots.engines else slots.ENGINE_SURGE)
 
     def _rack_name_hit(self, pos: tuple[int, int]) -> str | None:
-        """The engine whose card's name block is under `pos` (the long-press target)."""
-        for engine, card in self.rack_cards.items():
-            if card.name_rect.contains(*pos):
+        """The engine whose name block is under `pos` (the long-press target):
+        a card's, the open card's header, or a strip's."""
+        blocks = {e: c.name_rect for e, c in self.rack_cards.items()}
+        blocks.update({e: s.name_rect for e, s in self.rack_strips.items()})
+        if self.rack_expanded_card is not None:
+            blocks[self.rack_expanded_card.engine] = self.rack_expanded_card.name_rect
+        for engine, rect in blocks.items():
+            if rect.contains(*pos):
                 return engine
         return None
 
@@ -206,6 +305,57 @@ class TouchBrowserRackMixin:
             self._draw_rack_card(card, by_engine[engine])
         if self.rack_plus_rect.w > 0:
             self._draw_rack_plus(self.rack_plus_rect)
+        for engine, strip in self.rack_strips.items():
+            self._draw_rack_strip(strip, by_engine[engine])
+        if self.rack_expanded_card is not None:
+            self._draw_rack_expanded(self.rack_expanded_card, by_engine[self.rack_expanded_card.engine])
+
+    def _draw_rack_strip(self, strip: RackStrip, slot: slots.Slot) -> None:
+        pygame.draw.rect(self.screen, card_fill(self.theme.bg), strip.rect.pygame_rect, border_radius=10)
+        x, inner_w = strip.rect.x + CARD_PAD + 2, max(1, strip.rect.w - CARD_PAD * 2 - 4)
+        y = strip.rect.y + 8
+        self.screen.blit(self.font_xs.render(slot.label, True, self.theme.muted), (x, y))
+        y += self.font_xs.get_height()
+        name = ellipsize_text(self.font_md, slot.title, inner_w)
+        self.screen.blit(self.font_md.render(name, True, self.theme.text), (x, y))
+        for channel in self.rack_channels:
+            if channel.engine == strip.engine:
+                self._draw_vertical_fader(channel)
+
+    def _draw_rack_expanded(self, card: RackExpanded, slot: slots.Slot) -> None:
+        pygame.draw.rect(self.screen, card_fill(self.theme.bg), card.rect.pygame_rect, border_radius=10)
+        pygame.draw.rect(
+            self.screen,
+            ACTIVE_EDGE,
+            Rect(card.rect.x + 1, card.rect.y + 1, card.rect.w - 2, card.rect.h - 2).pygame_rect,
+            width=EDGE_W,
+            border_radius=9,
+        )
+        x, inner_w = card.rect.x + CARD_PAD + 2, max(1, card.name_rect.w - CARD_PAD * 2)
+        self.screen.blit(self.font_xs.render(slot.label, True, self.theme.muted), (x, card.rect.y + 6))
+        name = ellipsize_text(self.font_md, slot.title, inner_w)
+        self.screen.blit(
+            self.font_md.render(name, True, self.theme.text), (x, card.rect.y + 6 + self.font_xs.get_height())
+        )
+        self._draw_button(card.patch_rect, "Patch ›", small=True, muted=True)
+        if card.menu_rect.w > 0:
+            self._draw_dots_button(card.menu_rect)
+        self._draw_expand_icon(card.collapse_rect, collapse=True)
+        self._draw_main_detail()  # today's fader pane, in the card's panel rect
+
+    def _draw_expand_icon(self, rect: Rect, *, collapse: bool) -> None:
+        """The expand and collapse targets: one diagonal with an arrowhead at
+        each end, pointing out to expand and in to collapse. Shapes, not glyphs."""
+        pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=8)
+        cx, cy, reach, wing = rect.centerx, rect.centery, 8, 6
+        color = self.theme.text
+        pygame.draw.line(self.screen, color, (cx - reach, cy + reach), (cx + reach, cy - reach), 2)
+        sign = -1 if collapse else 1
+        for tip, direction in (((cx + reach, cy - reach), 1), ((cx - reach, cy + reach), -1)):
+            if collapse:
+                tip = (tip[0] - direction * (reach - 2), tip[1] + direction * (reach - 2))
+            pygame.draw.line(self.screen, color, tip, (tip[0] - sign * direction * wing, tip[1]), 2)
+            pygame.draw.line(self.screen, color, tip, (tip[0], tip[1] + sign * direction * wing), 2)
 
     def _draw_rack_card(self, card: RackCard, slot: slots.Slot) -> None:
         active = card.engine == self.active_engine
@@ -241,6 +391,7 @@ class TouchBrowserRackMixin:
 
         if card.menu_rect.w > 0:
             self._draw_dots_button(card.menu_rect)
+        self._draw_expand_icon(card.expand_rect, collapse=False)
         self._draw_button(card.patch_rect, "Patch ›", small=True, muted=True)
         for channel in self.rack_channels:
             if channel.engine == card.engine:

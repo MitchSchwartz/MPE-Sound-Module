@@ -297,6 +297,21 @@ class TouchBrowserLayoutMixin:
                 main_x = margin + left_w + gap + rail_w
                 main_w = self.width - margin * 2 - left_w - gap - rail_w
                 self.main_rect = Rect(main_x, content_top, main_w, content_bottom - content_top)
+        self._layout_detail_panel()
+
+        self._layout_nav_buttons()
+
+        panel_w = min(SETTINGS_PANEL_W, self.width - margin)
+        self.settings_panel_rect = Rect(self.width - panel_w, margin, panel_w, self.height - margin * 2)
+        self._layout_settings_content()
+        self._layout_vol_popover()
+        if self.home_view == VIEW_RACK:
+            self._layout_rack()
+    def _layout_detail_panel(self) -> None:
+        """The fader pane's layout, everything that follows `main_rect`: the
+        slot menu's dots, the fader strip, the favourite star, Norm., the
+        mod-knob switch. The Patch screen calls it with its own `main_rect`; the
+        Rack's expanded slot calls it with `main_rect` set to the card's panel."""
         action_row_h = max(NORM_ROW_H, FAVORITES_BTN_SIZE)
         bottom_row_y = self._detail_bottom_row_y()
         self.slot_menu_btn = Rect(0, 0, 0, 0)
@@ -325,14 +340,6 @@ class TouchBrowserLayoutMixin:
         )
         self._layout_mod_wheel_row(bottom_row_y, action_row_h)
 
-        self._layout_nav_buttons()
-
-        panel_w = min(SETTINGS_PANEL_W, self.width - margin)
-        self.settings_panel_rect = Rect(self.width - panel_w, margin, panel_w, self.height - margin * 2)
-        self._layout_settings_content()
-        self._layout_vol_popover()
-        if self.home_view == VIEW_RACK:
-            self._layout_rack()
     def _layout_mod_wheel_row(self, bottom_row_y: int, action_row_h: int) -> None:
         """Mod-knob switch left of Norm. Only with MPE_FX_HOST on."""
         policy = getattr(self, "fx_model", None)
