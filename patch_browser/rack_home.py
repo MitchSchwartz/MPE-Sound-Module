@@ -91,18 +91,32 @@ class RackHomeMixin:
 
 # --- Card fill (pure, so the colour choice is tested without pygame) ---
 
-#: A card is the page background lifted by this much per channel: a faint
+#: A card is the page background lifted by this much per channel: a plain
 #: fill that, with the gaps between cards, is all that separates them. No
-#: borders (Mitch, 2026-12-05); the active card keeps its accent edge.
-CARD_LIFT = 8
+#: borders (the player dislikes them). Raised from 8 to 16 on 2026-12-05: the
+#: cards were too faint on the device.
+CARD_LIFT = 16
+#: The buttons on a card sit this far above the card's own fill, so they read
+#: as buttons on every theme (the theme's surface_alt is a hair from the card
+#: on the black theme).
+BUTTON_LIFT = 24
+
+
+def _lift(rgb: tuple[int, int, int], by: int) -> tuple[int, int, int]:
+    r, g, b = rgb
+    return (min(255, r + by), min(255, g + by), min(255, b + by))
 
 
 def card_fill(bg: tuple[int, int, int]) -> tuple[int, int, int]:
-    """The Rack card's fill for this theme's page background. Close to the
-    background so the text and the controls (chip, fader tracks, buttons) stand
-    clear of it in every theme, and still a step from it so the card reads."""
-    r, g, b = bg
-    return (min(255, r + CARD_LIFT), min(255, g + CARD_LIFT), min(255, b + CARD_LIFT))
+    """The Rack card's fill for this theme's page background: a clear step from
+    the page, and still dark enough that the text (and the buttons, one more
+    step up) stand clear of it in every theme."""
+    return _lift(bg, CARD_LIFT)
+
+
+def button_fill(fill: tuple[int, int, int]) -> tuple[int, int, int]:
+    """A button's fill on a card (or the open card) with this fill."""
+    return _lift(fill, BUTTON_LIFT)
 
 
 # --- Rack geometry (800x480; pure, so the layout is tested without a browser) ---

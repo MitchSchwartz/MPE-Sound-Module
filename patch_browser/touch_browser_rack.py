@@ -22,6 +22,7 @@ from patch_browser.rack_home import (
     RackCard,
     RackExpanded,
     RackStrip,
+    button_fill,
     card_fill,
     card_parts,
     expanded_columns,
@@ -332,16 +333,17 @@ class TouchBrowserRackMixin:
         self.screen.blit(
             self.font_md.render(name, True, self.theme.text), (x, card.rect.y + 6 + self.font_xs.get_height())
         )
-        self._draw_button(card.patch_rect, "Patch ›", small=True)
+        btn = button_fill(card_fill(self.theme.bg))
+        self._draw_button(card.patch_rect, "Patch ›", small=True, fill=btn)
         if card.menu_rect.w > 0:
-            self._draw_minus_button(card.menu_rect)
-        self._draw_expand_icon(card.collapse_rect, collapse=True)
+            self._draw_minus_button(card.menu_rect, btn)
+        self._draw_expand_icon(card.collapse_rect, collapse=True, fill=btn)
         self._draw_main_detail()  # today's fader pane, in the card's panel rect
 
-    def _draw_expand_icon(self, rect: Rect, *, collapse: bool) -> None:
+    def _draw_expand_icon(self, rect: Rect, *, collapse: bool, fill: tuple[int, int, int] | None = None) -> None:
         """The expand and collapse targets: one diagonal with an arrowhead at
         each end, pointing out to expand and in to collapse. Shapes, not glyphs."""
-        pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=8)
+        pygame.draw.rect(self.screen, fill or self.theme.surface_alt, rect.pygame_rect, border_radius=8)
         cx, cy, reach, wing = rect.centerx, rect.centery, 8, 6
         color = self.theme.text
         pygame.draw.line(self.screen, color, (cx - reach, cy + reach), (cx + reach, cy - reach), 2)
@@ -369,24 +371,27 @@ class TouchBrowserRackMixin:
         line = ellipsize_text(self.font_xs, detail, inner_w)
         self.screen.blit(self.font_xs.render(line, True, self.theme.muted), (x, y))
 
+        btn = button_fill(card_fill(self.theme.bg))
         if card.menu_rect.w > 0:
-            self._draw_minus_button(card.menu_rect)
-        self._draw_expand_icon(card.expand_rect, collapse=False)
+            self._draw_minus_button(card.menu_rect, btn)
+        self._draw_expand_icon(card.expand_rect, collapse=False, fill=btn)
         # The bottom row: two buttons in one style (the controller names, or
         # "No controller", and Patch ›).
         self._draw_button(
-            card.controller_rect, ellipsize_text(self.font_sm, ctl or slots.NO_CONTROLLER, max(1, card.controller_rect.w - 16)),
+            card.controller_rect,
+            ellipsize_text(self.font_sm, ctl or slots.NO_CONTROLLER, max(1, card.controller_rect.w - 16)),
             small=True,
+            fill=btn,
         )
-        self._draw_button(card.patch_rect, "Patch ›", small=True)
+        self._draw_button(card.patch_rect, "Patch ›", small=True, fill=btn)
         for channel in self.rack_channels:
             if channel.engine == card.engine:
                 self._draw_vertical_fader(channel)
 
-    def _draw_minus_button(self, rect: Rect) -> None:
+    def _draw_minus_button(self, rect: Rect, fill: tuple[int, int, int] | None = None) -> None:
         """The empty-slot button: a minus drawn as a shape (no glyph to depend
         on a font), on the same button fill as the controller and Patch buttons."""
-        pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=8)
+        pygame.draw.rect(self.screen, fill or self.theme.surface_alt, rect.pygame_rect, border_radius=8)
         pygame.draw.line(
             self.screen, self.theme.text, (rect.centerx - 9, rect.centery), (rect.centerx + 9, rect.centery), 3
         )

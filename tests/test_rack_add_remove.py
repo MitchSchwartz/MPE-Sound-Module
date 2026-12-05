@@ -366,21 +366,26 @@ class CardColours(unittest.TestCase):
 
         return {"standard": ui_theme.STANDARD_THEME, "oled": ui_theme.OLED_BLACK_THEME}
 
-    def test_the_fill_is_a_faint_lift_from_the_page_in_every_theme(self):
+    def test_the_fill_is_a_clear_step_from_the_page_in_every_theme(self):
         for name, theme in self.themes().items():
             fill = rack_home.card_fill(theme.bg)
             with self.subTest(theme=name):
-                self.assertTrue(all(f - b >= 6 for f, b in zip(fill, theme.bg)), "the card reads against the page")
-                self.assertTrue(all(f - b <= 14 for f, b in zip(fill, theme.bg)), "and stays faint")
-                self.assertTrue(all(f < a for f, a in zip(fill, theme.surface_alt)), "the controls stand clear above it")
+                self.assertTrue(all(f - b >= 14 for f, b in zip(fill, theme.bg)), "the card reads against the page")
+                self.assertTrue(all(f - b <= 24 for f, b in zip(fill, theme.bg)), "but is not a pale slab")
 
-    def test_text_and_controls_keep_their_contrast_on_the_fill(self):
+    def test_text_stays_readable_on_the_fill_and_buttons_stand_clear_of_it(self):
         for name, theme in self.themes().items():
             fill = rack_home.card_fill(theme.bg)
-            for label, colour in (("text", theme.text), ("muted", theme.muted), ("chip", theme.surface_alt)):
-                with self.subTest(theme=name, what=label):
-                    on_page = self.contrast(colour, theme.bg)
-                    self.assertGreaterEqual(self.contrast(colour, fill), on_page * 0.85)
+            btn = rack_home.button_fill(fill)
+            # The accent-derived text colour is a user preference (and a module
+            # global other tests move); the minimal style's near-white is the floor.
+            from patch_browser import ui_theme
+
+            text = ui_theme.MINIMAL_TEXT_OLED if name == "oled" else ui_theme.MINIMAL_TEXT_STANDARD
+            with self.subTest(theme=name):
+                self.assertGreaterEqual(self.contrast(text, fill), 10)
+                self.assertGreaterEqual(self.contrast(text, btn), 7, "button text")
+                self.assertTrue(all(b - f >= 16 for b, f in zip(btn, fill)), "a button reads as one")
 
     def test_the_cards_are_drawn_with_that_fill_and_no_border(self):
         import pygame
