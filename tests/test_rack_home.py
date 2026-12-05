@@ -3,6 +3,7 @@ are dead while the Rack is up."""
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import unittest
 from unittest import mock
@@ -509,11 +510,46 @@ class RackLayout(_CardsCase):
             if slots == 2:
                 self.assertGreaterEqual(b.rack_plus_rect.w, 40)
             for card in b.rack_cards.values():
-                for name in ("name_rect", "chip_rect", "expand_rect", "patch_rect"):
+                for name in ("name_rect", "controller_rect", "expand_rect", "patch_rect"):
                     r = getattr(card, name)
                     with self.subTest(slots=slots, target=name):
                         self.assertGreaterEqual(r.h, 40)
                         self.assertGreaterEqual(r.w, 40)
+
+    def test_the_bottom_row_is_the_controller_button_beside_patch_and_the_header_has_no_chip(self):
+        for slots in (1, 2, 3):
+            b = self.rack(slots)
+            for engine, card in b.rack_cards.items():
+                with self.subTest(slots=slots, engine=engine):
+                    c, p = card.controller_rect, card.patch_rect
+                    self.assertEqual((c.y, c.h), (p.y, p.h), "one row")
+                    self.assertLess(c.right, p.x, "controller left, Patch right")
+                    self.assertGreaterEqual(min(c.w, c.h, p.w, p.h), 40)
+                    self.assertEqual(p.right, card.rect.right - rack_home.CARD_PAD)
+                    self.assertEqual(c.x, card.rect.x + rack_home.CARD_PAD)
+                    self.assertEqual(c.bottom, card.rect.bottom - rack_home.CARD_PAD)
+                    # nothing between the name block and the faders: they start right under it
+                    self.assertEqual(card.fader_rect.y, card.name_rect.bottom)
+                    self.assertLessEqual(card.fader_rect.bottom, c.y)
+
+    def test_both_bottom_buttons_are_drawn_as_buttons_in_one_style(self):
+        b = self.rack(3)
+        with mock.patch.object(b, "_draw_button") as draw:
+            b._draw_rack_card(b.rack_cards["sampler"], next(s for s in b._engine_slot_list if s.engine == "sampler"))
+        card = b.rack_cards["sampler"]
+        rows = {(c.args[0].x, c.args[0].y): (c.args[1], c.kwargs) for c in draw.call_args_list}
+        ctl, patch = rows[(card.controller_rect.x, card.controller_rect.y)], rows[(card.patch_rect.x, card.patch_rect.y)]
+        self.assertEqual(ctl[1], patch[1], "one style")
+        self.assertEqual(patch[0], "Patch ›")
+
+    def test_a_card_with_no_controller_says_so_on_its_button(self):
+        b = self.rack(3)
+        card = b.rack_cards["sampler"]
+        slot = next(s for s in b._engine_slot_list if s.engine == "sampler")
+        with mock.patch.object(b, "_draw_button") as draw:
+            b._draw_rack_card(card, dataclasses.replace(slot, controllers="", subtitle=""))
+        label = next(c.args[1] for c in draw.call_args_list if c.args[0].x == card.controller_rect.x)
+        self.assertEqual(label, es.NO_CONTROLLER)
 
     def test_the_rack_draws_every_card_and_the_plus(self):
         for slots in (1, 2, 3):
@@ -577,14 +613,14 @@ class RackTaps(_CardsCase):
         for engine in ("sampler", "sampler_b"):
             b.screen_state = Screen.BROWSER
             with self.subTest(engine=engine):
-                b._handle_browser_tap(center(b.rack_cards[engine].chip_rect))
+                b._handle_browser_tap(center(b.rack_cards[engine].controller_rect))
                 self.assertEqual(b.screen_state, Screen.MIDI_ROUTING_MODAL)
                 self.assertEqual(b.active_engine, "surge", "the sheet does not switch slots")
                 self.assertEqual(b.home_view, "rack")
 
     def test_done_on_the_sheet_returns_to_the_rack(self):
         b = self.rack(2)
-        b._handle_browser_tap(center(b.rack_cards["sampler"].chip_rect))
+        b._handle_browser_tap(center(b.rack_cards["sampler"].controller_rect))
         b._draw_midi_routing_modal()
         done = center(b._midi_routing_done_rect)
         b._handle_midi_routing_modal_pointer_down(done)

@@ -1,6 +1,6 @@
 """The Rack: the slots in use, side by side, each a card with its name, its
-controllers and its live faders (Norm, Mod, FX), and an optional "+" column on
-the right.
+live faders (Norm, Mod, FX) and a bottom row with its controllers and "Patch ›",
+and an optional "+" column on the right.
 
 Geometry is in `rack_home` (pure, tested); this mixin lays the rects out for
 the slots the browser has, draws them, and takes their taps. A card's faders
@@ -157,7 +157,7 @@ class TouchBrowserRackMixin:
 
     def _layout_rack_faders(self) -> None:
         """One MixerChannel per visible fader per card, spread across the card
-        under the controller chip (and a strip's Norm under its name)."""
+        under the name block (and a strip's Norm under its name)."""
         channels: list[MixerChannel] = []
         sig = []
         for engine, area, only in self._rack_fader_areas():
@@ -211,7 +211,7 @@ class TouchBrowserRackMixin:
             if card.expand_rect.contains(*pos):
                 self._expand_slot(engine)
                 return True
-            if card.chip_rect.contains(*pos):
+            if card.controller_rect.contains(*pos):
                 self._open_midi_routing_modal(from_browser=True)
                 return True
             if card.patch_rect.contains(*pos):  # the heading is not a target: "Patch ›" is the way in
@@ -342,7 +342,7 @@ class TouchBrowserRackMixin:
         self.screen.blit(
             self.font_md.render(name, True, self.theme.text), (x, card.rect.y + 6 + self.font_xs.get_height())
         )
-        self._draw_button(card.patch_rect, "Patch ›", small=True, muted=True)
+        self._draw_button(card.patch_rect, "Patch ›", small=True)
         if card.menu_rect.w > 0:
             self._draw_minus_button(card.menu_rect)
         self._draw_expand_icon(card.collapse_rect, collapse=True)
@@ -388,16 +388,16 @@ class TouchBrowserRackMixin:
         line = ellipsize_text(self.font_xs, detail, inner_w)
         self.screen.blit(self.font_xs.render(line, True, self.theme.muted), (x, y))
 
-        chip = card.chip_rect
-        pygame.draw.rect(self.screen, self.theme.surface_alt, chip.pygame_rect, border_radius=8)
-        chip_text = ellipsize_text(self.font_sm, ctl or slots.NO_CONTROLLER, max(1, chip.w - 20))
-        surf = self.font_sm.render(chip_text, True, self.theme.text if ctl else self.theme.muted)
-        self.screen.blit(surf, (chip.x + 10, chip.y + (chip.h - surf.get_height()) // 2))
-
         if card.menu_rect.w > 0:
             self._draw_minus_button(card.menu_rect)
         self._draw_expand_icon(card.expand_rect, collapse=False)
-        self._draw_button(card.patch_rect, "Patch ›", small=True, muted=True)
+        # The bottom row: two buttons in one style (the controller names, or
+        # "No controller", and Patch ›).
+        self._draw_button(
+            card.controller_rect, ellipsize_text(self.font_sm, ctl or slots.NO_CONTROLLER, max(1, card.controller_rect.w - 16)),
+            small=True,
+        )
+        self._draw_button(card.patch_rect, "Patch ›", small=True)
         for channel in self.rack_channels:
             if channel.engine == card.engine:
                 self._draw_vertical_fader(channel)

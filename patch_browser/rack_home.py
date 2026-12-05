@@ -114,26 +114,31 @@ EXPAND_W = 44
 EXPAND_H = 40
 MENU_W = 40
 MENU_GAP = 4
-CHIP_H = 40
-PATCH_BTN_H = 46
+BOTTOM_BTN_H = 46  # the bottom row: controller button and "Patch ›"
+#: How much of the bottom row the controller button takes (its names run longer
+#: than "Patch ›"); the rest is Patch.
+CONTROLLER_SHARE = 0.58
+BOTTOM_GAP = 8
 SCENES_W = 150  # release 3's Scenes button; the Rack bar keeps the place, empty
 MIN_TARGET = 40
 
 
 @dataclass(frozen=True)
 class RackCard:
-    """One slot's card and the targets in it. `fader_rect` is the area under
-    the chip, left empty here. `expand_rect` is reserved at the card's top
-    right (the name block stops short of it) and takes no tap yet."""
+    """One slot's card and the targets in it. `fader_rect` is the area from the
+    name block down to the bottom row, left empty here. `expand_rect` is the
+    card's top right (the name block stops short of it). The bottom row holds
+    two buttons side by side: `controller_rect` (the controller names, opens the
+    routing sheet) at the left and `patch_rect` ("Patch ›") at the right."""
 
     engine: str
     rect: Rect
     name_rect: Rect
-    chip_rect: Rect
+    controller_rect: Rect
     expand_rect: Rect
     fader_rect: Rect
     patch_rect: Rect
-    #: The ⋯ button (the slot menu), left of ⤢, on Sampler cards only. Surge
+    #: The minus button (empty the slot), left of ⤢, on Sampler cards only. Surge
     #: cannot be removed, so its card has none: a zero-size rect.
     menu_rect: Rect = field(default_factory=lambda: Rect(0, 0, 0, 0))
 
@@ -152,16 +157,20 @@ def rack_columns(content: Rect, cards: int, plus: bool) -> tuple[list[Rect], Rec
 
 
 def card_parts(engine: str, card: Rect, header_h: int, menu: bool = False) -> RackCard:
-    """The targets inside one card, from its top: the name block, the chip
-    (CHIP_H tall), the faders' area, then "Patch ›" across the bottom. `menu`
-    adds the ⋯ button left of ⤢; the name block then stops short of it."""
-    chip = Rect(card.x + CARD_PAD, card.y + header_h, card.w - CARD_PAD * 2, CHIP_H)
-    patch = Rect(card.x + CARD_PAD, card.bottom - CARD_PAD - PATCH_BTN_H, card.w - CARD_PAD * 2, PATCH_BTN_H)
+    """The targets inside one card, from its top: the name block, the faders'
+    area, then the bottom row (BOTTOM_BTN_H tall): the controller button and
+    "Patch ›". `menu` adds the minus button left of ⤢; the name block then stops
+    short of it."""
+    row_w = card.w - CARD_PAD * 2
+    controller_w = int(row_w * CONTROLLER_SHARE)
+    row_y = card.bottom - CARD_PAD - BOTTOM_BTN_H
+    controller = Rect(card.x + CARD_PAD, row_y, controller_w, BOTTOM_BTN_H)
+    patch = Rect(controller.right + BOTTOM_GAP, row_y, row_w - controller_w - BOTTOM_GAP, BOTTOM_BTN_H)
     expand = Rect(card.right - CARD_PAD - EXPAND_W, card.y + 6, EXPAND_W, EXPAND_H)
     menu_rect = Rect(expand.x - MENU_GAP - MENU_W, card.y + 6, MENU_W, EXPAND_H) if menu else Rect(0, 0, 0, 0)
     name = Rect(card.x, card.y, (menu_rect.x if menu else expand.x) - card.x, header_h)
-    faders = Rect(chip.x, chip.bottom + CARD_PAD, chip.w, max(0, patch.y - CARD_PAD - (chip.bottom + CARD_PAD)))
-    return RackCard(engine, card, name, chip, expand, faders, patch, menu_rect)
+    faders = Rect(card.x + CARD_PAD, card.y + header_h, row_w, max(0, row_y - CARD_PAD - (card.y + header_h)))
+    return RackCard(engine, card, name, controller, expand, faders, patch, menu_rect)
 
 
 # --- The expanded slot (pure) ---
