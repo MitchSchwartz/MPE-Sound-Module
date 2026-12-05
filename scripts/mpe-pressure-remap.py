@@ -531,6 +531,8 @@ class PressureRemapDaemon:
         self._sampler_port_name = None
 
     def _emit_message(self, binding: SourceBinding, message: list[int]) -> None:
+        if getattr(binding, "retired", False):
+            return
         if getattr(binding, "targets_sampler", False):
             self._emit_to_sampler(binding, message)
             return
@@ -1078,6 +1080,7 @@ class PressureRemapDaemon:
             for leg in old_legs:
                 if leg.target not in wanted:
                     self._release_binding(leg)
+                    leg.retired = True
             classification = classify_port(port, override=override_for(port, MIDI_OVERRIDES))
             new_legs = []
             for target in wanted:

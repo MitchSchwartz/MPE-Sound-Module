@@ -561,6 +561,10 @@ class SourceBinding:
     _swell: SamplerSwell = field(default_factory=SamplerSwell, repr=False)
     _seen: int = field(default=0, repr=False)
     _promoted: bool = field(default=False, repr=False)
+    #: Set when the leg is released for good (its target was unticked): messages
+    #: still queued or scheduled for it are dropped, or a note-on would play with
+    #: nobody left to end it.
+    retired: bool = field(default=False, repr=False, compare=False)
 
     @property
     def was_promoted(self) -> bool:

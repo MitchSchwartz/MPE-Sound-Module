@@ -985,6 +985,17 @@ class FanOut(RoutingDaemon):
         wheel = [m for m in self.sampler_out().sent if m[0] & 0xF0 == 0xB0 and m[1] == 1]
         self.assertEqual([m[2] for m in wheel], [100], wheel)
 
+    def test_a_note_queued_for_a_leg_that_is_then_removed_is_dropped(self):
+        self.route(KEYS_KEY, ["surge", "sampler_a", "sampler_b"])
+        self.ready()
+        self.input_for(KEYS).callback([0x90, 60, 100])  # queued, not yet handled
+        self.route(KEYS_KEY, ["surge", "sampler_a"])
+        self.tick()
+        self.daemon._drain_queue()
+        self.assertIn([0x90, 60, 100], self.sampler_out().sent, "A, which stayed, plays it")
+        self.assertNotIn([0x91, 60, 100], self.sampler_out().sent, "B's leg was released")
+        self.assertEqual(self.daemon._sampler_cfg.swell_for("sampler_b")._held, set(), "nothing left hanging on B")
+
     def test_a_layered_controllers_program_change_reaches_neither_slot(self):
         self.route(KEYS_KEY, ["surge", "sampler_a", "sampler_b"])
         self.ready()
