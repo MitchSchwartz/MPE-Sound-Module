@@ -23,19 +23,27 @@ own choice file (`CHOICE_FILE_B`) and no default font: it is empty until a prese
 is chosen.
 
 The choice file is plain text a shell script reads: line 1 the font's path,
-optional line 2 `bank program`. Switching FONT restarts `mpe-sampler.service`,
-because the engine's stdin is an unlinked FIFO and there is no command channel
-to change a font in place. Switching only the PRESET restarts nothing: the
-router sees the file's mtime move and sends bank select + program change.
+optional line 2 `bank program`. Switching FONT changes it in the running engine,
+for the slot that changed only: the engine's stdin is a FIFO in the run
+directory (`start-sampler.sh`), and `swap_fonts` writes the FluidSynth shell's
+`unload` and `load` to it, then rewrites the ready marker. Only when that
+cannot be done (no channel, no reader, a load that never reports) does it
+restart `mpe-sampler.service`, which cuts both slots. Switching only the PRESET
+does neither: the router sees the file's mtime move and sends bank select +
+program change.
 """
 
 from __future__ import annotations
 
+import errno
 import os
+import re
+import secrets
 import subprocess
 import tempfile
 import collections
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -490,12 +498,310 @@ def font_ready(path: Path, since: float, marker: Path | None = None) -> bool:
     return fonts is not None and str(path) in fonts
 
 
+# --- a font change in the running engine ------------------------------------------
+
+#: How long one shell query (`fonts`, `unload`) may take to answer. A load has
+#: LOAD_TIMEOUT_S.
+QUERY_TIMEOUT_S = 8.0
+#: How often the engine's output is looked at while a command is pending. Only a
+#: background thread waits, never the UI.
+_POLL_S = 0.02
+
+SWAP_LINK_STEM = "sampler-swap"
+ENGINE_LOG_NAME = "sampler-engine.log"
+
+_LOADED_RE = re.compile(r"loaded SoundFont has ID (\d+) and bankofs=(\d+)")
+_FONT_ROW_RE = re.compile(r"^\s*(\d+)\s+(\S.*?)\s*$")
+
+
+def engine_log_path() -> Path:
+    """The engine's own output, as `start-sampler.sh` tees it."""
+    from patch_browser.mpe_run_dir import run_dir
+
+    return run_dir() / ENGINE_LOG_NAME
+
+
+class SwapFailed(Exception):
+    """A swap that could not be made in the running engine: the caller restarts."""
+
+
+def _same_font(a: str | Path, b: str | Path) -> bool:
+    if str(a) == str(b):
+        return True
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return False
+
+
+def _loaded_key(path: Path, fonts: Mapping[str, int]) -> str | None:
+    """The marker's own spelling of a font the engine holds, whichever way the
+    path is written; None when it is not loaded."""
+    for key in fonts:
+        if _same_font(key, path):
+            return key
+    return None
+
+
+def _open_command_channel() -> int:
+    """The write end of the engine's command FIFO, non-blocking. ENXIO is the
+    engine being gone (the FIFO has no reader), ENOENT its never having made one:
+    both are the caller's cue to restart instead."""
+    return os.open(cmd_fifo_path(), os.O_WRONLY | os.O_NONBLOCK)
+
+
+class _Shell:
+    """Commands to the engine's shell and what it printed back, found in the
+    engine log. Every command is followed by an `echo <token>`, so "the answer
+    is complete" is a line in the log, not a guess about timing: a load runs on
+    the shell thread and the echo comes after it."""
+
+    def __init__(self, fd: int, log: Path) -> None:
+        self.fd = fd
+        self.log = log
+
+    def _size(self) -> int:
+        try:
+            return self.log.stat().st_size
+        except OSError:
+            return 0
+
+    def run(self, command: str, timeout: float) -> str:
+        token = f"swap-{secrets.token_hex(6)}"
+        start = self._size()
+        try:
+            os.write(self.fd, f"{command}\necho {token}\n".encode())
+        except OSError as exc:  # EPIPE: no reader any more; EAGAIN: it is not reading
+            raise SwapFailed(f"cannot write to the engine: {exc}") from exc
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                with open(self.log, "rb") as handle:
+                    handle.seek(start)
+                    text = handle.read().decode("utf-8", "replace")
+            except OSError:
+                text = ""
+            if token in text:
+                return text.split(token)[0]
+            if time.monotonic() >= deadline:
+                raise SwapFailed(f"no answer to {command.split()[0]!r}")
+            time.sleep(_POLL_S)
+
+    def font_ids(self) -> dict[str, int]:
+        """{resolved path: id} from the engine's `fonts` table. The path is as it
+        was loaded: a symlink shows as the symlink, so it is resolved."""
+        ids: dict[str, int] = {}
+        seen_header = False
+        for raw in self.run("fonts", QUERY_TIMEOUT_S).splitlines():
+            line = re.sub(r"^(?:>\s*)+", "", raw)
+            if line.strip().startswith("ID") and "Name" in line:
+                seen_header = True
+                continue
+            row = _FONT_ROW_RE.match(line)
+            if seen_header and row:
+                try:
+                    ids[str(Path(row.group(2)).resolve())] = int(row.group(1))
+                except OSError:
+                    continue
+        return ids
+
+    def unload(self, font_id: int) -> None:
+        out = self.run(f"unload {font_id} 0", QUERY_TIMEOUT_S)
+        if "error" in out.lower() or "failed" in out.lower():
+            raise SwapFailed(f"unload {font_id} refused: {out.strip()}")
+
+    def load(self, link: Path, offset: int) -> int:
+        out = self.run(f"load {link} 0 {offset}", LOAD_TIMEOUT_S)
+        found = _LOADED_RE.search(out)
+        if found is None:
+            raise SwapFailed(f"load of {link.name} did not report: {out.strip()[:120]}")
+        return int(found.group(1))
+
+
+def _write_marker(fonts: list[tuple[str, int]], marker: Path | None = None) -> None:
+    """Rewrite the ready marker, atomically: A's font first, `path<TAB>offset`,
+    the bare path at offset 0 (the format `start-sampler.sh` writes). Its mtime
+    always moves forward, so a router that compares mtimes sees the change."""
+    marker = marker or ready_path()
+    try:
+        before = marker.stat().st_mtime_ns
+    except OSError:
+        before = 0
+    tmp = marker.with_name(marker.name + ".swap.tmp")
+    tmp.write_text("".join(f"{path}\t{offset}\n" if offset else f"{path}\n" for path, offset in fonts),
+                   encoding="utf-8")
+    os.replace(tmp, marker)
+    if marker.stat().st_mtime_ns <= before:
+        bumped = before + 1_000_000
+        os.utime(marker, ns=(bumped, bumped))
+
+
+def _wanted_fonts() -> list[Path]:
+    """The fonts the engine should hold, A's first, each file once."""
+    wanted: list[Path] = []
+    for slot in (SLOT_A, SLOT_B):
+        chosen = effective_soundfont(slot=slot)
+        if chosen is not None and not any(_same_font(chosen.path, have) for have in wanted):
+            wanted.append(chosen.path)
+    return wanted
+
+
+def swap_fonts(shell: _Shell, marker: Path | None = None) -> None:
+    """Make the engine hold what the two slots' choices need, loading and
+    unloading only the difference. Unloads go first, to keep the peak memory
+    down; a font that stays loaded is not touched, so the slot that plays it hears
+    nothing. The offset of a new font is whichever of 0 and the bank offset is
+    free, and a font loaded at the bank offset must pass `b_refusal`. The ready
+    marker is rewritten after the unloads and again once every load has
+    reported. Raises SwapFailed for anything the caller should answer with a
+    restart."""
+    from patch_browser import sampler_fonts
+
+    marker = marker or ready_path()
+    loaded = dict(marker_offsets(marker) or {})
+    if not loaded:
+        raise SwapFailed("the engine has no ready marker")
+    wanted = _wanted_fonts()
+    keep = {key: off for key, off in loaded.items() if any(_same_font(key, w) for w in wanted)}
+    gone = [key for key in loaded if key not in keep]
+    arriving = [path for path in wanted if _loaded_key(path, keep) is None]
+    if not gone and not arriving:
+        return
+    # Decide every offset before the first command: a swap that cannot be made
+    # must not be half made.
+    offsets: dict[Path, int] = {}
+    taken = set(keep.values())
+    for path in arriving:
+        free = next((o for o in (0, sampler_fonts.B_BANK_OFFSET) if o not in taken), None)
+        if free is None:
+            raise SwapFailed("no free bank offset")
+        if free == sampler_fonts.B_BANK_OFFSET and sampler_fonts.b_refusal(None, path):
+            raise SwapFailed(f"{path.name} cannot load at bank {sampler_fonts.B_BANK_OFFSET}")
+        offsets[path] = free
+        taken.add(free)
+    ids = shell.font_ids() if gone else {}
+    if gone and not ids:
+        raise SwapFailed("the engine's font table could not be read")
+    for key in gone:
+        target = str(Path(key).resolve())
+        font_id = ids.get(target)
+        if font_id is not None:
+            shell.unload(font_id)
+        _drop_swap_link(target)
+    if gone:
+        _write_marker(_ordered(wanted, keep), marker)
+    now_loaded = dict(keep)
+    for path in arriving:
+        link = _swap_link(path)
+        shell.load(link, offsets[path])
+        now_loaded[str(path)] = offsets[path]
+    _write_marker(_ordered(wanted, now_loaded), marker)
+
+
+def _ordered(wanted: list[Path], loaded: Mapping[str, int]) -> list[tuple[str, int]]:
+    ordered: list[tuple[str, int]] = []
+    for path in wanted:
+        key = _loaded_key(path, loaded)
+        if key is not None:
+            ordered.append((key, loaded[key]))
+    return ordered
+
+
+def _swap_link(path: Path) -> Path:
+    """A symlink to the font in the run directory, which is what the shell is
+    told to load: the shell splits a line on spaces, so a path with one in it
+    cannot be passed whole. The name is new each time, so a stale one is never
+    reused."""
+    from patch_browser.mpe_run_dir import run_dir
+
+    link = run_dir() / f"{SWAP_LINK_STEM}-{secrets.token_hex(4)}{path.suffix.lower()}"
+    os.symlink(path.resolve(), link)
+    return link
+
+
+def _drop_swap_link(resolved_target: str) -> None:
+    """Remove the link made here for a font that was just unloaded, found by what
+    it points at. A font the engine started with has none of these."""
+    from patch_browser.mpe_run_dir import run_dir
+
+    for link in run_dir().glob(f"{SWAP_LINK_STEM}-*"):
+        try:
+            if link.is_symlink() and str(link.resolve()) == resolved_target:
+                link.unlink(missing_ok=True)
+        except OSError:
+            continue
+
+
+_swap_state = threading.Lock()
+_swap_pending = False
+_swap_running = False
+
+
+def _swap_worker(fd: int) -> None:
+    global _swap_pending, _swap_running
+    try:
+        shell = _Shell(fd, engine_log_path())
+        while True:
+            with _swap_state:
+                if not _swap_pending:
+                    _swap_running = False
+                    return
+                _swap_pending = False
+            try:
+                swap_fonts(shell)
+            except (SwapFailed, OSError, ValueError) as exc:
+                with _swap_state:
+                    _swap_pending = False
+                    _swap_running = False
+                _failures.append(f"sampler: font swap failed ({exc}); restarting")
+                restart_sampler()
+                return
+    finally:
+        os.close(fd)
+
+
+def _request_swap() -> bool:
+    """Change the engine's fonts to what the choices say, in the background (a
+    load can take seconds and the UI must not wait). False when it cannot even be
+    started (no command channel, no reader: the engine is not there): the caller
+    restarts. A request made while one runs is not lost: the worker looks again
+    when it finishes."""
+    global _swap_pending, _swap_running
+    try:
+        fd = _open_command_channel()
+    except OSError:
+        return False
+    with _swap_state:
+        _swap_pending = True
+        if _swap_running:
+            os.close(fd)
+            return True
+        _swap_running = True
+    try:
+        threading.Thread(target=_swap_worker, args=(fd,), name="sampler-font-swap", daemon=True).start()
+    except RuntimeError:
+        with _swap_state:
+            _swap_running = False
+        os.close(fd)
+        return False
+    return True
+
+
+def _change_fonts() -> bool:
+    """A font changed: swap it in the running engine, or restart when the engine
+    cannot take a swap (not ready, or no command channel)."""
+    if marker_offsets() is not None and _request_swap():
+        return True
+    return restart_sampler()
+
+
 def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool,
                   slot: str = SLOT_A) -> tuple[bool, str | None]:
-    """Make a font (and preset) play: save the slot's choice, and restart the
-    unit only when the engine does not hold the font at all (a preset on a loaded
-    font, at any offset, is applied over MIDI by the router, which reads the
-    offset from the ready marker). Returns (applied,
+    """Make a font (and preset) play: save the slot's choice, and change the
+    engine's fonts only when it does not hold the font at all, in place and for
+    this slot only (`swap_fonts`; a restart is the fallback). A preset on a
+    loaded font, at any offset, is applied over MIDI by the router, which reads
+    the offset from the ready marker. Returns (applied,
     error): (False, None) means it was already playing."""
     current = effective_soundfont(slot=slot)
     running = font_running(path, sampler_off=sampler_off, slot=slot)
@@ -506,16 +812,16 @@ def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool,
         set_choice(path, preset=preset, slot=slot)
     except OSError:
         return False, "Could not save the SoundFont choice"
-    if not running and not restart_sampler():
+    if not running and not _change_fonts():
         return False, "Could not restart the sampler"
     return True, None
 
 
 def empty_slot(slot: str = SLOT_B, marker: Path | None = None) -> tuple[bool, str | None]:
     """Sampler B's "Empty this slot": forget its choice, so the router stops
-    sending to it. The unit restarts only when B's font was loaded just for B
-    (listed at an offset, and not the font A plays); a font shared with A, or
-    one A has since taken, stays loaded and nothing restarts. Returns (done,
+    sending to it. B's font is unloaded only when it was loaded just for B
+    (listed at an offset, and not the font A plays), without touching A; a font
+    shared with A, or one A has since taken, stays loaded. Returns (done,
     error)."""
     chosen = effective_soundfont(slot=slot)
     try:
@@ -524,10 +830,11 @@ def empty_slot(slot: str = SLOT_B, marker: Path | None = None) -> tuple[bool, st
         return False, "Could not empty the slot"
     if chosen is None:
         return True, None
-    offset = (marker_offsets(marker) or {}).get(str(chosen.path), 0)
+    loaded = marker_offsets(marker) or {}
     other = effective_soundfont(slot=SLOT_A if slot == SLOT_B else SLOT_B)
-    only_for_this_slot = offset != 0 and not (other is not None and other.path == chosen.path)
-    if only_for_this_slot and not restart_sampler():
+    only_for_this_slot = (_loaded_key(chosen.path, loaded) is not None
+                          and not (other is not None and _same_font(other.path, chosen.path)))
+    if only_for_this_slot and not _change_fonts():
         return False, "Could not restart the sampler"
     return True, None
 

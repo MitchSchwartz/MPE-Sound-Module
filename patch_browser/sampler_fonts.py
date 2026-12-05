@@ -100,8 +100,8 @@ def write_plan(plan: FontPlan, directory: Path) -> None:
     files from an earlier start are removed first."""
     for name in (CONFIG_NAME, MARKER_NAME):
         (directory / name).unlink(missing_ok=True)
-    for stale in directory.glob(f"{LINK_STEM}.*"):
-        stale.unlink(missing_ok=True)
+    for stale in (*directory.glob(f"{LINK_STEM}.*"), *directory.glob(f"{engine_slots.SWAP_LINK_STEM}-*")):
+        stale.unlink(missing_ok=True)  # the swap links of the engine that has just gone
     lines = []
     for path, offset in plan.extra:
         link = directory / f"{LINK_STEM}{path.suffix.lower()}"

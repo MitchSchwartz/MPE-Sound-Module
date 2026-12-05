@@ -89,6 +89,13 @@ class FontPlan(unittest.TestCase):
         self.assertEqual(link.resolve(), self.b.resolve())
         self.assertEqual((run / sf.MARKER_NAME).read_text(), f"{self.a}\n{self.b}\t4096\n")
 
+    def test_the_links_a_running_engines_swaps_made_are_cleared_at_the_next_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d)
+            (run / "sampler-swap-ab12cd34.sf2").symlink_to(self.a)
+            sf.write_plan(sf.plan_fonts(self.a, None), run)
+            self.assertEqual(list(run.glob("sampler-swap-*")), [])
+
     def test_a_plan_with_no_extra_font_leaves_no_config_and_clears_the_last_one(self):
         run = self.dir / "run"
         run.mkdir()
