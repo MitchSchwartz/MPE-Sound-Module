@@ -721,9 +721,13 @@ def swap_fonts(shell: _Shell, marker: Path | None = None) -> None:
     from patch_browser import sampler_fonts
 
     marker = marker or ready_path()
-    loaded = dict(marker_offsets(marker) or {})
-    if not loaded:
+    found = marker_offsets(marker)
+    if found is None:
+        # No marker file: the engine is not known to be up. An empty marker is
+        # different: a running engine holding no font (every Sampler slot
+        # emptied) is a valid state to swap into.
         raise SwapFailed("the engine has no ready marker")
+    loaded = dict(found)
     wanted = _wanted_fonts()
     keep = {key: off for key, off in loaded.items() if any(_same_font(key, w) for w in wanted)}
     gone = [key for key in loaded if key not in keep]

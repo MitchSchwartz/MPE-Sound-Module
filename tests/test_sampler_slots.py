@@ -442,6 +442,22 @@ class PresetChangesAreIndependent(SlotRouter):
         self.assertEqual(out.sent, [])
         self.assertIsNone(self.daemon._slot_offset(es.SLOT_B))
 
+    def test_an_empty_marker_rewrite_is_a_swap_not_a_restart(self):
+        """Every slot emptied: the engine stays up with a marker that lists no
+        font. The router follows it in place and silences both slots."""
+        out = self.started()
+        sampler_out = self.daemon._sampler_out
+        with mock.patch.object(sampler_out, "close_port") as closed, \
+                mock.patch.object(sampler_out, "open_port") as opened:
+            self.write_marker()
+            self.daemon._clock = lambda: 101.0
+            self.tick()
+        closed.assert_not_called()
+        opened.assert_not_called()
+        self.assertEqual(self.daemon._marker_fonts, {})
+        self.assertIsNone(self.daemon._slot_offset(es.SLOT_B))
+        self.assertIsNone(self.daemon._slot_offset(es.SLOT_A))
+
     def test_a_restart_with_the_same_port_name_still_reasserts_both_slots(self):
         """A restart removes the marker before it writes a new one: the router
         that saw it missing takes the full path, as before."""
