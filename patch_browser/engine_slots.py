@@ -327,6 +327,41 @@ def build_slots(providers, live: midi_routing.LiveDevices, hint: str | None = No
     return [slot for slot in (provider.slot(live, hint) for provider in providers) if slot is not None]
 
 
+@dataclass(frozen=True)
+class RackSlots:
+    """Which slots the Rack shows, in tab order, and what its "+" does."""
+
+    engines: tuple[str, ...]
+    #: None (no "+"), ADD_SAMPLER_ON (the Sampler is off), or ADD_SAMPLER_B (B has no preset).
+    add: str | None = None
+
+
+ADD_SAMPLER_ON = "sampler_on"
+ADD_SAMPLER_B = "sampler_b"
+
+
+def rack_slots(providers, live: midi_routing.LiveDevices) -> RackSlots:
+    """The slots in use. Surge always. Sampler A while the unit has a sampler
+    and it is on; B while A is in use and B has a preset. The "+" is offered
+    while the unit has a sampler and a slot of it is not in use: turning the
+    Sampler on when it is off, otherwise filling B."""
+    by_engine = {p.engine: p for p in providers}
+    engines: list[str] = []
+    if ENGINE_SURGE in by_engine:
+        engines.append(ENGINE_SURGE)
+    sampler = by_engine.get(ENGINE_SAMPLER)
+    if sampler is None or not live.sampler_provisioned:
+        return RackSlots(tuple(engines))
+    if sampler.off:
+        return RackSlots(tuple(engines), ADD_SAMPLER_ON)
+    engines.append(ENGINE_SAMPLER)
+    sampler_b = by_engine.get(ENGINE_SAMPLER_B)
+    if sampler_b is not None and sampler_b.effective_font() is not None:
+        engines.append(ENGINE_SAMPLER_B)
+        return RackSlots(tuple(engines))
+    return RackSlots(tuple(engines), ADD_SAMPLER_B if sampler_b is not None else None)
+
+
 # --- geometry -----------------------------------------------------------------
 
 SLOT_GAP = 6

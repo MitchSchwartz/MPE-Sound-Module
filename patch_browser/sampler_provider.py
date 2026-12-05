@@ -222,10 +222,15 @@ class SamplerProvider:
     def slot_stamp(self):
         return (engine_slots.choice_stamp(slot=self.slot_id), engine_switch.off_stamp())
 
+    def effective_font(self):
+        """What the slot plays: the font `refresh` found, or read afresh. None
+        for Sampler B while it has nothing."""
+        return self._sf or engine_slots.effective_soundfont(slot=self.slot_id)
+
     def slot(self, live, hint: str | None):
         if not self.provisioned:
             return None
-        sf = self._sf or engine_slots.effective_soundfont(slot=self.slot_id)
+        sf = self.effective_font()
         return engine_slots.sampler_slot(live, sf, self.off, self.slot_id)
 
     def playing(self):
