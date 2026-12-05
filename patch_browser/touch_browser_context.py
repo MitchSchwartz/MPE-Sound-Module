@@ -174,6 +174,7 @@ class TouchBrowserContextMixin:
             return
         if time.time() - pending["started"] >= LONG_PRESS_S:
             self._open_context_menu(pending["target"])
+            self._ignore_release_of_long_press()
             self._cancel_long_press()
 
     def _layout_context_menu(self) -> None:
@@ -215,8 +216,16 @@ class TouchBrowserContextMixin:
             return
         self._context_menu_title = self._context_menu_heading(target)
         self._layout_context_menu()
-        self._context_menu_ignore_next_up = True
+        self._context_menu_ignore_next_up = False
         self.screen_state = Screen.CONTEXT_MENU
+
+    def _ignore_release_of_long_press(self) -> None:
+        """A menu opened by a long press opens with the finger still down: its
+        lift must not act on whatever is under it. A menu opened by a tap (the
+        slot's ⋯ button, which fires on lift) has no such lift pending, and
+        arming here would swallow the first real tap."""
+        if self.screen_state == Screen.CONTEXT_MENU:
+            self._context_menu_ignore_next_up = True
 
     def _context_menu_heading(self, target: ContextTarget) -> str:
         if target.kind == "slot":

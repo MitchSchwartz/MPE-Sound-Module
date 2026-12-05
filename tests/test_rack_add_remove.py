@@ -17,7 +17,7 @@ from patch_browser import engine_switch, font_memory, rack_home  # noqa: E402
 from patch_browser.touch_ui_constants import LONG_PRESS_S  # noqa: E402
 from patch_browser.touch_ui_enums import LeftNavMode, Screen  # noqa: E402
 from tests.test_engine_slots import ROW_LUMI  # noqa: E402
-from tests.test_rack_home import _CardsCase, center  # noqa: E402
+from tests.test_rack_home import _CardsCase, _RackCase, center  # noqa: E402
 
 MB = 1024 * 1024
 
@@ -385,3 +385,61 @@ class CardColours(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheFirstTapAfterTheDotsRunsARow(_AddRemove):
+    """The ⋯ button opens the menu on finger-up. Nothing is left to ignore, so the
+    first tap on a row runs it. (A long press opens it with the finger still down,
+    and ignores that finger's lift.)"""
+
+    PATHS = ("pygame", "evdev")
+    tap = _RackCase.tap
+
+    def first_row_pos(self, b):
+        sheet = b._context_action_sheet
+        for y in range(0, b.height, 2):
+            for x in range(0, b.width, 8):
+                if sheet.action_at((x, y)) == "empty_slot":
+                    return (x, y)
+        self.fail("no Empty row in the menu")
+
+    def test_one_tap_on_a_row_after_the_dots_runs_it(self):
+        self.give_b_a_preset()
+        for path in self.PATHS:
+            b = self.rack(3)
+            with self.subTest(path=path):
+                self.tap(path, b, center(b.rack_cards["sampler_b"].menu_rect))
+                self.assertEqual(b.screen_state, Screen.CONTEXT_MENU)
+                ran = []
+                with mock.patch.object(b, "_execute_context_action", side_effect=ran.append):
+                    self.tap(path, b, self.first_row_pos(b))
+                self.assertEqual(ran, ["empty_slot"])
+
+    def test_the_dots_on_the_open_card_are_the_same(self):
+        self.give_b_a_preset()
+        for path in self.PATHS:
+            b = self.rack(3)
+            b._expand_slot("sampler_b")
+            b._layout()
+            with self.subTest(path=path):
+                self.tap(path, b, center(b.rack_expanded_card.menu_rect))
+                self.assertEqual(b.screen_state, Screen.CONTEXT_MENU)
+                ran = []
+                with mock.patch.object(b, "_execute_context_action", side_effect=ran.append):
+                    self.tap(path, b, self.first_row_pos(b))
+                self.assertEqual(ran, ["empty_slot"])
+
+    def test_a_long_press_still_ignores_the_lift_of_the_finger_that_opened_it(self):
+        self.give_b_a_preset()
+        b = self.rack(3)
+        pos = center(b.rack_cards["sampler_b"].name_rect)
+        self.long_press(b, pos)
+        self.assertEqual(b.screen_state, Screen.CONTEXT_MENU)
+        ran = []
+        with mock.patch.object(b, "_execute_context_action", side_effect=ran.append):
+            row = self.first_row_pos(b)
+            b._handle_context_menu_pointer_down(row)  # the held finger's lift only
+            b._handle_context_menu_pointer_up(row)
+            self.assertEqual(ran, [], "the lift of the pressing finger ran a row")
+            self.tap("pygame", b, row)
+        self.assertEqual(ran, ["empty_slot"])

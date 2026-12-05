@@ -334,6 +334,7 @@ class TouchBrowserEngineSlotsMixin:
             return
         press["fired"] = True
         self._open_slot_menu(engine)
+        self._ignore_release_of_long_press()
 
     def _patch_screen_has_slot_menu(self) -> bool:
         """The Patch screen shows the ⋯ for a Sampler slot that is in use."""
