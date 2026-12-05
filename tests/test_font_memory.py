@@ -278,6 +278,24 @@ class RowsInTheBrowser(ProviderCase):
         restart.assert_not_called()
         self.assertFalse(es.CHOICE_FILE_B.exists())
 
+    def test_a_tap_on_a_row_whose_estimate_arrived_after_the_list_was_drawn_says_why(self):
+        # An sf3 is "unknown" (allowed) until the background parse finishes.
+        b = self.browser(2000)
+        self.open(b, "sampler_b", "Big")
+        self.assertEqual(set(self.blocked(b).values()), {None}, "drawn as allowed")
+        b.providers["sampler_b"].row_hold = lambda patch: "over memory"
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            b._select_nav_index(self.row(b, "Deep Bass"))
+        restart.assert_not_called()
+        self.assertIn("over memory", b.toast_message)
+
+    def test_a_tap_on_a_greyed_row_says_why_too(self):
+        es.set_choice(self.other)
+        b = self.browser(2000)
+        self.open(b, "sampler_b", "Big")
+        b._select_nav_index(self.row(b, "Deep Bass"))
+        self.assertIn("over memory", b.toast_message)
+
     def test_the_reason_is_drawn_on_the_row(self):
         es.set_choice(self.other)
         b = self.browser(2000)

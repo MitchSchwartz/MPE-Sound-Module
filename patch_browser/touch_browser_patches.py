@@ -727,8 +727,12 @@ class TouchBrowserPatchesMixin:
             # A favorite whose patch is gone from the library: hold the row to remove it.
             self._toast("Patch missing from the library", 2.5)
             return
-        if self._row_hold(patch):
-            return  # greyed in the list: it would not fit in memory
+        hold = self._row_hold(patch)
+        if hold:
+            # Greyed in the list, or an estimate that arrived after the list was
+            # drawn (an sf3 parsed in the background): either way a tap says why.
+            self._toast(f"Font not loaded: {hold}", 2.5)
+            return
         from_all = self.left_nav_mode == LeftNavMode.ALL_PATCHES
         folder_idx = None
         inner: tuple[str, ...] = ()
