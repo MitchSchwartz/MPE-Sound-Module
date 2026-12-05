@@ -978,8 +978,8 @@ class PressureRemapDaemon:
         marker says so."""
         font = self._slots[slot].font
         fonts = self._marker_fonts
-        if slot != TARGET_SAMPLER_B and fonts is None:
-            return 0
+        if slot != TARGET_SAMPLER_B and fonts is None and font is not None:
+            return 0  # A's font is positional; an emptied A has none to play
         if font is None or fonts is None:
             return None
         return fonts.get(str(font))
