@@ -35,6 +35,7 @@ class MeterGraphSnapshotTests(unittest.TestCase):
         self.meter = self.tmp / "meter.state"
         self.meter.write_text(f"xruns=0\nupdated={int(time.time())}\n", encoding="utf-8")
         mock.patch.object(sl, "ALARM_FILE", self.alarm).start()
+        mock.patch.object(sl, "LOOPER_SWITCH", mock.Mock(decision=lambda: sl.engine_switch.Decision.RUN)).start()
         mock.patch.object(sl, "METER_STATE_FILE", self.meter).start()
         self.addCleanup(mock.patch.stopall)
 
@@ -98,6 +99,7 @@ class MeterMainLoopTests(unittest.TestCase):
         self.meter = self.tmp / "meter.state"
         self.meter.write_text(f"xruns=0\nupdated={int(time.time())}\n", encoding="utf-8")
         mock.patch.object(sl, "ALARM_FILE", self.alarm).start()
+        mock.patch.object(sl, "LOOPER_SWITCH", mock.Mock(decision=lambda: sl.engine_switch.Decision.RUN)).start()
         mock.patch.object(sl, "METER_STATE_FILE", self.meter).start()
         self.addCleanup(mock.patch.stopall)
 

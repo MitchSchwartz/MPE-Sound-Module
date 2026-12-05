@@ -23,10 +23,19 @@
 #   mpe_unit_stop_for_measure UNIT
 #                          stop UNIT if it is active, and start it again on
 #                          restore. A unit that was not running stays stopped.
+#   mpe_measure_require_engine ENGINE
+#                          return non-zero, with a message, when the authority
+#                          (mpe_engine_switched_off, engine-switch-check.sh) says ENGINE should not
+#                          run. The engine units' gate skips them silently, so a run
+#                          that assumes a looper would otherwise measure a stack
+#                          without one and call it the looper's number.
 #   mpe_env_restore        restore the snapshot (verified with cmp), then run
 #                          the registered functions. Idempotent.
 #
 # MPE_MEASURE_ENV_FILE overrides the target (tests point it at a temp file).
+
+# shellcheck source=engine-switch-check.sh
+source "${BASH_SOURCE[0]%/*}/engine-switch-check.sh"
 
 MPE_MEASURE_ENV_FILE="${MPE_MEASURE_ENV_FILE:-/etc/mpe/mpe.env}"
 MPE_ENV_LAST_CHANGED=0
@@ -35,6 +44,20 @@ _MPE_ENV_SNAP_DIR=""
 _MPE_ENV_SNAP_EXISTED=0
 _MPE_ENV_HOOK=""
 _MPE_ENV_RESTORE_FNS=()
+
+mpe_measure_require_engine() {
+    local engine="${1:?engine required}"
+    if mpe_engine_switched_off "$engine"; then
+        if mpe_engine_unprovisioned "$engine"; then
+            echo "ERROR: the $engine is not provisioned on this unit, so its units will not start" >&2
+            echo "       and this run would not measure it." >&2
+        else
+            echo "ERROR: the $engine is switched off, so its units will not start and this run" >&2
+            echo "       would not measure it. Switch it on first: mpe $engine on" >&2
+        fi
+        return 1
+    fi
+}
 
 mpe_env_get() {
     local key="$1"

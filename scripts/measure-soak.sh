@@ -119,6 +119,7 @@ if [ "$_live_buffer" != "$BUFFER" ]; then
 fi
 
 # Condition D — full stack
+mpe_measure_require_engine looper || exit 3
 systemctl start mpe-sooperlooper.service
 sleep 6
 systemctl start mpe-looper-session.service

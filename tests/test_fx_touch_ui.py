@@ -99,6 +99,10 @@ def _inside(inner: Rect, outer: Rect) -> bool:
     )
 
 
+#: Sampler B's test files carry the suffix; A's keep their names.
+_B = {"sampler_b": "-b"}
+
+
 class _BrowserCase(unittest.TestCase):
     def setUp(self) -> None:
         self._dir = tempfile.TemporaryDirectory()
@@ -107,6 +111,19 @@ class _BrowserCase(unittest.TestCase):
         self.prefs = self.root / "ui.json"
         for target in ("patch_browser.ui_prefs.UI_STATE_FILE",):
             patcher = mock.patch(target, self.prefs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # The Sampler's per-preset stores and effect files: never the real home or run dir.
+        for target, value in (
+            ("patch_browser.sampler_stores.fx_path", lambda: self.root / "sampler-preset-fx.json"),
+            ("patch_browser.sampler_stores.hold_path", lambda: self.root / "sampler-preset-hold.json"),
+            ("patch_browser.sampler_stores.norm_path", lambda: self.root / "sampler-preset-norm.json"),
+            ("patch_browser.sampler_fx.fx_route_path", lambda slot="sampler_a": self.root / f"sampler-fx-route{_B.get(slot, '')}.json"),
+            ("patch_browser.sampler_fx.fx_levels_path", lambda slot="sampler_a": self.root / f"sampler-fx-levels{_B.get(slot, '')}.json"),
+            ("patch_browser.sampler_fx.voice_path", lambda slot="sampler_a": self.root / f"sampler-voice{_B.get(slot, '')}.json"),
+            ("patch_browser.engine_slots.CHOICE_FILE_B", self.root / "sampler-b-choice"),
+        ):
+            patcher = mock.patch(target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
 

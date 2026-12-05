@@ -4,11 +4,35 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from patch_browser.engine_switch import ENGINE_SURGE
+
 PATCH_ROOT_LABELS = {
     "factory": "patches_factory",
     "thirdparty": "patches_3rdparty",
     "user": None,
 }
+
+
+SURGE_PATCH_SUFFIX = ".fxp"
+
+
+def is_surge_patch(patch_path=None, stable_key=None, item: dict | None = None) -> bool:
+    """Whether this is Surge's to load: the guard at Surge's doors (the
+    browser's activate, the loader, Surge's sidecar stores). An item names its
+    engine; Surge's own rows name none. With only a key or a path, Surge's
+    shape: a key under one of its patch roots, a `.fxp` file. Anything else
+    (a SoundFont preset, a third engine's item) is somebody else's."""
+    item = item or {}
+    engine = item.get("engine")
+    if engine is not None:
+        return engine == ENGINE_SURGE
+    key = stable_key or item.get("stable_key")
+    if key:
+        return str(key).partition(":")[0] in PATCH_ROOT_LABELS
+    path = patch_path or item.get("path")
+    if path:
+        return str(path).lower().endswith(SURGE_PATCH_SUFFIX)
+    return True  # a row that says nothing about its engine is Surge's (the scanner's rows carry none)
 
 
 def patch_root_label(patch_dir: Path) -> str:

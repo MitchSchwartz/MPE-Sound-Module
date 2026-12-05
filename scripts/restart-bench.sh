@@ -24,6 +24,8 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && 
 source "$SCRIPT_DIR/lib/paths.sh"
 # shellcheck source=lib/audio-engine.sh
 source "$SCRIPT_DIR/lib/audio-engine.sh"
+# shellcheck source=lib/engine-switch-check.sh
+source "$SCRIPT_DIR/lib/engine-switch-check.sh"
 
 EXPLAIN=false
 [ "${1:-}" = "--explain" ] && EXPLAIN=true
@@ -45,15 +47,25 @@ UNIT_TIMEOUT_S="${MPE_RESTART_BENCH_UNIT_TIMEOUT_S:-20}"
 #   touch-patch-browser LAST — it restores the last patch on startup, so this
 #                       doubles as the "reload what I had" step
 #
+# A gate of `engine:<name>` means the unit belongs to an engine the owner can
+# switch off (patch_browser/engine_switch.py). While the authority says that
+# engine should not run, the unit is not restarted and is recorded as `off`,
+# which is not a failure. Otherwise it is gated as `active`.
+#
 # MPE_RESTART_BENCH_UNITS overrides the list, space-separated "unit:gate" pairs.
 # TEST ONLY — it exists because the failure paths are otherwise unreachable
 # without breaking a real unit on a live appliance, and an untested failure path
 # in a recovery tool is the thing most likely to be wrong when it finally runs.
+# The looper's own unit comes from the authority, not from this list. A missing
+# authority leaves it out of the run, loudly in the result file's unit list.
 UNITS=(
     "mpe-pressure-remap:active"
     "mpe-jackd:jack"
     "surge-xt-cli:surge"
-    "mpe-sooperlooper:active"
+)
+_looper_unit="$(mpe_engine_primary_unit looper 2>/dev/null || true)"
+[ -z "$_looper_unit" ] || UNITS+=("${_looper_unit}:engine:looper")
+UNITS+=(
     "mpe-peak-meter:active"
     "surge-poly-governor:active"
     "surge-watchdog:active"
@@ -72,7 +84,7 @@ if [ "$EXPLAIN" = true ]; then
     n=0
     for entry in "${UNITS[@]}"; do
         n=$((n + 1))
-        printf '  %d. %-22s gate=%s\n' "$n" "${entry%%:*}" "${entry##*:}"
+        printf '  %d. %-22s gate=%s\n' "$n" "${entry%%:*}" "${entry#*:}"
     done
     echo "restart-bench: pre-step — reap sooperlooper processes outside mpe-sooperlooper.service"
     echo "restart-bench: result file -> $RESULT_FILE"
@@ -147,8 +159,20 @@ printf 'reap.sooperlooper=%s\n' "$reaped" >>"$RESULT_FILE"
 
 for entry in "${UNITS[@]}"; do
     unit="${entry%%:*}"
-    gate="${entry##*:}"
+    gate="${entry#*:}"
     status=ok
+
+    case "$gate" in
+        engine:*)
+            if mpe_engine_switched_off "${gate#engine:}"; then
+                decision="$(mpe_engine_decision "${gate#engine:}")"
+                log "$unit: ${gate#engine:} is ${decision:-off} — not restarting"
+                printf 'unit.%s=off\n' "$unit" >>"$RESULT_FILE"
+                continue
+            fi
+            gate=active
+            ;;
+    esac
 
     log "restarting $unit"
     if ! mpe_systemctl restart "$unit.service" 2>/dev/null; then

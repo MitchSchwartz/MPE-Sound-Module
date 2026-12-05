@@ -23,7 +23,7 @@ from patch_browser.backlight import BacklightController
 from patch_browser.geometry import Rect
 from patch_browser.mixer import MixerChannel
 from patch_browser.fx_policy import FxPolicy
-from patch_browser.patch_loader import PatchLoader
+from patch_browser.patch_loader import PatchLoader, UdpStageSender
 from patch_browser.patch_scanner import FAVORITES_NAME, SURGE_PATCH_DIRS, PatchScanner, favorites_display_name
 from patch_browser.scroll_widgets import ContentScrollArea, ScrollList
 from patch_browser.looper_clock_monitor import LooperClockMonitor
@@ -56,6 +56,8 @@ from patch_browser.touch_browser_terminal import TerminalMixin
 from patch_browser.touch_browser_audio_profile_modal import TouchBrowserAudioProfileModalMixin
 from patch_browser.touch_browser_audio_output_modal import TouchBrowserAudioOutputModalMixin
 from patch_browser.touch_browser_surge_audio_modal import TouchBrowserSurgeAudioModalMixin
+from patch_browser.touch_browser_midi_routing_modal import TouchBrowserMidiRoutingModalMixin
+from patch_browser.touch_browser_engine_slots import TouchBrowserEngineSlotsMixin
 from patch_browser.touch_browser_midi_sync_modal import TouchBrowserMidiSyncModalMixin
 from patch_browser.touch_browser_wifi_modal import TouchBrowserWifiModalMixin
 from patch_browser.touch_ui_constants import TAP_MOVE_THRESHOLD_PX
@@ -70,10 +72,12 @@ from patch_browser.dsi_splash import (
     signal_browser_ready,
 )
 from patch_browser.touch_press import TouchPressState
+from patch_browser.nav_session import NavSessionsMixin
 from patch_browser.ui_theme import DEFAULT_ACCENT_RGB, THEME_VIEW_COLORS, THEME_VIEW_MAIN, reload_theme_from_prefs, theme_for_mode
 
 
 class TouchPatchBrowser(
+    NavSessionsMixin,
     TerminalMixin,
     TouchBrowserEvdevMixin,
     TouchBrowserPrefsMixin,
@@ -84,6 +88,8 @@ class TouchPatchBrowser(
     TouchBrowserAudioOutputModalMixin,
     TouchBrowserSurgeAudioModalMixin,
     TouchBrowserMidiSyncModalMixin,
+    TouchBrowserMidiRoutingModalMixin,
+    TouchBrowserEngineSlotsMixin,
     TouchBrowserWifiModalMixin,
     TouchBrowserLayoutMixin,
     TouchBrowserBrowseMixin,
@@ -124,6 +130,7 @@ class TouchPatchBrowser(
                     pygame.quit()
                 raise SystemExit(1) from exc
             pygame.display.set_caption("Pi-Surge-MPE Touch Browser")
+        self._init_nav_sessions()
         self.width, self.height = self.screen.get_size()
         self._screen_recorder = ScreenRecorder.from_env()
         self._recorder_reload_requested = False
@@ -151,12 +158,12 @@ class TouchPatchBrowser(
         self.backlight = BacklightController()
         self.backlight.restore_saved()
 
-        self.scanner = PatchScanner(SURGE_PATCH_DIRS)
+        self.surge_scanner = PatchScanner(SURGE_PATCH_DIRS)
         # One policy object, shared with the loader so every patch load
         # resolves it (fx_policy.py).
         self.fx_policy = FxPolicy()
-        self.loader = PatchLoader(fx_policy=self.fx_policy)
-        self.scanner.bind_sidecar_loader(self.loader)
+        self.loader = PatchLoader(fx_policy=self.fx_policy, stage_sender=UdpStageSender())
+        self.surge_scanner.bind_sidecar_loader(self.loader)
         self.surge_monitor = SurgeMonitor()
         self.cpu_monitor = SurgeCpuMonitor(self.surge_monitor)
         self.cpu_monitor.start()
@@ -297,6 +304,7 @@ class TouchPatchBrowser(
         self._az_rail_active_letter: str | None = None
         self._az_rail_active_until = 0.0
 
+        self._init_engine_slots()
         self._layout()
         self._bootstrap_patches()
         self._start_background_scan()
@@ -557,8 +565,11 @@ class TouchPatchBrowser(
             self._poll_audio_profile_switch()
             self._poll_surge_audio_switch()
             self._poll_device_volume()
-            self.fx_policy.poll_levels()
+            self.loader.keep_stage_alive()
+            for provider in self.providers.values():
+                provider.fx.poll_levels()
             self._poll_engine_recovery_toast()
+            self._poll_engine_load()
             self._poll_restart_bench_result()
             terminal_dirty = self._poll_terminal()
             self._tick_loader_toast()
@@ -608,6 +619,7 @@ class TouchPatchBrowser(
                 busy |= bool(self.nav_list.tick(dt))
                 busy |= bool(self.nav_list.is_interacting())
                 self._tick_long_press()
+            self._tick_engine_slot_press()
             self._draw()
             clock.tick(self._frame_rate_for(busy))
 
@@ -622,7 +634,8 @@ class TouchPatchBrowser(
         self.cpu_monitor.stop()
         self.peak_monitor.stop()
         # A change made in the last STORE_WRITE_DELAY_S is still pending.
-        self.fx_policy.flush_store()
+        for provider in self.providers.values():
+            provider.fx.flush_store()
         pygame.quit()
 
 

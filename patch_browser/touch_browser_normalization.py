@@ -54,6 +54,12 @@ class TouchBrowserNormalizationMixin:
     def _detail_sidecar_kw(self) -> dict[str, str | None]:
         return sidecar_kwargs_from_patch(self.detail_patch)
 
+    def _normalize_toggle_shown(self) -> bool:
+        """The Norm on/off button switches Surge's calibrated normalization, so
+        only a provider that has that store shows it (`has_normalize_toggle`):
+        on any other tab a tap would write Surge's store under that engine's key."""
+        return bool(self.detail_patch) and self.provider.has_normalize_toggle
+
     def _normalization_enabled_for_detail(self) -> bool:
         if not self.detail_patch:
             return True
@@ -188,10 +194,11 @@ class TouchBrowserNormalizationMixin:
             border_color=border_color,
         )
     def _favorites_scope_patches(self) -> list[dict]:
-        """Quick Select patches (root + nested subfolders) for cal scope hints."""
+        """Quick Select patches (root + nested subfolders) for cal scope hints.
+        Surge's calibration, whichever tab is up."""
         label = favorites_display_name()
         with self._scan_lock:
-            return [p for p in self.scanner.patches.get(label, []) if not p.get("missing")]
+            return [p for p in self.surge_scanner.patches.get(label, []) if not p.get("missing")]
 
     def _calibration_scope_stats(self, mode: CalibrateMode) -> tuple[int, int]:
         """Return (target_count, total_in_scope) for confirm modal duration hints."""

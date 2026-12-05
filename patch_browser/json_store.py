@@ -10,7 +10,7 @@ from typing import Any
 
 
 def read_json_dict(path: Path, *, label: str | None = None) -> dict[str, Any]:
-    """Load a JSON object from disk; return {} on missing or invalid files."""
+    """Load a JSON object from disk; return {} on a missing, unreadable, undecodable or invalid file."""
     try:
         raw = json.loads(path.read_text())
     except FileNotFoundError:
@@ -19,7 +19,7 @@ def read_json_dict(path: Path, *, label: str | None = None) -> dict[str, Any]:
         # journald writes per second on the appliance's hot path (measured
         # 2026-08-28: 25,127 messages in one minute from the remapper).
         return {}
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:  # ValueError: bad JSON, and bytes that are not UTF-8
         name = label or path.name
         print(f"Warning: could not load {name} {path}: {exc}")
         return {}

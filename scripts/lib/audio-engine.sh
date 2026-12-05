@@ -286,7 +286,7 @@ mpe_state_get() {
 #   state=   ok | recovering | failed  (spec D3; `degraded` retired — there is
 #            no lesser engine to rest on anymore)
 #   reason=  short machine-readable cause, e.g. no-server, no-jack-device
-#   looper=  guarded | enabled | off
+#   guard=   on | off  — the MPE_LOOPER_ENABLED guard, not the owner's switch
 mpe_engine_state_write() {
     local engine="${1:?engine required}"
     # Not ${2:?}: an unreadable or split state file makes callers pass an empty
@@ -296,9 +296,9 @@ mpe_engine_state_write() {
     local active="${2:-unknown}"
     local state="${3:?state required}"
     local reason="${4:-}"
-    local looper="${5:-off}"
+    local guard="${5:-off}"
     local file k v
-    local prev_engine="" prev_active="" prev_state="" prev_reason="" prev_looper=""
+    local prev_engine="" prev_active="" prev_state="" prev_reason="" prev_guard=""
     file="$(mpe_engine_state_file)"
 
     # One pass for every field we compare — mpe_state_get would re-read the file
@@ -310,7 +310,7 @@ mpe_engine_state_write() {
                 active) prev_active="$v" ;;
                 state) prev_state="$v" ;;
                 reason) prev_reason="$v" ;;
-                looper) prev_looper="$v" ;;
+                guard) prev_guard="$v" ;;
             esac
         done < "$file"
     fi
@@ -325,7 +325,7 @@ mpe_engine_state_write() {
         && [ "$prev_active" = "$active" ] \
         && [ "$prev_state" = "$state" ] \
         && [ "$prev_reason" = "$reason" ] \
-        && [ "$prev_looper" = "$looper" ]; then
+        && [ "$prev_guard" = "$guard" ]; then
         return 0
     fi
 
@@ -334,7 +334,7 @@ mpe_engine_state_write() {
         "active=$active" \
         "state=$state" \
         "reason=$reason" \
-        "looper=$looper" \
+        "guard=$guard" \
         "updated=$(date +%s)" || true
     mpe_session_events_on_engine_transition "$prev_state" "$state" "$active" "$reason"
 }
@@ -343,15 +343,38 @@ mpe_engine_state_get() {
     mpe_state_get "$(mpe_engine_state_file)" "${1:?key required}"
 }
 
-# Looper state for the engine status line: guarded whenever the looper is asked
-# for (spec D5) — JACK is the only engine, so this is no longer conditional on
-# which engine is active. "enabled" remains a valid future label for when the
-# Phase 2 callback client lifts the guard; nothing produces it yet.
+# True when the engine should NOT run now, read from the answer
+# patch_browser/engine_switch.py publishes (`engine=run|off-owner|off-unprovisioned`
+# lines in engines.state). This reads a value and decides nothing: no default,
+# no file grammar, no provisioning rule lives here. An absent or unreadable
+# published file is "not off" (fail-open: the units' gate asks the authority
+# again at every start). Builtins only, no fork: the watchdog asks this on
+# every reconcile tick.
+# mpe_engine_published_path <var>   sets <var> to the published file's path
+# (no fork: a loop calls it). The one bash spelling of engine_switch's
+# resolve_published_file; every bash reader asks here.
+mpe_engine_published_path() {
+    printf -v "${1:?variable required}" '%s' "${MPE_ENGINES_STATE_FILE:-${MPE_RUN_DIR:-/run/mpe}/engines.state}"
+}
+
+mpe_engine_off() {
+    local name="${1:?engine required}" line f
+    mpe_engine_published_path f
+    [ -r "$f" ] && [ -f "$f" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in "$name"=off-*) return 0 ;; esac
+    done < "$f"
+    return 1
+}
+
+# The MPE_LOOPER_ENABLED guard (D5) for engine.state's `guard=` field, `on` or
+# `off`. It is not the owner's looper switch (engine_switch decides that), so it
+# is never spelled "looper".
 mpe_looper_state_label() {
     if [ "${MPE_LOOPER_ENABLED:-0}" != "1" ]; then
         printf 'off'
     else
-        printf 'guarded'
+        printf 'on'
     fi
 }
 
@@ -676,6 +699,31 @@ mpe_planned_promote_flag_mark() {
 
 mpe_planned_promote_flag_clear() {
     rm -f "$(mpe_planned_promote_flag_file)" 2>/dev/null || true
+}
+
+# Calibration stops the production Surge and runs its own on the ALSA loopback,
+# with /run/mpe/maintenance set (session_snapshot.set_maintenance_flag: pid=,
+# deadline=). A Surge restarted under it is a second Surge on OSC 53280: loads
+# and their /q/patch confirmations reach that one while the capture hears the
+# other, so every patch after the first read the same level (2026-10-22).
+# Active while the deadline is ahead and the setter is alive, the rule
+# maintenance_mode_active() uses. Builtins only: the watchdog polls every 5 s.
+mpe_maintenance_active() {
+    local file="${MPE_MAINTENANCE_FLAG:-$(mpe_run_dir)/maintenance}"
+    local key value pid="" deadline=""
+    [ -f "$file" ] || return 1
+    while IFS='=' read -r key value; do
+        case "$key" in
+            pid) pid="$value" ;;
+            deadline) deadline="${value%%.*}" ;;
+        esac
+    done <"$file"
+    [[ "$deadline" =~ ^[0-9]+$ ]] || return 1
+    [ "$EPOCHSECONDS" -lt "$deadline" ] || return 1
+    if [[ "$pid" =~ ^[0-9]+$ ]] && [ "$pid" -gt 0 ] && [ ! -d "/proc/$pid" ]; then
+        return 1
+    fi
+    return 0
 }
 
 # ROLI udev debounce writes /run/mpe/midi-connect.state while remapper restarts.

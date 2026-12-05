@@ -90,6 +90,28 @@ from patch_browser.ui_theme import (
 )
 
 
+
+#: The crosshatch on the Norm track above the patch's ceiling: a dim neutral
+#: grey, so it reads as "not available" without outshining the panel.
+OUT_OF_REACH_HATCH = (46, 46, 52)
+OUT_OF_REACH_HATCH_STEP = 6
+
+
+def crosshatch_segments(x: int, y: int, w: int, h: int,
+                        step: int = OUT_OF_REACH_HATCH_STEP) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """Both diagonals every `step` px, each line clipped to the rectangle."""
+    segments: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    if w <= 0 or h <= 0:
+        return segments
+    bottom = y + h - 1
+    for c in range(0, w + h, step):
+        # One "/" line (x + y = c) and its mirror about the middle row.
+        t0, t1 = max(0, c - (w - 1)), min(c, h - 1)
+        if t0 <= t1:
+            segments.append(((x + c - t0, y + t0), (x + c - t1, y + t1)))
+            segments.append(((x + c - t0, bottom - t0), (x + c - t1, bottom - t1)))
+    return segments
+
 class TouchBrowserDrawMixin:
     """Mixin — expects TouchPatchBrowser host attributes."""
 
@@ -225,7 +247,7 @@ class TouchBrowserDrawMixin:
 
         if self.left_nav_mode in (LeftNavMode.PATCHES, LeftNavMode.ALL_PATCHES):
             self._draw_icon_button(self.nav_back_btn, "back", muted=True)
-        all_selected = self.left_nav_mode == LeftNavMode.ALL_PATCHES
+        all_selected = self._all_is_open()
         current_selected = (
             self.left_nav_mode == LeftNavMode.PATCHES
             and self.loaded_patch_info is not None
@@ -363,6 +385,14 @@ class TouchBrowserDrawMixin:
         # of the fader reads as a full level, the opposite of 0.
         track_color = self.theme.surface_alt if enabled else self.theme.surface
         pygame.draw.rect(self.screen, track_color, channel.track_rect.pygame_rect, border_radius=5)
+        limit_y = self._mixer_limit_y(channel) if enabled else None
+        if limit_y is not None:
+            # The part of the scale this patch can't reach: a dim crosshatch on
+            # the track (a solid grey fill was the brightest thing on the
+            # panel). The handle stops at its lower edge.
+            track = channel.track_rect
+            for start, end in crosshatch_segments(track.x, track.y, track.w, limit_y - track.y):
+                pygame.draw.line(self.screen, OUT_OF_REACH_HATCH, start, end, 1)
 
         # Tick marks for mixing-board feel
         for tick in range(5):
@@ -676,6 +706,11 @@ class TouchBrowserDrawMixin:
         if recovery_hint:
             subtitle = recovery_hint
 
+        self._refresh_engine_slots()
+        if self._engine_slots_visible():
+            self._draw_engine_slots()
+            self._draw_status_bar_widgets()
+            return
         title_x = getattr(self, "status_title_x", self.status_rect.x + 12)
         widget_left = getattr(self, "looper_hud_rect", self.audio_profile_badge_rect).x
         if widget_left <= title_x or getattr(self, "looper_hud_rect", Rect(0, 0, 0, 0)).w <= 0:
@@ -694,6 +729,9 @@ class TouchBrowserDrawMixin:
             self.font_sm.render(sub_lines[0], True, sub_color),
             (title_x, self.status_rect.y + 26),
         )
+        self._draw_status_bar_widgets()
+
+    def _draw_status_bar_widgets(self) -> None:
         if getattr(self, "show_looper_hud", True):
             self._draw_looper_hud(self.looper_hud_rect)
         self._draw_audio_profile_badge(self.audio_profile_badge_rect)
@@ -811,8 +849,8 @@ class TouchBrowserDrawMixin:
                 pygame.draw.rect(self.screen, self.theme.surface_alt, row_rect, border_radius=8)
 
             text_color = self.theme.text if is_highlight or is_loaded else self.theme.muted
-            if entry["kind"] == "patch" and entry["patch"].get("missing"):
-                text_color = self.theme.muted  # greyed: nothing to load
+            if entry["kind"] == "patch" and (entry["patch"].get("missing") or entry.get("blocked")):
+                text_color = self.theme.muted  # greyed: nothing to load, or no room for it
             name_max_w = max(1, row_rect.w - 28)
             if entry["kind"] == "folder":
                 clipped = ellipsize_text(self.font_md, entry["label"], name_max_w)
@@ -823,11 +861,14 @@ class TouchBrowserDrawMixin:
                 patch = entry["patch"]
                 if patch.get("missing"):
                     subtitle = "Missing - hold to remove"
+                elif entry.get("blocked"):
+                    subtitle = entry["blocked"]
                 elif entry.get("sectioned"):
                     # Under a section header the instrument line would repeat
                     # the header (Mitch, 2026-10-13): the name alone, centred
                     # in the unchanged 58 px row so the tap target stays put.
-                    subtitle = ""
+                    # A provider may name one to tell repeated rows apart.
+                    subtitle = entry.get("subtitle", "")
                 elif self._instrument_filter_active():
                     subtitle = patch_browse_subtitle(patch)
                 else:
@@ -1024,12 +1065,13 @@ class TouchBrowserDrawMixin:
         )
 
         self._draw_mixer_strip()
-        self._draw_normalize_toggle(
-            self.normalize_btn,
-            self._normalization_enabled_for_detail(),
-            has_gain=self._normalization_has_gain(),
-            disabled=not self.loader.normalization.is_globally_enabled(),
-        )
+        if self._normalize_toggle_shown():
+            self._draw_normalize_toggle(
+                self.normalize_btn,
+                self._normalization_enabled_for_detail(),
+                has_gain=self._normalization_has_gain(),
+                disabled=not self.loader.normalization.is_globally_enabled(),
+            )
         self._draw_heart_icon(self.favorites_btn, self._patch_is_favorited(self.detail_patch))
         self._draw_mod_wheel_row()
     def _draw_mod_wheel_row(self) -> None:
@@ -1040,7 +1082,7 @@ class TouchBrowserDrawMixin:
             return
         self._draw_normalize_toggle(
             self.mod_wheel_switch_rect,
-            self.fx_policy.target == MOD_WHEEL_EFFECT,
+            self.fx_model.target == MOD_WHEEL_EFFECT,
             has_gain=True,
             label=self._mod_knob_switch_label(),
         )

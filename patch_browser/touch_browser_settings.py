@@ -90,16 +90,28 @@ class TouchBrowserSettingsMixin:
         self.settings_audio_drill_rect = Rect(pad, y, inner_w, audio_h)
         y += audio_h + SETTINGS_ROW_GAP
 
+        routing_h = self._settings_chevron_row_height("MIDI routing", None, inner_w)
+        self.midi_routing_row_rect = Rect(pad, y, inner_w, routing_h)
+        y += routing_h + SETTINGS_ROW_GAP
+
         self.mod_wheel_row_rect = Rect(pad, y, 0, 0)
-        policy = getattr(self, "fx_policy", None)
-        if policy is not None and policy.enabled:
+        wheel_policies = self._mod_wheel_policies()
+        if wheel_policies:
             wheel_h = self._settings_chevron_row_height(
                 "Mod wheel",
-                mod_wheel_target_label(policy.global_target),
+                mod_wheel_target_label(wheel_policies[0].global_target),
                 inner_w,
             )
             self.mod_wheel_row_rect = Rect(pad, y, inner_w, wheel_h)
             y += wheel_h + SETTINGS_ROW_GAP
+
+        # Each engine's own switch (the Sampler's, the Looper's), as declared.
+        self.engine_toggle_rects = {}
+        for engine, toggle in self._engine_toggles():
+            engine_h = self._settings_row_height(toggle.label, inner_w, toggle=True)
+            self.engine_toggle_rects[engine] = Rect(pad, y, inner_w, engine_h)
+            y += engine_h + SETTINGS_ROW_GAP
+
 
         y = self._layout_settings_section_header(pad, inner_w, y, "Display")
         brightness_h = self._settings_chevron_row_height(
@@ -172,6 +184,8 @@ class TouchBrowserSettingsMixin:
         y = SETTINGS_ROW_GAP
         self._settings_section_headers = []
         self.settings_audio_drill_rect = Rect(pad, y, 0, 0)
+        self.midi_routing_row_rect = Rect(pad, y, 0, 0)
+        self.engine_toggle_rects = {}
         self.mod_wheel_row_rect = Rect(pad, y, 0, 0)
         self.settings_advanced_header_rect = Rect(pad, y, 0, 0)
         self.brightness_row_rect = Rect(pad, y, 0, 0)
@@ -506,12 +520,30 @@ class TouchBrowserSettingsMixin:
                 pressed=self._pressed("settings:audio_drill"),
             )
 
+            self._draw_settings_chevron_row(
+                self._panel_local_to_screen(self.midi_routing_row_rect, scrolled=True),
+                "MIDI routing",
+                None,
+                pressed=self._pressed("settings:midi_routing"),
+            )
+
+            for engine, toggle in self._engine_toggles():
+                rect = self.engine_toggle_rects.get(engine)
+                if rect is None or rect.h <= 0:
+                    continue
+                self._draw_normalize_toggle(
+                    self._panel_local_to_screen(rect, scrolled=True),
+                    toggle.on(),
+                    has_gain=True,
+                    label=toggle.label,
+                )
+
             wheel_rect = getattr(self, "mod_wheel_row_rect", None)
             if wheel_rect is not None and wheel_rect.h > 0:
                 self._draw_settings_chevron_row(
                     self._panel_local_to_screen(wheel_rect, scrolled=True),
                     "Mod wheel",
-                    mod_wheel_target_label(self.fx_policy.global_target),
+                    mod_wheel_target_label(self._mod_wheel_policies()[0].global_target),
                     pressed=self._pressed("settings:mod_wheel"),
                 )
 

@@ -51,7 +51,12 @@ case "$1" in
         [ "${ACTIVE_AFTER:-yes}" = yes ] || exit 3
         echo active; exit 0 ;;
     # ExecMainStatus of the last run. 69 = no APC connected (#154).
-    show) echo "${EXEC_STATUS:-1}"; exit 0 ;;
+    show)
+        case "$*" in
+            *Result*) echo "${RESULT:-success}" ;;
+            *) echo "${EXEC_STATUS:-1}" ;;
+        esac
+        exit 0 ;;
 esac
 exit 0
 """
@@ -82,6 +87,13 @@ class LooperDeployExitCodeTests(unittest.TestCase):
         restart.write_text(FAKE_RESTART)
         restart.chmod(0o755)
 
+        # The authority and its shell wrapper, as they sit in the real tree.
+        (scripts / "lib").mkdir()
+        shutil.copy(REPO / "scripts" / "lib" / "engine-switch-check.sh", scripts / "lib")
+        (self.tmp / "patch_browser").mkdir()
+        shutil.copy(REPO / "patch_browser" / "engine_switch.py", self.tmp / "patch_browser")
+        self.off_file = self.tmp / "engines"
+
         self.gate = scripts / "ci_gate.py"
         self.gate.write_text(FAKE_GATE)
         self.marker = self.tmp / "restart-reached"
@@ -94,8 +106,12 @@ class LooperDeployExitCodeTests(unittest.TestCase):
 
     def _run(self, *, restart_rc: int = 0, active_after: str = "yes",
              gate_rc: int = 0, gate_present: bool = True, skip_gate: bool = False,
-             exec_status: int = 1):
+             exec_status: int = 1, result: str = "success", engines: str | None = None):
         env = dict(os.environ)
+        env["RESULT"] = result
+        env["MPE_ENGINES_OFF_FILE"] = str(self.off_file)
+        if engines is not None:
+            self.off_file.write_text(engines)
         env["EXEC_STATUS"] = str(exec_status)
         env["PATH"] = f"{self.bin}:{env['PATH']}"
         env["RESTART_RC"] = str(restart_rc)
@@ -122,6 +138,22 @@ class LooperDeployExitCodeTests(unittest.TestCase):
         """
         r = self._run(restart_rc=0, active_after="yes")
         self.assertEqual(r.returncode, 0, f"clean deploy failed:\n{r.stderr}")
+
+    def test_a_looper_switched_off_is_a_successful_deploy(self) -> None:
+        """The owner's off switch makes the gate skip the unit: not active, nothing running
+        old code. That is a correct state, not a failed deploy."""
+        r = self._run(restart_rc=0, active_after="no", result="exec-condition", engines="looper=off\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("switched off by owner", r.stdout)
+
+    def test_a_skipped_unit_with_the_looper_on_is_still_a_failed_deploy(self) -> None:
+        """Both halves must hold: a gate skip for some other reason is not the owner's choice."""
+        r = self._run(restart_rc=0, active_after="no", result="exec-condition", engines="looper=on\n")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_an_inactive_unit_that_was_not_skipped_by_the_gate_still_fails_with_the_looper_off(self) -> None:
+        r = self._run(restart_rc=0, active_after="no", result="exit-code", engines="looper=off\n")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_failed_restart_fails_the_deploy(self) -> None:
         r = self._run(restart_rc=1, active_after="yes")
