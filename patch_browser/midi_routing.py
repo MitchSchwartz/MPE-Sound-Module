@@ -55,6 +55,8 @@ LIVE_DEVICES_FILE = Path(os.environ.get("MPE_RUN_DIR") or "/run/mpe") / "midi-de
 #: unit has no sampler at all.
 SAMPLER_OFF_NOTE = "Sampler is switched off. Tap the Sampler slot to turn it on."
 SAMPLER_ABSENT_NOTE = "This unit has no sampler."
+#: Shown while Sampler B has no preset: a controller cannot be sent to an empty slot.
+SAMPLER_B_EMPTY_NOTE = "Sampler B is empty. Pick a preset on its tab first."
 
 # rtmidi names an ALSA port "<client>:<port name> <client id>:<port id>". The
 # trailing id pair is assigned at plug time and changes on every re-plug.
@@ -90,6 +92,13 @@ def normalize_targets(value: object) -> tuple[str, ...] | None:
             return None
         wanted.add(item)
     return tuple(t for t in TARGETS if t in wanted)
+
+
+def toggled(targets: tuple[str, ...], target: str) -> tuple[str, ...] | None:
+    """`targets` with `target` ticked or unticked, in slot order; None when that
+    would untick the last one (a controller always plays at least one slot)."""
+    wanted = set(targets) ^ {target}
+    return tuple(t for t in TARGETS if t in wanted) or None
 
 
 def row_targets(row: Mapping[str, object]) -> tuple[str, ...]:

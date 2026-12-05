@@ -189,6 +189,22 @@ class RouteModel(StoreCase):
                 routing.set_route(LUMI_KEY, bad, self.path)
         self.assertFalse(self.path.exists())
 
+    def test_toggled_ticks_and_unticks_in_slot_order(self):
+        self.assertEqual(routing.toggled(("surge",), "sampler_b"), ("surge", "sampler_b"))
+        self.assertEqual(routing.toggled(("sampler_b", "surge"), "sampler_b"), ("surge",))
+        self.assertEqual(routing.toggled(("sampler_a",), "surge"), ("surge", "sampler_a"))
+
+    def test_the_last_slot_cannot_be_unticked(self):
+        self.assertIsNone(routing.toggled(("surge",), "surge"))
+        self.assertIsNone(routing.toggled(("sampler_b",), "sampler_b"))
+
+    def test_a_route_with_no_slot_is_never_written_even_after_a_good_one(self):
+        routing.set_route(LUMI_KEY, ["surge", "sampler_a"], self.path, multi=True)
+        before = self.path.read_text()
+        with self.assertRaises(ValueError):
+            routing.set_route(LUMI_KEY, (), self.path)
+        self.assertEqual(self.path.read_text(), before)
+
     def test_the_multi_flag_is_per_device_and_survives_a_route_change(self):
         self.assertEqual(routing.load_multi(self.path), {})
         routing.set_route(LUMI_KEY, ["surge", "sampler_a"], self.path, multi=True)

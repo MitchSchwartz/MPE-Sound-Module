@@ -95,10 +95,28 @@ class Labels(unittest.TestCase):
         self.assertEqual((slot.title, slot.subtitle, slot.label), ("Kick", "Argitoth", "SURGE"))
         self.assertEqual(es.surge_slot(None).title, "No patch loaded")
 
+    def test_surge_slot_names_its_controllers_after_the_category(self):
+        lv = live(ROW_LUMI, ROW_KEYS)
+        slot = es.surge_slot({"name": "Kick", "category": "Argitoth"}, None, lv)
+        self.assertEqual((slot.subtitle, slot.controllers), ("Argitoth \u00b7 Keystation", "Keystation"))
+        none = es.surge_slot({"name": "Kick", "category": "Argitoth"}, None, live(ROW_LUMI))
+        self.assertEqual(none.subtitle, "Argitoth \u00b7 No controller")
+
+    def test_a_recovery_hint_replaces_the_line_and_it_is_no_longer_a_controller_line(self):
+        slot = es.surge_slot({"name": "Kick", "category": "A"}, "Reconnecting audio", live(ROW_KEYS))
+        self.assertEqual((slot.subtitle, slot.controllers), ("Reconnecting audio", ""))
+
+    def test_a_layered_controller_is_on_every_slot_it_plays(self):
+        layered = dict(ROW_LUMI, target="surge", targets=["surge", "sampler_b"])
+        self.assertEqual(es.sampler_controllers((layered,), es.SLOT_B), ["LUMI"])
+        self.assertEqual(es.sampler_controllers((layered,), es.SLOT_A), [])
+        self.assertEqual(es.slot_controllers((layered,), routing.TARGET_SURGE), ["LUMI"])
+
     def test_slots_with_the_sampler(self):
         built = slots_for({"name": "Kick", "category": "Argitoth"}, live(ROW_LUMI), sf())
         self.assertEqual([s.engine for s in built], ["surge", "sampler"])
         self.assertEqual((built[1].title, built[1].subtitle), ("FluidR3 GM", "LUMI"))
+        self.assertEqual(built[1].controllers, "LUMI")
 
     def test_only_surge_without_the_sampler(self):
         built = slots_for({"name": "Kick", "category": "A"}, live(ROW_LUMI, sampler=False), sf())
@@ -323,7 +341,7 @@ class SlotLayout(BarCase):
         es.set_choice(self.font, self.choice)
         b = self.browser()
         texts = {s.engine: (s.title, s.subtitle) for s in b._engine_slot_list}
-        self.assertEqual(texts["surge"], ("Kick", "Argitoth"))
+        self.assertEqual(texts["surge"], ("Kick", "Argitoth \u00b7 Keystation"))
         self.assertEqual(texts["sampler"], ("Piano", "LUMI"))
 
     def test_the_active_slot_defaults_to_surge_and_a_patch_load_returns_to_it(self):
@@ -364,6 +382,71 @@ class SlotTaps(BarCase):
         b._handle_browser_tap(self.center(b.engine_slot_rects["sampler"]))
         self.assertEqual(b.screen_state, Screen.BROWSER)
         self.assertEqual(b.active_engine, "sampler")
+
+class ControllerLine(BarCase):
+    """The controller line is the hit target that opens the routing sheet, on
+    the active tab only; the rest of a tab still switches tabs."""
+
+    def center(self, rect: Rect):
+        return rect.x + rect.w // 2, rect.y + rect.h // 2
+
+    def line(self, b, engine):
+        return b._slot_controller_rect(engine)
+
+    def test_every_slot_has_a_controller_line_inside_its_tab_below_the_title(self):
+        self.publish(ROW_LUMI, ROW_KEYS)
+        b = self.browser()
+        for engine in ("surge", "sampler"):
+            tab, line = b.engine_slot_rects[engine], self.line(b, engine)
+            self.assertGreater(line.y, tab.y + 4, engine)
+            self.assertLessEqual(line.bottom, tab.bottom)
+            self.assertEqual((line.x, line.w), (tab.x, tab.w))
+
+    def test_tapping_the_controller_line_of_the_active_tab_opens_the_sheet_over_the_browser(self):
+        self.publish(ROW_LUMI, ROW_KEYS)
+        for engine in ("surge", "sampler"):
+            b = self.browser()
+            b._set_active_engine(engine)
+            b._handle_browser_tap(self.center(self.line(b, engine)))
+            self.assertEqual(b.screen_state, Screen.MIDI_ROUTING_MODAL, engine)
+            self.assertEqual(b.active_engine, engine)
+            b._draw_midi_routing_modal()
+            b._handle_midi_routing_modal_pointer_down(self.center(b._midi_routing_done_rect))
+            b._handle_midi_routing_modal_pointer_up(self.center(b._midi_routing_done_rect))
+            self.assertEqual(b.screen_state, Screen.BROWSER, "Done returns to where it opened")
+
+    def test_tapping_the_controller_line_of_another_tab_switches_to_it_and_opens_nothing(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        b._handle_browser_tap(self.center(self.line(b, "sampler")))
+        self.assertEqual((b.screen_state, b.active_engine), (Screen.BROWSER, "sampler"))
+
+    def test_tapping_elsewhere_on_the_active_tab_still_just_stays_on_the_tab(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        tab = b.engine_slot_rects["surge"]
+        b._handle_browser_tap((tab.x + tab.w // 2, tab.y + 3))
+        self.assertEqual((b.screen_state, b.active_engine), (Screen.BROWSER, "surge"))
+
+    def test_a_recovery_hint_means_the_line_is_not_a_button(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        with mock.patch("patch_browser.usb_audio_recovery.status_subtitle", return_value="Reconnecting audio"):
+            b._refresh_engine_slots(force=True)
+            b._layout()
+        b._handle_browser_tap(self.center(self.line(b, "surge")))
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+
+    def test_the_line_is_drawn_on_every_tab(self):
+        self.publish(ROW_LUMI, ROW_KEYS)
+        b = self.browser()
+        seen = []
+        real = b.font_xs.render
+        with mock.patch.object(b.font_xs, "render", side_effect=lambda t, *a, **k: seen.append(t) or real(t, *a, **k)):
+            b._draw_engine_slots()
+        self.assertTrue(any("Keystation" in t for t in seen), seen)
+        self.assertTrue(any("LUMI" in t for t in seen), seen)
+
 
 class SamplerOff(BarCase):
     def center(self, rect: Rect):

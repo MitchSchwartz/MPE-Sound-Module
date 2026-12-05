@@ -241,7 +241,7 @@ class SurgeProvider:
         return (loaded.get("name"), loaded.get("category"))
 
     def slot(self, live, hint: str | None):
-        return engine_slots.surge_slot(self.session.loaded_patch_info or None, hint)
+        return engine_slots.surge_slot(self.session.loaded_patch_info or None, hint, live)
 
     def playing(self):
         loaded = self._loaded()

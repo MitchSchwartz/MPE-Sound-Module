@@ -241,7 +241,12 @@ def controller_short_name(name: str) -> str:
 
 
 def sampler_controllers(devices: tuple[Mapping[str, object], ...], slot: str = SLOT_A) -> list[str]:
-    """Short names of the connected controllers the router says play a Sampler slot.
+    return slot_controllers(devices, slot)
+
+
+def slot_controllers(devices: tuple[Mapping[str, object], ...], slot: str) -> list[str]:
+    """Short names of the connected controllers the router says play a slot (a
+    target: Surge or a Sampler slot).
     The router's published `target` is the only answer: which route beats which
     is decided once, by `midi_router.sampler_targets`, never again here. A
     controller that plays several slots is listed on each of them."""
@@ -270,15 +275,23 @@ class Slot:
     label: str
     title: str
     subtitle: str
+    #: The controllers the slot plays, as its subtitle ends with them. Empty when
+    #: the line says something else (a recovery hint), so it is not a button.
+    controllers: str = ""
 
 
-def surge_slot(info: Mapping[str, object] | None, subtitle_override: str | None = None) -> Slot:
+def surge_slot(info: Mapping[str, object] | None, subtitle_override: str | None = None,
+               live: midi_routing.LiveDevices | None = None) -> Slot:
+    """Patch name big, `category · controllers` small (with `live`; without it
+    the category alone)."""
     info = info or {}
     title = str(info.get("name") or "No patch loaded")
-    subtitle = subtitle_override or str(
-        info.get("category") or ("" if info else "Select a patch from the left list")
-    )
-    return Slot(ENGINE_SURGE, SURGE_LABEL, title, subtitle)
+    detail = str(info.get("category") or ("" if info else "Select a patch from the left list"))
+    if subtitle_override or live is None:
+        return Slot(ENGINE_SURGE, SURGE_LABEL, title, subtitle_override or detail)
+    controllers = controllers_text(slot_controllers(live.devices, midi_routing.TARGET_SURGE))
+    return Slot(ENGINE_SURGE, SURGE_LABEL, title, f"{detail} \u00b7 {controllers}" if detail else controllers,
+                controllers)
 
 
 def sampler_slot(live: midi_routing.LiveDevices, sf: EffectiveSoundfont | None, off: bool = False,
@@ -290,13 +303,13 @@ def sampler_slot(live: midi_routing.LiveDevices, sf: EffectiveSoundfont | None, 
     engine = ENGINE_SAMPLER_B if slot == SLOT_B else ENGINE_SAMPLER
     label = SAMPLER_LABELS[slot]
     if off:
-        return Slot(engine, label, OFF_TITLE, controllers)
+        return Slot(engine, label, OFF_TITLE, controllers, controllers)
     if sf is None:
-        return Slot(engine, label, EMPTY_TITLE, controllers)
+        return Slot(engine, label, EMPTY_TITLE, controllers, controllers)
     font = soundfont_display_name(sf.path) + (" (default)" if sf.fallback else "")
     if sf.preset is None:
-        return Slot(engine, label, font, controllers)
-    return Slot(engine, label, sf.preset.name, f"{font} \u00b7 {controllers}")
+        return Slot(engine, label, font, controllers, controllers)
+    return Slot(engine, label, sf.preset.name, f"{font} \u00b7 {controllers}", controllers)
 
 
 def build_slots(providers, live: midi_routing.LiveDevices, hint: str | None = None) -> list[Slot]:

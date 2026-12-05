@@ -111,7 +111,12 @@ class TouchBrowserInputMixin:
             Screen.MIDI_SYNC_MODAL,
             Screen.MIDI_ROUTING_MODAL,
         )
-        overlay_modal = self.screen_state in (
+        # The routing sheet sits over whichever screen opened it.
+        over_browser = self.screen_state == Screen.MIDI_ROUTING_MODAL and getattr(
+            self, "_midi_routing_origin", Screen.SETTINGS
+        ) == Screen.BROWSER
+        modal = modal and not over_browser
+        overlay_modal = over_browser or self.screen_state in (
             Screen.CONTEXT_MENU,
             Screen.NAME_PROMPT,
             Screen.LOOPER_CONFIRM,
@@ -170,6 +175,8 @@ class TouchBrowserInputMixin:
                 self._draw_looper_name_modal()
             elif self.screen_state == Screen.FX_EFFECT_MODAL:
                 self._draw_fx_effect_modal()
+            elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
+                self._draw_midi_routing_modal()
         else:
             self._draw_browser()
         if getattr(self, "_audio_profile_switching", False):

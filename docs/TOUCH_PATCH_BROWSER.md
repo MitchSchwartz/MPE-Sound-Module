@@ -286,6 +286,7 @@ Sections are grouped top-to-bottom:
 
 Tapping the header **Analog/USB** badge opens settings directly on this Audio sub-screen.
 
+- **MIDI routing** — one row per connected controller, with one segment per slot: **Surge**, **Smp A**, **Smp B**. Smp B is greyed (and takes no taps) while Sampler B is empty, and both Sampler segments while the sampler is off, each with a one-line note. The small toggle at the left of a row sets its mode, saved per controller: **One** (the default) moves the controller to the slot you tap; **Mix** ticks and unticks slots so one controller plays several, and the last ticked slot cannot be unticked. The same sheet opens from the **controller line** under the active top-bar tab (`category · controllers` for Surge, `font · controllers` for a Sampler tab); tapping elsewhere on a tab still switches tabs. **Done** returns to the screen that opened it.
 - **Sampler** and **Looper** switches — each engine on or off, kept through a reboot. The Sampler row appears only on a unit that has one, and switches both Sampler slots (A and B share one process). Off stops it; on restarts it onto the saved SoundFont with the loader toast. Tapping a Sampler preset while it is off starts it too.
 
 ### Display
@@ -509,6 +510,7 @@ Hold a folder or patch row in the left nav for ~600ms (cancel if you scroll firs
 | Library folder | Add all to Quick Select; Add all to folder… |
 | Patch | Add/remove Quick Access; Move to folder…; Set instrument… (a missing favorite: Remove only) |
 | Quick Access subfolder | New subfolder; Rename / Delete (top-level user folders only) |
+| Sampler B's tab (top bar) | Empty this slot |
 
 Folder and instrument pickers are sub-menus; instruments are listed A–Z, **Other** last. New/rename folder uses the on-screen keyboard (same layout as Wi‑Fi password entry).
 

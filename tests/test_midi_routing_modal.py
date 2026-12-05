@@ -14,7 +14,9 @@ from tests.fake_pygame import install_fake_pygame
 
 install_fake_pygame()
 
+from patch_browser import engine_slots as es  # noqa: E402
 from patch_browser import midi_routing as routing  # noqa: E402
+from tests.sf2_builder import make_sf2  # noqa: E402
 from patch_browser.geometry import Rect  # noqa: E402
 from patch_browser.touch_ui_enums import Screen  # noqa: E402
 from tests.test_fx_touch_ui import _BrowserCase  # noqa: E402
@@ -108,7 +110,7 @@ class ModalRows(ModalCase):
     def test_the_current_target_is_what_the_row_shows(self):
         self.publish(ROW_LUMI, ROW_KEYS)
         browser = self.open_modal()
-        self.assertEqual(browser._midi_routing_selected, {LUMI_KEY: "surge", KEYS_KEY: "sampler_a"})
+        self.assertEqual(browser._midi_routing_selected, {LUMI_KEY: ("surge",), KEYS_KEY: ("sampler_a",)})
 
     def test_empty_state(self):
         self.publish()
@@ -153,7 +155,7 @@ class ModalTaps(ModalCase):
         browser = self.open_modal()
         self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler_a")))
         browser._draw_midi_routing_modal()
-        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], "sampler_a")
+        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], ("sampler_a",))
 
     def test_tapping_the_target_a_row_already_has_writes_nothing(self):
         self.publish(ROW_LUMI)
@@ -190,7 +192,182 @@ class ModalTaps(ModalCase):
         with mock.patch.object(routing, "set_route", side_effect=OSError("read-only")):
             self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler_a")))
         self.assertIn("routing", browser.toast_message.lower())
-        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], "surge")
+        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], ("surge",))
+
+
+class ModalSlots(ModalCase):
+    """One segment per slot (Surge, Smp A, Smp B), a mode toggle per row."""
+
+    def setUp(self):
+        super().setUp()
+        self.font = make_sf2(self.root / "b.sf2", [(0, 0, "Strings")])
+
+    def fill_b(self):
+        es.set_choice(self.font, slot=es.SLOT_B)
+
+    def targets(self, browser, key):
+        return sorted(t for k, t, _r in browser._midi_routing_segment_rects if k == key)
+
+    def mode_rect(self, browser, key):
+        return next(r for k, r in browser._midi_routing_mode_rects if k == key)
+
+    def test_each_row_has_surge_smp_a_and_smp_b_when_b_has_a_preset(self):
+        self.fill_b()
+        self.publish(ROW_LUMI)
+        browser = self.open_modal()
+        self.assertEqual(self.targets(browser, LUMI_KEY), ["sampler_a", "sampler_b", "surge"])
+        texts = self.texts(browser)
+        for label in ("Surge", "Smp A", "Smp B"):
+            self.assertIn(label, texts)
+
+    def test_b_is_disabled_while_empty_with_its_own_note(self):
+        self.publish(ROW_LUMI)
+        browser = self.open_modal()
+        self.assertEqual(self.targets(browser, LUMI_KEY), ["sampler_a", "surge"])
+        self.assertIn("Smp B", self.texts(browser), "drawn, but not tappable")
+        self.assertIn(routing.SAMPLER_B_EMPTY_NOTE, self.texts(browser))
+        pos = (browser.width // 2, browser.height // 2)
+        self.assertIsNone(browser._midi_routing_modal_hit_at(pos))
+
+    def test_with_the_sampler_off_only_surge_is_tappable_and_the_off_note_shows(self):
+        self.fill_b()
+        self.publish(ROW_LUMI, sampler_enabled=False)
+        browser = self.open_modal()
+        self.assertEqual(self.targets(browser, LUMI_KEY), ["surge"])
+        self.assertIn(routing.SAMPLER_OFF_NOTE, self.texts(browser))
+
+    def test_single_mode_is_the_default_and_a_tap_moves_the_controller(self):
+        self.fill_b()
+        self.publish(ROW_LUMI)  # on surge
+        browser = self.open_modal()
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler_b")))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("sampler_b",)})
+        browser._draw_midi_routing_modal()
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler_a")))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("sampler_a",)})
+        self.assertEqual(routing.load_multi(self.store), {})
+
+    def test_the_mode_toggle_switches_a_row_to_multi_and_persists_it(self):
+        self.fill_b()
+        self.publish(ROW_LUMI)
+        browser = self.open_modal()
+        self.tap(browser, _center(self.mode_rect(browser, LUMI_KEY)))
+        self.assertEqual(routing.load_multi(self.store), {LUMI_KEY: True})
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("surge",)}, "the route is kept")
+        reopened = self.open_modal()
+        self.assertEqual(reopened._midi_routing_multi, {LUMI_KEY: True})
+        self.tap(reopened, _center(self.mode_rect(reopened, LUMI_KEY)))
+        self.assertEqual(routing.load_multi(self.store), {})
+
+    def test_in_multi_mode_taps_tick_and_untick(self):
+        self.fill_b()
+        self.publish(ROW_LUMI)
+        routing.set_route(LUMI_KEY, "surge", self.store, multi=True)
+        browser = self.open_modal()
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler_a")))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("surge", "sampler_a")})
+        browser._draw_midi_routing_modal()
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler_b")))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("surge", "sampler_a", "sampler_b")})
+        browser._draw_midi_routing_modal()
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "surge")))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("sampler_a", "sampler_b")})
+        self.assertEqual(routing.load_multi(self.store), {LUMI_KEY: True})
+
+    def test_the_last_slot_cannot_be_unticked(self):
+        self.publish(ROW_LUMI)
+        routing.set_route(LUMI_KEY, "surge", self.store, multi=True)
+        browser = self.open_modal()
+        before = self.store.read_text()
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "surge")))
+        self.assertEqual(self.store.read_text(), before)
+        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], ("surge",))
+        self.assertIn("at least one", browser.toast_message.lower())
+
+    def test_a_live_row_that_plays_two_slots_shows_both_ticked(self):
+        self.fill_b()
+        self.publish(dict(ROW_LUMI, target="surge", targets=["surge", "sampler_b"]))
+        browser = self.open_modal()
+        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], ("surge", "sampler_b"))
+
+    def test_in_single_mode_a_tap_on_a_layered_controller_collapses_it_to_that_slot(self):
+        self.fill_b()
+        self.publish(dict(ROW_LUMI, target="surge", targets=["surge", "sampler_b"]))
+        browser = self.open_modal()
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "surge")))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("surge",)})
+
+    def test_every_control_is_at_least_40_px_with_four_controllers(self):
+        self.fill_b()
+        rows = [dict(ROW_LUMI, key=f"Dev {i}:Dev {i} MIDI 1", name=f"Dev {i} MIDI 1") for i in range(4)]
+        self.publish(*rows)
+        browser = self.open_modal()
+        rects = [r for _k, _t, r in browser._midi_routing_segment_rects] + [r for _k, r in browser._midi_routing_mode_rects]
+        self.assertEqual(len(browser._midi_routing_mode_rects), 4)
+        for rect in rects:
+            self.assertGreaterEqual(rect.h, 40)
+            self.assertGreaterEqual(rect.w, 40)
+            self.assertLessEqual(rect.right, browser.width)
+            self.assertLessEqual(rect.bottom, browser.height)
+        row_rects = [r for _k, _t, r in browser._midi_routing_segment_rects if _t == "surge"]
+        self.assertEqual(len({r.y for r in row_rects}), 4)
+
+    def test_the_mode_toggle_sits_left_of_the_name_and_the_segments_right_of_it(self):
+        self.fill_b()
+        self.publish(ROW_LUMI)
+        browser = self.open_modal()
+        mode = self.mode_rect(browser, LUMI_KEY)
+        segments = [r for _k, _t, r in browser._midi_routing_segment_rects]
+        self.assertTrue(all(mode.right < r.x for r in segments))
+        self.assertEqual(browser._midi_routing_modal_hit_at(_center(mode)), f"mode:{LUMI_KEY}")
+
+
+class ModalOrigin(ModalCase):
+    def test_from_settings_done_returns_to_settings(self):
+        self.publish(ROW_LUMI)
+        browser = self._make_browser(fx_enabled=False)
+        browser._open_midi_routing_modal()
+        browser._draw_midi_routing_modal()
+        self.tap(browser, _center(browser._midi_routing_done_rect))
+        self.assertEqual(browser.screen_state, Screen.SETTINGS)
+
+    def test_from_the_browser_done_returns_to_the_browser(self):
+        self.publish(ROW_LUMI)
+        browser = self._make_browser(fx_enabled=False)
+        browser._open_midi_routing_modal(from_browser=True)
+        browser._draw_midi_routing_modal()
+        self.assertEqual(browser.screen_state, Screen.MIDI_ROUTING_MODAL)
+        self.tap(browser, _center(browser._midi_routing_done_rect))
+        self.assertEqual(browser.screen_state, Screen.BROWSER)
+
+    def test_backdrop_dismiss_goes_back_to_where_it_came_from(self):
+        self.publish(ROW_LUMI)
+        browser = self._make_browser(fx_enabled=False)
+        browser._open_midi_routing_modal(from_browser=True)
+        browser._dismiss_modal_from_backdrop()
+        self.assertEqual(browser.screen_state, Screen.BROWSER)
+
+    def test_opened_from_the_browser_it_is_drawn_over_the_browser_not_settings(self):
+        self.publish(ROW_LUMI)
+        browser = self._make_browser(fx_enabled=False)
+        browser.left_nav_collapsed = True  # the fake pygame cannot draw the nav icon
+        browser._layout()
+        browser._open_midi_routing_modal(from_browser=True)
+        with mock.patch.object(browser, "_draw_settings") as settings, \
+                mock.patch.object(browser, "_draw_browser", wraps=browser._draw_browser) as drawn:
+            browser._draw()
+        settings.assert_not_called()
+        drawn.assert_called()
+
+    def test_opened_from_settings_it_is_still_drawn_over_settings(self):
+        self.publish(ROW_LUMI)
+        browser = self._make_browser(fx_enabled=False)
+        browser.left_nav_collapsed = True
+        browser._layout()
+        browser._open_midi_routing_modal()
+        with mock.patch.object(browser, "_draw_settings", wraps=browser._draw_settings) as settings:
+            browser._draw()
+        settings.assert_called()
 
 
 class ModalSamplerOff(ModalCase):
