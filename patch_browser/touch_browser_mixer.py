@@ -5,8 +5,8 @@ from __future__ import annotations
 import time
 
 from patch_browser.geometry import Rect
-from patch_browser.mixer import MixerChannel
-from patch_browser.mixer_controls import mixer_control_by_id, mixer_controls_for_browser
+from patch_browser.mixer import MixerChannel, channel_slot
+from patch_browser.mixer_controls import SlotView, mixer_control_by_id, mixer_controls_for_browser
 from patch_browser.touch_ui_constants import (
     FADER_HANDLE_H,
     MIXER_DOUBLE_TAP_MS,
@@ -26,6 +26,18 @@ class TouchBrowserMixerMixin:
     def _mixer_control(self, channel_id: str):
         return mixer_control_by_id(self, channel_id)
 
+    def _channel_target(self, channel: MixerChannel):
+        """What a channel's control runs against: the browser for the Patch
+        screen's faders (the active tab), a `SlotView` for a Rack fader (its own
+        slot, whichever tab is up)."""
+        slot = channel_slot(channel)
+        return self if slot is None else SlotView(self, slot)
+
+    def _channel_control(self, channel: MixerChannel):
+        if channel_slot(channel) is None:
+            return self._mixer_control(channel.channel_id)  # the active tab's, as ever
+        return mixer_control_by_id(self._channel_target(channel), channel.channel_id)
+
     def _mixer_control_label(self, control) -> str:
         """A control's label now: most are fixed, the Effect fader names its chain."""
         label_for = getattr(control, "label_for", None)
@@ -34,6 +46,8 @@ class TouchBrowserMixerMixin:
     def _mixer_channel_label(self, channel: MixerChannel) -> str:
         # Read at draw time, so a label that follows state never goes stale
         # between layouts.
+        if channel_slot(channel) is not None:
+            return channel.label  # a Rack fader's label is fixed: Norm, Mod, FX
         control = self._mixer_control(channel.channel_id)
         return self._mixer_control_label(control) if control is not None else channel.label
 
@@ -41,27 +55,27 @@ class TouchBrowserMixerMixin:
         """Takes input now: the layout's flag, and the control's own say (Patch
         mod is greyed out for a patch with no mod-wheel routing). Read per
         touch and per frame, so a patch load needs no relayout."""
-        control = self._mixer_control(channel.channel_id)
+        control = self._channel_control(channel)
         enabled_for = getattr(control, "enabled", None)
-        return channel.enabled and (enabled_for is None or enabled_for(self))
+        return channel.enabled and (enabled_for is None or enabled_for(self._channel_target(channel)))
 
     def _mixer_default_value(self, channel: MixerChannel) -> float:
-        control = self._mixer_control(channel.channel_id)
+        control = self._channel_control(channel)
         if control is not None:
-            return control.default(self)
+            return control.default(self._channel_target(channel))
         return (channel.min_value + channel.max_value) / 2
 
     def _mixer_value(self, channel: MixerChannel) -> float:
-        control = self._mixer_control(channel.channel_id)
+        control = self._channel_control(channel)
         if control is not None:
-            return control.read(self)
+            return control.read(self._channel_target(channel))
         return self._mixer_levels.get(channel.channel_id, self._mixer_default_value(channel))
 
     def _value_to_handle_y(self, channel: MixerChannel, value: float) -> int:
-        control = self._mixer_control(channel.channel_id)
+        control = self._channel_control(channel)
         to_ratio = getattr(control, "to_ratio", None)
         if to_ratio is not None:
-            ratio = to_ratio(self, value)
+            ratio = to_ratio(self._channel_target(channel), value)
         else:
             span = channel.max_value - channel.min_value
             ratio = 0.0 if span <= 0 else (value - channel.min_value) / span
@@ -72,9 +86,9 @@ class TouchBrowserMixerMixin:
     def _mixer_limit_y(self, channel: MixerChannel) -> int | None:
         """Screen y where a control's reachable range ends (the handle's centre
         at its highest), or None when the whole travel acts."""
-        control = self._mixer_control(channel.channel_id)
+        control = self._channel_control(channel)
         limit_ratio = getattr(control, "limit_ratio", None)
-        ratio = limit_ratio(self) if limit_ratio is not None else None
+        ratio = limit_ratio(self._channel_target(channel)) if limit_ratio is not None else None
         if ratio is None:
             return None
         travel = channel.track_rect.h - FADER_HANDLE_H
@@ -84,38 +98,49 @@ class TouchBrowserMixerMixin:
         travel = max(1, channel.track_rect.h - FADER_HANDLE_H)
         local = y - channel.track_rect.y - FADER_HANDLE_H // 2
         ratio = 1.0 - max(0.0, min(1.0, local / travel))
-        control = self._mixer_control(channel.channel_id)
+        control = self._channel_control(channel)
         from_ratio = getattr(control, "from_ratio", None)
         if from_ratio is not None:
-            return from_ratio(self, ratio)
+            return from_ratio(self._channel_target(channel), ratio)
         return channel.min_value + ratio * (channel.max_value - channel.min_value)
 
     def _set_mixer_value(self, channel: MixerChannel, value: float, *, persist: bool = True) -> None:
         clamped = max(channel.min_value, min(channel.max_value, value))
-        control = self._mixer_control(channel.channel_id)
+        control = self._channel_control(channel)
         if control is not None:
             if self._mixer_channel_enabled(channel):
-                control.write(self, clamped, persist=persist)
+                control.write(self._channel_target(channel), clamped, persist=persist)
             return
         self._mixer_levels[channel.channel_id] = clamped
 
     def _persist_mixer_drag(self) -> None:
-        control = self._mixer_control(self._dragging_mixer_id or "")
+        """Save what the finished drag changed, on the slot the drag started on."""
+        key = self._dragging_mixer_id
+        if key is None:
+            return
+        engine, channel_id = key
+        target = self if engine is None else SlotView(self, engine)
+        control = mixer_control_by_id(target, channel_id)
         if control is not None:
-            control.persist(self)
+            control.persist(target)
 
     def _reset_mixer_channel(self, channel: MixerChannel) -> None:
-        control = self._mixer_control(channel.channel_id)
+        control = self._channel_control(channel)
         if control is not None:
-            control.reset(self)
+            control.reset(self._channel_target(channel))
             return
         default = self._mixer_default_value(channel)
         self._set_mixer_value(channel, default)
         if channel.enabled:
             self._toast(f"{channel.label} reset", 1.2)
 
+    def _live_mixer_channels(self) -> list[MixerChannel]:
+        """The faders on screen: the Rack's while the Rack is up, else the
+        Patch screen's. Touch lands on these only."""
+        return self.rack_channels if self._rack_view_up() else self.mixer_channels
+
     def _mixer_channel_at(self, pos: tuple[int, int]) -> MixerChannel | None:
-        for channel in self.mixer_channels:
+        for channel in self._live_mixer_channels():
             if channel.column_rect.contains(*pos):
                 return channel
         return None
@@ -123,7 +148,9 @@ class TouchBrowserMixerMixin:
     def _handle_mixer_down(self, pos: tuple[int, int]) -> bool:
         # The Effect fader's label opens the effect picker on release; it must
         # not start a drag, which would set the depth from below the track (0).
-        if self._effect_label_pointer_down(pos):
+        # (Not on the Rack: its FX label is no button, and the Patch screen's
+        # hidden one must not take a touch there.)
+        if not self._rack_view_up() and self._effect_label_pointer_down(pos):
             return False
         channel = self._mixer_channel_at(pos)
         if channel is None:
@@ -139,7 +166,7 @@ class TouchBrowserMixerMixin:
 
         now = time.time()
         if (
-            self._mixer_last_tap_id == channel.channel_id
+            self._mixer_last_tap_id == channel.key
             and not self._mixer_drag_moved
             and (now - self._mixer_last_tap_time) * 1000.0 <= MIXER_DOUBLE_TAP_MS
         ):
@@ -151,11 +178,11 @@ class TouchBrowserMixerMixin:
             self._dragging_mixer_id = None
             return True
 
-        self._mixer_last_tap_id = channel.channel_id
+        self._mixer_last_tap_id = channel.key
         self._mixer_last_tap_time = now
         self._mixer_drag_origin = pos
         self._mixer_drag_moved = False
-        self._dragging_mixer_id = channel.channel_id
+        self._dragging_mixer_id = channel.key
         if self._mixer_channel_enabled(channel):
             self._set_mixer_value(channel, self._value_from_track_y(channel, pos[1]), persist=False)
         return True
@@ -169,8 +196,8 @@ class TouchBrowserMixerMixin:
                 self._mixer_last_tap_id = None
         if not self._dragging_mixer_id:
             return
-        for channel in self.mixer_channels:
-            if channel.channel_id == self._dragging_mixer_id and self._mixer_channel_enabled(channel):
+        for channel in self._live_mixer_channels():
+            if channel.key == self._dragging_mixer_id and self._mixer_channel_enabled(channel):
                 self._set_mixer_value(
                     channel,
                     self._value_from_track_y(channel, pos[1]),

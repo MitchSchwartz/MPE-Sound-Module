@@ -236,8 +236,8 @@ class TouchBrowserFxEffectModalMixin:
     def _draw_effect_caret(self, channel, color) -> None:
         """The up caret after the Effect fader's label, in the label's colour.
         Every other fader draws nothing here."""
-        if channel.channel_id != EFFECT_CHANNEL_ID:
-            return
+        if channel.channel_id != EFFECT_CHANNEL_ID or channel.engine is not None:
+            return  # (a Rack fader's FX label is no button, so it has no caret)
         caret = self._effect_caret_rect(channel)
         pygame.draw.polygon(
             self.screen,

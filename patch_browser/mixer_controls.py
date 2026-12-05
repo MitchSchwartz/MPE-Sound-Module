@@ -542,6 +542,58 @@ def mixer_controls_for_browser(browser) -> list[MixerControl]:
     return browser.provider.mixer_controls()
 
 
+class SlotView:
+    """The browser as one slot sees it: `provider`, `fx_model`, `detail_patch`,
+    `loaded_patch_info` and `session` are that slot's own, whichever tab is up.
+    Everything else is the browser's.
+
+    A control's `browser` argument is its whole world. A Rack fader runs its
+    control against this view, so it can never read or write the active tab's
+    stores: Norm and the effect depth are saved per preset, and Sampler A and B
+    share those files, so a fader resolved through the wrong tab would corrupt
+    the other slot's saved values for good.
+
+    Read-only: assigning anything raises, so a control that tried to set a
+    browser attribute would fail loudly instead of writing to the view.
+    """
+
+    __slots__ = ("_browser", "_engine")
+
+    def __init__(self, browser, engine: str) -> None:
+        object.__setattr__(self, "_browser", browser)
+        object.__setattr__(self, "_engine", engine)
+
+    @property
+    def engine(self) -> str:
+        return self._engine
+
+    @property
+    def provider(self):
+        return self._browser.providers[self._engine]
+
+    @property
+    def fx_model(self):
+        return self.provider.fx
+
+    @property
+    def session(self):
+        return self._browser.sessions[self._engine]
+
+    @property
+    def detail_patch(self):
+        return self.session.detail_patch
+
+    @property
+    def loaded_patch_info(self):
+        return self.session.loaded_patch_info
+
+    def __getattr__(self, name: str):
+        return getattr(self._browser, name)
+
+    def __setattr__(self, name: str, value) -> None:
+        raise AttributeError(f"SlotView is read-only (tried to set {name!r})")
+
+
 def mixer_control_by_id(browser, channel_id: str) -> MixerControl | None:
     """A control of the active tab's list. No browser (a label or spec lookup)
     means Surge's."""

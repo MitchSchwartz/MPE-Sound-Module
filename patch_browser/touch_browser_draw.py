@@ -420,10 +420,12 @@ class TouchBrowserDrawMixin:
             2,
         )
 
-        control = self._mixer_control(channel.channel_id)
+        control = self._channel_control(channel)
         if control is not None:
             format_for = getattr(control, "format_for", None)
-            value_label = format_for(self, value) if format_for else control.format(value)
+            value_label = (
+                format_for(self._channel_target(channel), value) if format_for else control.format(value)
+            )
         else:
             value_label = "—"
         val_s = self.font_sm.render(value_label, True, self.theme.muted)
@@ -432,7 +434,7 @@ class TouchBrowserDrawMixin:
 
         # The Effect fader's label opens the picker even while the fader is
         # greyed out (no effect ticked), so it keeps the live colour.
-        label_live = enabled or channel.channel_id == EFFECT_CHANNEL_ID
+        label_live = enabled or (channel.channel_id == EFFECT_CHANNEL_ID and channel.engine is None)
         label_color = self.theme.text if label_live else self.theme.muted
         label_s = self.font_sm.render(self._mixer_channel_label(channel), True, label_color)
         label_x = channel.column_rect.x + (channel.column_rect.w - label_s.get_width()) // 2

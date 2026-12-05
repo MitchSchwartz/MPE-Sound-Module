@@ -912,6 +912,8 @@ class TouchBrowserInputMixin:
                     pass
                 elif self.left_nav_mode != LeftNavMode.ALL_PATCHES:
                     self._handle_mixer_down(event.pos)
+            elif self._rack_view_up():
+                self._handle_mixer_down(event.pos)  # the Rack's own faders
         elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
             was_mixer = self._dragging_mixer_id is not None
             if was_mixer:

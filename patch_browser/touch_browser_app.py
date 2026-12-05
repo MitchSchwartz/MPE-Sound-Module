@@ -233,9 +233,9 @@ class TouchPatchBrowser(
         self.power_action: str | None = None
         self._pending_calibrate_mode: CalibrateMode = CalibrateMode.MISSING_ONLY
         self._slider_dragging = False
-        self._dragging_mixer_id: str | None = None
+        self._dragging_mixer_id: tuple[str | None, str] | None = None
         self._mixer_levels: dict[str, float] = {}
-        self._mixer_last_tap_id: str | None = None
+        self._mixer_last_tap_id: tuple[str | None, str] | None = None
         self._mixer_last_tap_time = 0.0
         self._mixer_drag_origin: tuple[int, int] | None = None
         self._mixer_drag_moved = False

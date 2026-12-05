@@ -552,8 +552,9 @@ class RackTaps(_CardsCase):
 
     def test_a_tap_on_the_plus_or_bare_card_does_nothing_yet(self):
         b = self.rack(2)
-        faders = b.rack_cards["surge"].fader_rect
-        for pos in (center(b.rack_plus_rect), center(faders), center(b.rack_cards["surge"].expand_rect)):
+        card = b.rack_cards["surge"]
+        bare = (card.rect.x + 2, card.fader_rect.y + 20)  # the card's own margin, left of its faders
+        for pos in (center(b.rack_plus_rect), bare, center(card.expand_rect)):
             b._handle_browser_tap(pos)
             self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
 
