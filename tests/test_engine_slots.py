@@ -437,6 +437,22 @@ class ControllerLine(BarCase):
         b._handle_browser_tap(self.center(self.line(b, "surge")))
         self.assertEqual(b.screen_state, Screen.BROWSER)
 
+    def test_a_patch_name_too_wide_for_its_tab_is_cut_with_an_ellipsis_not_to_its_first_word(self):
+        self.publish(ROW_LUMI)
+        b = self.browser()
+        name = "Bass Ocarina Deluxe Edition Strings Plus Extra"
+        b.loaded_patch_info = {"name": name, "category": "Bass", "path": "/p/x.fxp"}
+        b._refresh_engine_slots(force=True)
+        b._layout()
+        seen = []
+        real = b.font_md.render
+        with mock.patch.object(b.font_md, "render", side_effect=lambda t, *a, **k: seen.append(t) or real(t, *a, **k)):
+            b._draw_engine_slots()
+        cut = [t for t in seen if t.startswith("Bass")]
+        self.assertEqual(len(cut), 1, seen)
+        self.assertTrue(cut[0].endswith("\u2026") and len(cut[0]) > len("Bass \u2026"), cut)
+        self.assertLessEqual(b.font_md.size(cut[0])[0], b.engine_slot_rects["surge"].w)
+
     def test_the_line_is_drawn_on_every_tab(self):
         self.publish(ROW_LUMI, ROW_KEYS)
         b = self.browser()

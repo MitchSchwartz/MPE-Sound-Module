@@ -28,7 +28,7 @@ from patch_browser.touch_ui_constants import (
     TAP_MOVE_THRESHOLD_PX,
 )
 from patch_browser.touch_ui_enums import Screen
-from patch_browser.ui_text import ellipsize_text, wrap_text_lines
+from patch_browser.ui_text import ellipsize_text
 
 ACTIVE_BG = (0x2A, 0x13, 0x40)
 ACTIVE_EDGE = (0xA4, 0x3B, 0xE6)
@@ -191,7 +191,9 @@ class TouchBrowserEngineSlotsMixin:
                 )
             inner_w = max(1, rect.w - SLOT_PAD_X * 2)
             title_color = self.theme.text if active else self.theme.muted
-            title = wrap_text_lines(self.font_md, slot.title, inner_w, max_lines=1)[0]
+            # Cut with an ellipsis: word-wrapping to one line kept only the words
+            # that fit ("Bass" for "Bass Ocarina") and gave no sign of the rest.
+            title = ellipsize_text(self.font_md, slot.title, inner_w)
             title_surf = self.font_md.render(title, True, title_color)
             self.screen.blit(title_surf, (rect.x + SLOT_PAD_X, rect.y + 1))
             sub = self._slot_line_text(slot, inner_w)
@@ -209,7 +211,7 @@ class TouchBrowserEngineSlotsMixin:
         sheet for, are the last thing to be cut."""
         ctl = slot.controllers
         if not ctl or not slot.subtitle.endswith(ctl):
-            return wrap_text_lines(self.font_xs, slot.subtitle, inner_w, max_lines=1)[0]
+            return ellipsize_text(self.font_xs, slot.subtitle, inner_w)
         detail = slot.subtitle[: len(slot.subtitle) - len(ctl)].rstrip(" \u00b7")
         tail = f" \u00b7 {ctl}" if detail else ctl
         room = inner_w - self.font_xs.size(tail)[0]
