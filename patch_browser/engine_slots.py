@@ -443,15 +443,18 @@ def cmd_fifo_path() -> Path:
 
 def engine_generation() -> tuple[int, int] | None:
     """Which engine process the command channel belongs to. `start-sampler.sh`
-    makes the FIFO anew at every start and never touches it while the engine runs,
-    so its (inode, change time) is the same for the life of one engine and differs
-    for the next, even when ALSA gives the restarted engine the same client id.
-    None when there is no channel (an engine from before there was one)."""
+    makes the FIFO anew at every start, so its (device, inode) is the same for the
+    life of one engine and differs for the next, even when ALSA gives the
+    restarted engine the same client id. Not its change time: every write to a
+    FIFO updates it, so each swap command would look like a new engine (seen on
+    the device 2026-12-05: the router reopened and re-sent the other slot's
+    preset on every swap). None when there is no channel (an engine from before
+    there was one)."""
     try:
         info = cmd_fifo_path().stat()
     except OSError:
         return None
-    return info.st_ino, info.st_ctime_ns
+    return info.st_dev, info.st_ino
 
 
 def marker_offsets(marker: Path | None = None) -> dict[str, int] | None:

@@ -337,5 +337,30 @@ class Fallbacks(SwapCase):
         self.restarted.assert_not_called()
 
 
+class EngineGenerationIgnoresWrites(unittest.TestCase):
+    """The router tells a swap (same engine) from a restart by the command FIFO.
+    Every write to a FIFO moves its change time, so a generation that included it
+    changed on each swap command and the router reopened the port and re-sent the
+    other slot's preset (seen on the device, 2026-12-05)."""
+
+    def test_a_write_is_not_a_new_engine_and_a_new_fifo_is(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = Path(tmp) / "sampler-cmd"
+            os.mkfifo(fifo, 0o600)
+            with mock.patch.dict(os.environ, {"MPE_SAMPLER_CMD_FIFO": str(fifo)}):
+                fd = os.open(fifo, os.O_RDWR)  # the engine's own read-write hold
+                try:
+                    before = es.engine_generation()
+                    time.sleep(0.01)
+                    os.write(fd, b"fonts\n")
+                    os.read(fd, 64)
+                    self.assertEqual(es.engine_generation(), before)
+                finally:
+                    os.close(fd)
+                fifo.unlink()
+                os.mkfifo(fifo, 0o600)
+                self.assertNotEqual(es.engine_generation(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
