@@ -31,6 +31,16 @@ class FontPlan(unittest.TestCase):
         self.a = make_sf2(self.dir / "a.sf2", FONT_A)
         self.b = make_sf2(self.dir / "b b.sf2", FONT_B)
 
+    def test_b_refusal_names_what_the_plan_would_refuse(self):
+        junk = self.dir / "junk.sf2"
+        junk.write_bytes(b"not a font")
+        high = make_sf2(self.dir / "high.sf2", [(0, 0, "x"), (4096, 0, "y")])
+        self.assertIsNone(sf.b_refusal(self.a, self.b))
+        self.assertIsNone(sf.b_refusal(self.a, self.a), "A's own file is always fine")
+        self.assertIn("readable", sf.b_refusal(self.a, junk))
+        self.assertIn("4096", sf.b_refusal(self.a, high))
+        self.assertEqual(sf.plan_fonts(self.a, high).fonts, ((self.a, 0),))
+
     def test_a_alone_is_offset_zero(self):
         self.assertEqual(sf.plan_fonts(self.a, None).fonts, ((self.a, 0),))
 

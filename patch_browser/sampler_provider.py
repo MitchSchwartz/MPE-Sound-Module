@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from patch_browser import engine_slots, engine_switch, font_memory, sampler_controls, sampler_fx
+from patch_browser import engine_slots, engine_switch, font_memory, sampler_controls, sampler_fonts, sampler_fx
 from patch_browser.engine_provider import Activation, LoadWatch, SettingsToggle, ToggleResult
 from patch_browser.json_store import atomic_write_json
 from patch_browser.nav_session import NavSession
@@ -189,6 +189,13 @@ class SamplerProvider:
         preset = Preset(int(patch["bank"]), int(patch["program"]), str(patch["name"]))
         font = Path(patch["path"])
         loads_font = not engine_slots.font_running(font, sampler_off=self.off, slot=self.slot_id)
+        if loads_font and self.slot_id == engine_slots.SLOT_B:
+            # The engine would leave B silent for a font it cannot serve as B's:
+            # say so now, not after a restart and a 90 s wait.
+            sf_a = engine_slots.effective_soundfont(slot=engine_slots.SLOT_A)
+            reason = sampler_fonts.b_refusal(None if sf_a is None else Path(sf_a.path), font)
+            if reason:
+                return Activation(False, f"Sampler B cannot use this font: {reason}")
         requested_at = time.time()
         applied, error = engine_slots.select_preset(font, preset, sampler_off=self.off, slot=self.slot_id)
         if error:

@@ -60,6 +60,20 @@ def _same_file(a: Path, b: Path) -> bool:
         return a == b
 
 
+def b_refusal(a: Path | None, b: Path) -> str | None:
+    """Why the engine could not serve `b` as Sampler B's own font, None when it
+    can (it is Sampler A's file, or it loads at B's bank offset). The one place
+    that decides; the plan and the touch UI both ask it."""
+    if a is not None and _same_file(a, b):
+        return None
+    presets = read_presets(b)
+    if presets is None:
+        return "not a readable SoundFont"
+    if any(p.bank >= B_BANK_OFFSET for p in presets):
+        return f"has presets in bank {B_BANK_OFFSET} or above"
+    return None
+
+
 def plan_fonts(a: Path, b: Path | None) -> FontPlan:
     """A's font at offset 0; B's after it at `B_BANK_OFFSET` when it is a
     different file the engine can serve as B's. Never raises: a B that cannot

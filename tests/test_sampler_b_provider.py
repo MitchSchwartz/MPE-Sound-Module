@@ -98,6 +98,19 @@ class BWithA(ProviderCase):
         slots = {s.engine: s for s in b._engine_slot_list}
         self.assertEqual(slots["sampler_b"].title, "Deep Bass")
 
+    def test_a_font_the_engine_would_refuse_as_bs_is_refused_here_with_no_restart(self):
+        from tests.sf2_builder import make_sf2
+
+        make_sf2(self.fonts / "High.sf2", [(0, 0, "Low"), (4096, 0, "Too High")])
+        b = self.browser()
+        self.tap(b, "sampler_b")
+        b._enter_folder(b.categories.index("High"))
+        with mock.patch.object(es, "restart_sampler", return_value=True) as restart:
+            b._select_nav_index(self.row(b, "Low"))
+        restart.assert_not_called()
+        self.assertIsNone(es.load_choice(slot=es.SLOT_B), "nothing was saved")
+        self.assertIn("Sampler B cannot use", b.toast_message)
+
     def test_a_preset_on_a_font_the_engine_already_loaded_restarts_nothing(self):
         b = self.browser()
         marker = self.root / "ready"
