@@ -406,7 +406,42 @@ class CardColours(unittest.TestCase):
             fills = [c for c in calls if c[1] == (card.x, card.y, card.w, card.h)]
             self.assertTrue(fills)
             self.assertEqual(fills[0][0], rack_home.card_fill(b.theme.bg))
-            self.assertEqual([c for c in fills if c[3].get("width")], [], "no border drawn on a card that is not active")
+            self.assertEqual([c for c in fills if c[3].get("width")], [], "no border drawn on a card")
+        finally:
+            case.doCleanups()
+
+    def card_outlines(self, b, rect):
+        """Outline draws (a width) hugging `rect` while the browser draws."""
+        import pygame
+
+        calls = []
+        real = pygame.draw.rect
+
+        def spy(surface, colour, r, *args, **kwargs):
+            box = (r.x, r.y, r.w, r.h) if hasattr(r, "x") else tuple(r)
+            width = kwargs.get("width", args[0] if args else 0)
+            if width and box[2] >= rect.w - 4 and box[3] >= rect.h - 4 and rect.x <= box[0] <= rect.x + 4:
+                calls.append((colour, box, width))
+            return real(surface, colour, r, *args, **kwargs)
+
+        with mock.patch.object(pygame.draw, "rect", side_effect=spy):
+            b._draw_browser()
+        return calls
+
+    def test_no_accent_edge_on_the_active_card_nor_on_the_open_one(self):
+        case = SlotMenu("test_the_minus_button_is_on_each_sampler_card_and_never_on_surge")
+        case.setUp()
+        try:
+            b = case.rack(3)
+            self.assertEqual(b.active_engine, "surge")
+            for engine, card in b.rack_cards.items():
+                with self.subTest(engine=engine, open=False):
+                    self.assertEqual(self.card_outlines(b, card.rect), [])
+            b._expand_slot("sampler")
+            b._layout()
+            for engine, rect in (("open", b.rack_expanded_card.rect), *((e, s.rect) for e, s in b.rack_strips.items())):
+                with self.subTest(engine=engine, open=True):
+                    self.assertEqual(self.card_outlines(b, rect), [])
         finally:
             case.doCleanups()
 

@@ -32,9 +32,6 @@ from patch_browser.rack_home import (
 from patch_browser.touch_ui_constants import FADER_COLUMN_W, FADER_TRACK_H, FADER_TRACK_W, MIXER_LABEL_H
 from patch_browser.ui_text import ellipsize_text
 
-ACTIVE_EDGE = (0xA4, 0x3B, 0xE6)
-EDGE_W = 2
-
 #: A card's faders, left to right: the control's id, and its fixed label. Vol is
 #: the master (top bar's OUT chip), so it is not here; Tail and Touch stay on
 #: the Patch screen. FX shows only with MPE_FX_HOST on (the control's own say).
@@ -329,13 +326,6 @@ class TouchBrowserRackMixin:
 
     def _draw_rack_expanded(self, card: RackExpanded, slot: slots.Slot) -> None:
         pygame.draw.rect(self.screen, card_fill(self.theme.bg), card.rect.pygame_rect, border_radius=10)
-        pygame.draw.rect(
-            self.screen,
-            ACTIVE_EDGE,
-            Rect(card.rect.x + 1, card.rect.y + 1, card.rect.w - 2, card.rect.h - 2).pygame_rect,
-            width=EDGE_W,
-            border_radius=9,
-        )
         x, inner_w = card.rect.x + CARD_PAD + 2, max(1, card.name_rect.w - CARD_PAD * 2)
         self.screen.blit(self.font_xs.render(slot.label, True, self.theme.muted), (x, card.rect.y + 6))
         name = ellipsize_text(self.font_md, slot.title, inner_w)
@@ -363,17 +353,8 @@ class TouchBrowserRackMixin:
             pygame.draw.line(self.screen, color, tip, (tip[0], tip[1] + sign * direction * wing), 2)
 
     def _draw_rack_card(self, card: RackCard, slot: slots.Slot) -> None:
-        active = card.engine == self.active_engine
         rect = card.rect
         pygame.draw.rect(self.screen, card_fill(self.theme.bg), rect.pygame_rect, border_radius=10)
-        if active:
-            pygame.draw.rect(
-                self.screen,
-                ACTIVE_EDGE,
-                Rect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2).pygame_rect,
-                width=EDGE_W,
-                border_radius=9,
-            )
         x = rect.x + CARD_PAD + 2
         inner_w = max(1, card.name_rect.w - CARD_PAD * 2)
         y = rect.y + 8
