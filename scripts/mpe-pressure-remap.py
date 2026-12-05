@@ -273,7 +273,7 @@ class PressureRemapDaemon:
         # port name does not change -- but start-sampler.sh rewrites the marker.
         self._sampler_ready_mtime: float | None = None
         #: The engine process the port was opened to (engine_slots.engine_generation).
-        self._sampler_engine: tuple[int, int] | None = None
+        self._sampler_engine: str | None = None
         self._sampler_warned = False
         # Each slot's effects: the UI's route (sampler_fx.py), applied by the
         # router that applies Surge's (fx_policy.Cc1Router), sending CC 91 / 93

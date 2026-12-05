@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 import subprocess
 import sys
 import tempfile
@@ -227,6 +228,7 @@ class SlotRouter(RoutingDaemon):
         fifo = Path(os.environ["MPE_SAMPLER_CMD_FIFO"])
         fifo.unlink(missing_ok=True)
         os.mkfifo(fifo, 0o600)
+        Path(f"{fifo}.gen").write_text(f"{os.getpid()} {time.time_ns()}\n")
 
     def pick(self, slot, bank, program, font=None):
         font = font or (self.font_b if slot == es.SLOT_B else self.font_a)

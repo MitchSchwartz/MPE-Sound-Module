@@ -164,9 +164,14 @@ READY_WAIT_S="${MPE_SAMPLER_READY_WAIT_S:-80}"
 # at each start, so a stale one from an earlier engine is never written to; its
 # permissions keep every other user out, and there is still no network shell.
 CMD_FIFO="${MPE_SAMPLER_CMD_FIFO:-$RUN_DIR/sampler-cmd}"
-rm -f "$CMD_FIFO"
+rm -f "$CMD_FIFO" "$CMD_FIFO.gen"
 (umask 077 && mkfifo -m 600 "$CMD_FIFO")
 exec 3<>"$CMD_FIFO"
+# Which engine the channel belongs to: this shell's pid (exec keeps it for
+# fluidsynth) and the start time. The router tells a font swap from a restart by
+# it. Not the FIFO's inode, which a filesystem may hand straight back after rm,
+# nor its change time, which every command written to it moves.
+printf '%s %s\n' "$$" "$(date +%s%N)" > "$CMD_FIFO.gen"
 
 # Reverb and chorus are ON (the touch UI's Reverb and Chorus sliders are MIDI
 # CC 91/93 sends into them, applied by the router, which sends the stored

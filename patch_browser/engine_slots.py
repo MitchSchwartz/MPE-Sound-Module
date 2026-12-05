@@ -441,20 +441,19 @@ def cmd_fifo_path() -> Path:
     return run_dir() / "sampler-cmd"
 
 
-def engine_generation() -> tuple[int, int] | None:
-    """Which engine process the command channel belongs to. `start-sampler.sh`
-    makes the FIFO anew at every start, so its (device, inode) is the same for the
-    life of one engine and differs for the next, even when ALSA gives the
-    restarted engine the same client id. Not its change time: every write to a
-    FIFO updates it, so each swap command would look like a new engine (seen on
-    the device 2026-12-05: the router reopened and re-sent the other slot's
-    preset on every swap). None when there is no channel (an engine from before
-    there was one)."""
+def engine_generation() -> str | None:
+    """Which engine process the command channel belongs to: the stamp
+    `start-sampler.sh` writes beside the FIFO at every start (its pid and start
+    time). It is the same for the life of one engine and differs for the next,
+    even when ALSA gives the restarted engine the same client id. Not the FIFO's
+    inode (a filesystem may reuse it straight after rm; CI's did) and not its
+    change time (every swap command written to it moves that; seen on the device
+    2026-12-05). None when there is no stamp (an engine from before there was one)."""
     try:
-        info = cmd_fifo_path().stat()
-    except OSError:
+        text = Path(f"{cmd_fifo_path()}.gen").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
         return None
-    return info.st_dev, info.st_ino
+    return text or None
 
 
 def marker_offsets(marker: Path | None = None) -> dict[str, int] | None:

@@ -338,29 +338,41 @@ class Fallbacks(SwapCase):
 
 
 class EngineGenerationIgnoresWrites(unittest.TestCase):
-    """The router tells a swap (same engine) from a restart by the command FIFO.
-    Every write to a FIFO moves its change time, so a generation that included it
-    changed on each swap command and the router reopened the port and re-sent the
-    other slot's preset (seen on the device, 2026-12-05)."""
+    """The router tells a swap (same engine) from a restart by the engine
+    generation. Every write to a FIFO moves its change time (a generation that
+    used it changed on each swap command, seen on the device 2026-12-05), and a
+    filesystem may give a re-made FIFO the same inode (CI's did). The stamp
+    start-sampler.sh writes at each start is neither."""
 
-    def test_a_write_is_not_a_new_engine_and_a_new_fifo_is(self):
+    def start(self, fifo: Path, n: int) -> None:
+        fifo.unlink(missing_ok=True)
+        os.mkfifo(fifo, 0o600)
+        Path(f"{fifo}.gen").write_text(f"4242 {n}\n")  # same pid, new start time
+
+    def test_a_write_is_not_a_new_engine_and_a_new_start_is(self):
         with tempfile.TemporaryDirectory() as tmp:
             fifo = Path(tmp) / "sampler-cmd"
-            os.mkfifo(fifo, 0o600)
             with mock.patch.dict(os.environ, {"MPE_SAMPLER_CMD_FIFO": str(fifo)}):
+                self.start(fifo, 1)
                 fd = os.open(fifo, os.O_RDWR)  # the engine's own read-write hold
                 try:
                     before = es.engine_generation()
+                    self.assertIsNotNone(before)
                     time.sleep(0.01)
                     os.write(fd, b"fonts\n")
                     os.read(fd, 64)
                     self.assertEqual(es.engine_generation(), before)
                 finally:
                     os.close(fd)
-                fifo.unlink()
-                os.mkfifo(fifo, 0o600)
+                self.start(fifo, 2)
                 self.assertNotEqual(es.engine_generation(), before)
 
+    def test_no_stamp_is_no_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = Path(tmp) / "sampler-cmd"
+            os.mkfifo(fifo, 0o600)
+            with mock.patch.dict(os.environ, {"MPE_SAMPLER_CMD_FIFO": str(fifo)}):
+                self.assertIsNone(es.engine_generation())
 
 if __name__ == "__main__":
     unittest.main()

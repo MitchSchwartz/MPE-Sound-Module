@@ -240,7 +240,8 @@ class StartSamplerFonts(unittest.TestCase):
     def test_each_start_makes_the_channel_again(self):
         fifo = self.run / "sampler-cmd"
         self.start()
-        first = fifo.stat().st_ino
+        gen = Path(f"{fifo}.gen")
+        first = gen.read_text()
         self.start()
         self.assertTrue(fifo.exists())
-        self.assertNotEqual(fifo.stat().st_ino, first, "removed and re-made, never reused")
+        self.assertNotEqual(gen.read_text(), first, "each start stamps a new engine generation")
