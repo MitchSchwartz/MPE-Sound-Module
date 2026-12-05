@@ -38,18 +38,23 @@ class TouchBrowserMixerMixin:
             return self._mixer_control(channel.channel_id)  # the active tab's, as ever
         return mixer_control_by_id(self._channel_target(channel), channel.channel_id)
 
-    def _mixer_control_label(self, control) -> str:
+    def _mixer_control_label(self, control, target=None) -> str:
         """A control's label now: most are fixed, the Effect fader names its chain."""
         label_for = getattr(control, "label_for", None)
-        return label_for(self) if label_for is not None else control.spec.label
+        return label_for(self if target is None else target) if label_for is not None else control.spec.label
 
     def _mixer_channel_label(self, channel: MixerChannel) -> str:
         # Read at draw time, so a label that follows state never goes stale
         # between layouts.
-        if channel_slot(channel) is not None:
-            return channel.label  # a Rack fader's label is fixed: Norm, Mod, FX
-        control = self._mixer_control(channel.channel_id)
-        return self._mixer_control_label(control) if control is not None else channel.label
+        if channel_slot(channel) is not None and not self._is_pane_channel(channel):
+            return channel.label  # a Rack card's fader label is fixed: Norm, Mod, FX
+        control = self._channel_control(channel)
+        return self._mixer_control_label(control, self._channel_target(channel)) if control is not None else channel.label
+
+    def _is_pane_channel(self, channel: MixerChannel) -> bool:
+        """A fader of the Patch screen's pane (the open Rack card holds one, bound
+        to its slot), not one of a collapsed card or strip."""
+        return any(channel is own for own in self.mixer_channels)
 
     def _mixer_channel_enabled(self, channel: MixerChannel) -> bool:
         """Takes input now: the layout's flag, and the control's own say (Patch

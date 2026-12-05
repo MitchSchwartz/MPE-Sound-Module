@@ -199,6 +199,35 @@ class PanelControlsRunAgainstTheOpenSlot(_Expanded):
         toggle.assert_not_called()
 
 
+class AnOpenCardsFadersStayOnItsSlotMidDrag(_Expanded):
+    def test_a_drag_on_as_norm_survives_the_active_engine_changing_to_b(self):
+        import pygame
+
+        b = self.open("sampler")
+        before = self.norms(b)
+        norm = next(c for c in b.mixer_channels if c.channel_id == "norm")
+        self.assertEqual(norm.engine, "sampler", "the open card's faders are bound to its slot")
+        t = norm.track_rect
+        x = norm.column_rect.centerx
+        down, mid, end = (t.bottom - int(t.h * f) for f in (0.2, 0.5, 0.8))
+        b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (x, down), "button": 1}))
+        b._handle_event(pygame.event.Event(pygame.MOUSEMOTION, {"pos": (x, mid), "rel": (0, 0), "buttons": (1, 0, 0)}))
+        b._set_active_engine("sampler_b")  # B's playing() changed under the finger
+        b._handle_event(pygame.event.Event(pygame.MOUSEMOTION, {"pos": (x, end), "rel": (0, 0), "buttons": (1, 0, 0)}))
+        b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, {"pos": (x, end), "button": 1}))
+        after = self.norms(b)
+        self.assertNotEqual(after["sampler"], before["sampler"], "A's Norm saved")
+        self.assertEqual(after["sampler_b"], before["sampler_b"], "B's Norm untouched")
+        self.assertEqual(after["surge_writes"], before["surge_writes"])
+
+    def test_the_open_cards_fx_label_still_names_the_chain_and_keeps_its_caret(self):
+        b = self.open("surge")
+        effect = next(c for c in b.mixer_channels if c.channel_id == "effect")
+        self.assertEqual(b._mixer_channel_label(effect), b.fx_model.chain_label())
+        self.assertTrue(b._is_pane_channel(effect))
+        self.assertFalse(any(b._is_pane_channel(c) for c in b.rack_channels))
+
+
 class PatchScreenIsUnchangedByTheMove(_FadersCase):
     def rects(self, b):
         return {

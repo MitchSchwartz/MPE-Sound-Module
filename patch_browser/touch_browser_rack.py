@@ -108,6 +108,11 @@ class TouchBrowserRackMixin:
         self.rack_expanded_card = card
         self.main_rect = card.panel_rect
         self._layout_detail_panel()
+        # The open card's faders belong to its slot, like the collapsed cards':
+        # a drag keys on (slot, id) and runs against a SlotView, so a change of
+        # the active engine mid-drag cannot move it onto another slot's stores.
+        for channel in self.mixer_channels:
+            channel.engine = expanded
         self._layout_rack_faders()
 
     def _expand_slot(self, engine: str) -> None:
