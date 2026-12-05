@@ -114,6 +114,17 @@ class BootstrapIsTheAuthorityTests(unittest.TestCase):
         self.assertFalse(has_a_reader("MPE_SL_A_KEY_THAT_IS_NOT_REAL"))
 
 
+class OperatorChoicesTests(unittest.TestCase):
+
+    def test_no_parity_file_pins_the_rack_home_switch(self) -> None:
+        """`MPE_RACK_HOME` is the operator's: a parity apply that wrote `=1` would
+        overwrite their `=0` (release 1's UI). The code defaults on without it."""
+        files = parity_files()
+        self.assertTrue(files, "positive control: the scan found the board files")
+        pinned = [p.name for p in files if "MPE_RACK_HOME" in keys_set_in(p)]
+        self.assertEqual(pinned, [])
+
+
 class LoopCountTests(unittest.TestCase):
 
     def test_no_parity_file_asks_for_more_loops_than_exist(self) -> None:
