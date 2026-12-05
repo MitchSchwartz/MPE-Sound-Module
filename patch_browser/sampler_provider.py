@@ -59,7 +59,9 @@ class SamplerProvider:
         self._voice_patch: dict | None = None
         self._voice_sent: tuple | None = None
         #: Whether a font fits in memory beside the other slot's (`row_hold`).
-        self.memory = font_memory.MemoryGuard(loaded_fonts=lambda: engine_slots.marker_offsets() or ())
+        #: The engine holds fonts only while it runs: with the sampler off the
+        #: marker is stale and MemAvailable already has that memory back.
+        self.memory = font_memory.MemoryGuard(loaded_fonts=self._held_fonts)
         self._neighbour: tuple | None = None
 
     @classmethod
@@ -125,6 +127,9 @@ class SamplerProvider:
 
     def start_scan(self) -> None:
         self.catalog.scan_patches_background()
+
+    def _held_fonts(self):
+        return () if self.off else (engine_slots.marker_offsets() or ())
 
     def _neighbour_font(self) -> Path | None:
         """The font the other Sampler slot keeps; re-read only when its choice

@@ -294,6 +294,17 @@ class RowsInTheBrowser(ProviderCase):
         self.open(b, "sampler_b", "Big")
         self.assertEqual(set(self.blocked(b).values()), {None})
 
+    def test_a_stopped_engine_holds_nothing_so_its_fonts_are_not_counted_twice(self):
+        # MemAvailable already has the stopped engine's memory back; a stale
+        # marker must not add it to the budget again, nor make a font "loaded".
+        b = self.sampler_browser()
+        a = b.providers["sampler"]
+        with mock.patch.object(es, "marker_offsets", return_value={str(self.big): 0}):
+            a.off = False
+            self.assertEqual(list(a.memory._loaded_fonts()), [str(self.big)])
+            a.off = True
+            self.assertEqual(list(a.memory._loaded_fonts()), [])
+
     def test_surge_rows_are_never_greyed(self):
         b = self.browser(10)
         self.assertFalse(hasattr(b.providers["surge"], "row_hold"))
