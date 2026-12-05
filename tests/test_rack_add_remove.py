@@ -605,3 +605,54 @@ class TheFirstTapAfterTheMinusRunsAButton(_AddRemove):
         b._empty_confirm_pointer_up(center(b._empty_confirm_cancel))  # the lift
         self.tap("pygame", b, center(b._empty_confirm_cancel))
         self.assertEqual(b.screen_state, Screen.BROWSER)
+
+
+class TheBackArrowInAFolder(_AddRemove):
+    """Entering a folder from the top level lays out the navigator's Back arrow
+    (and draws it), whether or not a patch is loaded in the slot."""
+
+    def back_visible(self, b):
+        self.assertEqual(b.left_nav_mode, LeftNavMode.PATCHES)
+        self.assertGreaterEqual((b.nav_back_btn.w, b.nav_back_btn.h), (24, 24), "Back laid out")
+        self.assertTrue(b.nav_header_rect.x <= b.nav_back_btn.x and b.nav_back_btn.right <= b.nav_header_rect.right)
+        calls = []
+        with mock.patch.object(b, "_draw_icon_button", side_effect=lambda r, name, **kw: calls.append((name, r))), \
+                mock.patch.object(b, "_draw_nav_current_button"), mock.patch.object(b, "_draw_nav_all_button"):
+            b._draw_nav_header()
+        self.assertIn("back", [n for n, _r in calls])
+        self.assertTrue(any(n == "back" and r.w > 0 for n, r in calls), "and drawn with a real rect")
+
+    def test_a_slot_with_nothing_loaded_shows_back_in_a_folder(self):
+        b = self.rack(2)
+        b._handle_browser_tap(center(b.rack_plus_rect))  # "+": B's font list, B has nothing loaded
+        self.assertEqual(b.left_nav_mode, LeftNavMode.FOLDERS)
+        self.assertEqual(b.nav_back_btn.w, 0, "no Back at the top level")
+        b._enter_folder(b.categories.index("Big"))
+        self.back_visible(b)
+
+    def test_a_folder_entered_after_a_layout_at_the_top_level_has_back(self):
+        """The reported case: the screen was laid out at the top level (Back is
+        zero-size there), then a folder opens with no patch loaded."""
+        b = self.rack(2)
+        b._handle_browser_tap(center(b.rack_plus_rect))
+        b._layout()
+        self.assertEqual((b.left_nav_mode, b.nav_back_btn.w), (LeftNavMode.FOLDERS, 0))
+        b._enter_folder(b.categories.index("Big"))
+        self.back_visible(b)
+        b._handle_browser_tap(center(b.nav_back_btn))
+        self.assertEqual(b.left_nav_mode, LeftNavMode.FOLDERS, "and it works")
+
+    def test_a_loaded_slot_still_shows_back_in_a_folder(self):
+        b = self.rack(3)
+        b._open_patch_screen("sampler_b")
+        b._enter_nav_mode(LeftNavMode.FOLDERS, browse_inner_segments=(), scroll_to_selection=False)
+        b._enter_folder(b.categories.index("Big"))
+        self.back_visible(b)
+
+    def test_back_goes_up_again(self):
+        b = self.rack(2)
+        b._handle_browser_tap(center(b.rack_plus_rect))
+        b._enter_folder(b.categories.index("Big"))
+        b._handle_browser_tap(center(b.nav_back_btn))
+        self.assertEqual(b.left_nav_mode, LeftNavMode.FOLDERS)
+        self.assertEqual(b.nav_back_btn.w, 0)
