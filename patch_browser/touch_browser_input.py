@@ -118,6 +118,7 @@ class TouchBrowserInputMixin:
         modal = modal and not over_browser
         overlay_modal = over_browser or self.screen_state in (
             Screen.CONTEXT_MENU,
+            Screen.EMPTY_CONFIRM,
             Screen.NAME_PROMPT,
             Screen.LOOPER_CONFIRM,
             Screen.LOOPER_NAME,
@@ -167,6 +168,8 @@ class TouchBrowserInputMixin:
             self._draw_browser()
             if self.screen_state == Screen.CONTEXT_MENU:
                 self._draw_context_menu()
+            elif self.screen_state == Screen.EMPTY_CONFIRM:
+                self._draw_empty_confirm()
             elif self.screen_state == Screen.NAME_PROMPT:
                 self._draw_name_prompt()
             elif self.screen_state == Screen.LOOPER_CONFIRM:
@@ -876,6 +879,9 @@ class TouchBrowserInputMixin:
             return
 
         if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            if self.screen_state == Screen.EMPTY_CONFIRM:
+                self._empty_confirm_pointer_up(event.pos)
+                return
             if self.screen_state == Screen.NAME_PROMPT:
                 self._handle_name_prompt_pointer_up(event.pos)
                 return
@@ -887,6 +893,9 @@ class TouchBrowserInputMixin:
                 return
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if self.screen_state == Screen.EMPTY_CONFIRM:
+                self._empty_confirm_pointer_down(event.pos)
+                return
             if self.screen_state == Screen.NAME_PROMPT:
                 self._handle_name_prompt_pointer_down(event.pos)
                 return

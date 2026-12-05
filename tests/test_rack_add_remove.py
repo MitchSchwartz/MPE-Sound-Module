@@ -1,5 +1,5 @@
-"""The Rack's "+" and the slot menu: adding a slot, emptying either Sampler slot,
-turning the Sampler off, the visible ⋯ button, and the card colours."""
+"""The Rack's "+" and emptying a slot: adding a slot, emptying either Sampler slot
+through the minus button and its confirmation, and the card colours."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ install_fake_pygame()
 
 from patch_browser import engine_slots as es  # noqa: E402
 from patch_browser import engine_switch, font_memory, rack_home  # noqa: E402
+from patch_browser.engine_provider import ToggleResult  # noqa: E402
+from patch_browser.context_menu import ContextTarget, build_context_actions  # noqa: E402
 from patch_browser.touch_ui_constants import LONG_PRESS_S  # noqa: E402
 from patch_browser.touch_ui_enums import LeftNavMode, Screen  # noqa: E402
 from tests.test_engine_slots import ROW_LUMI  # noqa: E402
@@ -48,8 +50,10 @@ class _AddRemove(_CardsCase):
             b._engine_slot_press["started"] -= LONG_PRESS_S + 1
         b._tick_engine_slot_press()
 
-    def menu_rows(self, b):
-        return [label for _id, label in b._context_menu_actions]
+    def confirm_empty(self, b, path="pygame"):
+        """Tap Empty on the open confirmation, as a finger does."""
+        self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+        _RackCase.tap(self, path, b, center(b._empty_confirm_empty))
 
 
 class PlusAddsASlot(_AddRemove):
@@ -187,7 +191,7 @@ class TabsFollowTheRack(_AddRemove):
 
 
 class SlotMenu(_AddRemove):
-    def test_the_dots_button_is_on_each_sampler_card_and_never_on_surge(self):
+    def test_the_minus_button_is_on_each_sampler_card_and_never_on_surge(self):
         b = self.rack(3)
         cards = b.rack_cards
         self.assertEqual(cards["surge"].menu_rect.w, 0, "Surge cannot be removed")
@@ -197,76 +201,81 @@ class SlotMenu(_AddRemove):
             self.assertLessEqual(r.right, cards[engine].expand_rect.x, "left of the expand button")
             self.assertLessEqual(cards[engine].name_rect.right, r.x, "the name block stops short of it")
 
-    def test_tapping_the_dots_opens_that_slots_menu(self):
+    def test_the_button_is_drawn_as_a_minus_shape_not_dots(self):
+        import pygame
+
         b = self.rack(3)
-        for engine in ("sampler", "sampler_b"):
+        r = b.rack_cards["sampler"].menu_rect
+        with mock.patch.object(pygame.draw, "line") as line, mock.patch.object(pygame.draw, "circle") as circle:
+            b._draw_minus_button(r)
+        circle.assert_not_called()
+        (_surf, _color, start, end, width), _kw = line.call_args
+        self.assertEqual((start[1], end[1]), (r.centery, r.centery), "horizontal")
+        self.assertGreaterEqual(end[0] - start[0], 12)
+        self.assertGreaterEqual(width, 2)
+
+    def test_tapping_the_minus_opens_the_confirmation_for_that_slot(self):
+        b = self.rack(3)
+        for engine, title in (("sampler", "Empty Sampler A?"), ("sampler_b", "Empty Sampler B?")):
             b.screen_state = Screen.BROWSER
             with self.subTest(engine=engine):
                 b._handle_browser_tap(center(b.rack_cards[engine].menu_rect))
-                self.assertEqual(b.screen_state, Screen.CONTEXT_MENU)
-                self.assertEqual(b._context_target.category, engine)
-                self.assertEqual(len(b._context_menu_actions), 2)
+                self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+                self.assertEqual((b._empty_confirm_engine, b._empty_confirm_title), (engine, title))
+                b._draw_empty_confirm()
 
     def test_a_long_press_on_a_name_block_is_the_second_way_in_and_surge_has_none(self):
         b = self.rack(3)
         self.long_press(b, center(b.rack_cards["surge"].name_rect))
         self.assertEqual(b.screen_state, Screen.BROWSER)
         self.long_press(b, center(b.rack_cards["sampler"].name_rect))
-        self.assertEqual(b.screen_state, Screen.CONTEXT_MENU)
-        self.assertEqual(b._context_target.category, "sampler")
+        self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+        self.assertEqual(b._empty_confirm_engine, "sampler")
 
-    def test_the_patch_screen_has_the_dots_beside_a_sampler_slots_title_and_surge_has_none(self):
+    def test_the_patch_screen_has_the_minus_beside_a_sampler_slots_title_and_surge_has_none(self):
         b = self.rack(3)
         b._open_patch_screen("sampler")
         r = b.slot_menu_btn
         self.assertGreaterEqual((r.w, r.h), (40, 40))
         self.assertTrue(b.main_rect.x <= r.x and r.right <= b.main_rect.right)
-        b._draw_dots_button(r)
+        b._draw_minus_button(r)
         b._handle_browser_tap(center(r))
-        self.assertEqual((b.screen_state, b._context_target.category), (Screen.CONTEXT_MENU, "sampler"))
-        b._close_context_menu()
+        self.assertEqual((b.screen_state, b._empty_confirm_engine), (Screen.EMPTY_CONFIRM, "sampler"))
+        b._close_empty_confirm()
         b._open_patch_screen("surge")
         self.assertEqual(b.slot_menu_btn.w, 0)
 
-    def test_the_patch_screen_has_no_dots_with_the_switch_off(self):
+    def test_the_patch_screen_has_no_minus_with_the_switch_off(self):
         with mock.patch.dict(os.environ, {rack_home.RACK_HOME_ENV: "0"}):
             b = self.sampler_browser()
             b._set_active_engine("sampler")
             self.assertEqual(b.slot_menu_btn.w, 0)
 
-    def test_the_rows_are_empty_with_the_memory_it_frees_and_turn_the_sampler_off(self):
+    def test_the_confirmation_says_what_emptying_frees(self):
         b = self.rack(3)
         with mock.patch.object(font_memory, "estimate_bytes", return_value=123 * MB) as estimate:
             b._handle_browser_tap(center(b.rack_cards["sampler_b"].menu_rect))
         self.assertIn(Path(self.big), [Path(c.args[0]) for c in estimate.call_args_list])
-        self.assertEqual(
-            self.menu_rows(b),
-            ["Empty this slot (frees ~123 MB)", "Turn the Sampler off (removes A and B)"],
-        )
+        self.assertEqual(b._empty_confirm_memory, "Frees ~123 MB")
 
-    def test_a_font_the_other_slot_plays_is_not_freed_and_the_row_says_which(self):
+    def test_a_font_the_other_slot_plays_is_not_freed_and_the_line_says_which(self):
         es.set_choice(self.big, slot=es.SLOT_A)
         self.give_b_a_preset()  # B on Big too
         b = self.rack(3)
         with mock.patch.object(font_memory, "estimate_bytes", return_value=99 * MB):
             b._handle_browser_tap(center(b.rack_cards["sampler"].menu_rect))
-        self.assertEqual(self.menu_rows(b)[0], "Empty this slot (font stays loaded, used by B)")
+        self.assertEqual(b._empty_confirm_memory, "Font stays loaded (used by B)")
 
-    def test_turn_the_sampler_off_does_not_say_b_while_b_is_empty(self):
-        b = self.rack(2)
-        b._handle_browser_tap(center(b.rack_cards["sampler"].menu_rect))
-        self.assertEqual(self.menu_rows(b)[1], "Turn the Sampler off")
-
-    def test_turning_the_sampler_off_stops_it_and_the_rack_is_surge_alone_with_a_plus(self):
+    def test_there_is_no_turn_the_sampler_off_anywhere_in_the_slot_controls(self):
         b = self.rack(3)
         b._handle_browser_tap(center(b.rack_cards["sampler"].menu_rect))
+        self.assertEqual(b._context_menu_actions, [], "no action sheet: a two-button confirmation")
         with mock.patch.object(es, "stop_sampler", return_value=True) as stop:
-            b._execute_context_action("sampler_off")
-        stop.assert_called_once()
-        self.settle(b)
-        self.assertEqual(tuple(b.rack_cards), ("surge",))
-        self.assertEqual(b._rack_slots.add, es.ADD_SAMPLER_ON)
-        self.assertEqual(b.screen_state, Screen.BROWSER)
+            b._run_slot_action("sampler_off", "sampler")
+        stop.assert_not_called()
+        self.assertFalse(b.providers["sampler"].off)
+        self.assertEqual(build_context_actions(ContextTarget(kind="slot", category="sampler"),
+                                               is_favorited=False), [("empty_slot", "Empty this slot")])
 
     def test_release_1s_b_tab_menu_is_still_the_one_row(self):
         with mock.patch.dict(os.environ, {rack_home.RACK_HOME_ENV: "0"}):
@@ -285,7 +294,7 @@ class EmptyingASlot(_AddRemove):
         b._handle_browser_tap(center(b.rack_cards["sampler"].menu_rect))
         with mock.patch.object(es, "_change_fonts", return_value=True) as change, \
                 mock.patch.object(es, "marker_offsets", return_value={str(self.other): 0, str(self.big): 4096}):
-            b._execute_context_action("empty_slot")
+            self.confirm_empty(b)
         change.assert_called_once()  # A's font was loaded only for A: it is swapped out
         self.assertEqual(es.load_choice(slot=es.SLOT_B), b_before, "B's preset is untouched")
         self.assertIsNone(es.effective_soundfont(slot=es.SLOT_A))
@@ -300,7 +309,7 @@ class EmptyingASlot(_AddRemove):
         b = self.rack(3)
         b._handle_browser_tap(center(b.rack_cards["sampler_b"].menu_rect))
         with mock.patch.object(es, "_change_fonts", return_value=True):
-            b._execute_context_action("empty_slot")
+            self.confirm_empty(b)
         self.assertIsNone(es.load_choice(slot=es.SLOT_B))
         self.settle(b)
         self.assertEqual(tuple(b.rack_cards), ("surge", "sampler"))
@@ -310,7 +319,7 @@ class EmptyingASlot(_AddRemove):
         b._open_patch_screen("sampler")
         b._handle_browser_tap(center(b.slot_menu_btn))
         with mock.patch.object(es, "_change_fonts", return_value=True):
-            b._execute_context_action("empty_slot")
+            self.confirm_empty(b)
         self.settle(b)
         tab = next(s for s in b._engine_tab_slots if s.engine == "sampler")
         self.assertEqual(tab.title, "Choose preset", "A is not in use: it is the slot being browsed")
@@ -325,7 +334,7 @@ class EmptyingASlot(_AddRemove):
             for engine in ("sampler_b", "sampler"):
                 b.screen_state = Screen.BROWSER
                 b._handle_browser_tap(center(b.rack_cards[engine].menu_rect))
-                b._execute_context_action("empty_slot")
+                self.confirm_empty(b)
                 self.settle(b)
         self.assertEqual(tuple(b.rack_cards), ("surge",))
         self.assertFalse(b.providers["sampler"].off, "emptying never switches the Sampler off")
@@ -380,7 +389,7 @@ class CardColours(unittest.TestCase):
 
         # The draw call, not just the helper: the fill is the card's, the
         # pygame.draw.rect calls on the card's rect carry no border width.
-        case = SlotMenu("test_the_dots_button_is_on_each_sampler_card_and_never_on_surge")
+        case = SlotMenu("test_the_minus_button_is_on_each_sampler_card_and_never_on_surge")
         case.setUp()
         try:
             b = case.rack(2)
@@ -406,35 +415,40 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TheFirstTapAfterTheDotsRunsARow(_AddRemove):
-    """The ⋯ button opens the menu on finger-up. Nothing is left to ignore, so the
-    first tap on a row runs it. (A long press opens it with the finger still down,
-    and ignores that finger's lift.)"""
+class TheFirstTapAfterTheMinusRunsAButton(_AddRemove):
+    """The minus opens the confirmation on finger-up. Nothing is left to ignore, so
+    the first tap on Cancel or Empty runs it. (A long press opens it with the
+    finger still down, and ignores that finger's lift.)"""
 
     PATHS = ("pygame", "evdev")
     tap = _RackCase.tap
 
-    def first_row_pos(self, b):
-        sheet = b._context_action_sheet
-        for y in range(0, b.height, 2):
-            for x in range(0, b.width, 8):
-                if sheet.action_at((x, y)) == "empty_slot":
-                    return (x, y)
-        self.fail("no Empty row in the menu")
-
-    def test_one_tap_on_a_row_after_the_dots_runs_it(self):
+    def test_one_tap_on_empty_after_the_minus_empties_the_slot(self):
         self.give_b_a_preset()
         for path in self.PATHS:
             b = self.rack(3)
             with self.subTest(path=path):
                 self.tap(path, b, center(b.rack_cards["sampler_b"].menu_rect))
-                self.assertEqual(b.screen_state, Screen.CONTEXT_MENU)
-                ran = []
-                with mock.patch.object(b, "_execute_context_action", side_effect=ran.append):
-                    self.tap(path, b, self.first_row_pos(b))
-                self.assertEqual(ran, ["empty_slot"])
+                self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+                with mock.patch.object(es, "_change_fonts", return_value=True):
+                    self.tap(path, b, center(b._empty_confirm_empty))
+                self.assertEqual(b.screen_state, Screen.BROWSER)
+                self.assertIsNone(es.load_choice(slot=es.SLOT_B))
+            self.give_b_a_preset()
 
-    def test_the_dots_on_the_open_card_are_the_same(self):
+    def test_one_tap_on_cancel_after_the_minus_closes_it_and_empties_nothing(self):
+        self.give_b_a_preset()
+        for path in self.PATHS:
+            b = self.rack(3)
+            with self.subTest(path=path):
+                self.tap(path, b, center(b.rack_cards["sampler_b"].menu_rect))
+                with mock.patch.object(b.providers["sampler_b"], "unload_slot", return_value=ToggleResult("emptied")) as unload:
+                    self.tap(path, b, center(b._empty_confirm_cancel))
+                unload.assert_not_called()
+                self.assertEqual(b.screen_state, Screen.BROWSER)
+                self.assertIsNotNone(es.load_choice(slot=es.SLOT_B))
+
+    def test_the_minus_on_the_open_card_is_the_same(self):
         self.give_b_a_preset()
         for path in self.PATHS:
             b = self.rack(3)
@@ -442,23 +456,54 @@ class TheFirstTapAfterTheDotsRunsARow(_AddRemove):
             b._layout()
             with self.subTest(path=path):
                 self.tap(path, b, center(b.rack_expanded_card.menu_rect))
-                self.assertEqual(b.screen_state, Screen.CONTEXT_MENU)
-                ran = []
-                with mock.patch.object(b, "_execute_context_action", side_effect=ran.append):
-                    self.tap(path, b, self.first_row_pos(b))
-                self.assertEqual(ran, ["empty_slot"])
+                self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+                with mock.patch.object(b.providers["sampler_b"], "unload_slot", return_value=ToggleResult("emptied")) as unload:
+                    self.tap(path, b, center(b._empty_confirm_empty))
+                unload.assert_called_once()
 
-    def test_a_long_press_still_ignores_the_lift_of_the_finger_that_opened_it(self):
+    def test_a_tap_on_the_backdrop_cancels(self):
+        b = self.rack(3)
+        self.tap("pygame", b, center(b.rack_cards["sampler"].menu_rect))
+        with mock.patch.object(b.providers["sampler"], "unload_slot", return_value=ToggleResult("emptied")) as unload:
+            self.tap("pygame", b, (2, 2))
+        unload.assert_not_called()
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+
+    def test_cancel_is_left_of_empty_and_both_are_big_enough(self):
+        b = self.rack(3)
+        b._handle_browser_tap(center(b.rack_cards["sampler"].menu_rect))
+        c, e = b._empty_confirm_cancel, b._empty_confirm_empty
+        self.assertLess(c.right, e.x)
+        for r in (c, e):
+            self.assertGreaterEqual((r.w, r.h), (40, 40))
+            self.assertTrue(b._empty_confirm_panel.contains(r.x, r.y))
+
+    def test_empty_is_drawn_in_the_warning_colour_and_cancel_is_not(self):
+        b = self.rack(3)
+        b._handle_browser_tap(center(b.rack_cards["sampler"].menu_rect))
+        with mock.patch.object(b, "_draw_button") as draw:
+            b._draw_empty_confirm()
+        by_label = {c.args[1]: c.kwargs for c in draw.call_args_list}
+        self.assertTrue(by_label["Empty"].get("danger"))
+        self.assertFalse(by_label["Cancel"].get("danger"))
+
+    def test_a_long_press_ignores_the_lift_of_the_finger_that_opened_it(self):
         self.give_b_a_preset()
         b = self.rack(3)
-        pos = center(b.rack_cards["sampler_b"].name_rect)
-        self.long_press(b, pos)
-        self.assertEqual(b.screen_state, Screen.CONTEXT_MENU)
-        ran = []
-        with mock.patch.object(b, "_execute_context_action", side_effect=ran.append):
-            row = self.first_row_pos(b)
-            b._handle_context_menu_pointer_down(row)  # the held finger's lift only
-            b._handle_context_menu_pointer_up(row)
-            self.assertEqual(ran, [], "the lift of the pressing finger ran a row")
-            self.tap("pygame", b, row)
-        self.assertEqual(ran, ["empty_slot"])
+        self.long_press(b, center(b.rack_cards["sampler_b"].name_rect))
+        self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+        empty = center(b._empty_confirm_empty)
+        with mock.patch.object(b.providers["sampler_b"], "unload_slot", return_value=ToggleResult("emptied")) as unload:
+            b._empty_confirm_pointer_down(empty)  # the held finger, still down
+            b._empty_confirm_pointer_up(empty)  # its lift only
+            unload.assert_not_called()
+            self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+            self.tap("pygame", b, empty)
+        unload.assert_called_once()
+
+    def test_the_release_that_opened_a_long_press_popup_does_not_swallow_the_next_cancel(self):
+        b = self.rack(3)
+        self.long_press(b, center(b.rack_cards["sampler"].name_rect))
+        b._empty_confirm_pointer_up(center(b._empty_confirm_cancel))  # the lift
+        self.tap("pygame", b, center(b._empty_confirm_cancel))
+        self.assertEqual(b.screen_state, Screen.BROWSER)

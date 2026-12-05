@@ -251,7 +251,7 @@ class SamplerProvider:
         return engine_slots.default_soundfont()
 
     def unload_slot(self) -> ToggleResult:
-        """"Empty this slot" on this slot's card or menu: forget its preset, so
+        """"Empty" on the confirmation (or release 1's menu row): forget its preset, so
         the router stops sending to it, and unload its font if no other slot
         plays it. The other slot keeps playing."""
         done, error = engine_slots.empty_slot(self.slot_id)
@@ -261,22 +261,22 @@ class SamplerProvider:
         self._sf = None
         return ToggleResult(f"Sampler {'B' if self.slot_id == engine_slots.SLOT_B else 'A'} emptied")
 
-    def empty_label(self) -> str:
-        """The slot menu's first row: what emptying frees, from the same
-        estimate the list's memory greying uses (`font_memory`), or why it frees
-        nothing when the other slot plays the same font."""
+    def memory_line(self) -> str:
+        """What the empty confirmation says about memory, from the same
+        estimate the list's memory greying uses (`font_memory`): what emptying
+        frees, or that the font stays loaded because the other slot plays it.
+        Empty when there is no font, or no estimate."""
         mine = self.effective_font()
+        if mine is None:
+            return ""
         other_slot = engine_slots.SLOT_B if self.slot_id == engine_slots.SLOT_A else engine_slots.SLOT_A
         other = engine_slots.effective_soundfont(slot=other_slot)
-        base = "Empty this slot"
-        if mine is None:
-            return base
         if other is not None and engine_slots._same_font(other.path, mine.path):
-            return f"{base} (font stays loaded, used by {'B' if other_slot == engine_slots.SLOT_B else 'A'})"
+            return f"Font stays loaded (used by {'B' if other_slot == engine_slots.SLOT_B else 'A'})"
         size = font_memory.estimate_bytes(mine.path)
         if size is None:
-            return base
-        return f"{base} (frees ~{max(1, round(size / (1024 * 1024)))} MB)"
+            return ""
+        return f"Frees ~{max(1, round(size / (1024 * 1024)))} MB"
 
     def _toggle(self) -> ToggleResult:
         """Settings > Sampler. Off stops the unit and keeps it off through a

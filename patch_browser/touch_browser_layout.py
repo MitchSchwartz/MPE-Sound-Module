@@ -330,7 +330,7 @@ class TouchBrowserLayoutMixin:
             and self._patch_screen_has_slot_menu()
             and self.main_rect.w > 0
         ):
-            # The slot menu's ⋯ beside the slot's title, as on its Rack card.
+            # The empty-slot minus beside the slot's title, as on its Rack card.
             self.slot_menu_btn = Rect(
                 self.main_rect.right - 8 - SLOT_MENU_BTN_W, self.main_rect.y + 8, SLOT_MENU_BTN_W, SLOT_MENU_BTN_H
             )
@@ -597,7 +597,7 @@ class TouchBrowserLayoutMixin:
         """Patch name/category lines and y positions (name_y, cat_y, header_bottom)."""
         text_w = max(1, self.main_rect.w - DETAIL_TITLE_PAD_X * 2)
         if self.slot_menu_btn.w > 0:
-            text_w = max(1, text_w - SLOT_MENU_BTN_W)  # the title stops short of ⋯
+            text_w = max(1, text_w - SLOT_MENU_BTN_W)  # the title stops short of the minus
         name_y = self.main_rect.y + DETAIL_TITLE_PAD_TOP
         if not getattr(self, "detail_patch", None):
             header_bottom = self.main_rect.y + DETAIL_HEADER_MIN_H

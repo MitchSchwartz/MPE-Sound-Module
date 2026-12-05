@@ -226,6 +226,8 @@ class TouchBrowserContextMixin:
         arming here would swallow the first real tap."""
         if self.screen_state == Screen.CONTEXT_MENU:
             self._context_menu_ignore_next_up = True
+        elif self.screen_state == Screen.EMPTY_CONFIRM:
+            self._empty_confirm_ignore_up = True
 
     def _context_menu_heading(self, target: ContextTarget) -> str:
         if target.kind == "slot":

@@ -344,7 +344,7 @@ class TouchBrowserRackMixin:
         )
         self._draw_button(card.patch_rect, "Patch ›", small=True, muted=True)
         if card.menu_rect.w > 0:
-            self._draw_dots_button(card.menu_rect)
+            self._draw_minus_button(card.menu_rect)
         self._draw_expand_icon(card.collapse_rect, collapse=True)
         self._draw_main_detail()  # today's fader pane, in the card's panel rect
 
@@ -395,19 +395,20 @@ class TouchBrowserRackMixin:
         self.screen.blit(surf, (chip.x + 10, chip.y + (chip.h - surf.get_height()) // 2))
 
         if card.menu_rect.w > 0:
-            self._draw_dots_button(card.menu_rect)
+            self._draw_minus_button(card.menu_rect)
         self._draw_expand_icon(card.expand_rect, collapse=False)
         self._draw_button(card.patch_rect, "Patch ›", small=True, muted=True)
         for channel in self.rack_channels:
             if channel.engine == card.engine:
                 self._draw_vertical_fader(channel)
 
-    def _draw_dots_button(self, rect: Rect) -> None:
-        """The slot menu's ⋯ button: three dots drawn as shapes (no glyph to
-        depend on a font), on a chip like the controller line's."""
+    def _draw_minus_button(self, rect: Rect) -> None:
+        """The empty-slot button: a minus drawn as a shape (no glyph to depend
+        on a font), on the same button fill as the controller and Patch buttons."""
         pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=8)
-        for dx in (-9, 0, 9):
-            pygame.draw.circle(self.screen, self.theme.text, (rect.centerx + dx, rect.centery), 2)
+        pygame.draw.line(
+            self.screen, self.theme.text, (rect.centerx - 9, rect.centery), (rect.centerx + 9, rect.centery), 3
+        )
 
     def _draw_rack_plus(self, rect: Rect) -> None:
         pygame.draw.rect(self.screen, card_fill(self.theme.bg), rect.pygame_rect, border_radius=10)

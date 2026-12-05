@@ -337,36 +337,28 @@ class TouchBrowserEngineSlotsMixin:
         self._ignore_release_of_long_press()
 
     def _patch_screen_has_slot_menu(self) -> bool:
-        """The Patch screen shows the ⋯ for a Sampler slot that is in use."""
+        """The Patch screen shows the minus for a Sampler slot that is in use."""
         return self.active_engine in self._rack_slots.engines and self.active_engine in slots.SAMPLER_ENGINES
 
     def _open_slot_menu(self, engine: str | None = None) -> None:
-        """The slot menu: from a long press, or the visible ⋯ button. With the
-        Rack on both Sampler slots carry "Empty this slot" and "Turn the Sampler
-        off"; with it off, B's tab keeps release 1's one row."""
+        """A long press on a slot, or the visible minus. With the Rack on it
+        opens the empty confirmation (the only action a slot has; the Sampler's
+        on/off stays in Settings); with it off, B's tab keeps release 1's one-row
+        menu."""
         engine = engine or self.active_engine
-        target = ContextTarget(kind="slot", category=engine)
         if self.rack_home_on:
-            target = ContextTarget(
-                kind="slot",
-                category=engine,
-                rack=True,
-                slot_removes_b=slots.ENGINE_SAMPLER_B in self._rack_slots.engines,
-                empty_label=self.providers[engine].empty_label(),
-            )
-        self._open_context_menu(target)
+            self._open_empty_confirm(engine)
+            return
+        self._open_context_menu(ContextTarget(kind="slot", category=engine))
 
     def _slot_menu_title(self, engine: str) -> str:
         slot = next((s for s in self._engine_slot_list if s.engine == engine), None)
         return slot.label.capitalize() if slot else "Slot"
 
     def _run_slot_action(self, action_id: str, engine: str) -> None:
+        """Release 1's menu row (Rack off): empty B."""
         if action_id == "empty_slot":
-            self._show_toggle(self.providers[engine].unload_slot() if self.rack_home_on
-                              else self.providers[engine].empty_slot())
-        elif action_id == "sampler_off" and not self.providers[slots.ENGINE_SAMPLER].off:
-            # One FluidSynth process serves both slots, so this removes B too.
-            self._toggle_engine(slots.ENGINE_SAMPLER)
+            self._show_toggle(self.providers[engine].empty_slot())
         self._close_context_menu()
 
     # --- engine switches (Settings) -----------------------------------------------

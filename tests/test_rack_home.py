@@ -366,13 +366,13 @@ class EachGuardedSite(_RackCase):
 
         self.assertEqual(self.both(check), (False, True))
 
-    def test_a_held_sampler_slot_opens_its_menu_on_the_rack_and_the_patch_screen(self):
+    def test_a_held_sampler_slot_opens_its_confirmation_on_the_rack_and_the_patch_screen(self):
         def check(b):
             b._engine_slot_press = {
                 "engine": "sampler_b", "started": 0.0, "origin": (5, 5), "fired": False, "released": False,
             }
             with mock.patch.dict(b.providers, {"sampler_b": mock.Mock()}), mock.patch.object(
-                b, "_open_context_menu"
+                b, "_open_empty_confirm"
             ) as menu:
                 b._tick_engine_slot_press()
             return menu.called

@@ -32,7 +32,7 @@ RACK_TITLE = ""
 RACK_BACK_W = 64
 RACK_BACK_GAP = 8
 
-#: The Patch screen's ⋯ (slot menu), at the top right of the fader pane.
+#: The Patch screen's minus (empty the slot), at the top right of the fader pane.
 SLOT_MENU_BTN_W = 44
 SLOT_MENU_BTN_H = 40
 
