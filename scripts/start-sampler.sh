@@ -16,6 +16,12 @@
 # change restarts this unit; a preset change does not. A readable choice beats
 # MPE_SAMPLER_SF2; an unreadable one is reported and MPE_SAMPLER_SF2 plays.
 #
+# Sampler B (a second slot on the same engine) has its own choice file,
+# ~/.patch_browser_sampler_b_soundfont (MPE_SAMPLER_B_SF2_CHOICE overrides it).
+# patch_browser/sampler_fonts.py plans the fonts: A's stays the positional
+# argument; a different B font is loaded from a generated -f file at bank offset
+# 4096; the same font in both is loaded once.
+#
 # "No soundfont" exits 0, not non-zero: the unit has Restart=on-failure, so a
 # failure exit would loop every few seconds forever on a machine where the
 # answer will not change. The line below is the report. Whether the sampler
@@ -74,39 +80,74 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     exit 0
 fi
 
-# "The font is in memory" marker. fluidsynth.c main() (FluidSynth 2.4, the order
-# is the same in every 2.x) loads the command-line fonts (fluid_synth_sfload)
+# "The fonts are in memory" marker. fluidsynth.c main() (FluidSynth 2.4, the order
+# is the same in every 2.x) loads the positional fonts (fluid_synth_sfload)
 # BEFORE it creates the MIDI driver (new_fluid_midi_driver, the ALSA sequencer
 # port) and BEFORE the audio driver (new_fluid_audio_driver, the JACK client
-# and its ports). So the `mpe-sampler:` JACK ports can only exist once the font
-# is loaded: the process merely existing, or its ALSA port, says nothing, and a
-# stale marker from the last run is removed here so only this run can write one.
-# The touch UI (engine_slots.font_ready) accepts it only for the font it asked
-# for and only if it was written after the request.
+# and its ports), so A's font is in memory once the `mpe-sampler:` JACK ports
+# exist. A font from a -f config file is NOT: MEASURED 2026-12-05, the port was up
+# at 0.06 s and the offset font logged loaded at 0.18 s. So the marker waits for the
+# ports AND for each -f font's `loaded SoundFont has ID` line, found in the
+# engine's output (ENGINE_LOG). The marker lists each font, `path<TAB>offset`,
+# which is what the router and the touch UI read the bank offsets from. A stale
+# marker from the last run is removed here so only this run can write one. The UI
+# (engine_slots.font_ready) accepts it only for a font it lists and only if it was
+# written after the request.
 READY_FILE="${MPE_SAMPLER_READY_FILE:-$(mpe_run_dir)/sampler-ready}"
 rm -f "$READY_FILE"
 
-# Write the marker whenever the ports appear, wired or not: "the font is in
-# memory" is one fact and "the edges are wired" another. The wait is bounded and
-# one-shot (it runs at engine start, never on a timer). The touch UI waits
-# engine_slots.LOAD_TIMEOUT_S (90 s) for the marker, so this gives up first, at
-# 80 s: the UI never gives up on a font this script is still waiting for (a test
-# holds the two). The routing authority decides the edge; wiring only asks it
-# to run, and MPE_SAMPLER_WIRE=0 skips that (tests), not the marker.
+# The font plan: the -f config for a Sampler B font that differs from A's, and the
+# marker's content. A plan that cannot be made (no Python, an error) is A alone.
+RUN_DIR="$(mpe_run_dir)"
+FONT_CFG="$RUN_DIR/sampler-fonts.cfg"
+FONT_MARKER="$RUN_DIR/sampler-fonts.marker"
+ENGINE_LOG="$RUN_DIR/sampler-engine.log"
+rm -f "$FONT_CFG" "$FONT_MARKER" "$ENGINE_LOG"
+PYTHONPATH="$SCRIPT_DIR/.." python3 -m patch_browser.sampler_fonts "$SF2" "$RUN_DIR" \
+    || say "font plan failed - Sampler B is not loaded"
+[ -s "$FONT_MARKER" ] || printf '%s\t0\n' "$SF2" > "$FONT_MARKER"
+FONT_ARGS=()
+EXPECT_LOADS=0
+if [ -s "$FONT_CFG" ]; then
+    FONT_ARGS=(-f "$FONT_CFG")
+    EXPECT_LOADS="$(grep -c '^load ' "$FONT_CFG" || true)"
+fi
+
+# Write the marker whenever the ports appear and every -f font has loaded, wired
+# or not: "the fonts are in memory" is one fact and "the edges are wired" another.
+# The wait is bounded and one-shot (it runs at engine start, never on a timer). The
+# touch UI waits engine_slots.LOAD_TIMEOUT_S (90 s) for the marker, so this gives
+# up first, at 80 s: the UI never gives up on a font this script is still waiting
+# for (a test holds the two). If the ports are up but an extra font never logged
+# its load, the marker lists A's font alone (A's is loaded) and says so. The
+# routing authority decides the edge; wiring only asks it to run, and
+# MPE_SAMPLER_WIRE=0 skips that (tests), not the marker.
 READY_WAIT_S="${MPE_SAMPLER_READY_WAIT_S:-80}"
 (
+    ports_up=0
     for _ in $(seq 1 $((READY_WAIT_S * 2))); do
         if mpe_jack_lsp 2>/dev/null | grep -q '^mpe-sampler:'; then
-            # The ports exist, so the font is loaded (see READY_FILE above).
-            printf '%s\n' "$SF2" > "$READY_FILE.tmp" && mv -f "$READY_FILE.tmp" "$READY_FILE" || true
-            if [ "${MPE_SAMPLER_WIRE:-1}" != "0" ]; then
-                "$SCRIPT_DIR/restore-direct-monitor-path.sh" || true
+            ports_up=1
+            loads="$(grep -c 'loaded SoundFont has ID' "$ENGINE_LOG" 2>/dev/null || true)"
+            if [ "${loads:-0}" -ge "$EXPECT_LOADS" ]; then
+                cat "$FONT_MARKER" > "$READY_FILE.tmp" && mv -f "$READY_FILE.tmp" "$READY_FILE" || true
+                if [ "${MPE_SAMPLER_WIRE:-1}" != "0" ]; then
+                    "$SCRIPT_DIR/restore-direct-monitor-path.sh" || true
+                fi
+                exit 0
             fi
-            exit 0
         fi
         sleep 0.5
     done
-    say "engine did not appear on the JACK graph within ${READY_WAIT_S} s — no ready marker, not wired"
+    if [ "$ports_up" -eq 1 ]; then
+        say "a font did not load within ${READY_WAIT_S} s - the ready marker lists the first font only"
+        head -n 1 "$FONT_MARKER" > "$READY_FILE.tmp" && mv -f "$READY_FILE.tmp" "$READY_FILE" || true
+        if [ "${MPE_SAMPLER_WIRE:-1}" != "0" ]; then
+            "$SCRIPT_DIR/restore-direct-monitor-path.sh" || true
+        fi
+    else
+        say "engine did not appear on the JACK graph within ${READY_WAIT_S} s — no ready marker, not wired"
+    fi
 ) &
 
 # stdin is held open by a FIFO this process opens read-write, instead of
@@ -133,6 +174,9 @@ rm -f "$STDIN_FIFO"
 # the two together).
 # synth.gain is MPE_SAMPLER_GAIN (default 0.2, fluidsynth's own): the level
 # set once to match Surge, read on the OUT meter. -r follows the JACK server, which must match.
+# The engine's output goes to the unit's log as before and, through tee, to
+# ENGINE_LOG, where the watcher above finds the load lines. (A process
+# substitution, not a pipe: exec keeps this shell's pid and its fd 3.)
 exec fluidsynth \
     -a jack -m alsa_seq \
     -r "$(mpe_jack_rate)" \
@@ -146,4 +190,5 @@ exec fluidsynth \
     -o audio.jack.autoconnect=0 \
     -o audio.jack.id=mpe-sampler \
     -o midi.alsa_seq.id=mpe-sampler \
-    "$SF2" <&3
+    "${FONT_ARGS[@]}" \
+    "$SF2" <&3 > >(tee "$ENGINE_LOG") 2>&1
