@@ -217,5 +217,23 @@ class StartSamplerFonts(unittest.TestCase):
 
     def test_the_stdin_fifo_arrangement_is_kept(self):
         text = self.SCRIPT.read_text()
-        self.assertIn('exec 3<>"$STDIN_FIFO"', text)
+        self.assertIn('exec 3<>"$CMD_FIFO"', text)
         self.assertIn("<&3", text)
+
+    def test_the_command_channel_is_a_fixed_owner_only_fifo_that_is_not_unlinked(self):
+        import stat
+        fifo = self.run / "sampler-cmd"
+        fifo.write_text("a stale file from an earlier run")  # must be replaced, not written into
+        self.start()
+        mode = fifo.stat().st_mode
+        self.assertTrue(stat.S_ISFIFO(mode), "the command channel is a FIFO at a fixed path")
+        self.assertEqual(stat.S_IMODE(mode), 0o600)
+        self.assertNotIn("rm -f \"$STDIN_FIFO\"", self.SCRIPT.read_text())
+
+    def test_each_start_makes_the_channel_again(self):
+        fifo = self.run / "sampler-cmd"
+        self.start()
+        first = fifo.stat().st_ino
+        self.start()
+        self.assertTrue(fifo.exists())
+        self.assertNotEqual(fifo.stat().st_ino, first, "removed and re-made, never reused")

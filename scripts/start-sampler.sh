@@ -13,7 +13,8 @@
 # ~/.patch_browser_sampler_soundfont (MPE_SAMPLER_SF2_CHOICE overrides the
 # location). Line 1 is the font's path, the only line read here; line 2, the
 # preset, is the router's (it sends bank select + program change). A font
-# change restarts this unit; a preset change does not. A readable choice beats
+# change is made in the running engine through the command channel below (this
+# unit restarts only as the fallback); a preset change does neither. A readable choice beats
 # MPE_SAMPLER_SF2; an unreadable one is reported and MPE_SAMPLER_SF2 plays.
 #
 # Sampler B (a second slot on the same engine) has its own choice file,
@@ -156,10 +157,16 @@ READY_WAIT_S="${MPE_SAMPLER_READY_WAIT_S:-80}"
 # want). Without -i it runs its interactive shell on stdin; a descriptor that
 # is its own writer never reaches EOF, so the shell sits idle and the process
 # stays up. No helper process is left behind when the engine dies.
-STDIN_FIFO="$(mktemp -u)"
-mkfifo "$STDIN_FIFO"
-exec 3<>"$STDIN_FIFO"
-rm -f "$STDIN_FIFO"
+# The FIFO has a fixed name in the run directory, owner-only, and stays there
+# while the engine runs: it is the command channel. The touch UI writes the
+# shell's `unload` and `load` to it, to change one slot's font without
+# restarting the engine (engine_slots.swap_fonts). It is removed and made again
+# at each start, so a stale one from an earlier engine is never written to; its
+# permissions keep every other user out, and there is still no network shell.
+CMD_FIFO="$RUN_DIR/sampler-cmd"
+rm -f "$CMD_FIFO"
+(umask 077 && mkfifo -m 600 "$CMD_FIFO")
+exec 3<>"$CMD_FIFO"
 
 # Reverb and chorus are ON (the touch UI's Reverb and Chorus sliders are MIDI
 # CC 91/93 sends into them, applied by the router, which sends the stored
