@@ -159,6 +159,11 @@ class SamplerBinding(unittest.TestCase):
                 raw = [status] + [rng.randrange(128) for _ in range(2)]
                 out = b.apply(list(raw), 0.9)
                 kind = status & 0xF0
+                if mr.is_preset_selection(raw):
+                    # Bank select and program change never reach a slot.
+                    self.assertEqual(out, [], raw)
+                    checked += 1
+                    continue
                 is_note_on = kind == 0x90 and raw[2] > 0
                 is_all_off = kind == 0xB0 and raw[1] == 123
                 self.assertEqual(out.count(raw), 1, raw)  # the bytes are untouched
@@ -203,10 +208,11 @@ class SamplerBinding(unittest.TestCase):
             "note off": ([0x83, 36, 0], [0x89, 36, 0]),
             "cc": ([0xB0, 64, 127], [0xB9, 64, 127]),
             "pitch bend": ([0xEF, 1, 2], [0xE9, 1, 2]),
-            "program change": ([0xC1, 5], [0xC9, 5]),
         }
         for name, (raw, expected) in cases.items():
             self.assertEqual(b.apply(list(raw), 0.0), [expected], name)
+        # Not on the list: a controller's program change never reaches a slot.
+        self.assertEqual(b.apply([0xC1, 5], 0.0), [])
 
     def test_channel_rewrite_leaves_system_messages_alone(self):
         b = sampler_binding(channel=9)

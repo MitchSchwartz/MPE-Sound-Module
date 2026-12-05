@@ -37,6 +37,7 @@ sys.path.insert(0, str(REPO))
 import midi_router as mr  # noqa: E402
 from midi_device import KIND_CLASSIC, KIND_MPE, Classification, classify_port  # noqa: E402
 from patch_browser import midi_routing as routing  # noqa: E402
+from patch_browser.pressure_midi import remap_midi_message  # noqa: E402
 from tests.test_sampler import SAMPLER_PORT, DaemonCase, FakeMidiOut  # noqa: E402
 
 LUMI = "LUMI Keys BLOCK:LUMI Keys BLOCK MIDI 1 32:0"
@@ -805,6 +806,186 @@ class LiveState(RoutingDaemon):
         self.ports = []
         self.tick()
         self.assertEqual(self.live_rows(), [])
+
+
+# --- 4. one input, several legs ------------------------------------------------
+
+class SamplerLegs(unittest.TestCase):
+    """Release 1, step 3: a sampler leg carries notes and CCs, never the
+    controller's own bank select or program change."""
+
+    def leg(self, slot, channel_a=0, channel_b=1, name=KEYS):
+        c = mr.SamplerConfig(enabled=True, channel=channel_a, channel_b=channel_b).with_routes({routing.device_key(name): slot})
+        return mr.bind_source(name, CLASSIC, sampler=c)
+
+    def test_program_change_bank_msb_and_bank_lsb_are_dropped_on_both_slots(self):
+        for slot in ("sampler_a", "sampler_b"):
+            b = self.leg(slot)
+            self.assertEqual(b.apply([0xC0, 5], 0.0), [], slot)
+            self.assertEqual(b.apply([0xC3, 5], 0.0), [], slot)
+            self.assertEqual(b.apply([0xB0, 0, 3], 0.0), [], slot)
+            self.assertEqual(b.apply([0xB2, 32, 1], 0.0), [], slot)
+
+    def test_other_controllers_and_notes_still_pass_on_the_slots_channel(self):
+        a, b = self.leg("sampler_a"), self.leg("sampler_b")
+        self.assertEqual(a.apply([0xB3, 7, 90], 0.0), [[0xB0, 7, 90]])
+        self.assertEqual(b.apply([0xB3, 7, 90], 0.0), [[0xB1, 7, 90]])
+        self.assertEqual(b.apply([0x90, 60, 100], 0.0)[-1], [0x91, 60, 100])
+        self.assertEqual(b.apply([0xE5, 0, 64], 0.0), [[0xE1, 0, 64]])
+
+    def test_the_surge_leg_still_forwards_program_change_as_before(self):
+        surge = mr.bind_source(LUMI, Classification(kind=KIND_MPE, reason="t", member_channels=tuple(range(1, 16))),
+                               sampler=cfg(routes={LUMI_KEY: ["surge", "sampler_a"]}), target="surge")
+        self.assertEqual(surge.target, "surge")
+        self.assertEqual(surge.apply([0xC0, 5], 0.4), [remap_midi_message([0xC0, 5], 0.4)])
+
+    def test_bind_sources_makes_one_leg_per_target_in_slot_order(self):
+        c = mr.SamplerConfig(enabled=True, channel=0, channel_b=1).with_routes({KEYS_KEY: ["sampler_b", "surge", "sampler_a"]})
+        legs = mr.bind_sources(KEYS, CLASSIC, sampler=c)
+        self.assertEqual([(l.target, l.channel) for l in legs], [("surge", None), ("sampler_a", 0), ("sampler_b", 1)])
+        self.assertIsNotNone(legs[0].translator, "the Surge leg is the ordinary classic path")
+        self.assertIsNone(legs[1].translator)
+
+    def test_bind_sources_for_a_single_target_is_the_one_binding_it_always_was(self):
+        for routes, target in (({}, "surge"), ({KEYS_KEY: "sampler_a"}, "sampler_a")):
+            legs = mr.bind_sources(KEYS, CLASSIC, sampler=cfg(routes=routes))
+            self.assertEqual([l.target for l in legs], [target])
+
+    def test_the_surge_leg_of_a_layered_route_is_byte_identical_to_a_surge_only_binding(self):
+        import random
+
+        c = mr.SamplerConfig(enabled=True).with_routes({KEYS_KEY: ["surge", "sampler_a", "sampler_b"]})
+        layered = mr.bind_sources(KEYS, CLASSIC, sampler=c)[0]
+        solo = mr.bind_source(KEYS, CLASSIC, sampler=cfg())
+        self.assertEqual((layered.target, solo.target), ("surge", "surge"))
+        rng = random.Random(5)
+        for _ in range(400):
+            raw = [rng.choice((0x90, 0x80, 0xB0, 0xD0, 0xE0, 0xC0)) | rng.randrange(16),
+                   rng.randrange(1, 128), rng.randrange(128)]
+            self.assertEqual(layered.apply(list(raw), 0.4), solo.apply(list(raw), 0.4), raw)
+
+    def test_the_two_slots_do_not_share_held_notes(self):
+        c = mr.SamplerConfig(enabled=True, channel=0, channel_b=1).with_routes({KEYS_KEY: ["sampler_a", "sampler_b"]})
+        a, b = mr.bind_sources(KEYS, CLASSIC, sampler=c)
+        a.apply([0x90, 60, 100], 0.0)
+        b.apply([0x90, 60, 100], 0.0)
+        self.assertEqual(c.swell.release_owner(KEYS, 0), [[0x80, 60, 0]])
+        self.assertEqual(c.swell_for("sampler_b").release_owner(KEYS, 1), [[0x81, 60, 0]])
+
+
+class FanOut(RoutingDaemon):
+    """One input port driving Surge, Sampler A and Sampler B at once."""
+
+    def setUp(self):
+        super().setUp()
+        self.ports = [LUMI, KEYS]
+
+    def legs(self, port):
+        return next(legs for legs in self.daemon._legs if legs[0].port_name == port)
+
+    def targets(self, port):
+        return [l.target for l in self.legs(port)]
+
+    def input_for(self, port):
+        return self.daemon._inputs[next(i for i, legs in enumerate(self.daemon._legs) if legs[0].port_name == port)]
+
+    def play(self, port, raw):
+        self.input_for(port).callback(list(raw))
+        self.daemon._drain_queue()
+
+    def sampler_out(self):
+        return self.daemon._sampler_out
+
+    def ready(self):
+        self.tick()
+        self.daemon._drain_queue()  # the engine's first effects go out here
+        self.sampler_out().sent.clear()
+        self.surge.clear()
+
+    def test_a_layered_route_binds_one_leg_per_target(self):
+        self.route(KEYS_KEY, ["surge", "sampler_a", "sampler_b"], )
+        self.tick()
+        self.assertEqual(self.targets(KEYS), ["surge", "sampler_a", "sampler_b"])
+        self.assertEqual(self.targets(LUMI), ["surge"])
+        self.assertEqual(len(self.daemon._inputs), 2, "one port each, however many legs")
+        self.assertEqual([b.port_name for b in self.daemon._bindings].count(KEYS), 3)
+
+    def test_a_layered_note_goes_to_every_leg(self):
+        self.route(KEYS_KEY, ["surge", "sampler_a", "sampler_b"])
+        self.ready()
+        self.play(KEYS, [0x90, 60, 100])
+        sent = self.sampler_out().sent
+        self.assertIn([0x90, 60, 100], sent)
+        self.assertIn([0x91, 60, 100], sent)
+        self.assertTrue(any(m[0] & 0xF0 == 0x90 and m[1] == 60 for m in self.surge), self.surge)
+
+    def test_a_layered_controllers_program_change_reaches_neither_slot(self):
+        self.route(KEYS_KEY, ["surge", "sampler_a", "sampler_b"])
+        self.ready()
+        for raw in ([0xC0, 7], [0xB0, 0, 2], [0xB0, 32, 1]):
+            self.play(KEYS, raw)
+        self.assertEqual(self.sampler_out().sent, [])
+
+    def test_a_b_only_route_plays_only_on_bs_channel_and_not_surge(self):
+        self.route(KEYS_KEY, "sampler_b")
+        self.ready()
+        self.play(KEYS, [0x90, 62, 90])
+        self.assertEqual(self.sampler_out().sent, [[0x91, 62, 90]])
+        self.assertEqual(self.surge, [])
+
+    def test_the_menu_is_told_every_target_a_device_plays(self):
+        self.route(KEYS_KEY, ["surge", "sampler_b"])
+        self.tick()
+        row = next(r for r in self.live_rows() if r["key"] == KEYS_KEY)
+        self.assertEqual((row["target"], row["targets"]), ("surge", ["surge", "sampler_b"]))
+
+    def test_the_same_targets_in_another_spelling_do_not_rebind(self):
+        self.route(KEYS_KEY, ["sampler_a", "surge"])
+        self.tick()
+        before = list(self.legs(KEYS))
+        calls = self.input_for(KEYS).set_calls
+        self.route(KEYS_KEY, ["surge", "sampler_a"])
+        self.tick()
+        self.assertEqual(self.input_for(KEYS).set_calls, calls)
+        self.assertTrue(all(a is b for a, b in zip(before, self.legs(KEYS))))
+
+    def test_rebinding_keeps_the_legs_that_stay_and_releases_only_those_that_left(self):
+        self.route(KEYS_KEY, ["surge", "sampler_a", "sampler_b"])
+        self.ready()
+        self.play(KEYS, [0x90, 60, 100])
+        surge_leg, a_leg, b_leg = self.legs(KEYS)
+        self.sampler_out().sent.clear()
+        self.surge.clear()
+        calls = self.input_for(KEYS).set_calls
+        self.route(KEYS_KEY, ["surge", "sampler_b"])
+        self.tick()
+        self.assertEqual(self.targets(KEYS), ["surge", "sampler_b"])
+        self.assertIs(self.legs(KEYS)[0], surge_leg)
+        self.assertIs(self.legs(KEYS)[1], b_leg)
+        self.assertEqual(self.input_for(KEYS).set_calls, calls + 1)
+        note_offs = [m for m in self.sampler_out().sent if m[0] & 0xF0 == 0x80]
+        self.assertEqual(note_offs, [[0x80, 60, 0]], "only Sampler A's note ended, on A's channel")
+        self.assertEqual(self.surge, [], "Surge's held note was not touched")
+        self.assertEqual(surge_leg.translator.all_notes_off() != [], True, "and is still held")
+        self.assertEqual(self.daemon._sampler_cfg.swell_for("sampler_b")._held, {(KEYS, 0, 60)})
+
+    def test_adding_a_target_leaves_the_existing_leg_and_its_notes_alone(self):
+        self.route(KEYS_KEY, "sampler_a")
+        self.ready()
+        self.play(KEYS, [0x90, 60, 100])
+        a_leg = self.legs(KEYS)[0]
+        self.sampler_out().sent.clear()
+        self.route(KEYS_KEY, ["sampler_a", "sampler_b"])
+        self.tick()
+        self.assertEqual(self.targets(KEYS), ["sampler_a", "sampler_b"])
+        self.assertIs(self.legs(KEYS)[0], a_leg)
+        self.assertEqual([m for m in self.sampler_out().sent if m[0] & 0xF0 == 0x80], [])
+
+    def test_closing_the_inputs_clears_every_leg(self):
+        self.route(KEYS_KEY, ["surge", "sampler_a", "sampler_b"])
+        self.tick()
+        self.daemon._close_inputs()
+        self.assertEqual((self.daemon._legs, self.daemon._bindings), ([], []))
 
 
 if __name__ == "__main__":

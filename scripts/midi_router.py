@@ -30,7 +30,7 @@ import os
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -119,6 +119,10 @@ class SamplerConfig:
     swell: "SamplerSwell" = field(default_factory=lambda: SamplerSwell(), compare=False, repr=False)
     #: Sampler B's own tracker: its channel's held notes and drum flag are its own.
     swell_b: "SamplerSwell" = field(default_factory=lambda: SamplerSwell(), compare=False, repr=False)
+
+    def swell_for(self, slot: str) -> "SamplerSwell":
+        """The held-note tracker of a slot (`slot` is a sampler target)."""
+        return self.swell_b if slot == TARGET_SAMPLER_B else self.swell
 
     def channel_for(self, slot: str) -> int:
         """The channel a slot plays on (`slot` is a sampler target)."""
@@ -257,6 +261,16 @@ PRESSURE_SWELL = False
 BANK_SELECT_STYLE = "mma"
 CC_BANK_MSB = 0
 CC_BANK_LSB = 32
+
+
+def is_preset_selection(raw: list[int]) -> bool:
+    """Bank select (CC 0 or CC 32) or program change, on any channel."""
+    if not raw:
+        return False
+    status = raw[0] & 0xF0
+    if status == 0xC0:
+        return True
+    return status == 0xB0 and len(raw) >= 2 and raw[1] in (CC_BANK_MSB, CC_BANK_LSB)
 
 
 def sampler_preset_messages(bank: int, program: int, channel: int) -> list[list[int]]:
@@ -548,7 +562,13 @@ class SourceBinding:
         """The controller's own stream with the optional channel rewrite.
         Pressure goes through as it is (FluidSynth's default modulators make it
         vibrato, which leaves the level alone), or, with PRESSURE_SWELL on,
-        becomes expression (`SamplerSwell`)."""
+        becomes expression (`SamplerSwell`).
+
+        The controller's own bank select (CC 0, CC 32) and program change never
+        pass: the slot's preset is the slot's, so a controller cannot move it to
+        another font or kit (spec decision 8)."""
+        if is_preset_selection(raw):
+            return []
         if PRESSURE_SWELL and SamplerSwell.is_pressure(raw):
             return self._swell.pressure(raw, self.channel, self.port_name)
         if self.wheel is not None and len(raw) >= 3 and (raw[0] & 0xF0) == 0xB0 and raw[1] == 1:
@@ -610,21 +630,24 @@ def bind_source(
     on_promote: Callable[[str], None] | None = None,
     sampler: SamplerConfig | None = None,
     extra_exclusions=(),
+    target: str | None = None,
 ) -> SourceBinding:
-    slots = sorted(sampler_targets(port_name, sampler, extra_exclusions))
-    if slots:
-        slot = slots[0]
+    """One leg of an input port: the binding for `target`, or for the first
+    thing the port plays when none is named (`bind_sources` makes all of them)."""
+    if target is None:
+        target = route_targets(port_name, sampler, extra_exclusions)[0]
+    if target in SAMPLER_TARGETS:
         # Only Sampler A has the mod-wheel router and the drum flag so far;
         # Sampler B's per-slot FX and voice come later, so B's wheel is the
         # controller's own CC 1.
-        is_a = slot == TARGET_SAMPLER_A
+        is_a = target == TARGET_SAMPLER_A
         binding = SourceBinding(
             port_name=port_name,
             kind=KIND_SAMPLER,
-            target=slot,
-            channel=sampler.channel_for(slot),
+            target=target,
+            channel=sampler.channel_for(target),
             wheel=sampler.wheel if is_a else None,
-            _swell=sampler.swell if is_a else sampler.swell_b,
+            _swell=sampler.swell_for(target),
         )
         binding.set_sampler_drum(sampler.drum if is_a else False)
         return binding
@@ -637,6 +660,25 @@ def bind_source(
             on_promote=on_promote,
         )
     return SourceBinding(port_name=port_name, kind=KIND_MPE, translator=None)
+
+
+def bind_sources(
+    port_name: str,
+    classification: Classification,
+    *,
+    on_promote: Callable[[str], None] | None = None,
+    sampler: SamplerConfig | None = None,
+    extra_exclusions=(),
+) -> list[SourceBinding]:
+    """Every leg of an input port, one binding per target, in slot order. A
+    port that plays one thing has one leg, as it always did."""
+    return [
+        bind_source(
+            port_name, classification, on_promote=on_promote, sampler=sampler,
+            extra_exclusions=extra_exclusions, target=target,
+        )
+        for target in route_targets(port_name, sampler, extra_exclusions)
+    ]
 
 
 def select_router_ports(
@@ -669,7 +711,7 @@ def select_router_ports(
 
 def routable_devices(
     port_names,
-    bound: Mapping[str, SourceBinding],
+    bound: Mapping[str, "SourceBinding | Sequence[SourceBinding]"],
     *,
     sampler: SamplerConfig | None,
     extra_exclusions=(),
@@ -679,7 +721,7 @@ def routable_devices(
 
     A controller is any input port the router does not exclude, so the menu and
     the binding share one exclusion list. `bound` maps port name to the open
-    binding; a port nobody bound (classic routing off) is still listed, marked
+    binding, or its legs when it has several; a port nobody bound (classic routing off) is still listed, marked
     `bound: False`, with the target it would take. The kind is the controller's
     (mpe/classic), never "sampler".
     """
@@ -692,9 +734,11 @@ def routable_devices(
         if key in seen:
             continue
         seen.add(key)
-        binding = bound.get(name)
+        found = bound.get(name)
+        legs = [] if found is None else [found] if isinstance(found, SourceBinding) else list(found)
+        binding = legs[0] if legs else None
         if binding is not None:
-            targets = [binding.target]
+            targets = [leg.target for leg in legs]
             kind = binding.kind if binding.kind != KIND_SAMPLER else classify(name).kind
         else:
             targets = list(route_targets(name, sampler, extra_exclusions))

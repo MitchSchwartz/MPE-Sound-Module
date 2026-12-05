@@ -70,8 +70,10 @@ from midi_router import (  # noqa: E402
     SourceBinding,
     all_notes_off_messages,
     bind_source,
+    bind_sources,
     find_sampler_port_index,
     reconnect_decision,
+    route_targets,
     routable_devices,
     sampler_all_notes_off_messages,
     sampler_expression_reset_messages,
@@ -142,6 +144,10 @@ class PressureRemapDaemon:
         self._live_mtime = 0.0
         self._out = None
         self._inputs: list = []
+        #: One list of legs per open input, parallel to `_inputs`: a port that
+        #: plays several targets has a binding per target. `_bindings` is the
+        #: same legs flat.
+        self._legs: list[list[SourceBinding]] = []
         self._bindings: list[SourceBinding] = []
         self._queue: queue.SimpleQueue = queue.SimpleQueue()
         self._connected_port_names: tuple[str, ...] = ()
@@ -285,16 +291,18 @@ class PressureRemapDaemon:
         self._next_clock_refresh = now + CLOCK_REFRESH_S
         self._clock_snap = read_clock_state()
 
-    def _make_callback(self, binding: SourceBinding):
+    def _make_callback(self, legs: "SourceBinding | list[SourceBinding]"):
         """One callback per port. rtmidi hands the callback no source
-        identity, so the binding has to be closed over here -- otherwise
+        identity, so the legs have to be closed over here -- otherwise
         every device's messages arrive indistinguishable and the router
-        cannot pick a transform."""
+        cannot pick a transform. A message is queued once per leg."""
+        legs = [legs] if isinstance(legs, SourceBinding) else list(legs)
 
         def _enqueue(message, _data=None) -> None:
             flat = prepare_incoming(message)
             if flat:
-                self._queue.put((binding, flat))
+                for leg in legs:
+                    self._queue.put((leg, flat))
 
         return _enqueue
 
@@ -426,6 +434,7 @@ class PressureRemapDaemon:
         # back to full as well (a preset or drum change), otherwise the tails keep
         # the level they were played at.
         self._sampler_cfg.swell.clear()
+        self._sampler_cfg.swell_b.clear()
         if not self._sampler_connected:
             return
         for msg in sampler_all_notes_off_messages(reset_expression=reset_expression):
@@ -605,6 +614,7 @@ class PressureRemapDaemon:
         # Same reason for the sampler: nothing else would end a held sample.
         self._sampler_all_notes_off()
         self._bindings = []
+        self._legs = []
         for midi_in in self._inputs:
             # close_port() does NOT free the ALSA sequencer client — that is
             # owned by the MidiIn object, and rtmidi's callback keeps a
@@ -634,6 +644,7 @@ class PressureRemapDaemon:
         opened = 0
         connected: list[str] = []
         self._bindings = []
+        self._legs = []
         # One place decides which ports are wanted. This used to compute
         # its own selection, and an exclusion added to the other call site
         # silently did not apply here -- the router kept binding a port the
@@ -651,34 +662,53 @@ class PressureRemapDaemon:
             except Exception as exc:
                 print(f"Warning: could not open MIDI in {name!r}: {exc}", flush=True)
                 continue
-            binding = self._make_binding(name, classification)
-            midi_in.set_callback(self._make_callback(binding))
+            legs = self._make_legs(name, classification)
+            midi_in.set_callback(self._make_callback(legs))
             self._inputs.append(midi_in)
-            self._bindings.append(binding)
+            self._legs.append(legs)
+            self._bindings.extend(legs)
             opened += 1
             connected.append(name)
-            label = (
+            labels = [
                 "sampler: all output goes to FluidSynth"
-                if binding.targets_sampler
+                if leg.targets_sampler and len(legs) == 1
+                else f"{leg.target}: output goes to that slot"
+                if leg.targets_sampler
                 else f"{classification.kind}: {classification.reason}"
-            )
-            print(f"  Listening: {name}  [{label}]", flush=True)
-            self._reset_surge_zone(binding)
+                for leg in legs
+            ]
+            print(f"  Listening: {name}  [{'; '.join(labels)}]", flush=True)
+            for leg in legs:
+                self._reset_surge_zone(leg)
         self._connected_port_names = tuple(sorted(connected))
         return opened
 
-    def _make_binding(self, name: str, classification) -> SourceBinding:
+    def _on_promote(self, port: str) -> None:
+        print(
+            f"  Reclassified: {port} → mpe "
+            "(per-note bend on separate channels; it never announced "
+            "itself, so it was bound as classic)",
+            flush=True,
+        )
+
+    def _make_binding(self, name: str, classification, target: str | None = None) -> SourceBinding:
+        """One leg: the one for `target`, or for the port's first target."""
         return bind_source(
             name,
             classification,
             sampler=self._sampler_cfg,
             extra_exclusions=EXTRA_EXCLUSIONS,
-            on_promote=lambda port: print(
-                f"  Reclassified: {port} → mpe "
-                "(per-note bend on separate channels; it never announced "
-                "itself, so it was bound as classic)",
-                flush=True,
-            ),
+            on_promote=self._on_promote,
+            target=target,
+        )
+
+    def _make_legs(self, name: str, classification) -> list[SourceBinding]:
+        return bind_sources(
+            name,
+            classification,
+            sampler=self._sampler_cfg,
+            extra_exclusions=EXTRA_EXCLUSIONS,
+            on_promote=self._on_promote,
         )
 
     def _reset_surge_zone(self, binding: SourceBinding) -> None:
@@ -844,13 +874,17 @@ class PressureRemapDaemon:
             # Only this device's notes: another controller on the sampler keeps
             # what it is holding, and so does its swell.
             if self._sampler_connected:
-                for msg in self._sampler_cfg.swell.release_owner(binding.port_name, binding.channel):
+                for msg in self._sampler_cfg.swell_for(binding.target).release_owner(
+                    binding.port_name, binding.channel
+                ):
                     try:
                         self._sampler_out.send_message(msg)
                     except Exception:
                         break
             else:
-                self._sampler_cfg.swell.release_owner(binding.port_name, binding.channel)
+                self._sampler_cfg.swell_for(binding.target).release_owner(
+                    binding.port_name, binding.channel
+                )
             return
         for msg in binding.reset():
             self._send(msg)
@@ -864,36 +898,47 @@ class PressureRemapDaemon:
                 self._send_to_surge(msg)
 
     def _rebind_changed_targets(self) -> None:
-        """Move only the devices whose target changed; the others keep their
-        open port, binding and held notes. The ports stay open: only the
-        callback's binding is swapped."""
-        for index, old in enumerate(self._bindings):
-            wants = sampler_targets(old.port_name, self._sampler_cfg, EXTRA_EXCLUSIONS)
-            if wants == (frozenset({old.target}) if old.targets_sampler else frozenset()):
+        """Move only the devices whose targets changed, and within one, only
+        the legs that went away or are new: a leg that stays keeps its binding
+        and its held notes, and a leg that went away is released before its
+        device's next message can go anywhere else. The ports stay open: only
+        the callback's legs are swapped."""
+        for index, old_legs in enumerate(self._legs):
+            port = old_legs[0].port_name
+            wanted = route_targets(port, self._sampler_cfg, EXTRA_EXCLUSIONS)
+            if set(wanted) == {leg.target for leg in old_legs}:
                 continue
-            self._release_binding(old)
-            classification = classify_port(
-                old.port_name, override=override_for(old.port_name, MIDI_OVERRIDES)
-            )
-            new = self._make_binding(old.port_name, classification)
+            kept = {leg.target: leg for leg in old_legs if leg.target in wanted}
+            for leg in old_legs:
+                if leg.target not in wanted:
+                    self._release_binding(leg)
+            classification = classify_port(port, override=override_for(port, MIDI_OVERRIDES))
+            new_legs = []
+            for target in wanted:
+                leg = kept.get(target)
+                if leg is None:
+                    leg = self._make_binding(port, classification, target)
+                    self._reset_surge_zone(leg)
+                new_legs.append(leg)
             midi_in = self._inputs[index]
             try:
                 midi_in.cancel_callback()
             except Exception:
                 pass
-            midi_in.set_callback(self._make_callback(new))
-            self._bindings[index] = new
-            self._reset_surge_zone(new)
+            midi_in.set_callback(self._make_callback(new_legs))
+            self._legs[index] = new_legs
+            self._bindings = [leg for legs in self._legs for leg in legs]
             print(
-                f"  Routed: {old.port_name}  → "
-                f"{new.target}",
+                f"  Routed: {port}  → {' + '.join(wanted)}",
                 flush=True,
             )
 
     def _publish_devices(self, ports) -> None:
         """Tell the touch menu what is connected and where it goes. Written
         only when it changed, and never allowed to take the router down."""
-        bound = {b.port_name: b for b in self._bindings}
+        bound: dict[str, list[SourceBinding]] = {}
+        for leg in self._bindings:
+            bound.setdefault(leg.port_name, []).append(leg)
         rows = routable_devices(
             list(ports),
             bound,
