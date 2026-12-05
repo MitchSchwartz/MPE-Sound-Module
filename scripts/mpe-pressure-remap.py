@@ -71,12 +71,12 @@ from midi_router import (  # noqa: E402
     all_notes_off_messages,
     bind_source,
     find_sampler_port_index,
-    is_sampler_source,
     reconnect_decision,
     routable_devices,
     sampler_all_notes_off_messages,
     sampler_expression_reset_messages,
     sampler_preset_messages,
+    sampler_targets,
     select_router_ports,
     startup_report,
 )
@@ -868,10 +868,8 @@ class PressureRemapDaemon:
         open port, binding and held notes. The ports stay open: only the
         callback's binding is swapped."""
         for index, old in enumerate(self._bindings):
-            wants_sampler = is_sampler_source(
-                old.port_name, self._sampler_cfg, EXTRA_EXCLUSIONS
-            )
-            if wants_sampler == old.targets_sampler:
+            wants = sampler_targets(old.port_name, self._sampler_cfg, EXTRA_EXCLUSIONS)
+            if wants == (frozenset({old.target}) if old.targets_sampler else frozenset()):
                 continue
             self._release_binding(old)
             classification = classify_port(
@@ -888,7 +886,7 @@ class PressureRemapDaemon:
             self._reset_surge_zone(new)
             print(
                 f"  Routed: {old.port_name}  → "
-                f"{'sampler' if new.targets_sampler else 'surge'}",
+                f"{new.target}",
                 flush=True,
             )
 

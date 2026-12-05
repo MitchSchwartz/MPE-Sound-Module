@@ -49,7 +49,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from patch_browser.midi_routing import (  # noqa: E402
+    SAMPLER_TARGETS,
     TARGET_SAMPLER_A,
+    TARGET_SAMPLER_B,
     TARGET_SURGE,
     device_display_name,
     device_key,
@@ -66,9 +68,14 @@ from patch_browser.sampler_fx import CC_CHORUS, CC_REVERB  # noqa: E402
 
 KIND_SAMPLER = "sampler"
 
-#: Zero-based: channel 1 as a player counts. The one channel sampler sources
-#: play on unless `MPE_SAMPLER_CHANNEL` says otherwise.
+#: Zero-based: channel 1 as a player counts. The one channel Sampler A plays on
+#: unless `MPE_SAMPLER_CHANNEL` says otherwise.
 DEFAULT_SAMPLER_CHANNEL = 0
+#: Sampler B's channel unless `MPE_SAMPLER_B_CHANNEL` says otherwise (channel 2).
+DEFAULT_SAMPLER_B_CHANNEL = 1
+#: Channel 10, zero-based: a drum channel in the engine, which ignores bank
+#: select there. Neither slot may play on it.
+PERCUSSION_CHANNEL = 9
 
 #: The ALSA sequencer client the engine unit registers (`midi.alsa_seq.id` in
 #: scripts/start-sampler.sh). Matched as a substring of the output port name.
@@ -81,10 +88,11 @@ class SamplerConfig:
 
     Whether it is on is `engine_switch`'s answer (the owner's switch and the
     unit's provisioning), never decided here. While off nothing in this module or the daemon
-    behaves differently: `is_sampler_source` is False for every port.
-    `channel` is zero-based here (the env is 1-16, as a player counts): every
-    sampler source is rewritten onto it, and which sound plays there is the
-    preset's business (`sampler_preset_messages`), never the channel's.
+    behaves differently: `sampler_targets` is empty for every port.
+    `channel` (Sampler A) and `channel_b` (Sampler B) are zero-based here (the
+    env is 1-16, as a player counts): every source on a slot is rewritten onto
+    that slot's channel, and which sound plays there is the preset's business
+    (`sampler_preset_messages`), never the channel's.
 
     `routes` are the per-device choices saved from the touch menu
     ({device key: targets}, `patch_browser.midi_routing`). They are not in the
@@ -95,6 +103,7 @@ class SamplerConfig:
     enabled: bool = False
     sources: tuple[str, ...] = ()
     channel: int = DEFAULT_SAMPLER_CHANNEL
+    channel_b: int = DEFAULT_SAMPLER_B_CHANNEL
     soundfont: str = DEFAULT_SAMPLER_SF2
     #: The selected preset is a drum kit (`soundfont_presets.is_drum_kit`), so
     #: no swell. Set by the daemon when the choice file changes, like routes.
@@ -108,6 +117,12 @@ class SamplerConfig:
     #: One swell tracker for every controller on the sampler. `replace` copies
     #: the reference, so the daemon's updated configs all share it.
     swell: "SamplerSwell" = field(default_factory=lambda: SamplerSwell(), compare=False, repr=False)
+    #: Sampler B's own tracker: its channel's held notes and drum flag are its own.
+    swell_b: "SamplerSwell" = field(default_factory=lambda: SamplerSwell(), compare=False, repr=False)
+
+    def channel_for(self, slot: str) -> int:
+        """The channel a slot plays on (`slot` is a sampler target)."""
+        return self.channel_b if slot == TARGET_SAMPLER_B else self.channel
 
     def with_routes(self, routes: Mapping[str, object]) -> "SamplerConfig":
         """Saved routes. A plain target string is one target, as a stored
@@ -124,56 +139,90 @@ class SamplerConfig:
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "SamplerConfig":
         env = os.environ if env is None else env
+        channel = _parse_channel(env.get("MPE_SAMPLER_CHANNEL"), "MPE_SAMPLER_CHANNEL", DEFAULT_SAMPLER_CHANNEL)
+        channel_b = _parse_channel(
+            env.get("MPE_SAMPLER_B_CHANNEL"), "MPE_SAMPLER_B_CHANNEL", DEFAULT_SAMPLER_B_CHANNEL
+        )
+        if channel == channel_b:
+            print(
+                f"midi_router: MPE_SAMPLER_CHANNEL and MPE_SAMPLER_B_CHANNEL are both channel {channel + 1}; "
+                "the slots need different channels, using the defaults",
+                file=sys.stderr, flush=True,
+            )
+            channel, channel_b = DEFAULT_SAMPLER_CHANNEL, DEFAULT_SAMPLER_B_CHANNEL
         return cls(
             enabled=engine_switch.decide(engine_switch.ENGINE_SAMPLER, env=env) is engine_switch.Decision.RUN,
             sources=parse_extra_exclusions(env.get("MPE_SAMPLER_SOURCES")),
-            channel=_parse_channel(env.get("MPE_SAMPLER_CHANNEL")),
+            channel=channel,
+            channel_b=channel_b,
             soundfont=(env.get("MPE_SAMPLER_SF2") or "").strip() or DEFAULT_SAMPLER_SF2,
         )
 
 
-def _parse_channel(spec: str | None) -> int:
-    """1-16 -> 0-15; unset, empty or invalid is the default channel. Never "no
-    rewrite": a controller's own member channels would land on the engine's
-    percussion channel, and the sound is chosen by preset, not by channel."""
+def _parse_channel(spec: str | None, name: str, default: int) -> int:
+    """1-16 -> 0-15; unset or empty is the default channel, and so is anything
+    invalid, with a log line. Never "no rewrite": a controller's own member
+    channels would land on the engine's percussion channel, and the sound is
+    chosen by preset, not by channel. Channel 10 is refused for the same reason:
+    it is a drum channel and ignores bank select."""
     if not (spec or "").strip():
-        return DEFAULT_SAMPLER_CHANNEL
+        return default
     try:
         value = int(spec.strip())
     except ValueError:
         value = 0
+    if value - 1 == PERCUSSION_CHANNEL:
+        print(f"midi_router: {name}={spec!r} is channel 10, the engine's drum channel; "
+              f"using channel {default + 1}", file=sys.stderr, flush=True)
+        return default
     if 1 <= value <= 16:
         return value - 1
-    print(f"midi_router: MPE_SAMPLER_CHANNEL={spec!r} is not 1-16; using the default channel",
+    print(f"midi_router: {name}={spec!r} is not 1-16; using the default channel",
           file=sys.stderr, flush=True)
-    return DEFAULT_SAMPLER_CHANNEL
+    return default
 
 
-def is_sampler_source(
+def route_targets(
     port_name: str,
     sampler: SamplerConfig | None,
     extra_exclusions=(),
-) -> bool:
-    """THE decision: does everything this input port plays go to FluidSynth?
+) -> tuple[str, ...]:
+    """Everything an input port plays, in slot order: Surge, Sampler A, Sampler B.
 
-    The only place the question is answered. Port selection, binding and the
-    menu's rows all ask here, so they cannot disagree. In order:
+    The one decision, together with `sampler_targets` (its sampler part). Port
+    selection, binding and the menu's rows all ask here, so they cannot
+    disagree. In order:
 
-      1. the sampler off: nothing is a source
-      2. an excluded port: never a source
+      1. the sampler off: Surge
+      2. an excluded port: Surge
       3. a saved route for this device (the touch menu): that route
-      4. the `MPE_SAMPLER_SOURCES` list: a match is a source
+      4. the `MPE_SAMPLER_SOURCES` list: a match plays Sampler A (the list has
+         no Sampler B)
       5. otherwise Surge
     """
     if sampler is None or not sampler.enabled:
-        return False
+        return (TARGET_SURGE,)
     if not is_routable_controller(port_name, extra_exclusions):
-        return False
+        return (TARGET_SURGE,)
     saved = sampler.routes.get(device_key(port_name))
     if saved is not None:
-        return TARGET_SAMPLER_A in saved
+        return tuple(saved)
     lowered = port_name.lower()
-    return any(token in lowered for token in sampler.sources)
+    if any(token in lowered for token in sampler.sources):
+        return (TARGET_SAMPLER_A,)
+    return (TARGET_SURGE,)
+
+
+def sampler_targets(
+    port_name: str,
+    sampler: SamplerConfig | None,
+    extra_exclusions=(),
+) -> frozenset[str]:
+    """THE decision: which sampler slots does this input port play? Empty when
+    it plays none (Surge only)."""
+    return frozenset(
+        t for t in route_targets(port_name, sampler, extra_exclusions) if t in SAMPLER_TARGETS
+    )
 
 
 def all_notes_off_messages() -> list[list[int]]:
@@ -467,7 +516,7 @@ class SourceBinding:
 
     @property
     def targets_sampler(self) -> bool:
-        return self.target == TARGET_SAMPLER_A
+        return self.target in SAMPLER_TARGETS
 
     @property
     def is_classic(self) -> bool:
@@ -480,7 +529,7 @@ class SourceBinding:
     def apply(self, raw: list[int], floor: float) -> list[list[int]]:
         """Transform one inbound message into zero or more outbound ones."""
         self._seen += 1
-        if self.target == TARGET_SAMPLER_A:
+        if self.targets_sampler:
             return self._sampler_messages(raw)
         if self.translator is None:
             # MPE path: byte-identical to the pre-router daemon.
@@ -562,16 +611,22 @@ def bind_source(
     sampler: SamplerConfig | None = None,
     extra_exclusions=(),
 ) -> SourceBinding:
-    if is_sampler_source(port_name, sampler, extra_exclusions):
+    slots = sorted(sampler_targets(port_name, sampler, extra_exclusions))
+    if slots:
+        slot = slots[0]
+        # Only Sampler A has the mod-wheel router and the drum flag so far;
+        # Sampler B's per-slot FX and voice come later, so B's wheel is the
+        # controller's own CC 1.
+        is_a = slot == TARGET_SAMPLER_A
         binding = SourceBinding(
             port_name=port_name,
             kind=KIND_SAMPLER,
-            target=TARGET_SAMPLER_A,
-            channel=sampler.channel,
-            wheel=sampler.wheel,
-            _swell=sampler.swell,
+            target=slot,
+            channel=sampler.channel_for(slot),
+            wheel=sampler.wheel if is_a else None,
+            _swell=sampler.swell if is_a else sampler.swell_b,
         )
-        binding.set_sampler_drum(sampler.drum)
+        binding.set_sampler_drum(sampler.drum if is_a else False)
         return binding
     if classification.kind == KIND_CLASSIC:
         return SourceBinding(
@@ -605,7 +660,7 @@ def select_router_ports(
         if (
             not route_classic
             and not is_mpe_port(name)
-            and not is_sampler_source(name, sampler, extra_exclusions)
+            and not sampler_targets(name, sampler, extra_exclusions)
         ):
             continue
         selected.append(name)
@@ -639,22 +694,18 @@ def routable_devices(
         seen.add(key)
         binding = bound.get(name)
         if binding is not None:
-            target = binding.target
+            targets = [binding.target]
             kind = binding.kind if binding.kind != KIND_SAMPLER else classify(name).kind
         else:
-            target = (
-                TARGET_SAMPLER_A
-                if is_sampler_source(name, sampler, extra_exclusions)
-                else TARGET_SURGE
-            )
+            targets = list(route_targets(name, sampler, extra_exclusions))
             kind = classify(name).kind
         rows.append(
             {
                 "key": key,
                 "name": device_display_name(name),
                 "kind": kind,
-                "target": target,
-                "targets": [target],
+                "target": targets[0],
+                "targets": targets,
                 "bound": binding is not None,
             }
         )

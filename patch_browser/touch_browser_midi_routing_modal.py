@@ -5,7 +5,7 @@ LIVE_DEVICES_FILE`), so the menu can never offer a port the daemon would not
 bind. A tap saves the choice (`midi_routing.set_route`); the daemon notices the
 file change within its reconnect poll and moves only that device. The modal
 does not talk to the daemon and does not decide anything: which target a device
-really takes is `midi_router.is_sampler_source`.
+really takes is `midi_router.sampler_targets`.
 
 With the sampler off on this unit the rows are still shown, Surge only, with
 one line saying why: the choice is not offered rather than hidden.

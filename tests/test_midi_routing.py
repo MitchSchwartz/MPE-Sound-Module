@@ -1,6 +1,6 @@
 """Per-device routing: which input goes to Surge and which to the sampler.
 
-The decision is `midi_router.is_sampler_source`, and there is still exactly one.
+The decision is `midi_router.sampler_targets`, and there is still exactly one.
 What changed is its input: a saved routing (`patch_browser.midi_routing`) now
 outranks the `MPE_SAMPLER_SOURCES` env list, which outranks the default (Surge).
 Exclusions and `MPE_SAMPLER=0` still beat everything.
@@ -222,26 +222,26 @@ class RouteModel(StoreCase):
 class Precedence(unittest.TestCase):
     def test_store_beats_env_in_both_directions(self):
         c = cfg(sources=("lumi",), routes={LUMI_KEY: "surge", KEYS_KEY: "sampler"})
-        self.assertFalse(mr.is_sampler_source(LUMI, c), "store says surge; env says sampler")
-        self.assertTrue(mr.is_sampler_source(KEYS, c), "store says sampler; env is silent")
+        self.assertFalse(mr.sampler_targets(LUMI, c), "store says surge; env says sampler")
+        self.assertTrue(mr.sampler_targets(KEYS, c), "store says sampler; env is silent")
 
     def test_env_applies_where_the_store_is_silent(self):
         c = cfg(sources=("lumi",), routes={KEYS_KEY: "surge"})
-        self.assertTrue(mr.is_sampler_source(LUMI, c))
+        self.assertTrue(mr.sampler_targets(LUMI, c))
 
     def test_default_is_surge(self):
-        self.assertFalse(mr.is_sampler_source(LUMI, cfg()))
+        self.assertFalse(mr.sampler_targets(LUMI, cfg()))
 
     def test_exclusion_beats_a_stored_sampler_route(self):
         for port in (THROUGH, APC_MK1, LOOPER):
             c = cfg(routes={routing.device_key(port): "sampler"})
-            self.assertFalse(mr.is_sampler_source(port, c), port)
+            self.assertFalse(mr.sampler_targets(port, c), port)
         c = cfg(routes={LUMI_KEY: "sampler"})
-        self.assertFalse(mr.is_sampler_source(LUMI, c, extra_exclusions=("lumi",)))
+        self.assertFalse(mr.sampler_targets(LUMI, c, extra_exclusions=("lumi",)))
 
     def test_sampler_off_forces_surge_whatever_the_store_says(self):
         c = cfg(enabled=False, routes={LUMI_KEY: "sampler"}, sources=("lumi",))
-        self.assertFalse(mr.is_sampler_source(LUMI, c))
+        self.assertFalse(mr.sampler_targets(LUMI, c))
         self.assertEqual(mr.bind_source(LUMI, CLASSIC, sampler=c).target, mr.TARGET_SURGE)
 
     def test_from_env_never_reads_the_store(self):
@@ -264,11 +264,101 @@ class Precedence(unittest.TestCase):
         with_empty_store = env_only.with_routes({})
         for port in (LUMI, KEYS, "Drum Pad MIDI 1", THROUGH, LOOPER):
             self.assertEqual(
-                mr.is_sampler_source(port, env_only),
-                mr.is_sampler_source(port, with_empty_store),
+                mr.sampler_targets(port, env_only),
+                mr.sampler_targets(port, with_empty_store),
             )
-        self.assertTrue(mr.is_sampler_source("Drum Pad MIDI 1", with_empty_store))
-        self.assertFalse(mr.is_sampler_source(KEYS, with_empty_store))
+        self.assertTrue(mr.sampler_targets("Drum Pad MIDI 1", with_empty_store))
+        self.assertFalse(mr.sampler_targets(KEYS, with_empty_store))
+
+
+class SamplerTargets(unittest.TestCase):
+    """Release 1, step 2: the one decision names the sampler slots a port plays."""
+
+    A, B = mr.TARGET_SAMPLER_A, mr.TARGET_SAMPLER_B
+
+    def test_a_saved_route_names_the_slots(self):
+        c = cfg(routes={LUMI_KEY: "sampler_b", KEYS_KEY: ["surge", "sampler_a", "sampler_b"]})
+        self.assertEqual(mr.sampler_targets(LUMI, c), frozenset({self.B}))
+        self.assertEqual(mr.sampler_targets(KEYS, c), frozenset({self.A, self.B}))
+
+    def test_a_surge_only_route_plays_no_slot(self):
+        self.assertEqual(mr.sampler_targets(LUMI, cfg(routes={LUMI_KEY: "surge"})), frozenset())
+
+    def test_the_env_list_means_sampler_a_and_never_b(self):
+        c = cfg(sources=("lumi",))
+        self.assertEqual(mr.sampler_targets(LUMI, c), frozenset({self.A}))
+        self.assertEqual(mr.sampler_targets(KEYS, c), frozenset())
+
+    def test_a_saved_route_beats_the_env_list_for_slots_too(self):
+        c = cfg(sources=("lumi",), routes={LUMI_KEY: "sampler_b"})
+        self.assertEqual(mr.sampler_targets(LUMI, c), frozenset({self.B}))
+
+    def test_off_and_excluded_ports_play_no_slot(self):
+        routes = {LUMI_KEY: ["sampler_a", "sampler_b"], routing.device_key(LOOPER): "sampler_b"}
+        self.assertEqual(mr.sampler_targets(LUMI, cfg(enabled=False, routes=routes)), frozenset())
+        self.assertEqual(mr.sampler_targets(LOOPER, cfg(routes=routes)), frozenset())
+        self.assertEqual(mr.sampler_targets(LUMI, cfg(routes=routes), extra_exclusions=("lumi",)), frozenset())
+
+    def test_route_targets_says_whether_surge_plays_too(self):
+        c = cfg(routes={LUMI_KEY: ["surge", "sampler_b"], KEYS_KEY: "sampler_a"})
+        self.assertEqual(mr.route_targets(LUMI, c), ("surge", self.B))
+        self.assertEqual(mr.route_targets(KEYS, c), (self.A,))
+        self.assertEqual(mr.route_targets("Other 1:Other MIDI 1 9:0", c), ("surge",))
+        self.assertEqual(mr.route_targets(LUMI, cfg(enabled=False, routes={LUMI_KEY: "sampler_b"})), ("surge",))
+
+    def test_a_binding_for_a_b_only_route_is_a_b_binding_on_bs_channel(self):
+        c = mr.SamplerConfig(enabled=True, channel=0, channel_b=4).with_routes({KEYS_KEY: "sampler_b"})
+        b = mr.bind_source(KEYS, CLASSIC, sampler=c)
+        self.assertEqual((b.target, b.channel, b.targets_sampler), (self.B, 4, True))
+        self.assertEqual(b.apply([0x90, 60, 100], 0.0)[-1], [0x94, 60, 100])
+
+
+class SamplerChannels(unittest.TestCase):
+    """A is MPE_SAMPLER_CHANNEL (default 1), B is MPE_SAMPLER_B_CHANNEL (default 2);
+    channel 10 is the drum channel and neither slot may use it."""
+
+    def env(self, **kw):
+        import contextlib
+        import io
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            c = mr.SamplerConfig.from_env({k: v for k, v in kw.items()})
+        return c, err.getvalue()
+
+    def test_defaults_are_channel_1_for_a_and_channel_2_for_b(self):
+        c, log = self.env()
+        self.assertEqual((c.channel, c.channel_b), (0, 1))
+        self.assertEqual((c.channel_for(mr.TARGET_SAMPLER_A), c.channel_for(mr.TARGET_SAMPLER_B)), (0, 1))
+        self.assertEqual(log, "")
+
+    def test_each_slot_reads_its_own_variable(self):
+        c, log = self.env(MPE_SAMPLER_CHANNEL="3", MPE_SAMPLER_B_CHANNEL="5")
+        self.assertEqual((c.channel, c.channel_b, log), (2, 4, ""))
+
+    def test_channel_10_is_refused_for_either_slot_with_a_log_line(self):
+        c, log = self.env(MPE_SAMPLER_CHANNEL="10")
+        self.assertEqual((c.channel, c.channel_b), (0, 1))
+        self.assertIn("MPE_SAMPLER_CHANNEL", log)
+        self.assertIn("10", log)
+        c, log = self.env(MPE_SAMPLER_B_CHANNEL="10")
+        self.assertEqual((c.channel, c.channel_b), (0, 1))
+        self.assertIn("MPE_SAMPLER_B_CHANNEL", log)
+
+    def test_the_same_channel_for_both_slots_falls_back_to_the_defaults(self):
+        c, log = self.env(MPE_SAMPLER_CHANNEL="5", MPE_SAMPLER_B_CHANNEL="5")
+        self.assertEqual((c.channel, c.channel_b), (0, 1))
+        self.assertIn("MPE_SAMPLER_B_CHANNEL", log)
+
+    def test_a_on_bs_default_channel_collides_and_both_fall_back(self):
+        c, log = self.env(MPE_SAMPLER_CHANNEL="2")
+        self.assertEqual((c.channel, c.channel_b), (0, 1))
+        self.assertNotEqual(log, "")
+
+    def test_a_bad_b_channel_is_bs_default_and_says_so(self):
+        c, log = self.env(MPE_SAMPLER_B_CHANNEL="ten")
+        self.assertEqual(c.channel_b, 1)
+        self.assertIn("MPE_SAMPLER_B_CHANNEL", log)
 
 
 class RoutableDevices(unittest.TestCase):

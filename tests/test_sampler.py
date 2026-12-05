@@ -67,7 +67,7 @@ class SamplerConfigFromEnv(unittest.TestCase):
         self.assertEqual(cfg.sources, ("drum pad", "apc"))
 
     def test_channel_is_one_based_in_the_env_and_zero_based_inside(self):
-        self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "10"}).channel, 9)
+        self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "3"}).channel, 2)
         self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "1"}).channel, 0)
         self.assertEqual(mr.SamplerConfig.from_env({"MPE_SAMPLER_CHANNEL": "16"}).channel, 15)
 
@@ -95,18 +95,18 @@ class SamplerConfigFromEnv(unittest.TestCase):
 
 class IsSamplerSource(unittest.TestCase):
     def test_substring_match_is_case_insensitive(self):
-        self.assertTrue(mr.is_sampler_source("DRUM PAD MIDI 1", sampler_cfg(("drum pad",))))
+        self.assertTrue(mr.sampler_targets("DRUM PAD MIDI 1", sampler_cfg(("drum pad",))))
 
     def test_a_non_match_is_not_a_source(self):
-        self.assertFalse(mr.is_sampler_source(KEYS, sampler_cfg()))
+        self.assertFalse(mr.sampler_targets(KEYS, sampler_cfg()))
 
     def test_off_means_nothing_is_a_source_whatever_the_list_says(self):
-        self.assertFalse(mr.is_sampler_source(PADS, sampler_cfg(enabled=False)))
+        self.assertFalse(mr.sampler_targets(PADS, sampler_cfg(enabled=False)))
 
     def test_exclusion_beats_the_sampler_match(self):
-        self.assertFalse(mr.is_sampler_source(PADS, sampler_cfg(), ("drum",)))
+        self.assertFalse(mr.sampler_targets(PADS, sampler_cfg(), ("drum",)))
         # ... and the built-in exclusions, which no setting can lift.
-        self.assertFalse(mr.is_sampler_source("Midi Through:Midi Through Port-0 14:0",
+        self.assertFalse(mr.sampler_targets("Midi Through:Midi Through Port-0 14:0",
                                               sampler_cfg(("midi through",))))
 
 

@@ -210,7 +210,7 @@ def controller_short_name(name: str) -> str:
 def sampler_controllers(devices: tuple[Mapping[str, object], ...]) -> list[str]:
     """Short names of the connected controllers the router says play the sampler.
     The router's published `target` is the only answer: which route beats which
-    is decided once, by `midi_router.is_sampler_source`, never again here. A
+    is decided once, by `midi_router.sampler_targets`, never again here. A
     controller that plays several slots is listed on each of them."""
     names: list[str] = []
     for row in devices:
