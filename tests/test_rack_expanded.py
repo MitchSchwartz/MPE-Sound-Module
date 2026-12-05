@@ -128,6 +128,14 @@ class CollapsingAndStrips(_Expanded):
         self.assertEqual((b.rack_expanded, b.active_engine), ("surge", "surge"))
         self.assertEqual(set(b.rack_strips), {"sampler", "sampler_b"})
 
+    def test_the_open_cards_heading_is_not_a_target_and_patch_still_is(self):
+        b = self.open("sampler")
+        card = b.rack_expanded_card
+        b._handle_browser_tap(center(card.name_rect))
+        self.assertEqual((b.home_view, b.rack_expanded), ("rack", "sampler"))
+        b._handle_browser_tap(center(card.patch_rect))
+        self.assertEqual((b.home_view, b.active_engine), ("patch", "sampler"))
+
     def test_a_tap_on_a_strips_norm_fader_does_not_expand_it(self):
         b = self.open("sampler")
         norm = next(c for c in b.rack_channels if c.engine == "surge")

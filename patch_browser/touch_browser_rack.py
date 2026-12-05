@@ -214,7 +214,7 @@ class TouchBrowserRackMixin:
             if card.chip_rect.contains(*pos):
                 self._open_midi_routing_modal(from_browser=True)
                 return True
-            if card.name_rect.contains(*pos) or card.patch_rect.contains(*pos):
+            if card.patch_rect.contains(*pos):  # the heading is not a target: "Patch ›" is the way in
                 self._open_patch_screen(engine)
                 return True
         return False
@@ -229,7 +229,7 @@ class TouchBrowserRackMixin:
         if card.menu_rect.w > 0 and card.menu_rect.contains(*pos):
             self._open_slot_menu(card.engine)
             return True
-        if card.patch_rect.contains(*pos) or card.name_rect.contains(*pos):
+        if card.patch_rect.contains(*pos):
             self._open_patch_screen(card.engine)
             return True
         for engine, strip in self.rack_strips.items():

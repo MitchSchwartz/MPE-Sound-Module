@@ -561,10 +561,15 @@ class RackTaps(_CardsCase):
                 self.assertEqual(b.active_engine, engine)
                 self.assertEqual(b.screen_state, Screen.BROWSER)
 
-    def test_the_name_block_opens_that_slot_too(self):
+    def test_the_card_heading_is_not_a_target(self):
         b = self.rack(3)
-        b._handle_browser_tap(center(b.rack_cards["sampler"].name_rect))
-        self.assertEqual((b.home_view, b.active_engine), ("patch", "sampler"))
+        for engine in ("surge", "sampler", "sampler_b"):
+            card = b.rack_cards[engine]
+            # label, name and font line: the top-left of the name block, and its centre
+            for pos in (center(card.name_rect), (card.name_rect.x + 12, card.name_rect.y + 10)):
+                with self.subTest(engine=engine, pos=pos):
+                    b._handle_browser_tap(pos)
+                    self.assertEqual((b.home_view, b.screen_state, b.rack_expanded), ("rack", Screen.BROWSER, None))
 
     def test_the_chip_on_a_slot_that_is_not_active_opens_the_routing_sheet(self):
         b = self.rack(3)
