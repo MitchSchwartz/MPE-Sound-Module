@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from patch_browser import engine_slots, engine_switch, sampler_controls, sampler_fx
+from patch_browser import engine_slots, engine_switch, font_memory, sampler_controls, sampler_fx
 from patch_browser.engine_provider import Activation, LoadWatch, SettingsToggle, ToggleResult
 from patch_browser.json_store import atomic_write_json
 from patch_browser.nav_session import NavSession
@@ -58,6 +58,9 @@ class SamplerProvider:
         self._trim_db: float | None = 0.0
         self._voice_patch: dict | None = None
         self._voice_sent: tuple | None = None
+        #: Whether a font fits in memory beside the other slot's (`row_hold`).
+        self.memory = font_memory.MemoryGuard(loaded_fonts=lambda: engine_slots.marker_offsets() or ())
+        self._neighbour: tuple | None = None
 
     @classmethod
     def build(cls, host) -> "SamplerProvider":
@@ -122,6 +125,24 @@ class SamplerProvider:
 
     def start_scan(self) -> None:
         self.catalog.scan_patches_background()
+
+    def _neighbour_font(self) -> Path | None:
+        """The font the other Sampler slot keeps; re-read only when its choice
+        file changed (a list rebuild asks once per row)."""
+        other = engine_slots.SLOT_B if self.slot_id == engine_slots.SLOT_A else engine_slots.SLOT_A
+        stamp = engine_slots.choice_stamp(slot=other)
+        if self._neighbour is None or self._neighbour[0] != stamp:
+            sf = engine_slots.effective_soundfont(slot=other)
+            self._neighbour = (stamp, None if sf is None else sf.path)
+        return self._neighbour[1]
+
+    def row_hold(self, patch: dict) -> str | None:
+        """Why this preset's font cannot be loaded into the slot now, "over
+        memory" or "too large" (`font_memory`); None when it can. The row stays
+        listed, greyed, and ignores taps."""
+        if not is_sampler_item(patch) or not patch.get("path"):
+            return None
+        return self.memory.hold_reason(Path(patch["path"]), self._neighbour_font())
 
     def current_item(self, sf=None) -> dict | None:
         """The preset the engine is playing, as its row in the font's folder."""

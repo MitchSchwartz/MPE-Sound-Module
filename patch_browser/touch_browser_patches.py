@@ -311,7 +311,7 @@ class TouchBrowserPatchesMixin:
                 )
             )
             for patch in patches:
-                entries.append({"kind": "patch", "patch": patch, "label": patch["name"]})
+                entries.append(self._patch_entry(patch))
             return entries
         for name in self.scanner.get_subfolders(category, inner):
             entries.append({"kind": "folder", "name": name, "label": f"{name}  >"})
@@ -319,7 +319,7 @@ class TouchBrowserPatchesMixin:
         for patch in self.scanner.get_patches_in_folder(category, inner):
             if not self._patch_passes_instrument_filter(patch):
                 continue
-            patch_entries.append({"kind": "patch", "patch": patch, "label": patch["name"]})
+            patch_entries.append(self._patch_entry(patch))
         if not self.provider.sectioned(category):
             return entries + patch_entries
         # Sectioned folders: instrument sections under header rows, in the one list.
@@ -335,6 +335,19 @@ class TouchBrowserPatchesMixin:
             patch_entries,
             lambda patch: sections[favorite_row_key(patch)],
         )
+
+    def _row_hold(self, patch: dict) -> str | None:
+        """Why the active tab cannot load this row now (its provider's answer,
+        if it gives one): the row is greyed with the reason and ignores taps."""
+        hold = getattr(self.provider, "row_hold", None)
+        return hold(patch) if hold else None
+
+    def _patch_entry(self, patch: dict) -> dict:
+        entry = {"kind": "patch", "patch": patch, "label": patch["name"]}
+        reason = self._row_hold(patch)
+        if reason:
+            entry["blocked"] = reason
+        return entry
 
     def _patches_in_browse_folder(self) -> list[dict]:
         if not self.categories:
@@ -714,6 +727,8 @@ class TouchBrowserPatchesMixin:
             # A favorite whose patch is gone from the library: hold the row to remove it.
             self._toast("Patch missing from the library", 2.5)
             return
+        if self._row_hold(patch):
+            return  # greyed in the list: it would not fit in memory
         from_all = self.left_nav_mode == LeftNavMode.ALL_PATCHES
         folder_idx = None
         inner: tuple[str, ...] = ()

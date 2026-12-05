@@ -36,6 +36,10 @@ shape and one line in `engine_registry.py`; nothing else is edited.
     settings_toggle() the Settings row that switches the engine on and off, or
                      None when there is none
 
+Optional, asked with getattr: `row_hold(patch)` (a reason a row cannot be
+loaded now, shown greyed in its place; None to load it) and `empty_slot()` (a
+slot that can be emptied from a long-press on its tab).
+
 SurgeProvider is an adapter over what the browser already had: the scanner and
 the browser's own Surge load. The Sampler's is `sampler_provider.SamplerProvider`.
 Providers never call back into the browser: what a tap or a toggle needs the UI
