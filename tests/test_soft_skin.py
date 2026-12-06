@@ -16,6 +16,7 @@ install_fake_pygame()
 
 from patch_browser import soft_skin, ui_theme  # noqa: E402
 from patch_browser.geometry import Rect  # noqa: E402
+from tests.test_rack_add_remove import _AddRemove  # noqa: E402
 from tests.test_rack_faders import _FadersCase  # noqa: E402
 
 
@@ -309,6 +310,56 @@ class SoftOnTheRack(_FadersCase):
         )
         self.assertEqual(len(soft_skin.CACHE), 0)
         self.assertFalse(b.theme.soft)
+
+
+SLOT_ORDER = ("surge", "sampler", "sampler_b")
+
+
+class _Renders:
+    """Records (text, colour) of every font render on a browser."""
+
+    def __init__(self, case, b):
+        self.calls = []
+        for name in ("font_lg", "font_md", "font_sm", "font_xs"):
+            font = getattr(b, name)
+            real = font.render
+
+            def render(text, aa, colour, _real=real):
+                self.calls.append((text, tuple(colour)))
+                return _real(text, aa, colour)
+
+            patcher = mock.patch.object(font, "render", side_effect=render)
+            patcher.start()
+            case.addCleanup(patcher.stop)
+
+    def colours_of(self, prefix):
+        return {c for text, c in self.calls if text and prefix.startswith(text.rstrip("…")[:4])}
+
+
+class SoftPatchScreen(_AddRemove):
+    """R7/R9: the Soft Patch screen draws (it never ran in a test before the
+    fake Rect had `centerx`), on the neutral card, with the open slot's tab
+    title in that slot's shade."""
+
+    def test_each_slots_patch_screen_draws_on_the_neutral_card_with_its_shade(self):
+        b = self.rack(3)
+        b.theme_mode = ui_theme.THEME_MODE_SOFT
+        b.theme = ui_theme.theme_for_mode(b.theme_mode)
+        b._layout()
+        accent = b.theme.accent
+        for index, engine in enumerate(SLOT_ORDER):
+            with self.subTest(engine=engine):
+                b._open_patch_screen(engine)
+                renders = _Renders(self, b)
+                with mock.patch.object(soft_skin, "draw_card", wraps=soft_skin.draw_card) as card:
+                    b._draw_browser()
+                want_card = b.control_card_rect if b.detail_patch else b.main_rect
+                cards = [c for c in card.call_args_list if c.args[1] == want_card]
+                self.assertEqual(len(cards), 1, "the control card")
+                self.assertEqual(cards[0].kwargs.get("fill"), ui_theme.INSTRUMENT.card)
+                title = next(s.title for s in b._engine_tab_slots if s.engine == engine)
+                shade = ui_theme.accent_tones(ui_theme.slot_accent(accent, index)).text
+                self.assertIn(shade, renders.colours_of(title), (engine, title))
 
 
 class BaseThemeRow(_FadersCase):
