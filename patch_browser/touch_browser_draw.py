@@ -19,7 +19,7 @@ from patch_browser.fx_policy import MOD_WHEEL_EFFECT
 from patch_browser.touch_browser_fx_effect_modal import EFFECT_CHANNEL_ID
 from patch_browser.peak_meter_math import peak_meter_color_dbfs
 from patch_browser.geometry import Rect
-from patch_browser.rack_home import VIEW_RACK
+from patch_browser.rack_home import CARD_PAD, VIEW_RACK
 from patch_browser.mixer import FADER_NAME_DY, FADER_VALUE_DY, MixerChannel
 from patch_browser.patch_identity import (
     patch_browse_instrument_subtitle,
@@ -35,7 +35,6 @@ from patch_browser.touch_ui_constants import (
     CPU_METER_LABEL_GAP,
     PEAK_METER_ORANGE_RGB,
     PEAK_METER_YELLOW_RGB,
-    DETAIL_TITLE_PAD_X,
     FADER_HANDLE_H,
     FADER_HANDLE_W,
     LONG_PRESS_S,
@@ -1074,22 +1073,26 @@ class TouchBrowserDrawMixin:
             self.nav_list.draw(self.screen, font, self.theme)
             self.nav_list.row_touch_feedback = None
     def _main_detail_fill(self) -> tuple[int, int, int]:
-        """The fader pane's canvas. On the Patch screen the theme's content
-        surface (true black on OLED); inside the Rack's open card, the card's
-        own fill, or the card would show only its header."""
-        if self._rack_view_up() and getattr(self, "rack_expanded_card", None) is not None:
+        """The fader pane's canvas: the Rack card's own fill on the Patch screen
+        (the control section is a card, like a Rack slot), and the open card's
+        fill inside the Rack's open card, or the card would show only its header."""
+        if self._detail_title_hidden():
             from patch_browser.rack_home import expanded_fill
 
             return expanded_fill(self.theme.bg)
-        return self.theme.content_surface()
+        from patch_browser.rack_home import card_fill
+
+        return card_fill(self.theme.bg)
 
     def _draw_main_detail(self) -> None:
-        pygame.draw.rect(
-            self.screen,
-            self._main_detail_fill(),
-            self.main_rect.pygame_rect,
-            border_radius=10,
-        )
+        """The patch title on the page, and the controls in a rounded card under
+        it (the Rack's card fill and radius). The open Rack card's pane is the
+        whole card, with no title: its header has the name."""
+        if self._detail_title_hidden() or not self.detail_patch:
+            card = self.main_rect
+        else:
+            card = self.control_card_rect
+        pygame.draw.rect(self.screen, self._main_detail_fill(), card.pygame_rect, border_radius=10)
 
         if not self.detail_patch:
             hint = self.font_md.render("Select a patch", True, self.theme.muted)
@@ -1105,11 +1108,12 @@ class TouchBrowserDrawMixin:
             return
 
         name_lines, cat_lines, name_y, cat_y, _header_bottom = self._detail_title_block()
+        title_x = self.main_rect.x + CARD_PAD + 2  # lined up with a Rack card's text
         blit_text_block(
             self.screen,
             self.font_lg,
             name_lines,
-            self.main_rect.x + DETAIL_TITLE_PAD_X,
+            title_x,
             name_y,
             self.theme.text,
             line_spacing=4,
@@ -1119,7 +1123,7 @@ class TouchBrowserDrawMixin:
             self.screen,
             self.font_sm,
             cat_lines,
-            self.main_rect.x + DETAIL_TITLE_PAD_X,
+            title_x,
             cat_y,
             self.theme.muted,
             line_spacing=2,

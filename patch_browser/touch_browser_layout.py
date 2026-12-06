@@ -318,6 +318,12 @@ class TouchBrowserLayoutMixin:
         action_row_h = max(NORM_ROW_H, FAVORITES_BTN_SIZE)
         bottom_row_y = self._detail_bottom_row_y()
         self._layout_mixer_strip()
+        # The control section's card: under the title on the Patch screen; the
+        # whole pane in the open Rack card (its header has the name).
+        header_h = self._detail_header_height() + (0 if self._detail_title_hidden() else 4)
+        self.control_card_rect = Rect(
+            self.main_rect.x, self.main_rect.y + header_h, self.main_rect.w, self.main_rect.h - header_h
+        )
         self.favorites_btn = Rect(
             self.main_rect.right - FAVORITES_BTN_SIZE - 8,
             bottom_row_y + (action_row_h - FAVORITES_BTN_SIZE) // 2,
