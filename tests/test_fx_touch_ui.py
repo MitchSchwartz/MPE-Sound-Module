@@ -886,8 +886,9 @@ class EffectPickerTests(_BrowserCase):
         names = [fx_host_protocol.EFFECT_NAMES[eid] for _r, eid in options]
         self.assertEqual(names, ["Tube drive", "Auto-wah", "Phaser", "Flanger", "Chorus", "Rotary", "Tremolo"])
         self.assertTrue(_inside(panel, Rect(0, 0, SCREEN_W, SCREEN_H)), panel)
-        self.assertGreaterEqual(panel.y, 16)
-        self.assertLessEqual(panel.bottom, SCREEN_H - 16)
+        # Surge's picker also holds the bass slider's row, so 10 px is left above and below.
+        self.assertGreaterEqual(panel.y, 10)
+        self.assertLessEqual(panel.bottom, SCREEN_H - 10)
         self.assertTrue(all(r.h >= MIN_TARGET_PX for r, _ in options))
         for (a, _), (b, _) in zip(options, options[1:]):
             self.assertGreaterEqual(b.y - a.bottom, 6)
@@ -1206,7 +1207,7 @@ class BassSliderTests(_BrowserCase):
 
         return bass_x(track, hz)
 
-    def test_it_sits_in_the_header_between_the_title_and_done(self) -> None:
+    def test_it_has_its_own_row_under_the_header_and_the_panel_fits_the_screen(self) -> None:
         for collapsed in (False, True):
             with self.subTest(collapsed=collapsed):
                 browser = self._open(mask=C, collapsed=collapsed)
@@ -1214,12 +1215,13 @@ class BassSliderTests(_BrowserCase):
                     panel, options, done = browser._fx_effect_modal_layout()
                     slider, track = browser._fx_bass_layout()
                     rows = browser._fx_effect_level_layout()
-                # Right of the title ("Effects", 68 px at 22), left of Done, in the header row.
-                self.assertGreaterEqual(slider.x, panel.x + 24 + 68 + 8)
-                self.assertLess(slider.right, done.x)
-                self.assertEqual((slider.y, slider.h), (done.y, done.h))
-                self.assertGreaterEqual(slider.h, MIN_TARGET_PX)
-                self.assertLess(slider.bottom, options[0][0].y)
+                # Its own row: under the header (title and Done), above the effect rows.
+                self.assertGreaterEqual(slider.y, done.bottom)
+                self.assertGreaterEqual(slider.h, 40)
+                self.assertLessEqual(slider.bottom, options[0][0].y)
+                self.assertGreaterEqual(slider.x, panel.x + 24)
+                self.assertGreaterEqual(panel.y, 0)
+                self.assertLessEqual(panel.bottom, browser.height)
                 for rect in [r for r, _ in options] + [level for level, _t, _e in rows] + [done]:
                     self.assertFalse(_overlaps(slider, rect), (slider, rect))
                 self.assertTrue(_inside(track, slider), (track, slider))
