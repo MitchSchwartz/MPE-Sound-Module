@@ -19,6 +19,7 @@ Flat and Black never call it.
 
 from __future__ import annotations
 
+import math
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
@@ -153,6 +154,9 @@ def _blur(surface: Any, radius: int) -> Any:
 #: edges and casts its shadow to the bottom right; a recessed one the inverse.
 LIGHT_SIDE = "tl"
 SHADOW_SIDE = "br"
+#: Where the light comes from, in degrees from straight up toward the left
+#: (45 = the top-left corner). Mitch 2026-12-06: 10 degrees nearer the top.
+LIGHT_FROM_DEG = 35.0
 #: How sharply the lit side hands over to the shadowed side across the
 #: shape's diagonal (higher = less overlap at the off-diagonal corners).
 SIDE_SHARPNESS = 2.4
@@ -168,9 +172,12 @@ def _side_mask(w: int, h: int, side: str) -> Any:
     if not hasattr(grid, "set_at") or transform is None:
         return None
     sign = -1.0 if side == "tl" else 1.0
+    # Distance along the light's direction; scaled so 45 degrees is dx + dy.
+    lx = math.sin(math.radians(LIGHT_FROM_DEG)) * math.sqrt(2)
+    ly = math.cos(math.radians(LIGHT_FROM_DEG)) * math.sqrt(2)
     for gy in range(gh):
         for gx in range(gw):
-            u = ((gx + 0.5) / gw - 0.5) + ((gy + 0.5) / gh - 0.5)
+            u = lx * ((gx + 0.5) / gw - 0.5) + ly * ((gy + 0.5) / gh - 0.5)
             t = max(0.0, min(1.0, 0.5 + sign * u * SIDE_SHARPNESS))
             t = t * t * (3 - 2 * t)  # smoothstep
             grid.set_at((gx, gy), (255, 255, 255, round(255 * t)))
@@ -230,9 +237,9 @@ class Raise:
 #    with a light sheen.
 # Each is lit from the top left (LIGHT_SIDE): the light layer shows only on
 # the top-left edges, the dark only on the bottom-right.
-CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-3, -3), 14, (4, 5), 18, 210, 220, 0)
-BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-2, -2), 12, (3, 3), 16, 120, 125, 4)
-CAP_RAISE = Raise((0x3C, 0x3D, 0x43), INSTRUMENT.cap_dark, (-1, -1), 3, (2, 3), 5, 230, 255, 12)
+CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-2, -3), 14, (3, 5), 18, 210, 220, 0)
+BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -2), 12, (2, 3), 16, 120, 125, 4)
+CAP_RAISE = Raise((0x3C, 0x3D, 0x43), INSTRUMENT.cap_dark, (-1, -1), 3, (1, 3), 5, 230, 255, 12)
 
 
 def _dome_face(w: int, h: int, radius: int, fill: RGB, lift: int, key: RGB | None = None) -> Any:
@@ -349,9 +356,9 @@ class Inset:
 # shifted down-right darkens the top-left inner edges; shifted up-left, the
 # light lifts the bottom-right ones. The blur stays near the offset so the
 # direction reads (a blur much wider than the offset is a uniform ring).
-SLOT_INSET = Inset(INSTRUMENT.slot_dark, (0x34, 0x35, 0x3A), (2, 3), 4, (-2, -2), 3, 240, 170)
-LCD_INSET = Inset(BLACK, (0x2C, 0x2D, 0x32), (2, 2), 3, (-1, -1), 2, 230, 150)
-WELL_INSET = Inset(INSTRUMENT.slot_dark, (0x34, 0x35, 0x3A), (2, 3), 5, (-2, -2), 3, 230, 160)
+SLOT_INSET = Inset(INSTRUMENT.slot_dark, (0x34, 0x35, 0x3A), (2, 3), 4, (-1, -2), 3, 240, 170)
+LCD_INSET = Inset(BLACK, (0x2C, 0x2D, 0x32), (1, 2), 3, (-1, -1), 2, 230, 150)
+WELL_INSET = Inset(INSTRUMENT.slot_dark, (0x34, 0x35, 0x3A), (2, 3), 5, (-1, -2), 3, 230, 160)
 
 
 def _recessed_pieces(w: int, h: int, radius: int, fill: RGB, style: Inset) -> list[tuple[Any, tuple[int, int]]]:
