@@ -199,11 +199,15 @@ def matches(scene: RackScene, state: SceneState) -> bool:
     """The Rack plays `scene` (decision 6): Surge's patch path; the Sampler on or
     off; with it on, A's and B's font, bank and program, or empty; the routes and
     Layer flags of the devices the scene names. Faders, master Vol, the looper,
-    and devices the scene does not name are not compared."""
+    and devices the scene does not name are not compared. A scene saved with
+    no Surge patch asks nothing of Surge (loading it leaves Surge as it is),
+    so whatever Surge plays matches it."""
     want, have = scene.state, state.saved()
-    want_path = None if want.surge is None else str(Path(want.surge.path))
-    have_path = None if have.surge is None else str(Path(have.surge.path))
-    if want_path != have_path or want.sampler_on != have.sampler_on:
+    if want.surge is not None:
+        have_path = None if have.surge is None else str(Path(have.surge.path))
+        if str(Path(want.surge.path)) != have_path:
+            return False
+    if want.sampler_on != have.sampler_on:
         return False
     if want.sampler_on:
         for mine, theirs in ((want.a, have.a), (want.b, have.b)):

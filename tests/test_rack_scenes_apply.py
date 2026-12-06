@@ -351,3 +351,13 @@ class Failures(SceneCase):
         self.change.assert_not_called()
         self.restart.assert_not_called()
         self.assertIn("Bass Ocarina", b.toast_message)
+
+
+class NoSurgeScene(SceneCase):
+    def test_a_scene_saved_with_no_surge_patch_shows_no_dot_after_loading(self):
+        b = self.browser()
+        scene = self.scene(surge=None)
+        b.scene_store.put(scene)
+        self.assertTrue(b._apply_scene(scene))
+        self.assertEqual(b.scene_store.current, "s1")
+        self.assertFalse(b.scene_modified, "the dot is on the instant the scene loads")

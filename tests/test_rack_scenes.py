@@ -142,6 +142,12 @@ class Matches(unittest.TestCase):
         self.assertFalse(rs.matches(scene(), state(surge=rs.SurgePatch("/patches/Other.fxp"))))
         self.assertFalse(rs.matches(scene(), state(surge=None)))
 
+    def test_a_scene_saved_with_no_surge_patch_asks_nothing_of_surge(self):
+        # Loading it leaves Surge as it is, so the dot must not come on at once.
+        sc = scene(state(surge=None))
+        self.assertTrue(rs.matches(sc, state()))
+        self.assertTrue(rs.matches(sc, state(surge=None)))
+
     def test_a_legacy_sampler_route_is_the_same_as_sampler_a(self):
         sc = scene(state(routes={"Seaboard RISE 2": ("sampler_a",)}, multi={}))
         self.assertTrue(rs.matches(sc, state(routes={"Seaboard RISE 2": ("sampler",)}, multi={})))
