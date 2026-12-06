@@ -22,7 +22,6 @@ from patch_browser.rack_home import (
     RackCard,
     RackExpanded,
     RackStrip,
-    button_fill,
     card_fill,
     expanded_fill,
     card_parts,
@@ -44,6 +43,9 @@ PLUS_LABELS = {slots.ADD_SAMPLER_ON: "Add Sampler", slots.ADD_SAMPLER_A: "Add A"
 
 #: The radius of the ring around the empty-slot minus.
 MINUS_RING_R = 13
+#: The controller control's MIDI plug (ring radius) and caret width.
+RACK_PLUG_R = 7
+RACK_CARET_W = 8
 
 RACK_FADERS = (("norm", "Norm"), ("patch_mod", "Mod"), ("effect", "FX"))
 
@@ -199,6 +201,7 @@ class TouchBrowserRackMixin:
     def _rack_tap(self, pos: tuple[int, int]) -> bool:
         """A tap on the Rack, under the top bar. True when it landed on a target.
         Anywhere else on a card does nothing."""
+        self._touch_press.clear()  # the bottom row's pressed highlight ends with the finger
         press, self._engine_slot_press = self._engine_slot_press, None
         if press is not None and press["fired"]:
             return True  # the finger that opened a card's menu, lifted late: not a tap
@@ -338,8 +341,7 @@ class TouchBrowserRackMixin:
         self.screen.blit(
             self.font_md.render(name, True, self.theme.text), (x, card.rect.y + 6 + self.font_xs.get_height())
         )
-        btn = button_fill(expanded_fill(self.theme.bg))
-        self._draw_button(card.patch_rect, "Patch ›", small=True, fill=btn)
+        self._draw_patch_control(card.patch_rect, card.engine)
         if card.menu_rect.w > 0:
             self._draw_minus_button(card.menu_rect)
         self._draw_expand_icon(card.collapse_rect, collapse=True)
@@ -376,22 +378,65 @@ class TouchBrowserRackMixin:
         line = ellipsize_text(self.font_xs, detail, inner_w)
         self.screen.blit(self.font_xs.render(line, True, self.theme.muted), (x, y))
 
-        btn = button_fill(card_fill(self.theme.bg))
         if card.menu_rect.w > 0:
             self._draw_minus_button(card.menu_rect)
         self._draw_expand_icon(card.expand_rect, collapse=False)
-        # The bottom row: two buttons in one style (the controller names, or
-        # "No controller", and Patch ›).
-        self._draw_button(
-            card.controller_rect,
-            ellipsize_text(self.font_sm, ctl or slots.NO_CONTROLLER, max(1, card.controller_rect.w - 16)),
-            small=True,
-            fill=btn,
-        )
-        self._draw_button(card.patch_rect, "Patch ›", small=True, fill=btn)
+        # The bottom row: two bare text controls, no filled box. The controller's
+        # (a MIDI plug, the names or "No controller", a caret) and "Patch ›".
+        self._draw_controller_control(card.controller_rect, ctl or slots.NO_CONTROLLER, card.engine)
+        self._draw_patch_control(card.patch_rect, card.engine)
         for channel in self.rack_channels:
             if channel.engine == card.engine:
                 self._draw_vertical_fader(channel)
+
+    # --- the bottom row's bare controls -------------------------------------------
+
+    def _rack_press_id(self, pos: tuple[int, int]) -> str | None:
+        """Which bottom-row control a finger is on: `rack:ctl:<slot>` or
+        `rack:patch:<slot>` (the open card's header has the Patch one)."""
+        for engine, card in self.rack_cards.items():
+            if card.controller_rect.contains(*pos):
+                return f"rack:ctl:{engine}"
+            if card.patch_rect.contains(*pos):
+                return f"rack:patch:{engine}"
+        open_card = self.rack_expanded_card
+        if open_card is not None and open_card.patch_rect.contains(*pos):
+            return f"rack:patch:{open_card.engine}"
+        return None
+
+    def _rack_press_down(self, pos: tuple[int, int]) -> None:
+        """A finger down on the Rack: highlight the control under it until the
+        release (`_rack_tap` clears it). The text turns to the accent colour."""
+        self._touch_press.set(self._rack_press_id(pos))
+
+    def _draw_controller_control(self, rect: Rect, text: str, engine: str) -> None:
+        """The controller control: a MIDI plug, the controller names (or "No
+        controller") and a caret, all bare on the card. Muted at rest, the
+        accent colour while pressed. `rect` (the half-row) is the touch target."""
+        color = self.theme.accent if self._pressed(f"rack:ctl:{engine}") else self.theme.muted
+        x, cy = rect.x + 2, rect.centery
+        self._draw_midi_plug(x + RACK_PLUG_R, cy, color)
+        x += RACK_PLUG_R * 2 + 5
+        caret_w = RACK_CARET_W + 6
+        label = ellipsize_text(self.font_sm, text, max(1, rect.right - x - caret_w))
+        surf = self.font_sm.render(label, True, color)
+        self.screen.blit(surf, (x, cy - surf.get_height() // 2))
+        cx = x + surf.get_width() + 6 + RACK_CARET_W // 2
+        half = RACK_CARET_W // 2
+        pygame.draw.polygon(self.screen, color, [(cx - half, cy - 2), (cx + half, cy - 2), (cx, cy + half - 2)])
+
+    def _draw_midi_plug(self, cx: int, cy: int, color: tuple[int, int, int]) -> None:
+        """A five-pin MIDI socket as shapes: a ring with its pins on the upper arc."""
+        pygame.draw.circle(self.screen, color, (cx, cy), RACK_PLUG_R, 2)
+        for dx, dy in ((-4, 1), (-3, -2), (0, -3), (3, -2), (4, 1)):
+            pygame.draw.circle(self.screen, color, (cx + dx, cy + dy), 1)
+
+    def _draw_patch_control(self, rect: Rect, engine: str) -> None:
+        """"Patch ›" as bare text, kept at the right end of its touch target.
+        Muted at rest, the accent colour while pressed."""
+        color = self.theme.accent if self._pressed(f"rack:patch:{engine}") else self.theme.muted
+        surf = self.font_sm.render("Patch ›", True, color)
+        self.screen.blit(surf, (rect.right - surf.get_width() - 4, rect.centery - surf.get_height() // 2))
 
     def _draw_minus_button(self, rect: Rect) -> None:
         """The empty-slot control: a minus inside a circle outline, both drawn as

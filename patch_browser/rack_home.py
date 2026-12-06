@@ -96,10 +96,6 @@ class RackHomeMixin:
 #: borders (the player dislikes them). Raised from 8 to 16 on 2026-12-05: the
 #: cards were too faint on the device.
 CARD_LIFT = 16
-#: The buttons on a card sit this far above the card's own fill, so they read
-#: as buttons on every theme (the theme's surface_alt is a hair from the card
-#: on the black theme).
-BUTTON_LIFT = 24
 
 
 def _lift(rgb: tuple[int, int, int], by: int) -> tuple[int, int, int]:
@@ -131,11 +127,6 @@ def strip_fill(bg: tuple[int, int, int]) -> tuple[int, int, int]:
     return _lift(bg, STRIP_LIFT)
 
 
-def button_fill(fill: tuple[int, int, int]) -> tuple[int, int, int]:
-    """A button's fill on a card (or the open card) with this fill."""
-    return _lift(fill, BUTTON_LIFT)
-
-
 # --- Rack geometry (800x480; pure, so the layout is tested without a browser) ---
 
 RACK_GAP = 8
@@ -146,9 +137,9 @@ EXPAND_H = 40
 MENU_W = 40
 MENU_GAP = 4
 BOTTOM_BTN_H = 46  # the bottom row: controller button and "Patch ›"
-#: How much of the bottom row the controller button takes (its names run longer
+#: How much of the bottom row the controller control takes (its plug, names and caret run longer
 #: than "Patch ›"); the rest is Patch.
-CONTROLLER_SHARE = 0.58
+CONTROLLER_SHARE = 0.64
 BOTTOM_GAP = 8
 SCENES_W = 150  # release 3's Scenes button; the Rack bar keeps the place, empty
 MIN_TARGET = 40

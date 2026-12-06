@@ -418,19 +418,20 @@ class CardColours(unittest.TestCase):
                 self.assertTrue(all(f - b >= 14 for f, b in zip(fill, theme.bg)), "the card reads against the page")
                 self.assertTrue(all(f - b <= 24 for f, b in zip(fill, theme.bg)), "but is not a pale slab")
 
-    def test_text_stays_readable_on_the_fill_and_buttons_stand_clear_of_it(self):
+    def test_text_stays_readable_on_the_fill_and_there_is_no_button_fill(self):
+        self.assertFalse(hasattr(rack_home, "button_fill"), "the bottom row has no filled buttons")
+        self.assertFalse(hasattr(rack_home, "BUTTON_LIFT"))
         for name, theme in self.themes().items():
             fill = rack_home.card_fill(theme.bg)
-            btn = rack_home.button_fill(fill)
             # The accent-derived text colour is a user preference (and a module
             # global other tests move); the minimal style's near-white is the floor.
             from patch_browser import ui_theme
 
             text = ui_theme.MINIMAL_TEXT_OLED if name == "oled" else ui_theme.MINIMAL_TEXT_STANDARD
+            muted = ui_theme.MINIMAL_MUTED_OLED if name == "oled" else ui_theme.MINIMAL_MUTED_STANDARD
             with self.subTest(theme=name):
                 self.assertGreaterEqual(self.contrast(text, fill), 10)
-                self.assertGreaterEqual(self.contrast(text, btn), 7, "button text")
-                self.assertTrue(all(b - f >= 16 for b, f in zip(btn, fill)), "a button reads as one")
+                self.assertGreaterEqual(self.contrast(muted, fill), 4.5, "the bottom row's muted text")
 
     def test_the_cards_are_drawn_with_that_fill_and_no_border(self):
         import pygame
@@ -475,8 +476,9 @@ class CardColours(unittest.TestCase):
                 from patch_browser import ui_theme
 
                 text = ui_theme.MINIMAL_TEXT_OLED if name == "oled" else ui_theme.MINIMAL_TEXT_STANDARD
+                muted = ui_theme.MINIMAL_MUTED_OLED if name == "oled" else ui_theme.MINIMAL_MUTED_STANDARD
                 self.assertGreaterEqual(self.contrast(text, expanded), 7, "text on the open card")
-                self.assertGreaterEqual(self.contrast(text, rack_home.button_fill(expanded)), 5, "button text there")
+                self.assertGreaterEqual(self.contrast(muted, expanded), 3.5, "muted text there")
 
     def fills_under(self, b, rect):
         """The colours drawn into `rect` (a card's rect, or the panel's) in draw order."""

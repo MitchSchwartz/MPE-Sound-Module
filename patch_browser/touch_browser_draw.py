@@ -348,16 +348,11 @@ class TouchBrowserDrawMixin:
         muted: bool = False,
         danger: bool = False,
         pressed: bool = False,
-        fill: tuple[int, int, int] | None = None,
     ) -> None:
-        """Modal/action button. accent=primary commit; danger=destructive; default=dismiss/secondary.
-        `fill` overrides the resting fill (the Rack's buttons, which sit on a card)."""
+        """Modal/action button. accent=primary commit; danger=destructive; default=dismiss/secondary."""
         if pressed:
             bg = self.theme.accent
             text_color = self.theme.bg
-        elif fill is not None:
-            bg = fill
-            text_color = self.theme.text
         elif muted:
             bg = self.theme.surface
             text_color = self.theme.muted

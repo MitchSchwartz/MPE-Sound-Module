@@ -532,24 +532,80 @@ class RackLayout(_CardsCase):
                     self.assertEqual(card.fader_rect.y, card.name_rect.bottom)
                     self.assertLessEqual(card.fader_rect.bottom, c.y)
 
-    def test_both_bottom_buttons_are_drawn_as_buttons_in_one_style(self):
-        b = self.rack(3)
-        with mock.patch.object(b, "_draw_button") as draw:
-            b._draw_rack_card(b.rack_cards["sampler"], next(s for s in b._engine_slot_list if s.engine == "sampler"))
-        card = b.rack_cards["sampler"]
-        rows = {(c.args[0].x, c.args[0].y): (c.args[1], c.kwargs) for c in draw.call_args_list}
-        ctl, patch = rows[(card.controller_rect.x, card.controller_rect.y)], rows[(card.patch_rect.x, card.patch_rect.y)]
-        self.assertEqual(ctl[1], patch[1], "one style")
-        self.assertEqual(patch[0], "Patch ›")
+    def draw_calls(self, b, engine, controllers=None):
+        """What `_draw_rack_card` asks pygame for: the filled rects, circles,
+        polygons, and the text blitted at the card's bottom row."""
+        import pygame
 
-    def test_a_card_with_no_controller_says_so_on_its_button(self):
+        card = b.rack_cards[engine]
+        slot = next(s for s in b._engine_slot_list if s.engine == engine)
+        if controllers is not None:
+            slot = dataclasses.replace(slot, controllers=controllers, subtitle="")
+        rendered = []
+        font_sm = b.font_sm
+        real_render = font_sm.render
+
+        def render(text, *args, **kwargs):
+            rendered.append((text, args[1] if len(args) > 1 else kwargs.get("color")))
+            return real_render(text, *args, **kwargs)
+
+        with mock.patch.object(pygame.draw, "rect") as rect, mock.patch.object(
+            pygame.draw, "circle"
+        ) as circle, mock.patch.object(pygame.draw, "polygon") as polygon, mock.patch.object(
+            font_sm, "render", side_effect=render
+        ):
+            b._draw_rack_card(card, slot)
+        return card, rect, circle, polygon, rendered
+
+    def test_the_bottom_row_has_no_filled_button_only_text_controls(self):
+        b = self.rack(3)
+        card, rect, circle, polygon, rendered = self.draw_calls(b, "sampler")
+        boxes = [c.args[2] for c in rect.call_args_list]
+        row = [r for r in boxes if r.y >= card.controller_rect.y]
+        self.assertEqual(row, [], "nothing filled in the bottom row")
+        self.assertEqual([r for r in boxes if r.x == card.patch_rect.x], [])
+        texts = [t for t, _c in rendered]
+        self.assertIn("Patch ›", texts)
+        self.assertIn(b.theme.muted, [c for t, c in rendered if t == "Patch ›"], "muted at rest")
+
+    def test_the_controller_control_is_a_plug_shape_the_names_and_a_caret_shape(self):
+        b = self.rack(3)
+        slot = next(s for s in b._engine_slot_list if s.engine == "sampler")
+        names = slot.controllers
+        card, rect, circle, polygon, rendered = self.draw_calls(b, "sampler")
+        cy = card.controller_rect.centery
+        plug = [c for c in circle.call_args_list if c.args[2][1] == cy and c.args[2][0] < card.controller_rect.x + 30]
+        self.assertTrue(plug, "the MIDI plug ring is drawn as a shape at the control's left")
+        self.assertTrue(polygon.called, "the caret is a polygon, not a glyph")
+        tri = polygon.call_args.args[2]
+        self.assertTrue(all(abs(y - cy) <= 8 for _x, y in tri))
+        self.assertTrue(card.controller_rect.x <= min(x for x, _y in tri) and max(x for x, _y in tri) <= card.controller_rect.right)
+        self.assertIn(names, [t for t, _c in rendered] if names else [es.NO_CONTROLLER])
+        self.assertNotIn("▾", "".join(t for t, _c in rendered), "no glyph for the caret")
+
+    def test_a_card_with_no_controller_says_so_on_its_control(self):
+        b = self.rack(3)
+        _card, _rect, _circle, _polygon, rendered = self.draw_calls(b, "sampler", controllers="")
+        self.assertIn(es.NO_CONTROLLER, [t for t, _c in rendered])
+
+    def test_a_press_on_a_bottom_row_control_highlights_it_until_the_release(self):
+        import pygame
+
         b = self.rack(3)
         card = b.rack_cards["sampler"]
-        slot = next(s for s in b._engine_slot_list if s.engine == "sampler")
-        with mock.patch.object(b, "_draw_button") as draw:
-            b._draw_rack_card(card, dataclasses.replace(slot, controllers="", subtitle=""))
-        label = next(c.args[1] for c in draw.call_args_list if c.args[0].x == card.controller_rect.x)
-        self.assertEqual(label, es.NO_CONTROLLER)
+        for target, rect, ident in (
+            ("patch", card.patch_rect, "rack:patch:sampler"),
+            ("controller", card.controller_rect, "rack:ctl:sampler"),
+        ):
+            with self.subTest(control=target):
+                b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": center(rect), "button": 1}))
+                self.assertTrue(b._pressed(ident))
+                _c, _r, _ci, _p, rendered = self.draw_calls(b, "sampler")
+                colours = [c for t, c in rendered if (t == "Patch ›") == (target == "patch")]
+                self.assertIn(b.theme.accent, colours, "the pressed control is drawn in the accent colour")
+                b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, {"pos": (0, 0), "button": 1}))
+                self.assertFalse(b._pressed(ident), "the highlight ends with the finger")
+                b.screen_state = Screen.BROWSER
 
     def test_the_rack_draws_every_card_and_the_plus(self):
         for slots in (1, 2, 3):
