@@ -89,7 +89,7 @@ A step that fails (Surge's load, a choice write, the Sampler's start or stop, th
 
 **The dot** is recomputed only when the slot refresh's stamps change (the choice files, the Sampler's off file, Surge's patch, the routing file), so a quiet frame reads no file. Values are compared normalized: a legacy `sampler` route is Sampler A, a missing choice file is the default font, a preset that fell back plays the font's first. Surge's patch is compared by the identity the load used: its path, or its stable key when nothing is at the saved path any more (the patch moved and loaded by key).
 
-**A long press on a scene tile** opens **Overwrite with current**, **Rename** and **Delete**, and the menu closes back to the Scenes screen. Rename uses the looper's name keyboard; a renamed scene keeps its name when overwritten (an auto-named one is renamed from its new contents). Delete asks **Delete <name>?** first; deleting the loaded scene sets the button back to **Scenes ▾**. The two action tiles have no menu.
+**A long press on a scene tile** opens **Overwrite with current**, **Rename** and **Delete**, and the menu closes back to the Scenes screen. Rename uses the looper's name keyboard and refuses a name another scene already has (**Another scene has that name**); a renamed scene keeps its name when overwritten (an auto-named one is renamed from its new contents). Delete asks **Delete <name>?** first; deleting the loaded scene sets the button back to **Scenes ▾**. The two action tiles have no menu.
 
 `tests/test_rack_scenes.py`, `tests/test_rack_scenes_apply.py`, `tests/test_rack_scenes_ui.py`, `tests/test_rack_scenes_dot.py`, `tests/test_rack_scenes_menu.py`, `tests/test_scene_writes.py`
 

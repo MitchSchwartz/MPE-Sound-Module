@@ -60,6 +60,8 @@ from patch_browser.ui_text import ellipsize_text, wrap_text_lines
 STILL_LOADING = "Still loading"
 #: A save refused: the scenes file is from a newer version (never written over).
 NEWER_FILE = "Scenes file is from a newer version"
+#: Rename refuses a name another scene already has (Mitch, 2026-12-06).
+NAME_TAKEN = "Another scene has that name"
 #: Added to a failed step's toast: the load stopped there.
 NOT_LOADED = "Scene not loaded"
 #: The Scenes screen's words.
@@ -576,6 +578,9 @@ class TouchBrowserRackScenesMixin:
                 self._toast("Name required", 2.0)  # as the looper's prompt
                 return
             scene = self.scene_store.get(self._scene_name_target)
+            if any(s.name == name for s in self.scene_store.scenes if scene is None or s.id != scene.id):
+                self._toast(NAME_TAKEN, 2.0)  # the keyboard stays open to change it
+                return
             if scene is not None and not self._scene_store_locked():
                 # A renamed scene keeps its name from now on; its place in the list is unchanged.
                 self.scene_store.put(rs.RackScene(scene.id, name, scene.state, False, scene.used))

@@ -131,6 +131,24 @@ class Rename(_MenuCase):
         self.assertEqual(b.toast_message, "Name required")
         self.assertEqual(b.scene_store.get("s1").name, "Older")
 
+    def test_a_name_another_scene_has_is_refused(self):
+        # Mitch, 2026-12-06: duplicate names are refused.
+        b = self.listed(*self.two())
+        self.open_rename(b, "s1")
+        b._scene_name_text = " Newer "
+        self.tap(b, center(b._name_entry_ok))
+        self.assertEqual(b.screen_state, Screen.SCENE_NAME, "the keyboard stays open")
+        self.assertEqual(b.toast_message, trs.NAME_TAKEN)
+        self.assertEqual(b.scene_store.get("s1").name, "Older")
+        self.assertEqual(rs.load_store().get("s1"), None, "nothing written")
+
+    def test_keeping_its_own_name_is_not_a_duplicate(self):
+        b = self.listed(*self.two())
+        self.open_rename(b, "s2")
+        self.tap(b, center(b._name_entry_ok))
+        self.assertEqual(b.screen_state, Screen.SCENES)
+        self.assertEqual(b.scene_store.get("s2").name, "Newer")
+
     def test_back_leaves_the_name_alone(self):
         b = self.listed(*self.two())
         self.open_rename(b, "s1")
