@@ -15,6 +15,7 @@ from patch_browser.draw_primitives import (
     draw_looper_icon,
     draw_sidebar_panel_icon,
 )
+from patch_browser import soft_skin
 from patch_browser.fx_policy import MOD_WHEEL_EFFECT
 from patch_browser.touch_browser_fx_effect_modal import EFFECT_CHANNEL_ID
 from patch_browser.peak_meter_math import peak_meter_color_dbfs
@@ -29,7 +30,7 @@ from patch_browser.patch_identity import (
 from patch_browser.dsi_splash import shutdown_animation_phase
 from patch_browser.favorites_sections import HEADER_KIND, section_tag
 from patch_browser.jump_strip import section_cell_bounds, thumb_top
-from patch_browser.touch_browser_engine_slots import ACTIVE_BG, ACTIVE_EDGE, DIM_BG
+from patch_browser.touch_browser_engine_slots import ACTIVE_BG, ACTIVE_EDGE, DIM_BG, EDGE_W
 from patch_browser.touch_ui_constants import (
     CPU_METER_BAR_W,
     CPU_METER_LABEL_GAP,
@@ -83,10 +84,14 @@ from patch_browser.ui_theme import (
     ACCENT_STYLE_MINIMAL,
     ACCENT_STYLE_MONOCHROME,
     THEME_MODE_OLED_BLACK,
+    THEME_MODE_SOFT,
     THEME_MODE_STANDARD,
     THEME_VIEW_COLORS,
     THEME_VIEW_MAIN,
     THEME_VIEW_PICKER,
+    INSTRUMENT,
+    accent_tones,
+    soft_tone,
     rgb_to_hex,
     theme_semantic_color,
 )
@@ -97,6 +102,16 @@ from patch_browser.ui_theme import (
 #: grey, so it reads as "not available" without outshining the panel.
 OUT_OF_REACH_HATCH = (46, 46, 52)
 OUT_OF_REACH_HATCH_STEP = 6
+#: The Theme sheet's "Base theme" row, left to right: (theme_mode, label).
+THEME_BASE_OPTIONS = (
+    (THEME_MODE_SOFT, "Soft"),
+    (THEME_MODE_STANDARD, "Flat"),
+    (THEME_MODE_OLED_BLACK, "Black"),
+)
+#: The soft look's button and pill corner radius (rounder than the flat 8).
+SOFT_BUTTON_RADIUS = 14
+#: The soft look's CPU pill reaches this far past the meter into the bar's gaps.
+CPU_PILL_PAD = 4
 
 
 def crosshatch_segments(x: int, y: int, w: int, h: int,
@@ -120,8 +135,46 @@ class TouchBrowserDrawMixin:
     def _semantic_color(self, kind: str) -> tuple[int, int, int]:
         return theme_semantic_color(self.theme, kind)
 
+    def _draw_soft_button_face(self, rect: Rect, fill, *, pressed: bool = False, radius: int = 14) -> None:
+        """The soft look's button: raised, or pressed in."""
+        if pressed:
+            soft_skin.draw_recessed(self.screen, rect, fill=fill, radius=radius, style=soft_skin.WELL_INSET)
+        else:
+            soft_skin.draw_raised(self.screen, rect, fill=fill, radius=radius)
+
+    def _draw_button_face(self, rect: Rect, fill, *, radius: int = 8, pressed: bool = False) -> None:
+        """A button's face: flat, or in the soft look raised (pressed in while
+        `pressed`). Accent and danger faces stay their colour either way."""
+        if self.theme.soft:
+            self._draw_soft_button_face(rect, fill, pressed=pressed, radius=max(radius, SOFT_BUTTON_RADIUS))
+        else:
+            pygame.draw.rect(self.screen, fill, rect.pygame_rect, border_radius=radius)
+
+    def _draw_tab_face(self, rect: Rect, active: bool) -> None:
+        """A top-bar tab or pill (slot tabs, Scenes, Looper, the Vol chip).
+        Flat: the dim fill, or the accent fill and edge when active. Soft:
+        raised at rest, pressed in when active."""
+        if self.theme.soft:
+            self._draw_soft_button_face(rect, INSTRUMENT.button, pressed=active)
+            return
+        pygame.draw.rect(self.screen, ACTIVE_BG if active else DIM_BG, rect.pygame_rect, border_radius=8)
+        if active:
+            pygame.draw.rect(
+                self.screen, ACTIVE_EDGE,
+                Rect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2).pygame_rect,
+                width=EDGE_W, border_radius=7,
+            )
+
+    def _tab_text_colour(self, active: bool, accent=None) -> tuple[int, int, int]:
+        """A tab's main text: in the soft look the light tone of `accent` (the
+        base accent by default) when active and the pill text at rest; flat,
+        text or muted."""
+        if self.theme.soft:
+            return accent_tones(accent or self.theme.accent).text if active else soft_tone("pill_text")
+        return self.theme.text if active else self.theme.muted
+
     def _draw_heart_icon(self, rect: Rect, filled: bool) -> None:
-        pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=8)
+        self._draw_button_face(rect, self.theme.surface_alt)
         symbol = "♥" if filled else "♡"
         color = self.theme.accent if filled else self.theme.muted
         text = self.font_lg.render(symbol, True, color)
@@ -149,7 +202,15 @@ class TouchBrowserDrawMixin:
         else:
             color = self.theme.surface_alt
             icon_color = self.theme.text
-        pygame.draw.rect(self.screen, color, rect.pygame_rect, border_radius=8)
+        if self.theme.soft and not (accent or pressed):
+            icon_color = soft_tone("icon") if not muted else self.theme.text
+            color = INSTRUMENT.button
+        if self.theme.soft and (accent or pressed):
+            # Pressed in, the icon in the accent's light tone.
+            self._draw_soft_button_face(rect, INSTRUMENT.button, pressed=True)
+            icon_color = accent_tones(self.theme.accent).text
+        else:
+            self._draw_button_face(rect, color)
         if icon == "back":
             draw_chevron(self.screen, rect, icon_color, direction="left")
         elif icon == "panel_close":
@@ -190,6 +251,9 @@ class TouchBrowserDrawMixin:
             )
     def _draw_elevated_panel(self, rect: Rect, *, border_radius: int = 16) -> None:
         color = self.theme.panel_surface()
+        if self.theme.soft:
+            soft_skin.draw_card(self.screen, rect, fill=color, radius=border_radius)
+            return
         pygame.draw.rect(self.screen, color, rect.pygame_rect, border_radius=border_radius)
         if self.theme.elevated_top_highlight:
             inset = min(border_radius, max(0, rect.w // 4))
@@ -227,7 +291,14 @@ class TouchBrowserDrawMixin:
         draw_icon,
     ) -> None:
         bg, icon_color = self._nav_icon_colors(selected=selected, disabled=disabled)
-        pygame.draw.rect(self.screen, bg, rect.pygame_rect, border_radius=8)
+        if self.theme.soft:
+            if selected:
+                icon_color = accent_tones(self.theme.accent).text
+            elif not disabled:
+                icon_color = soft_tone("icon")
+            self._draw_soft_button_face(rect, INSTRUMENT.button, pressed=selected)
+        else:
+            pygame.draw.rect(self.screen, bg, rect.pygame_rect, border_radius=8)
         draw_icon(self.screen, rect, icon_color)
 
     def _draw_nav_current_button(self, rect: Rect, *, selected: bool, disabled: bool) -> None:
@@ -291,14 +362,17 @@ class TouchBrowserDrawMixin:
         if self.nav_folder_title_rect is None:
             return
         rect = self.nav_folder_title_rect
-        pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=8)
-        pygame.draw.line(
-            self.screen,
-            self.theme.muted,
-            (rect.x + 10, rect.bottom - 1),
-            (rect.right - 10, rect.bottom - 1),
-            1,
-        )
+        if self.theme.soft:
+            soft_skin.draw_recessed(self.screen, rect, fill=INSTRUMENT.slot, radius=8, style=soft_skin.WELL_INSET)
+        else:
+            pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=8)
+            pygame.draw.line(
+                self.screen,
+                self.theme.muted,
+                (rect.x + 10, rect.bottom - 1),
+                (rect.right - 10, rect.bottom - 1),
+                1,
+            )
         folder_name = self._browse_folder_title()
         if self.left_nav_mode == LeftNavMode.ALL_PATCHES:
             count = len(self._all_patches_display_flat)
@@ -364,7 +438,14 @@ class TouchBrowserDrawMixin:
         else:
             bg = self.theme.surface_alt
             text_color = self.theme.text
-        pygame.draw.rect(self.screen, bg, rect.pygame_rect, border_radius=8)
+        if self.theme.soft:
+            if pressed:
+                bg, text_color = INSTRUMENT.button, accent_tones(self.theme.accent).text
+            elif muted:
+                bg, text_color = INSTRUMENT.button, soft_tone("icon")
+            elif not (accent or danger):
+                text_color = soft_tone("pill_text")
+        self._draw_button_face(rect, bg, pressed=pressed)
         font = self.font_sm if small else self.font_md
         max_w = max(1, rect.w - 16)
         lines = wrap_text_lines(font, label, max_w, max_lines=2)
@@ -379,8 +460,8 @@ class TouchBrowserDrawMixin:
         """"‹ Rack" on one line, as wide as its text: a wrapped two-line label
         in a narrow button read as two tiny lines."""
         rect = self.rack_back_btn
-        pygame.draw.rect(self.screen, self.theme.surface, rect.pygame_rect, border_radius=8)
-        surf = self.font_sm.render(RACK_BACK_LABEL, True, self.theme.muted)
+        self._draw_button_face(rect, INSTRUMENT.button if self.theme.soft else self.theme.surface)
+        surf = self.font_sm.render(RACK_BACK_LABEL, True, soft_tone("icon") if self.theme.soft else self.theme.muted)
         self.screen.blit(surf, (rect.centerx - surf.get_width() // 2, rect.centery - surf.get_height() // 2))
 
     def _draw_vertical_fader(self, channel: MixerChannel) -> None:
@@ -388,6 +469,9 @@ class TouchBrowserDrawMixin:
         handle_y = self._value_to_handle_y(channel, value)
         handle_x = channel.column_rect.x + (channel.column_rect.w - FADER_HANDLE_W) // 2
         enabled = self._mixer_channel_enabled(channel)
+        if self.theme.soft:
+            self._draw_soft_fader(channel, value, handle_y, enabled)
+            return
 
         # Greyed out as a locked toggle is (`_draw_normalize_toggle`, disabled):
         # a hollow handle (surface fill, muted border) and muted text, on a
@@ -450,6 +534,48 @@ class TouchBrowserDrawMixin:
         label_y = channel.track_rect.bottom + FADER_NAME_DY
         self.screen.blit(label_s, (label_x, label_y))
         self._draw_effect_caret(channel, label_color)
+    def _fader_value_label(self, channel: MixerChannel, value: float) -> str:
+        control = self._channel_control(channel)
+        if control is None:
+            return "—"
+        format_for = getattr(control, "format_for", None)
+        return format_for(self._channel_target(channel), value) if format_for else control.format(value)
+
+    def _draw_soft_fader(self, channel: MixerChannel, value: float, handle_y: int, enabled: bool) -> None:
+        """The soft look's fader: a recessed slot filled from its foot up to the
+        cap with the accent gradient, a raised cap with a lit accent line, the
+        value in a small well under the slot, and the name. Greyed out, the
+        slot is empty and the cap's line is dim. The touch geometry is the flat
+        fader's: only the drawing differs."""
+        track = channel.track_rect
+        soft_skin.draw_recessed(self.screen, track, fill=INSTRUMENT.slot, radius=6)
+        cap_mid = handle_y + FADER_HANDLE_H // 2
+        accent = self._channel_accent(channel)  # the slot's own shade
+        if enabled:
+            soft_skin.draw_fader_fill(self.screen, track, cap_mid, accent)
+        limit_y = self._mixer_limit_y(channel) if enabled else None
+        if limit_y is not None:
+            for start, end in crosshatch_segments(track.x, track.y, track.w, limit_y - track.y):
+                pygame.draw.line(self.screen, OUT_OF_REACH_HATCH, start, end, 1)
+        bar = accent if enabled else soft_tone("font_line")
+        soft_skin.draw_fader_cap(self.screen, channel.column_rect.centerx, handle_y, bar)
+
+        value_label = self._fader_value_label(channel, value)
+        tones = accent_tones(accent)
+        val_s = self.font_xs.render(value_label, True, tones.lcd_text if enabled else soft_tone("font_line"))
+        well_w = min(channel.column_rect.w, val_s.get_width() + 12)
+        well_h = val_s.get_height() + 2
+        well = Rect(channel.column_rect.centerx - well_w // 2, track.bottom + FADER_VALUE_DY - 1, well_w, well_h)
+        soft_skin.draw_lcd(self.screen, well)
+        self.screen.blit(val_s, (well.centerx - val_s.get_width() // 2, well.y + 1))
+
+        label_live = enabled or channel.channel_id == EFFECT_CHANNEL_ID
+        label_color = soft_tone("icon") if label_live else soft_tone("font_line")
+        label_s = self.font_sm.render(self._mixer_channel_label(channel), True, label_color)
+        label_x = channel.column_rect.x + (channel.column_rect.w - label_s.get_width()) // 2
+        self.screen.blit(label_s, (label_x, track.bottom + FADER_NAME_DY))
+        self._draw_effect_caret(channel, label_color)
+
     def _draw_mixer_strip(self) -> None:
         for channel in self.mixer_channels:
             self._draw_vertical_fader(channel)
@@ -522,6 +648,14 @@ class TouchBrowserDrawMixin:
         return self.theme.danger
     def _draw_cpu_meter(self, rect: Rect) -> None:
         snap = self.cpu_monitor.snapshot()
+        if self.theme.soft and rect.w > 0:
+            # A pill behind it, as tall as the badge beside it, reaching a
+            # little into the gaps (the meter's own rect is its content).
+            badge = self.audio_profile_badge_rect
+            pill_h = badge.h if badge.h > rect.h else rect.h + 12
+            self._draw_button_face(
+                Rect(rect.x - CPU_PILL_PAD, rect.centery - pill_h // 2, rect.w + CPU_PILL_PAD * 2, pill_h), INSTRUMENT.button
+            )
         label = self.font_sm.render("CPU", True, self.theme.muted)
         label_x = rect.x
         label_y = rect.y + (rect.h - label.get_height()) // 2
@@ -608,17 +742,13 @@ class TouchBrowserDrawMixin:
         if rect.w <= 0:
             return
         open_ = self._looper_pane_open()
-        pygame.draw.rect(self.screen, ACTIVE_BG if open_ else DIM_BG, rect.pygame_rect, border_radius=8)
-        if open_:
-            pygame.draw.rect(
-                self.screen,
-                ACTIVE_EDGE,
-                Rect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2).pygame_rect,
-                width=2,
-                border_radius=7,
-            )
+        self._draw_tab_face(rect, open_)
         glyph = Rect(rect.x + 4, rect.y + (rect.h - 28) // 2, 28, 28)
-        draw_looper_icon(self.screen, glyph, self.theme.accent if open_ else self.theme.text)
+        if self.theme.soft:
+            glyph_colour = accent_tones(self.theme.accent).text if open_ else soft_tone("icon")
+        else:
+            glyph_colour = self.theme.accent if open_ else self.theme.text
+        draw_looper_icon(self.screen, glyph, glyph_colour)
         inner_x = glyph.right + 2
         self._draw_looper_hud(
             Rect(inner_x, rect.y + (rect.h - LOOPER_HUD_H) // 2, max(0, rect.right - inner_x), LOOPER_HUD_H)
@@ -728,7 +858,9 @@ class TouchBrowserDrawMixin:
             text_color = self.theme.accent
         else:
             text_color = self.theme.accent if usb else self.theme.muted
-        pygame.draw.rect(self.screen, fill, rect.pygame_rect, border_radius=8)
+        if self.theme.soft:
+            text_color = accent_tones(self.theme.accent).text if (usb or recovering) else soft_tone("pill_text")
+        self._draw_button_face(rect, fill)
         badge = self.font_sm.render(label, True, text_color)
         self.screen.blit(
             badge,
@@ -739,7 +871,8 @@ class TouchBrowserDrawMixin:
         )
 
     def _draw_status_bar(self) -> None:
-        pygame.draw.rect(self.screen, self.theme.surface, self.status_rect.pygame_rect, border_radius=10)
+        if not self.theme.soft:  # the soft look's pills sit on the page itself
+            pygame.draw.rect(self.screen, self.theme.surface, self.status_rect.pygame_rect, border_radius=10)
         if self.loaded_patch_info:
             title = self.loaded_patch_info["name"]
             subtitle = self.loaded_patch_info["category"]
@@ -1101,7 +1234,14 @@ class TouchBrowserDrawMixin:
             card = self.main_rect
         else:
             card = self.control_card_rect
-        pygame.draw.rect(self.screen, self._main_detail_fill(), card.pygame_rect, border_radius=10)
+        if self.theme.soft and not self._detail_title_hidden():
+            # The slot's own card, washed with its shade as on the Rack.
+            fill = self._main_detail_fill()
+            soft_skin.draw_card(self.screen, card, fill=fill, radius=14)
+        elif self.theme.soft:
+            pass  # inside the open Rack card, which is already drawn (and washed)
+        else:
+            pygame.draw.rect(self.screen, self._main_detail_fill(), card.pygame_rect, border_radius=10)
         self._draw_patch_controller_chip()
 
         if not self.detail_patch:
@@ -1512,22 +1652,17 @@ class TouchBrowserDrawMixin:
 
         self._draw_theme_section_label(inner_x, y, "Base theme")
         y += self.font_sm.get_height() + 8
+        base_w = (inner_w - col_gap * 2) // 3
         self._theme_base_option_rects = [
-            Rect(inner_x, y, col_w, option_h),
-            Rect(inner_x + col_w + col_gap, y, col_w, option_h),
+            Rect(inner_x + i * (base_w + col_gap), y, base_w, option_h) for i in range(len(THEME_BASE_OPTIONS))
         ]
-        self._draw_theme_choice(
-            self._theme_base_option_rects[0],
-            "Original dark",
-            selected=draft.theme_mode == THEME_MODE_STANDARD,
-            pressed=self._pressed("base:0"),
-        )
-        self._draw_theme_choice(
-            self._theme_base_option_rects[1],
-            "OLED dark",
-            selected=draft.theme_mode == THEME_MODE_OLED_BLACK,
-            pressed=self._pressed("base:1"),
-        )
+        for i, (mode, label) in enumerate(THEME_BASE_OPTIONS):
+            self._draw_theme_choice(
+                self._theme_base_option_rects[i],
+                label,
+                selected=draft.theme_mode == mode,
+                pressed=self._pressed(f"base:{i}"),
+            )
         y += option_h + gap + 8
 
         self._draw_theme_section_label(inner_x, y, "Accent style")

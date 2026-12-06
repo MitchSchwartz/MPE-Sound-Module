@@ -63,8 +63,11 @@ class TouchBrowserPrefsMixin:
 
     def _apply_theme_preferences(self, prefs: ThemePreferences, *, persist: bool = True) -> None:
         apply_theme_preferences(prefs)
+        changed = prefs.theme_mode != getattr(self, "theme_mode", None)
         self.theme_mode = prefs.theme_mode
         self.theme = theme_for_mode(prefs.theme_mode)
+        if changed:
+            self._drop_theme_caches()
         if persist:
             save_theme_preferences(
                 theme_mode=prefs.theme_mode,
@@ -129,6 +132,17 @@ class TouchBrowserPrefsMixin:
 
     def _close_theme_color_palette(self) -> None:
         self._theme_view_state = THEME_VIEW_MAIN
+
+    def _drop_theme_caches(self) -> None:
+        """A new base theme: the soft skin's shapes and the rendered text were
+        drawn for the old one. Both caches rebuild on the next frame."""
+        from patch_browser import soft_skin
+
+        soft_skin.CACHE.clear()
+        for name in ("font_lg", "font_md", "font_sm", "font_xs"):
+            clear = getattr(getattr(self, name, None), "clear", None)
+            if callable(clear):
+                clear()
 
     def _apply_theme_draft(self, prefs: ThemePreferences) -> None:
         self._theme_draft_prefs = prefs

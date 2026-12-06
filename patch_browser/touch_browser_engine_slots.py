@@ -231,17 +231,9 @@ class TouchBrowserEngineSlotsMixin:
             if rect is None:
                 continue
             active = slot.engine == self.active_engine
-            pygame.draw.rect(
-                self.screen, ACTIVE_BG if active else DIM_BG, rect.pygame_rect, border_radius=8
-            )
-            if active:
-                pygame.draw.rect(
-                    self.screen, ACTIVE_EDGE,
-                    Rect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2).pygame_rect,
-                    width=EDGE_W, border_radius=7,
-                )
+            self._draw_tab_face(rect, active)
             inner_w = max(1, rect.w - SLOT_PAD_X * 2)
-            title_color = self.theme.text if active else self.theme.muted
+            title_color = self._tab_text_colour(active, self._slot_accent(slot.engine))
             # Cut with an ellipsis: word-wrapping to one line kept only the words
             # that fit ("Bass" for "Bass Ocarina") and gave no sign of the rest.
             font = self._tab_font if self.rack_home_on else self.font_md
@@ -258,7 +250,11 @@ class TouchBrowserEngineSlotsMixin:
                 self.font_xs.render(sub, True, self.theme.muted),
                 (rect.x + SLOT_PAD_X, rect.y + rect.h - self.font_xs.get_height() - 1),
             )
-            label = self.font_xs.render(slot.label, True, ACTIVE_EDGE if active else self.theme.muted)
+            label_colour = (
+                (self._tab_text_colour(True, self._slot_accent(slot.engine)) if self.theme.soft else ACTIVE_EDGE)
+                if active else self.theme.muted
+            )
+            label = self.font_xs.render(slot.label, True, label_colour)
             if title_surf.get_width() + label.get_width() + SLOT_PAD_X * 3 <= rect.w:
                 self.screen.blit(label, (rect.right - SLOT_PAD_X - label.get_width(), rect.y + 3))
 

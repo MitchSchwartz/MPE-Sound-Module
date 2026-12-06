@@ -19,8 +19,6 @@ from patch_browser.ui_theme import (
     ACCENT_PRESETS,
     ACCENT_STYLE_MINIMAL,
     ACCENT_STYLE_MONOCHROME,
-    THEME_MODE_OLED_BLACK,
-    THEME_MODE_STANDARD,
     THEME_VIEW_COLORS,
     THEME_VIEW_PICKER,
 )
@@ -691,10 +689,12 @@ class TouchBrowserInputMixin:
                 if color.color_id == color_id:
                     self._set_theme_accent_rgb(color.rgb)
                     break
-        elif hit == "base:0":
-            self._set_theme_base_mode(THEME_MODE_STANDARD)
-        elif hit == "base:1":
-            self._set_theme_base_mode(THEME_MODE_OLED_BLACK)
+        elif hit.startswith("base:"):
+            from patch_browser.touch_browser_draw import THEME_BASE_OPTIONS
+
+            index = int(hit.split(":", 1)[1])
+            if 0 <= index < len(THEME_BASE_OPTIONS):
+                self._set_theme_base_mode(THEME_BASE_OPTIONS[index][0])
         elif hit == "style:0":
             self._set_theme_accent_style(ACCENT_STYLE_MONOCHROME)
         elif hit == "style:1":

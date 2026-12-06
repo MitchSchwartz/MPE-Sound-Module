@@ -35,6 +35,7 @@ import pygame
 
 from patch_browser import engine_slots, engine_switch, font_memory, midi_routing
 from patch_browser import rack_scenes as rs
+from patch_browser import soft_skin
 from patch_browser.engine_provider import LoadWatch
 from patch_browser.geometry import Rect
 from patch_browser.rack_home import (
@@ -55,6 +56,7 @@ from patch_browser.context_menu import ContextTarget
 from patch_browser.touch_ui_constants import LONG_PRESS_S, TAP_MOVE_THRESHOLD_PX
 from patch_browser.touch_ui_enums import Screen
 from patch_browser.ui_text import ellipsize_text, wrap_text_lines
+from patch_browser.ui_theme import INSTRUMENT, accent_tones, soft_tone
 
 #: What the refusal of a tap during a load says, before the font's name.
 STILL_LOADING = "Still loading"
@@ -671,22 +673,24 @@ class TouchBrowserRackScenesMixin:
         rect = self.scenes_btn_rect
         if rect.w <= 0:
             return
-        from patch_browser.touch_browser_engine_slots import DIM_BG, SLOT_PAD_X
+        from patch_browser.touch_browser_engine_slots import SLOT_PAD_X
 
-        pygame.draw.rect(self.screen, DIM_BG, rect.pygame_rect, border_radius=8)
+        self._draw_tab_face(rect, False)
         cy = rect.centery
         name = self._scenes_button_text()
         inner = rect.w - SLOT_PAD_X * 2
+        # The soft look's scene name is in the accent's light tone (the mockup's).
+        ink = accent_tones(self.theme.accent).text if self.theme.soft else self.theme.text
         if name is None:
             label = ellipsize_text(self.font_md, SCENES_LABEL, max(1, inner - CARET_W - 6))
-            surf = self.font_md.render(label, True, self.theme.text)
+            surf = self.font_md.render(label, True, ink)
             self.screen.blit(surf, (rect.x + SLOT_PAD_X, cy - surf.get_height() // 2))
             self._draw_caret(rect.x + SLOT_PAD_X + surf.get_width() + 6, cy, self.theme.muted)
             return
         dot = self._scene_dot_shown()
         room = inner - (DOT_R * 2 + 8 if dot else 0)
         label = ellipsize_text(self.font_md, name, max(1, room))
-        surf = self.font_md.render(label, True, self.theme.text)
+        surf = self.font_md.render(label, True, ink)
         self.screen.blit(surf, (rect.x + SLOT_PAD_X, cy - surf.get_height() // 2))
         if dot:
             pygame.draw.circle(self.screen, self.theme.accent,
@@ -737,7 +741,9 @@ class TouchBrowserRackScenesMixin:
         theme = self.theme
         inner_w = rect.w - TILE_PAD * 2
         if kind == TILE_SAVE_NEW:
-            if pressed:
+            if pressed and theme.soft:
+                soft_skin.draw_recessed(self.screen, rect, fill=card_fill(theme.bg), radius=14, style=soft_skin.WELL_INSET)
+            elif pressed:
                 pygame.draw.rect(self.screen, card_fill(theme.bg), rect.pygame_rect, border_radius=10)
             self._draw_dashed_rect(rect, theme.accent if pressed else theme.muted)
             lines = wrap_text_lines(self.font_md, SAVE_NEW_LABEL, inner_w, max_lines=2)
@@ -750,12 +756,18 @@ class TouchBrowserRackScenesMixin:
             return
         loaded = scene is not None and scene.id == self.scene_store.current
         fill = expanded_fill(theme.bg) if (loaded or kind == TILE_SAVE_OVER) else card_fill(theme.bg)
-        if pressed:
-            fill = theme.surface_alt
-        pygame.draw.rect(self.screen, fill, rect.pygame_rect, border_radius=10)
+        if theme.soft:  # raised like a Rack card; pressed in under a finger
+            if pressed:
+                soft_skin.draw_recessed(self.screen, rect, fill=fill, radius=14, style=soft_skin.WELL_INSET)
+            else:
+                soft_skin.draw_card(self.screen, rect, fill=fill, radius=14)
+        else:
+            if pressed:
+                fill = theme.surface_alt
+            pygame.draw.rect(self.screen, fill, rect.pygame_rect, border_radius=10)
         x, y = rect.x + TILE_PAD, rect.y + TILE_PAD
         if kind == TILE_SAVE_OVER:
-            pygame.draw.rect(self.screen, theme.accent, rect.pygame_rect, width=2, border_radius=10)
+            pygame.draw.rect(self.screen, theme.accent, rect.pygame_rect, width=2, border_radius=14 if theme.soft else 10)
             head = self.font_md.render(SAVE_OVER_LABEL, True, theme.accent)
             self.screen.blit(head, (x, y))
             y += head.get_height() + 4
@@ -796,9 +808,13 @@ class TouchBrowserRackScenesMixin:
         done = scenes_done_rect(self.width)
         press = self._scenes_press
         done_pressed = press is not None and press["target"] == "done"
-        pygame.draw.rect(self.screen, theme.accent if done_pressed else theme.surface_alt, done.pygame_rect,
-                         border_radius=8)
-        self._draw_check(done, theme.bg if done_pressed else theme.text)
+        if theme.soft:
+            self._draw_soft_button_face(done, INSTRUMENT.button, pressed=done_pressed)
+            self._draw_check(done, accent_tones(theme.accent).text if done_pressed else soft_tone("pill_text"))
+        else:
+            pygame.draw.rect(self.screen, theme.accent if done_pressed else theme.surface_alt, done.pygame_rect,
+                             border_radius=8)
+            self._draw_check(done, theme.bg if done_pressed else theme.text)
 
         tiles = self._scene_tiles()
         viewport = self._scenes_viewport()

@@ -365,12 +365,19 @@ Changes preview live in the modal; **Done** on the Theme screen writes theme pre
 
 ### Base theme
 
+One row, three options:
+
 | Value | Label | Surfaces |
 |-------|-------|----------|
-| `standard` | Original dark | Raised gray canvas (`#0A0A0C` family) |
-| `oled_black` | OLED dark | True-black content + tiered elevation (see table below) |
+| `soft` | Soft | Matte grey (`#1D1E21` page, `#232428` cards). One light falls from the top left: raised shapes are lit on their top-left edges and shadowed to the bottom right, recessed ones the other way round. Cards are flat with a soft, wide edge; buttons and chips are raised a little, fader caps more firmly; fader slots and value wells are recessed with soft inner edges. Faders fill with the accent from the foot to the cap; values sit in small dark wells. Every card has the same neutral grey. Each Rack slot's controls (fill, cap line, value text, pressed chips) use its own shade of the accent: Surge the accent itself, Sampler A and B each a step lighter at the same colour strength. The Patch screen uses the shade of the slot it shows, including its tab; the top bar, Settings and popups use the accent itself. |
+| `standard` | Flat | The flat dark panel (`#0A0A0C` family), as before Soft |
+| `oled_black` | Black | True-black content + tiered elevation (see table below), flat |
 
-Persists as `theme_mode` in `~/.patch_browser_ui.json`.
+Persists as `theme_mode` in `~/.patch_browser_ui.json`. A prefs file with no `theme_mode`, or an unknown one, gets **Soft**; a stored `standard` stays Flat. Soft is not offered on black: its shadows need a mid-grey surface.
+
+Accent style and accent color work on all three. On Soft, **Minimal accent** gives near-white names and grey labels; **Monochrome** tints the text with the accent as on the other bases. Soft's purples (fader fill, cap line, value text, pressed controls) are tones of the chosen accent color.
+
+Soft draws only: geometry and touch targets are the same as Flat. The three shadow strengths (card, button, cap) are named presets in that file. Its shadows are rendered once per shape and size and kept in a byte-bounded cache (`patch_browser/soft_skin.py`, 4 MB ceiling), dropped when the base theme changes; a frame is blits, no blur.
 
 ### Accent style
 
