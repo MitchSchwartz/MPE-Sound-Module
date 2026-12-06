@@ -159,7 +159,7 @@ class SwitchOn(_RackCase):
         b = self.make()
         b._show_patch_view()
         self.assertTrue(b._patch_view_up())
-        self.assertEqual(b.rack_back_btn.w, rack_home.RACK_BACK_W)
+        self.assertEqual(b.rack_back_btn.w, max(rack_home.MIN_TARGET, b.font_sm.size(rack_home.RACK_BACK_LABEL)[0] + 2 * rack_home.RACK_BACK_PAD_X))
         self.assertGreaterEqual(b.rack_back_btn.h, 40)
         self.assertLessEqual(b.rack_back_btn.right, b.status_title_x)
         b._handle_browser_tap(center(b.rack_back_btn))

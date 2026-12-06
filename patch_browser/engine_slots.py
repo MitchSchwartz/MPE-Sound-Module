@@ -391,12 +391,13 @@ def rack_slots(providers, live: midi_routing.LiveDevices) -> RackSlots:
 
 SLOT_GAP = 6
 SLOT_MAX_W = 176
-SLOT_MIN_W = 96
+SLOT_MIN_W = 72
 
 
 def slot_widths(available: int, naturals: list[int], *, reserve: int) -> list[int]:
     """Width of each slot: its natural width, within [SLOT_MIN_W, SLOT_MAX_W],
-    shrunk evenly so that `reserve` px stay free for what shares the bar."""
+    shrunk, the widest first, so that `reserve` px stay free for what shares the
+    bar: a short name keeps the room it needs while a long one gives way."""
     count = len(naturals)
     if count == 0:
         return []
@@ -404,8 +405,9 @@ def slot_widths(available: int, naturals: list[int], *, reserve: int) -> list[in
     room = available - reserve - SLOT_GAP * (count - 1)
     over = sum(widths) - room
     while over > 0 and any(w > SLOT_MIN_W for w in widths):
+        widest = max(widths)
         for i, w in enumerate(widths):
-            if over > 0 and w > SLOT_MIN_W:
+            if over > 0 and w == widest:
                 widths[i] -= 1
                 over -= 1
     return widths

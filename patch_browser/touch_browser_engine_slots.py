@@ -47,6 +47,7 @@ class TouchBrowserEngineSlotsMixin:
 
     def _init_engine_slots(self) -> None:
         self.engine_slot_rects: dict[str, Rect] = {}
+        self._tab_font = self.font_md  # what the Rack-on tabs draw their name in
         self._engine_slot_list: list[slots.Slot] = []
         #: What the Patch screen's tabs show: every slot with the Rack off; with
         #: it on, the slots in use plus the slot being browsed (`_tab_slots`).
@@ -200,8 +201,15 @@ class TouchBrowserEngineSlotsMixin:
         x = self.status_title_x
         hud_on = self._looper_tab_on()
         reserve = (LOOPER_HUD_MIN_W + LOOPER_HUD_TITLE_GAP) if hud_on else 0
+        # Rack on: a tab is the patch name alone, so only the name sets its width,
+        # in the smaller font when the names do not all fit in the bigger one.
+        self._tab_font = self.font_md
+        pad = SLOT_PAD_X * 2
+        room = right_cursor - x - reserve - slots.SLOT_GAP * (len(self._engine_tab_slots) - 1)
+        if self.rack_home_on and sum(self.font_md.size(s.title)[0] + pad for s in self._engine_tab_slots) > room:
+            self._tab_font = self.font_sm
         naturals = [
-            max(self.font_md.size(s.title)[0], self.font_xs.size(s.subtitle)[0]) + SLOT_PAD_X * 2
+            max(self._tab_font.size(s.title)[0], 0 if self.rack_home_on else self.font_xs.size(s.subtitle)[0]) + pad
             for s in self._engine_tab_slots
         ]
         widths = slots.slot_widths(right_cursor - x, naturals, reserve=reserve)
@@ -236,8 +244,14 @@ class TouchBrowserEngineSlotsMixin:
             title_color = self.theme.text if active else self.theme.muted
             # Cut with an ellipsis: word-wrapping to one line kept only the words
             # that fit ("Bass" for "Bass Ocarina") and gave no sign of the rest.
-            title = ellipsize_text(self.font_md, slot.title, inner_w)
-            title_surf = self.font_md.render(title, True, title_color)
+            font = self._tab_font if self.rack_home_on else self.font_md
+            title = ellipsize_text(font, slot.title, inner_w)
+            title_surf = font.render(title, True, title_color)
+            if self.rack_home_on:
+                # The patch name alone, on one line, centred in the tab: the
+                # controllers are the chip on the Patch screen's card.
+                self.screen.blit(title_surf, (rect.x + SLOT_PAD_X, rect.centery - title_surf.get_height() // 2))
+                continue
             self.screen.blit(title_surf, (rect.x + SLOT_PAD_X, rect.y + 1))
             sub = self._slot_line_text(slot, inner_w)
             self.screen.blit(

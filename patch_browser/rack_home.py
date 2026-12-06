@@ -24,7 +24,8 @@ VIEW_RACK = "rack"
 VIEW_PATCH = "patch"
 
 #: The Patch screen's "‹ Rack" button, at the left of the top bar.
-RACK_BACK_W = 64
+RACK_BACK_LABEL = "\u2039 Rack"
+RACK_BACK_PAD_X = 8
 RACK_BACK_GAP = 8
 
 

@@ -19,7 +19,7 @@ from patch_browser.fx_policy import MOD_WHEEL_EFFECT
 from patch_browser.touch_browser_fx_effect_modal import EFFECT_CHANNEL_ID
 from patch_browser.peak_meter_math import peak_meter_color_dbfs
 from patch_browser.geometry import Rect
-from patch_browser.rack_home import CARD_PAD, VIEW_RACK
+from patch_browser.rack_home import CARD_PAD, RACK_BACK_LABEL, VIEW_RACK
 from patch_browser.mixer import FADER_NAME_DY, FADER_VALUE_DY, MixerChannel
 from patch_browser.patch_identity import (
     patch_browse_instrument_subtitle,
@@ -375,6 +375,14 @@ class TouchBrowserDrawMixin:
             tx = rect.x + (rect.w - surf.get_width()) // 2
             ty = start_y + i * (font.get_linesize() + 2)
             self.screen.blit(surf, (tx, ty))
+    def _draw_rack_back_button(self) -> None:
+        """"‹ Rack" on one line, as wide as its text: a wrapped two-line label
+        in a narrow button read as two tiny lines."""
+        rect = self.rack_back_btn
+        pygame.draw.rect(self.screen, self.theme.surface, rect.pygame_rect, border_radius=8)
+        surf = self.font_sm.render(RACK_BACK_LABEL, True, self.theme.muted)
+        self.screen.blit(surf, (rect.centerx - surf.get_width() // 2, rect.centery - surf.get_height() // 2))
+
     def _draw_vertical_fader(self, channel: MixerChannel) -> None:
         value = self._mixer_value(channel)
         handle_y = self._value_to_handle_y(channel, value)
@@ -751,7 +759,7 @@ class TouchBrowserDrawMixin:
             self._draw_status_bar_widgets()
             return
         if self.rack_back_btn.w > 0:
-            self._draw_button(self.rack_back_btn, "\u2039 Rack", small=True, muted=True)
+            self._draw_rack_back_button()
         if self._engine_slots_visible():
             self._draw_engine_slots()
             self._draw_status_bar_widgets()

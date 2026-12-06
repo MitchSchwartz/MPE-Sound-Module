@@ -59,7 +59,8 @@ from patch_browser.audio_profile import header_badge_label
 from patch_browser.rack_home import (
     CARD_PAD,
     RACK_BACK_GAP,
-    RACK_BACK_W,
+    RACK_BACK_LABEL,
+    RACK_BACK_PAD_X,
     MIN_TARGET,
     SCENES_W,
     VIEW_PATCH,
@@ -148,9 +149,9 @@ class TouchBrowserLayoutMixin:
         self.rack_back_btn = Rect(0, 0, 0, 0)
         if self.rack_home_on and self.home_view == VIEW_PATCH:
             # "‹ Rack" opens the Patch screen's bar; the slot tabs start after it.
-            self.rack_back_btn = Rect(
-                self.status_rect.x + 4, self.status_rect.y + 2, RACK_BACK_W, status_h - 4
-            )
+            # One line, so as wide as its text (the tabs need the room) and no wider.
+            back_w = max(MIN_TARGET, self.font_sm.size(RACK_BACK_LABEL)[0] + 2 * RACK_BACK_PAD_X)
+            self.rack_back_btn = Rect(self.status_rect.x + 4, self.status_rect.y + 2, back_w, status_h - 4)
             self.status_title_x = self.rack_back_btn.right + RACK_BACK_GAP
         self.system_settings_btn = Rect(
             self.status_rect.right - STATUS_SETTINGS_BTN_W,
