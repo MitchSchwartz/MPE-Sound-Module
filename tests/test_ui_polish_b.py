@@ -78,3 +78,16 @@ class BrightnessModal(_RackCase):
             self.assertFalse(overlap(rect, done) and rect is not done, "a preset runs under Done")
         slider = b._brightness_modal_slider_rect
         self.assertFalse(overlap(slider, done))
+
+
+class SlotNames(_RackCase):
+    def test_the_slot_menu_title_keeps_the_slot_letter_upper_case(self):
+        from patch_browser import engine_slots as es
+
+        b = self.make()
+        b._engine_slot_list = [
+            es.Slot("sampler", es.SAMPLER_LABELS[es.SLOT_A], "Piano", "Piano"),
+            es.Slot("sampler_b", es.SAMPLER_LABELS[es.SLOT_B], "Empty", "Empty"),
+        ]
+        self.assertEqual(b._slot_menu_title("sampler"), "Sampler A")
+        self.assertEqual(b._slot_menu_title("sampler_b"), "Sampler B")

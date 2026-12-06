@@ -243,6 +243,7 @@ class Delete(_MenuCase):
                 self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
                 self.assertEqual(b._empty_confirm_title, "Delete Older?")
                 self.assertEqual(b._empty_confirm_ok_label, "Delete")
+                self.assertEqual(b._empty_confirm_memory, "This can't be undone.")
                 self.assertIsNotNone(b.scene_store.get("s1"), "nothing removed before the confirmation")
                 b._draw()
                 self.tap(b, center(b._empty_confirm_empty), path=path)

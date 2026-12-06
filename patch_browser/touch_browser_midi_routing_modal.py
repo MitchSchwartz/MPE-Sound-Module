@@ -10,8 +10,8 @@ really takes is `midi_router.sampler_targets`.
 Each row ends with a Layer switch. Off (the default): a tap moves the
 controller to that slot. On: each slot shows a checkbox and taps tick and untick
 slots, and the last playable one stays ticked (`midi_routing.toggled`). Turning
-Layer off with several ticked keeps the first one that can play, in Surge, Smp A,
-Smp B order. The switch is saved per device (the route's `multi` flag).
+Layer off with several ticked keeps the first one that can play, in Surge, A,
+B order. The switch is saved per device (the route's `multi` flag).
 
 With the sampler off on this unit the rows are still shown, Surge only, with
 one line saying why: the choice is not offered rather than hidden. The same
@@ -36,8 +36,8 @@ LAYER_LABEL = "Layer"
 KIND_LABELS = {"mpe": "MPE controller", "classic": "Classic keyboard"}
 SEGMENT_LABELS = {
     midi_routing.TARGET_SURGE: "Surge",
-    midi_routing.TARGET_SAMPLER_A: "Smp A",
-    midi_routing.TARGET_SAMPLER_B: "Smp B",
+    midi_routing.TARGET_SAMPLER_A: "A",
+    midi_routing.TARGET_SAMPLER_B: "B",
 }
 
 ROW_H_MAX = 64

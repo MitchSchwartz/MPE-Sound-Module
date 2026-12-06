@@ -530,7 +530,7 @@ class TouchBrowserRackScenesMixin:
         elif action_id == "scene_rename":
             self._open_scene_name_prompt(scene)
         elif action_id == "scene_delete":
-            self._open_confirm_popup(f"Delete {scene.name}?", ok_label="Delete",
+            self._open_confirm_popup(f"Delete {scene.name}?", "This can't be undone.", ok_label="Delete",
                                      action=lambda: self._delete_scene(scene.id), return_screen=Screen.SCENES)
 
     def _delete_scene(self, scene_id: str) -> None:
