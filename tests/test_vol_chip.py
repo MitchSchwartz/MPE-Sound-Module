@@ -169,7 +169,7 @@ class ChipTouch(_ChipCase):
         for path in self.PATHS:
             b = self.make()
             b.screen_state = Screen.BROWSER
-            card = next(iter(b.rack_cards.values()))
+            card = b.rack_expanded_card or next(iter(b.rack_cards.values()))  # the lone slot is the open card
             self.tap(path, b, center(b.vol_chip_rect))
             self.tap(path, b, center(card.patch_rect))  # would open that slot's Patch screen
             with self.subTest(path=path):
@@ -201,14 +201,15 @@ class ChipTouch(_ChipCase):
             self.tap(path, b, center(b.vol_chip_rect))
             pop, vol = b.vol_popover_rect, b.vol_channel.press_rect
             spots = []
-            for c in b.rack_channels:
+            live = [*b.rack_channels, *(b.mixer_channels if b.rack_expanded_card else [])]
+            for c in live:
                 r = c.press_rect
                 for x in range(max(pop.x, r.x), min(pop.right, r.right)):
                     for y in (max(pop.y, r.y) + 4, min(pop.bottom, r.bottom) - 4):
                         if pop.contains(x, y) and r.contains(x, y) and not vol.contains(x, y):
                             spots.append((x, y))
-            for card in b.rack_cards.values():
-                r = card.name_rect
+            headings = [c.name_rect for c in b.rack_cards.values()] + ([b.rack_expanded_card.name_rect] if b.rack_expanded_card else [])
+            for r in headings:
                 for x in range(max(pop.x, r.x), min(pop.right, r.right)):
                     y = max(pop.y, r.y) + 2
                     if pop.contains(x, y) and r.contains(x, y) and not vol.contains(x, y):

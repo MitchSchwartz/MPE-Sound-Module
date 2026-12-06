@@ -19,6 +19,8 @@ from patch_browser.mixer_controls import SlotView
 from patch_browser.rack_home import (
     CARD_PAD,
     CARD_HEADER_H,
+    PLUS_W,
+    RACK_GAP,
     RackCard,
     RackExpanded,
     RackStrip,
@@ -64,6 +66,9 @@ class TouchBrowserRackMixin:
         #: other slots are `rack_strips`; `rack_cards` is empty while one is open.
         self.rack_expanded: str | None = None
         self.rack_expanded_card: RackExpanded | None = None
+        #: One slot in use: it is the open card by itself (the whole space is its
+        #: own), so there is nothing to collapse. Not a card the player opened.
+        self.rack_single: bool = False
         self.rack_strips: dict[str, RackStrip] = {}
         #: Each card's live faders: the Patch screen's own controls, run
         #: against the card's slot (`SlotView`), never the active tab.
@@ -83,6 +88,15 @@ class TouchBrowserRackMixin:
         """Rects for the slots in use. Called from `_layout` while the Rack is up."""
         by_engine = {s.engine: s for s in self._engine_slot_list}
         engines = [e for e in self._rack_slots.engines if e in by_engine]
+        single = len(engines) == 1
+        if single and self.active_engine != engines[0]:
+            self._set_active_engine(engines[0])  # lays out again, now matching
+            return
+        if single:
+            self.rack_expanded = engines[0]
+        elif self.rack_single:
+            self.rack_expanded = None  # a second slot came: the lone card was not the player's choice
+        self.rack_single = single
         if self.rack_expanded not in engines:
             self.rack_expanded = None
         # A strip has no icons, so its header stays the label, the name and the
@@ -107,11 +121,18 @@ class TouchBrowserRackMixin:
         is hidden, and the open card holds today's fader pane, laid out by the
         Patch screen's own `_layout_detail_panel` with `main_rect` set to the card."""
         expanded = self.rack_expanded
-        rects = expanded_columns(self._rack_content_rect(), engines, expanded)
+        content = self._rack_content_rect()
         self.rack_plus_rect = Rect(0, 0, 0, 0)
+        if self.rack_single and self._rack_slots.add is not None:
+            # The lone slot leaves the "+" column its room, as the cards do.
+            self.rack_plus_rect = Rect(content.right - PLUS_W, content.y, PLUS_W, content.h)
+            content = Rect(content.x, content.y, content.w - PLUS_W - RACK_GAP, content.h)
+        rects = expanded_columns(content, engines, expanded)
         self.rack_cards = {}
         self.rack_strips = {e: strip_parts(e, r, strip_h) for e, r in rects.items() if e != expanded}
-        card = expanded_parts(expanded, rects[expanded], menu=expanded in slots.SAMPLER_ENGINES)
+        card = expanded_parts(
+            expanded, rects[expanded], menu=expanded in slots.SAMPLER_ENGINES, collapse_icon=not self.rack_single
+        )
         self.rack_expanded_card = card
         self.main_rect = card.panel_rect
         self._layout_detail_panel()
@@ -235,8 +256,14 @@ class TouchBrowserRackMixin:
         """A tap while a slot is open: its header, a strip, or the panel's own
         buttons (the star, Norm., the mod-knob switch, the FX label)."""
         card = self.rack_expanded_card
-        if card.collapse_rect.contains(*pos):
+        if self.rack_plus_rect.w > 0 and self.rack_plus_rect.contains(*pos):
+            self._rack_plus_tap()  # only the lone slot has the column beside it
+            return True
+        if card.collapse_rect.w > 0 and card.collapse_rect.contains(*pos):
             self._collapse_rack()
+            return True
+        if self.patch_controller_rect.w > 0 and self.patch_controller_rect.contains(*pos):
+            self._open_midi_routing_modal(from_browser=True)  # the lone slot's chip
             return True
         if card.menu_rect.w > 0 and card.menu_rect.contains(*pos):
             self._open_slot_menu(card.engine)
@@ -333,7 +360,8 @@ class TouchBrowserRackMixin:
         self._draw_patch_control(card.patch_rect, card.engine)
         if card.menu_rect.w > 0:
             self._draw_unload_button(card.menu_rect)
-        self._draw_expand_icon(card.collapse_rect, collapse=True)
+        if card.collapse_rect.w > 0:
+            self._draw_expand_icon(card.collapse_rect, collapse=True)
         self._draw_main_detail()  # today's fader pane, in the card's panel rect
 
     def _draw_card_header(self, label_rect: Rect, name_rect: Rect, slot: slots.Slot) -> None:
@@ -393,7 +421,7 @@ class TouchBrowserRackMixin:
             if card.patch_rect.contains(*pos):
                 return f"rack:patch:{engine}"
         chip = self.patch_controller_rect
-        if chip.w > 0 and self._patch_view_up() and chip.contains(*pos):
+        if chip.w > 0 and chip.contains(*pos) and (self._patch_view_up() or self.rack_single):
             return f"rack:ctl:{self.active_engine}"  # the Patch screen's own chip
         open_card = self.rack_expanded_card
         if open_card is not None and open_card.patch_rect.contains(*pos):
@@ -404,6 +432,16 @@ class TouchBrowserRackMixin:
         """A finger down on the Rack: highlight the control under it until the
         release (`_rack_tap` clears it). The text turns to the accent colour."""
         self._touch_press.set(self._rack_press_id(pos))
+
+    def _draw_patch_controller_chip(self) -> None:
+        """The Rack card's controller control, on the Patch screen's card: this
+        slot's controllers (or "No controller"); it opens the routing sheet."""
+        if self.patch_controller_rect.w <= 0:
+            return
+        by_slot = {s.engine: s for s in self._engine_slot_list}
+        slot = by_slot.get(self.active_engine)
+        text = (slot.controllers if slot is not None else "") or slots.NO_CONTROLLER
+        self._draw_controller_control(self.patch_controller_rect, text, self.active_engine)
 
     def _draw_controller_control(self, rect: Rect, text: str, engine: str) -> None:
         """The controller control: a MIDI plug, the controller names (or "No

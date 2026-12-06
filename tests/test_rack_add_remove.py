@@ -404,7 +404,8 @@ class EmptyingASlot(_AddRemove):
                 b._handle_browser_tap(center(b.rack_cards[engine].menu_rect))
                 self.confirm_empty(b)
                 self.settle(b)
-        self.assertEqual(tuple(b.rack_cards), ("surge",))
+        self.assertEqual(b._rack_slots.engines, ("surge",))
+        self.assertEqual(b.rack_expanded_card.engine, "surge", "the lone slot is the open card")
         self.assertFalse(b.providers["sampler"].off, "emptying never switches the Sampler off")
         self.assertEqual(b._rack_slots.add, es.ADD_SAMPLER_A)
 

@@ -343,7 +343,8 @@ class TouchBrowserLayoutMixin:
         # card's bottom left. Patch screen with the Rack on only; the open Rack
         # card has its own (the card's), and release 1 keeps the tab's line.
         self.patch_controller_rect = Rect(0, 0, 0, 0)
-        if self.rack_home_on and self.home_view == VIEW_PATCH and not self._detail_title_hidden():
+        lone = getattr(self, "rack_single", False) and self.home_view == VIEW_RACK and self.rack_expanded_card is not None
+        if self.rack_home_on and ((self.home_view == VIEW_PATCH and not self._detail_title_hidden()) or lone):
             chip_w = max(0, min(PATCH_CHIP_W, self.favorites_btn.x - self.main_rect.x - CARD_PAD * 2))
             self.patch_controller_rect = Rect(self.main_rect.x + CARD_PAD, bottom_row_y, chip_w, action_row_h)
         self._layout_mod_wheel_row(bottom_row_y, action_row_h)

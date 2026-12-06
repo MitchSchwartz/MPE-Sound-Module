@@ -311,8 +311,7 @@ class PatchScreenIsUnchangedByTheMove(_FadersCase):
             case.setUp()
             try:
                 b = case.make()
-                if switch:
-                    b._show_patch_view()
+                b._show_patch_view()  # the unit's one slot is the open card on the Rack
                 with self.subTest(switch=switch):
                     got = self.rects(b)
                     self.assertEqual(got["main"], GOLDEN_MAIN)

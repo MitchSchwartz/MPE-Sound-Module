@@ -131,7 +131,11 @@ class _BrowseTrackLayoutTestCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-        return TouchPatchBrowser()
+        browser = TouchPatchBrowser()
+        # These cases are about the Patch screen's layout. The unit's lone slot
+        # is the open card on the Rack, whose pane takes `main_rect` over.
+        browser._show_patch_view()
+        return browser
 
 
 class _NestedBrowseHost(NavSessionsMixin, TouchBrowserPatchesMixin):
@@ -673,6 +677,7 @@ class TouchBrowserNavTransitionTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
         browser = TouchPatchBrowser()
+        browser._show_patch_view()  # the Patch screen's layout; on the Rack the lone slot's card owns `main_rect`
         browser.categories = categories
         browser.surge_scanner = scanner
         browser._layout()

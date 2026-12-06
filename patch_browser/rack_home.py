@@ -254,12 +254,17 @@ def strip_parts(engine: str, rect: Rect, header_h: int) -> RackStrip:
     return RackStrip(engine, rect, name, faders)
 
 
-def expanded_parts(engine: str, rect: Rect, menu: bool = False) -> RackExpanded:
+def expanded_parts(engine: str, rect: Rect, menu: bool = False, collapse_icon: bool = True) -> RackExpanded:
     """The header's targets right to left: collapse, the dots (`menu`), "Patch ›";
-    the name block takes what is left."""
+    the name block takes what is left. `collapse_icon` False is the lone slot,
+    which is always open: it has no collapse target."""
     top = rect.y + 4
-    collapse = Rect(rect.right - CARD_PAD - EXPAND_W, top, EXPAND_W, EXPAND_H)
-    x = collapse.x - MENU_GAP
+    if collapse_icon:
+        collapse = Rect(rect.right - CARD_PAD - EXPAND_W, top, EXPAND_W, EXPAND_H)
+        x = collapse.x - MENU_GAP
+    else:
+        collapse = Rect(0, 0, 0, 0)
+        x = rect.right - CARD_PAD
     menu_rect = Rect(0, 0, 0, 0)
     if menu:
         menu_rect = Rect(x - MENU_W, top, MENU_W, EXPAND_H)

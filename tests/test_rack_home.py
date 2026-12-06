@@ -210,7 +210,7 @@ class SwitchOn(_RackCase):
         ) as detail:
             b._draw_browser()
         nav.assert_not_called()
-        detail.assert_not_called()
+        detail.assert_called_once()  # this Rack's one slot is the open card: its pane, no navigator
         b._show_patch_view()
         with mock.patch.object(b, "_draw_left_nav_expanded") as nav, mock.patch.object(
             b, "_draw_main_detail"
@@ -279,19 +279,6 @@ class PatchControlsAreDeadOnTheRack(_RackCase):
                 self.tap(path, b, pos, hold=hold)
                 menu.assert_called()
 
-    def test_a_drag_in_the_fader_panes_area_writes_nothing(self):
-        for path in self.PATHS:
-            b = self.make()
-            col = b.mixer_channels[0].column_rect
-            start = (col.x + col.w // 2, col.y + col.h // 2)
-            end = (start[0], col.y + 4)
-            with self.subTest(path=path), mock.patch.object(b, "_set_mixer_value") as write, mock.patch.object(
-                b, "_persist_mixer_drag"
-            ):
-                self.tap(path, b, start, end=end)
-                write.assert_not_called()
-                self.assertIsNone(b._dragging_mixer_id)
-
     def test_the_same_drag_writes_on_the_patch_screen(self):
         for path in self.PATHS:
             b = self.make()
@@ -304,26 +291,6 @@ class PatchControlsAreDeadOnTheRack(_RackCase):
             ):
                 self.tap(path, b, start, end=end)
                 write.assert_called()
-
-    def test_buttons_of_the_patch_screen_do_nothing_from_the_rack(self):
-        for name in ("favorites_btn", "normalize_btn", "nav_collapse_btn", "nav_all_btn", "nav_back_btn"):
-            # A fresh Rack each time: a tap that lands on a card's "Patch ›" (the
-            # stale rect can sit under one) leaves the Rack, and the next tap
-            # would then meet a live Patch screen.
-            b = self.make()
-            b.detail_patch = {"name": "P", "category": "K", "path": "/p/P.fxp"}
-            b._layout()
-            rect = getattr(b, name)
-            if rect.w <= 0:
-                continue
-            with self.subTest(button=name), mock.patch.object(b, "_toggle_favorites") as fav, mock.patch.object(
-                b, "_toggle_normalization"
-            ) as norm, mock.patch.object(b, "_toggle_nav_collapsed") as col, mock.patch.object(
-                b, "_enter_all_patches"
-            ) as allp, mock.patch.object(b, "_go_up_to_folders") as up:
-                b._handle_browser_tap(center(rect))
-                for spy in (fav, norm, col, allp, up):
-                    spy.assert_not_called()
 
     def test_the_nav_list_is_not_ticked_or_kept_awake_from_the_rack(self):
         b = self.make()
@@ -487,12 +454,57 @@ class _CardsCase(ProviderCase):
         return b
 
 
+class PatchControlsAreDeadOnACardRack(_CardsCase):
+    """With two or more slots the Rack shows cards, and the Patch screen's own
+    faders and buttons do nothing from it. (One slot is the open card, whose
+    faders and buttons are live: test_rack_single_slot.)"""
+
+    PATHS = ("pygame", "evdev")
+
+    def test_a_drag_in_the_fader_panes_area_writes_nothing(self):
+        for path in self.PATHS:
+            b = self.rack(3)
+            col = b.mixer_channels[0].column_rect
+            start = (col.x + col.w // 2, col.y + col.h // 2)
+            end = (start[0], col.y + 4)
+            with self.subTest(path=path), mock.patch.object(b, "_set_mixer_value") as write, mock.patch.object(
+                b, "_persist_mixer_drag"
+            ):
+                _RackCase.tap(self, path, b, start, end=end)
+                write.assert_not_called()
+                self.assertIsNone(b._dragging_mixer_id)
+
+
+    def test_buttons_of_the_patch_screen_do_nothing_from_the_rack(self):
+        for name in ("favorites_btn", "normalize_btn", "nav_collapse_btn", "nav_all_btn", "nav_back_btn"):
+            # A fresh Rack each time: a tap that lands on a card's "Patch ›" (the
+            # stale rect can sit under one) leaves the Rack, and the next tap
+            # would then meet a live Patch screen.
+            b = self.rack(3)
+            b.detail_patch = {"name": "P", "category": "K", "path": "/p/P.fxp"}
+            b._layout()
+            rect = getattr(b, name)
+            if rect.w <= 0:
+                continue
+            with self.subTest(button=name), mock.patch.object(b, "_toggle_favorites") as fav, mock.patch.object(
+                b, "_toggle_normalization"
+            ) as norm, mock.patch.object(b, "_toggle_nav_collapsed") as col, mock.patch.object(
+                b, "_enter_all_patches"
+            ) as allp, mock.patch.object(b, "_go_up_to_folders") as up:
+                b._handle_browser_tap(center(rect))
+                for spy in (fav, norm, col, allp, up):
+                    spy.assert_not_called()
+
+
 class RackLayout(_CardsCase):
     def test_one_two_and_three_slots_fill_the_width_and_the_plus_shows_below_three(self):
         for slots, plus in ((1, False), (2, True), (3, False)):
             with self.subTest(slots=slots):
                 b = self.rack(slots)
                 self.assertEqual(b.home_view, "rack")
+                if slots == 1:  # the lone slot is the open card (see test_rack_single_slot)
+                    self.assertEqual((len(b.rack_cards), b.rack_expanded_card.rect.x), (0, b._rack_content_rect().x))
+                    continue
                 self.assertEqual(len(b.rack_cards), slots)
                 content = b._rack_content_rect()
                 rects = [c.rect for c in b.rack_cards.values()]
