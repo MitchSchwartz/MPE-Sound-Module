@@ -212,9 +212,10 @@ def accent_tones(accent: RGB) -> AccentTones:
 
 #: Each Rack slot's controls (fader fill, cap line, value text, pressed
 #: chips) wear their own shade of the accent, so the three cards form a
-#: gradient (Mitch, 2026-12-06). Slot 1 is the accent itself. "lightness":
-#: each later slot a step lighter; "hue": each later slot a small hue step
-#: round the wheel at the same lightness. The card backgrounds stay neutral.
+#: gradient (Mitch, 2026-12-06). The default spread is "trio" (below): the
+#: middle slot is the accent itself. The older "medium" and "wide" spreads
+#: keep slot 1 as the accent and make each later slot a step lighter with a
+#: small hue drift. The card backgrounds stay neutral.
 #: How far apart the three slot shades sit. Each is (OKLCH lightness step per
 #: slot, hue drift in degrees per slot). Stepping in OKLCH keeps the chroma up,
 #: where mixing toward white greys the colour out.

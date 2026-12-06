@@ -1235,11 +1235,11 @@ class TouchBrowserDrawMixin:
         else:
             card = self.control_card_rect
         if self.theme.soft and not self._detail_title_hidden():
-            # The slot's own card, washed with its shade as on the Rack.
+            # The control card, the Rack card's neutral grey (no slot shade).
             fill = self._main_detail_fill()
             soft_skin.draw_card(self.screen, card, fill=fill, radius=14)
         elif self.theme.soft:
-            pass  # inside the open Rack card, which is already drawn (and washed)
+            pass  # inside the open Rack card, which is already drawn
         else:
             pygame.draw.rect(self.screen, self._main_detail_fill(), card.pygame_rect, border_radius=10)
         self._draw_patch_controller_chip()
