@@ -408,6 +408,39 @@ class EmptyingASlot(_AddRemove):
         self.assertFalse(b._midi_routing_enabled("sampler_a"))
 
 
+class PatchScreenControllerLine(_AddRemove):
+    """Rack on, the Patch screen's active tab opens the routing sheet from its
+    controller line: a target, so 40 px tall like every other. The tab is 40 px,
+    so the target is the whole active tab; another tab still switches."""
+
+    def patch_screen(self):
+        es.set_choice(self.big, preset=es.Preset(0, 0, "Grand"))
+        b = self.rack(2)
+        b._open_patch_screen("sampler")
+        return b
+
+    def test_the_controller_target_is_at_least_40_px_tall(self):
+        b = self.patch_screen()
+        rect = b._slot_controller_rect("sampler")
+        self.assertGreaterEqual(rect.h, rack_home.MIN_TARGET, f"controller line is {rect.h} px tall")
+        tab = b.engine_slot_rects["sampler"]
+        self.assertTrue(tab.x <= rect.x and rect.right <= tab.right and tab.y <= rect.y and rect.bottom <= tab.bottom)
+
+    def test_a_tap_on_the_active_tabs_title_opens_the_sheet_and_another_tab_switches(self):
+        b = self.patch_screen()
+        slot = next(s for s in b._engine_slot_list if s.engine == "sampler")
+        self.assertTrue(slot.controllers, "the fixture's tab names its controllers")
+        tab = b.engine_slot_rects["sampler"]
+        with mock.patch.object(b, "_open_midi_routing_modal") as sheet:
+            b._handle_browser_tap((tab.x + tab.w // 2, tab.y + 6))
+        sheet.assert_called_once()
+        surge = b.engine_slot_rects["surge"]
+        with mock.patch.object(b, "_open_midi_routing_modal") as sheet:
+            b._handle_browser_tap((surge.x + surge.w // 2, surge.bottom - 4))
+        sheet.assert_not_called()
+        self.assertEqual(b.active_engine, "surge")
+
+
 class RefillAfterEmpty(_AddRemove):
     def test_b_emptied_then_given_back_the_same_preset_from_outside_a_tap_has_its_row_and_faders(self):
         """A scene (or anything writing the choice) gives B back the preset it
