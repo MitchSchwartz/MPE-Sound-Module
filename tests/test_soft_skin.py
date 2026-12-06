@@ -16,6 +16,7 @@ install_fake_pygame()
 
 from patch_browser import soft_skin, ui_theme  # noqa: E402
 from patch_browser.geometry import Rect  # noqa: E402
+from patch_browser import engine_slots as es  # noqa: E402
 from tests.test_rack_add_remove import _AddRemove  # noqa: E402
 from tests.test_rack_faders import _FadersCase  # noqa: E402
 
@@ -321,6 +322,50 @@ class SoftOnTheRack(_FadersCase):
             self.assertEqual(shades, {want[engine]}, engine)
         self.assertEqual(want["sampler"], accent)  # the middle slot is the accent itself
         self.assertTrue(set(want[e] for e in engines) <= set(cap_args))
+
+    def _fader_colours(self, b, channel):
+        """(fill accent, value-text colours) of one fader as drawn."""
+        renders = []
+        real = b.font_xs.render
+        with mock.patch.object(soft_skin, "draw_fader_fill", return_value=(0, 0, 0, 0)) as fill, \
+                mock.patch.object(b.font_xs, "render",
+                                  side_effect=lambda t, aa, c: (renders.append(tuple(c)), real(t, aa, c))[1]):
+            b._draw_vertical_fader(channel)
+        return (fill.call_args.args[3] if fill.call_args else None), renders
+
+    def test_each_faders_fill_and_value_wear_its_slots_shade_and_vol_the_base(self):
+        b = self._themed(ui_theme.THEME_MODE_SOFT)
+        accent = b.theme.accent
+        checked = set()
+        for ch in b.rack_channels:
+            if not b._mixer_channel_enabled(ch):
+                continue
+            want = ui_theme.slot_accent(accent, SLOT_ORDER.index(ch.engine))
+            fill, renders = self._fader_colours(b, ch)
+            self.assertEqual(fill, want, (ch.engine, ch.channel_id))
+            self.assertIn(ui_theme.accent_tones(want).lcd_text, renders, (ch.engine, ch.channel_id))
+            if want != accent:
+                checked.add(ch.engine)
+        self.assertEqual(checked, {"surge", "sampler_b"})  # the outer slots differ from the base accent
+        b.active_engine = "sampler_b"  # Vol keeps the base accent whichever slot is active
+        fill, renders = self._fader_colours(b, b.vol_channel)
+        self.assertEqual(fill, accent)
+        self.assertIn(ui_theme.accent_tones(accent).lcd_text, renders)
+
+    def test_a_slot_keeps_its_shade_with_another_slot_removed(self):
+        b = self._themed(ui_theme.THEME_MODE_SOFT)
+        accent = b.theme.accent
+        with mock.patch.object(es, "_change_fonts", return_value=True):
+            es.empty_slot(es.SLOT_A)
+        b._refresh_engine_slots(force=True)
+        b._layout()
+        engines = {ch.engine for ch in b.rack_channels}
+        self.assertNotIn("sampler", engines)
+        self.assertIn("sampler_b", engines)
+        for ch in b.rack_channels:
+            if ch.engine == "sampler_b" and b._mixer_channel_enabled(ch):
+                fill, _renders = self._fader_colours(b, ch)
+                self.assertEqual(fill, ui_theme.slot_accent(accent, 2))
 
     def test_every_rack_fader_is_filled_capped_and_read_in_a_well_with_no_ticks(self):
         b = self._themed(ui_theme.THEME_MODE_SOFT)
