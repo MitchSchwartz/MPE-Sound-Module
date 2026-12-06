@@ -87,7 +87,7 @@ A step that fails (Surge's load, a choice write, the Sampler's start or stop, th
 
 **Saving** never refuses. A scene within 300 MB of the memory budget (`font_memory.WARN_MARGIN_BYTES`) saves with **Saved. Close to the memory limit: it may not load later.** With the free memory or a font size not known yet, no warning is given (saving only; loading always judges).
 
-**The dot** is recomputed only when the slot refresh's stamps change (the choice files, the Sampler's off file, Surge's patch, the routing file), so a quiet frame reads no file. Values are compared normalized: a legacy `sampler` route is Sampler A, a missing choice file is the default font, a preset that fell back plays the font's first.
+**The dot** is recomputed only when the slot refresh's stamps change (the choice files, the Sampler's off file, Surge's patch, the routing file), so a quiet frame reads no file. Values are compared normalized: a legacy `sampler` route is Sampler A, a missing choice file is the default font, a preset that fell back plays the font's first. Surge's patch is compared by the identity the load used: its path, or its stable key when nothing is at the saved path any more (the patch moved and loaded by key).
 
 **A long press on a scene tile** opens **Overwrite with current**, **Rename** and **Delete**, and the menu closes back to the Scenes screen. Rename uses the looper's name keyboard; a renamed scene keeps its name when overwritten (an auto-named one is renamed from its new contents). Delete asks **Delete <name>?** first; deleting the loaded scene sets the button back to **Scenes ▾**. The two action tiles have no menu.
 

@@ -201,6 +201,20 @@ def named_devices(scene: RackScene) -> set[str]:
     return set(scene.state.routes) | set(scene.state.multi)
 
 
+def _same_surge_patch(want: SurgePatch, have: SurgePatch | None) -> bool:
+    """Surge plays the scene's patch, by the identity loading it used
+    (decision 5): its path, or, when nothing is at that path any more (the
+    file moved), its stable key. A stat only when the paths differ, and the
+    dot is computed only when a refresh key moved."""
+    if have is None:
+        return False
+    if str(Path(want.path)) == str(Path(have.path)):
+        return True
+    if not want.stable_key or want.stable_key != have.stable_key:
+        return False
+    return not Path(want.path).is_file()
+
+
 def matches(scene: RackScene, state: SceneState) -> bool:
     """The Rack plays `scene` (decision 6): Surge's patch path; the Sampler on or
     off; with it on, A's and B's font, bank and program, or empty; the routes and
@@ -209,10 +223,8 @@ def matches(scene: RackScene, state: SceneState) -> bool:
     no Surge patch asks nothing of Surge (loading it leaves Surge as it is),
     so whatever Surge plays matches it."""
     want, have = scene.state, state.saved()
-    if want.surge is not None:
-        have_path = None if have.surge is None else str(Path(have.surge.path))
-        if str(Path(want.surge.path)) != have_path:
-            return False
+    if want.surge is not None and not _same_surge_patch(want.surge, have.surge):
+        return False
     if want.sampler_on != have.sampler_on:
         return False
     if want.sampler_on:

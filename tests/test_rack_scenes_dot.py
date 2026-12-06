@@ -149,6 +149,35 @@ class FalseDots(_DotCase):
         self.assertFalse(b.scene_modified)
 
 
+    def test_a_scene_whose_surge_patch_moved(self):
+        """Loaded by its stable key (the path is gone), compared by that key:
+        the Rack plays exactly the scene, so no dot, now or after a refresh."""
+        b = self.browser()
+        moved = {"name": "Bass Ocarina", "category": "Bass", "path": str(self.bass), "stable_key": "factory:Bass.fxp"}
+        b.surge_scanner.get_patch_by_stable_key.return_value = moved
+        old = rs.SurgePatch(str(self.patches / "old" / "Bass Ocarina.fxp"), "factory:Bass.fxp", "Bass Ocarina", "Bass")
+        scene = self.scene(surge=old)
+        b.scene_store.put(scene)
+        self.assertTrue(b._apply_scene(scene))
+        self.assertEqual(b.surge_session.loaded_patch_info["path"], str(self.bass))
+        self.assertFalse(b.scene_modified, "dot lit right after a clean load of the moved patch")
+        self.settle(b)
+        self.assertFalse(b.scene_modified)
+
+    def test_another_patch_with_the_scenes_key_but_the_scene_file_present_still_lights_it(self):
+        """The key stands in only when the scene's own file is gone: while it is
+        there, the load uses it, so another path is another patch."""
+        here = self.patches / "here.fxp"
+        here.write_bytes(b"fxp")
+        want = rs.SurgePatch(str(here), "factory:Bass.fxp", "Bass Ocarina", "Bass")
+        other = rs.SurgePatch(str(self.bass), "factory:Bass.fxp", "Bass Ocarina", "Bass")
+        self.assertFalse(rs._same_surge_patch(want, other))
+        self.assertTrue(rs._same_surge_patch(want, rs.SurgePatch(str(here), None, "", "")))
+        gone = rs.SurgePatch(str(self.patches / "gone.fxp"), "factory:Bass.fxp", "Bass Ocarina", "Bass")
+        self.assertTrue(rs._same_surge_patch(gone, other))
+        self.assertFalse(rs._same_surge_patch(gone, rs.SurgePatch(str(self.bass), "factory:Other.fxp", "", "")))
+
+
 class SaveOver(_DotCase):
     def test_save_over_is_present_only_while_modified(self):
         b, scene = self.loaded()
