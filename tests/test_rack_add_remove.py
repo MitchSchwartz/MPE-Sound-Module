@@ -408,6 +408,30 @@ class EmptyingASlot(_AddRemove):
         self.assertFalse(b._midi_routing_enabled("sampler_a"))
 
 
+class RefillAfterEmpty(_AddRemove):
+    def test_b_emptied_then_given_back_the_same_preset_from_outside_a_tap_has_its_row_and_faders(self):
+        """A scene (or anything writing the choice) gives B back the preset it
+        had before it was emptied: B keeps that preset's key from before, and
+        `follow` took it for "already this preset's", so B came back with no
+        loaded row and no Norm, Mod or FX faders on its card."""
+        es.set_choice(self.big, preset=es.Preset(0, 0, "Grand"))
+        es.set_choice(self.other, preset=es.Preset(0, 1, "Solo Thing"), slot=es.SLOT_B)
+        b = self.rack(2)
+        for engine in ("sampler", "sampler_b"):
+            b._sync_session_catalog(engine)  # what the finished scan does
+        b._layout()
+        self.assertIn("sampler_b", {c.engine for c in b.rack_channels if c.channel_id == "norm"})
+        with mock.patch.object(es, "_change_fonts", return_value=True):
+            b.providers["sampler_b"].unload_slot()  # the minus, Empty
+            b._refresh_engine_slots(force=True)
+            es.set_choice(self.other, preset=es.Preset(0, 1, "Solo Thing"), slot=es.SLOT_B)
+            b._refresh_engine_slots(force=True)
+        b._layout()
+        self.assertIsNotNone(b.sessions["sampler_b"].loaded_patch_info)
+        self.assertEqual(b.sessions["sampler_b"].detail_patch["name"], "Solo Thing")
+        self.assertIn("sampler_b", {c.engine for c in b.rack_channels if c.channel_id == "norm"})
+
+
 class CardColours(unittest.TestCase):
     @staticmethod
     def lum(rgb):

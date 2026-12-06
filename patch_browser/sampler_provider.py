@@ -166,8 +166,13 @@ class SamplerProvider:
         take that preset's own setup, and the selection with it, so Norm and
         Tail edit the preset that plays."""
         item = self.current_item(sf) if sf is not None else None
-        if item is None or item.get("stable_key") == self.fx.preset_key:
+        if item is None:
             return
+        if item.get("stable_key") == self.fx.preset_key and (
+            self.session.loaded_patch_info is not None or not self.session.categories
+        ):
+            return  # already this preset's. (Emptied, the slot lost its row but
+            # kept the key: a refill with the same preset must take it again.)
         self.fx.on_preset_loaded(item)
         self.voice_changed(item)
         if self.session.categories:  # before the first sync the session opens on this row itself
