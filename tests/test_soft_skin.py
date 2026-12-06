@@ -386,5 +386,33 @@ class BaseThemeRow(_FadersCase):
         self.assertEqual(saved[-1], ui_theme.THEME_MODE_OLED_BLACK)
 
 
+class ThemeSheetCancel(_FadersCase):
+    """R4: a tap on the Theme sheet previews but saves nothing; Cancel puts
+    the saved theme back and saves nothing; only Done saves."""
+
+    def test_taps_save_nothing_and_cancel_restores_the_saved_theme(self):
+        _keep_theme_globals(self)
+        b = self.rack()
+        saved = []
+        with mock.patch("patch_browser.touch_browser_prefs.save_theme_preferences",
+                        side_effect=lambda **kw: saved.append(kw)):
+            b._open_theme_modal()
+            before = b._theme_saved_prefs
+            self.assertEqual(before.theme_mode, ui_theme.THEME_MODE_SOFT)
+            b._apply_theme_preferences(before, persist=False)
+            b._draw_theme_main_panel(Rect(100, 20, 600, 440))
+            b._apply_theme_modal_hit("base:1")  # Flat
+            b._apply_theme_modal_hit("preset:2")
+            self.assertFalse(b.theme.soft)  # the tap previews live
+            self.assertNotEqual(ui_theme.ACCENT, before.accent_rgb)
+            self.assertEqual(saved, [], "a tap saved the theme")
+            b._apply_theme_modal_hit("cancel")
+        self.assertEqual(saved, [], "Cancel saved the theme")
+        self.assertTrue(b.theme.soft)
+        self.assertEqual(b.theme_mode, before.theme_mode)
+        self.assertEqual(ui_theme.ACCENT, before.accent_rgb)
+        self.assertIsNone(b._theme_draft_prefs)
+
+
 if __name__ == "__main__":
     unittest.main()
