@@ -112,6 +112,66 @@ class MagentaAccent(_FadersCase):
             self.assertGreater(abs(key[0] - 255), 48, key)  # matches no face pixel
 
 
+class AccentChangeRedraws(unittest.TestCase):
+    """R12: a new accent (or fill) is drawn in its own colour, never served
+    the surfaces cached for the old one."""
+
+    def setUp(self):
+        for name in ("CACHE", "TINTS"):
+            if hasattr(soft_skin, name):
+                patcher = mock.patch.object(soft_skin, name, soft_skin.SurfaceCache())
+                patcher.start()
+                self.addCleanup(patcher.stop)
+        self.pg = sys.modules["pygame"]
+
+    def _frame(self, draw):
+        """Colours drawn (anywhere) and surfaces blitted on the target by `draw`."""
+        colours, blitted = set(), []
+        target = self.pg.Surface((800, 480))
+        target.blit = lambda surf, *a, **k: blitted.append(surf)
+
+        def rec(_surface, colour, *_a, **_k):
+            colours.add(tuple(colour)[:3])
+
+        real_face = soft_skin._dome_face
+
+        def face(w, h, radius, fill, *a, **k):  # its pixels are set_at, which the fake lacks
+            colours.add(tuple(fill)[:3])
+            return real_face(w, h, radius, fill, *a, **k)
+
+        with mock.patch.object(self.pg.draw, "rect", side_effect=rec), \
+                mock.patch.object(self.pg.draw, "line", side_effect=rec), \
+                mock.patch.object(soft_skin, "_dome_face", side_effect=face):
+            draw(target)
+        return colours, blitted
+
+    def _switch(self, draw, old, new):
+        _c, old_blits = self._frame(lambda t: draw(t, old))
+        colours, new_blits = self._frame(lambda t: draw(t, new))
+        self.assertTrue(any(all(s is not o for o in old_blits) for s in new_blits),
+                        "every surface blitted for the new colour was the old colour's")
+        return colours
+
+    def test_a_new_accent_draws_a_new_cap_bar(self):
+        old, new = (127, 27, 228), (78, 205, 196)
+        colours = self._switch(lambda t, a: soft_skin.draw_fader_cap(t, 60, 200, a), old, new)
+        self.assertIn(ui_theme.accent_tones(new).bar, colours)
+
+    def test_a_new_accent_draws_a_new_fill_gradient(self):
+        old, new = (127, 27, 228), (78, 205, 196)
+        track = Rect(100, 50, 10, 168)
+        colours = self._switch(lambda t, a: soft_skin.draw_fader_fill(t, track, 60, a), old, new)
+        top, bottom = soft_skin._fill_ends(new, soft_skin.FILL_BRIGHT_END)
+        self.assertIn(top, colours)
+        self.assertIn(bottom, colours)
+
+    def test_a_new_fill_draws_a_new_raised_shape_small_and_big(self):
+        for rect in (Rect(20, 400, 90, 30), Rect(100, 20, 230, 52)):
+            with self.subTest(size=(rect.w, rect.h)):
+                colours = self._switch(lambda t, f: soft_skin.draw_raised(t, rect, fill=f), (38, 39, 43), (255, 0, 255))
+                self.assertIn((255, 0, 255), colours)
+
+
 class FaderFill(unittest.TestCase):
     def test_the_fill_runs_from_the_cap_to_the_foot(self):
         track = Rect(100, 50, 10, 168)
