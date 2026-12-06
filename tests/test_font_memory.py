@@ -363,6 +363,21 @@ class SceneFit(Fixtures):
     def test_one_font_too_large_on_its_own(self):
         self.assertEqual(fm.fit([self.salamander], free=900 * MB), (fm.TOO_LARGE, self.salamander))
 
+    def test_a_small_arriving_font_beside_a_big_held_one_is_over_memory_not_too_large(self):
+        """300 MB free, Salamander (613) stays loaded, a 50 MB font arrives: the
+        budget is 300 + 613 - 400 = 513, the set needs 663. The refusal names the
+        small font, and over memory: it is not too large on its own."""
+        small = sized(make_sf2(self.dir / "Small.sf2", [(0, 0, "P")]), 50 / fm.SF2_FACTOR)
+        fm.estimate_bytes(small)
+        self.assertEqual(fm.fit([self.salamander, small], free=300 * MB, held=[self.salamander]),
+                         (fm.OVER_MEMORY, small))
+        # Even when the held font alone is over the budget (free under the reserve).
+        self.assertEqual(fm.fit([self.salamander, small], free=100 * MB, held=[self.salamander]),
+                         (fm.OVER_MEMORY, small))
+        # And an arriving font that alone breaks the budget is still too large.
+        self.assertEqual(fm.fit([small, self.salamander], free=300 * MB, held=[small]),
+                         (fm.TOO_LARGE, self.salamander))
+
     def test_the_same_file_in_both_slots_counts_once(self):
         self.assertEqual(fm.fit([self.salamander, self.salamander], free=1100 * MB), (None, None))
         self.assertEqual(fm.margin([self.salamander, self.salamander], free=1100 * MB),

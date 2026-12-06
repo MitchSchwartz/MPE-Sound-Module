@@ -240,9 +240,9 @@ def fit(fonts, *, free: int | None, held=(), wait: bool = False) -> tuple[str | 
     `free` is MemAvailable, `held` the fonts the engine holds now (a restart or
     a swap gives their memory back). The budget is `budget_bytes(free, held)`;
     the fonts' estimates are summed, each file once. Returns (reason, font):
-    reason is `verdict`'s (`TOO_LARGE` when the largest font alone does not fit,
-    `OVER_MEMORY` when the set does not), font the largest font not loaded yet,
-    the one a refusal names. (None, None) when the set fits, when every font is
+    reason is `verdict`'s for font, the largest font not loaded yet, the one a
+    refusal names (`TOO_LARGE` when it alone does not fit, `OVER_MEMORY` when
+    the set does not). (None, None) when the set fits, when every font is
     already loaded (it plays now), or when anything is unknown.
 
     Unlike `MemoryGuard.hold_reason`, a loaded font does not end the check: one
@@ -256,12 +256,16 @@ def fit(fonts, *, free: int | None, held=(), wait: bool = False) -> tuple[str | 
     arriving = [font for font in unique if font not in held_paths]
     if not arriving:
         return None, None
-    largest = max(unique, key=lambda f: sizes[f])
+    # The refusal names the largest font not loaded yet, and its reason is
+    # that font's own: `TOO_LARGE` only when it alone breaks the budget. A big
+    # font that stays loaded beside a small arriving one makes the set over
+    # memory, never the small one too large.
+    named = max(arriving, key=lambda f: sizes[f])
     total = sum(sizes.values())
-    reason = verdict(sizes[largest], total - sizes[largest], budget_bytes(free, held_bytes))
+    reason = verdict(sizes[named], total - sizes[named], budget_bytes(free, held_bytes))
     if reason is None:
         return None, None
-    return reason, max(arriving, key=lambda f: sizes[f])
+    return reason, named
 
 
 def margin(fonts, *, free: int | None, held=(), wait: bool = False) -> int | None:
