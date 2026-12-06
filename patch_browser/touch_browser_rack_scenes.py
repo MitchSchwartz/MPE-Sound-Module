@@ -381,14 +381,13 @@ class TouchBrowserRackScenesMixin:
     # --- the Scenes screen -----------------------------------------------------------
 
     def _scene_tiles(self) -> list[tuple[str, rs.RackScene | None]]:
-        """The tiles in order: "Save over <name>" while the loaded scene is
-        modified, "+ Save current as scene", then the scenes, most recently used
-        first."""
-        tiles: list[tuple[str, rs.RackScene | None]] = []
+        """The tiles in order: "+ Save current as scene" always first, "Save over
+        <name>" second while the loaded scene is modified, then the scenes, most
+        recently used first."""
+        tiles: list[tuple[str, rs.RackScene | None]] = [(TILE_SAVE_NEW, None)]
         current = self.scene_store.get(self.scene_store.current)
         if current is not None and self.scene_modified:
             tiles.append((TILE_SAVE_OVER, current))
-        tiles.append((TILE_SAVE_NEW, None))
         tiles.extend((TILE_SCENE, scene) for scene in rs.mru(self.scene_store.scenes))
         return tiles
 
@@ -531,7 +530,7 @@ class TouchBrowserRackScenesMixin:
         elif action_id == "scene_rename":
             self._open_scene_name_prompt(scene)
         elif action_id == "scene_delete":
-            self._open_confirm_popup(f"Delete {scene.name}?", ok_label="Delete",
+            self._open_confirm_popup(f"Delete {scene.name}?", "This can't be undone.", ok_label="Delete",
                                      action=lambda: self._delete_scene(scene.id), return_screen=Screen.SCENES)
 
     def _delete_scene(self, scene_id: str) -> None:

@@ -26,7 +26,7 @@ level to the FX host as you drag. An unticked effect's slider is greyed out
 (the play screen's locked-fader look: dim track, hollow handle, muted text),
 keeps its value, and takes no touch.
 
-The header holds one more slider, between the title and Done: the bass
+One more slider has a row of its own under the header (Surge only): the bass
 bypass (#173), labelled "Dry bass". Below its crossover the lows skip the
 effects and stay dry. Its positions are Off at the left, then
 `fx_host_protocol.BASS_STEPS_HZ` (80-300 Hz) evenly spaced, and the value
@@ -98,6 +98,9 @@ FX_EFFECT_MODAL_W = 600
 #: Side padding, and the (smaller) padding above the header and below the list.
 FX_EFFECT_MODAL_PAD = 24
 FX_EFFECT_MODAL_PAD_V = 16
+#: Vertical padding while the bass slider's row is shown (Surge): 8 + 44 + 6 + 44
+#: + 6 + seven rows (344) + 8 = 460 px of the 480.
+FX_EFFECT_MODAL_PAD_V_BASS = 8
 FX_EFFECT_OPTION_H = 44
 FX_EFFECT_ROW_GAP = 6
 #: The header row: the title at the left, the close check button at the right, one row tall,
@@ -118,13 +121,9 @@ FX_LEVEL_HANDLE_H = 32
 #: Taller while held, so the finger's slider shows it has it.
 FX_LEVEL_HANDLE_H_DRAG = 40
 FX_LEVEL_TRACK_H = 8
-#: The bass bypass slider in the header (#173): it starts this far right of
-#: the panel's inner edge (the title, "Effects", 68 px in DejaVu Sans 22, and
-#: air) and stops this far short of Done. Its label column ("Dry bass", ~79 px
-#: in DejaVu Sans 18) and its value column ("300 Hz", ~62 px) are fixed, so
-#: the track is the same wherever the fonts measure.
-FX_BASS_TITLE_W = 76
-FX_BASS_GAP = 12
+#: The bass bypass slider (#173), on a row of its own under the header. Its label
+#: column ("Dry bass", ~79 px in DejaVu Sans 18) and its value column ("300 Hz",
+#: ~62 px) are fixed, so the track is the same wherever the fonts measure.
 FX_BASS_LABEL = "Dry bass"
 FX_BASS_LABEL_W = 84
 FX_BASS_VALUE_W = 64
@@ -382,13 +381,20 @@ class TouchBrowserFxEffectModalMixin:
         draw and hit test."""
         ids = self.fx_model.effect_ids
         pad, pad_v = FX_EFFECT_MODAL_PAD, FX_EFFECT_MODAL_PAD_V
+        gap = FX_EFFECT_HEADER_GAP
+        bass_h = 0
+        if self.fx_model.has_bass:
+            # The bass slider's own row under the header: tighter padding keeps the
+            # seven rows, the header and this row inside 480 px.
+            pad_v, gap = FX_EFFECT_MODAL_PAD_V_BASS, FX_EFFECT_ROW_GAP
+            bass_h = FX_EFFECT_OPTION_H + gap
         panel_w = min(FX_EFFECT_MODAL_W, self.width - 48)
         list_h = len(ids) * FX_EFFECT_OPTION_H + max(0, len(ids) - 1) * FX_EFFECT_ROW_GAP
-        panel_h = pad_v + FX_EFFECT_HEADER_H + FX_EFFECT_HEADER_GAP + list_h + pad_v
+        panel_h = pad_v + FX_EFFECT_HEADER_H + gap + bass_h + list_h + pad_v
         panel = Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
         inner_x = panel.x + pad
         inner_w = panel.w - pad * 2
-        y = panel.y + pad_v + FX_EFFECT_HEADER_H + FX_EFFECT_HEADER_GAP
+        y = panel.y + pad_v + FX_EFFECT_HEADER_H + gap + bass_h
         options = [
             (split_effect_row(row)[0], effect_id) for row, effect_id in self._fx_effect_rows(inner_x, y, inner_w)
         ]
@@ -396,11 +402,11 @@ class TouchBrowserFxEffectModalMixin:
         return panel, options, done
 
     def _fx_bass_layout(self) -> tuple[Rect, Rect]:
-        """(slider touch target, drawn track) of the header's bass slider:
-        between the title and Done, the header row's full height."""
+        """(slider touch target, drawn track) of the bass slider: a row of its
+        own under the header, the full inner width, one option row tall."""
         panel, _options, done = self._fx_effect_modal_layout()
-        x = panel.x + FX_EFFECT_MODAL_PAD + FX_BASS_TITLE_W + FX_BASS_GAP
-        slider = Rect(x, done.y, max(1, done.x - FX_BASS_GAP - x), done.h)
+        x = panel.x + FX_EFFECT_MODAL_PAD
+        slider = Rect(x, done.bottom + FX_EFFECT_ROW_GAP, panel.w - FX_EFFECT_MODAL_PAD * 2, FX_EFFECT_OPTION_H)
         return slider, bass_track(slider)
 
     def _fx_effect_rows(self, inner_x: int, y: int, inner_w: int) -> list[tuple[Rect, int]]:
@@ -492,7 +498,7 @@ class TouchBrowserFxEffectModalMixin:
         self._draw_fx_effect_done(done, pressed=self._pressed("done"))
 
     def _draw_fx_bass(self) -> None:
-        """The header's bass slider: its label, then a level slider's track,
+        """The bass slider: its label, then a level slider's track,
         fill, handle and value, greyed out the same way when locked."""
         theme = self.theme
         slider, track = self._fx_bass_layout()
@@ -556,7 +562,7 @@ class TouchBrowserFxEffectModalMixin:
 
     def _fx_effect_modal_hit_at(self, pos: tuple[int, int]) -> str | None:
         """"done", "effect:<id>" (a row's toggle), "level:<id>" (a ticked
-        effect's slider), "bass" (the header's slider, when an effect is
+        effect's slider), "bass" (the bass slider, when an effect is
         ticked) or None. A greyed slider is None: it takes no touch."""
         _panel, options, done = self._fx_effect_modal_layout()
         if done.contains(*pos):

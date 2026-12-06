@@ -1,6 +1,7 @@
 """Release 3 step 6: the dot after the loaded scene's name, and "Save over"."""
 
 from __future__ import annotations
+from pathlib import Path
 
 import os
 from unittest import mock
@@ -49,6 +50,28 @@ class Dot(_DotCase):
         b._load_surge_patch(self.surge_row(self.bass))
         self.settle(b)
         self.assertFalse(b.scene_modified)
+
+    def test_the_same_name_and_category_from_another_folder_turns_it_on(self):
+        """A patch change that does not go through a tap (nothing forces the
+        refresh) is seen by Surge's stamp, which must tell two files of one name
+        and category apart."""
+        b, _scene = self.loaded()
+        info = dict(b.surge_session.loaded_patch_info)
+        elsewhere = self.patches / "elsewhere"
+        elsewhere.mkdir()
+        twin = elsewhere / Path(info["path"]).name
+        twin.write_bytes(b"fxp")
+        b.surge_session.loaded_patch_info = {**info, "path": str(twin), "stable_key": "user:elsewhere/" + twin.name}
+        self.settle(b)
+        self.assertTrue(b.scene_modified, "same name and category, a different patch file")
+        b.surge_session.loaded_patch_info = info
+        self.settle(b)
+        self.assertFalse(b.scene_modified, "back on the scene's own patch")
+
+    def test_a_legacy_scene_without_a_stable_key_still_matches_its_patch(self):
+        want = rs.SurgePatch(str(self.bass), None, "Bass Ocarina", "Bass")
+        self.assertTrue(rs._same_surge_patch(want, rs.SurgePatch(str(self.bass), "factory:Bass.fxp", "Bass Ocarina", "Bass")))
+        self.assertFalse(rs._same_surge_patch(want, rs.SurgePatch(str(self.kick), None, "Bass Ocarina", "Bass")))
 
     def test_a_route_change_on_a_named_device_turns_it_on(self):
         b, _scene = self.loaded()
@@ -186,8 +209,8 @@ class SaveOver(_DotCase):
         b._load_surge_patch(self.surge_row(self.kick))
         self.settle(b)
         tiles = b._scene_tiles()
-        self.assertEqual(tiles[0], (trs.TILE_SAVE_OVER, b.scene_store.get(scene.id)))
-        self.assertEqual(tiles[1][0], trs.TILE_SAVE_NEW)
+        self.assertEqual(tiles[0][0], trs.TILE_SAVE_NEW, "the save-new tile is always the first")
+        self.assertEqual(tiles[1], (trs.TILE_SAVE_OVER, b.scene_store.get(scene.id)))
 
     def test_save_over_overwrites_clears_the_dot_and_moves_the_scene_to_the_top(self):
         b, scene = self.loaded()
@@ -196,7 +219,7 @@ class SaveOver(_DotCase):
         b._load_surge_patch(self.surge_row(self.kick))
         self.settle(b)
         b._open_scenes_screen()
-        self.tap(b, self.tile(b, 0))
+        self.tap(b, self.tile(b, 1))
         saved = b.scene_store.get(scene.id)
         self.assertEqual(saved.state.surge.path, str(self.kick))
         self.assertFalse(b.scene_modified)
@@ -212,7 +235,7 @@ class SaveOver(_DotCase):
             self.settle(b)
             with self.subTest(auto=auto):
                 b._open_scenes_screen()
-                self.tap(b, self.tile(b, 0))
+                self.tap(b, self.tile(b, 1))
                 self.assertEqual(b.scene_store.get("s1").name, expect)
                 self.assertEqual(b.scene_store.get("s1").auto_name, auto)
 

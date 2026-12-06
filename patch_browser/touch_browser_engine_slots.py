@@ -369,7 +369,7 @@ class TouchBrowserEngineSlotsMixin:
 
     def _slot_menu_title(self, engine: str) -> str:
         slot = next((s for s in self._engine_slot_list if s.engine == engine), None)
-        return slot.label.capitalize() if slot else "Slot"
+        return slot.label.title() if slot else "Slot"
 
     def _run_slot_action(self, action_id: str, engine: str) -> None:
         """Release 1's menu row (Rack off): empty B."""

@@ -196,7 +196,7 @@ class ModalTaps(ModalCase):
 
 
 class ModalSlots(ModalCase):
-    """One segment per slot (Surge, Smp A, Smp B), a Layer switch at the end of each row."""
+    """One segment per slot (Surge, A, B), a Layer switch at the end of each row."""
 
     def setUp(self):
         super().setUp()
@@ -230,17 +230,17 @@ class ModalSlots(ModalCase):
         browser = self.open_modal()
         self.assertEqual(self.targets(browser, LUMI_KEY), ["sampler_a", "sampler_b", "surge"])
         texts = self.texts(browser)
-        for label in ("Surge", "Smp A", "Smp B"):
+        for label in ("Surge", "A", "B"):
             self.assertIn(label, texts)
 
     def test_b_is_disabled_while_empty_with_its_own_note(self):
         self.publish(ROW_LUMI)
         browser = self.open_modal()
         self.assertEqual(self.targets(browser, LUMI_KEY), ["sampler_a", "surge"])
-        self.assertIn("Smp B", self.texts(browser), "drawn, but not tappable")
+        self.assertIn("B", self.texts(browser), "drawn, but not tappable")
         self.assertIn(routing.SAMPLER_B_EMPTY_NOTE, self.texts(browser))
         a = self.segment(browser, LUMI_KEY, "sampler_a")
-        pos = (a.right + 6 + a.w // 2, a.centery)  # where the empty Smp B is drawn
+        pos = (a.right + 6 + a.w // 2, a.centery)  # where the empty B is drawn
         self.assertIsNone(browser._midi_routing_modal_hit_at(pos))
 
     def test_with_the_sampler_off_only_surge_is_tappable_and_the_off_note_shows(self):
@@ -362,7 +362,7 @@ class ModalSlots(ModalCase):
 
         with mock.patch.object(browser, "_draw_midi_routing_segment", side_effect=spy):
             browser._draw_midi_routing_modal()
-        self.assertEqual(boxes[:3], [("Surge", True), ("Smp A", True), ("Smp B", False)])
+        self.assertEqual(boxes[:3], [("Surge", True), ("A", True), ("B", False)])
         self.assertEqual({c for _l, c in boxes[3:]}, {None}, "the Layer-off row has no checkboxes")
 
     def test_with_layer_on_taps_tick_and_untick(self):

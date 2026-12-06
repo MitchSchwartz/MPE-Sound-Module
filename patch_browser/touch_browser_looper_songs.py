@@ -25,6 +25,7 @@ from patch_browser.touch_ui_constants import (
 from patch_browser.touch_ui_enums import LeftNavMode, Screen
 from patch_browser.ui_text import ellipsize_text
 
+LOOPER_HINT_H = 20  # the one-line hint row under Back, in the small font
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SOOPER = _REPO_ROOT / "scripts" / "sooperlooper"
 if str(_SOOPER) not in sys.path:
@@ -48,6 +49,8 @@ class TouchBrowserLooperSongsMixin:
         self._looper_save_btn = Rect(0, 0, 0, 0)
         self._looper_load_btn = Rect(0, 0, 0, 0)
         self._looper_back_btn = Rect(0, 0, 0, 0)
+        self._looper_title_pos = (0, 0)
+        self._looper_hint_y = 0
         self._looper_list = ScrollList(Rect(0, 0, 0, 0), row_height=52)
         self._looper_confirm_yes = Rect(0, 0, 0, 0)
         self._looper_confirm_no = Rect(0, 0, 0, 0)
@@ -133,11 +136,14 @@ class TouchBrowserLooperSongsMixin:
         y = pane.y + BROWSE_FILTER_HEADER_H + 8
         btn_h = 44
         gap = 10
-        back_h = 36
+        back_h = 40
         self._looper_back_btn = Rect(0, 0, 0, 0)
         if self._looper_pane_view in ("save_list", "load_list"):
-            self._looper_back_btn = Rect(x, pane.y + 6, 88, back_h)
-            list_y = pane.y + BROWSE_FILTER_HEADER_H + 4
+            # Row 1: Back, then the title to its right. Row 2: the hint. Then the list.
+            self._looper_back_btn = Rect(x, pane.y + 4, 88, back_h)
+            self._looper_title_pos = (self._looper_back_btn.right + 8, self._looper_back_btn.y + 10)
+            self._looper_hint_y = self._looper_back_btn.bottom + 4
+            list_y = self._looper_hint_y + LOOPER_HINT_H + 4
         else:
             list_y = y + (btn_h + gap) * 2 + 8
         self._looper_save_btn = Rect(x, y, w, btn_h)
@@ -171,8 +177,7 @@ class TouchBrowserLooperSongsMixin:
                 )
             title_text = "Save song" if self._looper_pane_view == "save_list" else "Load song"
             title = self.font_sm.render(title_text, True, self.theme.muted)
-            title_x = max(header_x, self._looper_back_btn.right + 8)
-            self.screen.blit(title, (title_x, pane.y + 14))
+            self.screen.blit(title, self._looper_title_pos)
         else:
             title = self.font_sm.render("Looper songs", True, self.theme.muted)
             self.screen.blit(title, (header_x, pane.y + 8))
@@ -193,7 +198,7 @@ class TouchBrowserLooperSongsMixin:
         self._looper_list.draw(self.screen, self.font_md, self.theme)
         hint = "Pick a song to load" if self._looper_pane_view == "load_list" else "Overwrite, or pick New"
         hint_s = self.font_sm.render(hint, True, self.theme.muted)
-        self.screen.blit(hint_s, (header_x, self._looper_list.rect.y - hint_s.get_height() - 4))
+        self.screen.blit(hint_s, (header_x, self._looper_hint_y))
 
     def _draw_looper_action_btn(self, rect: Rect, label: str, *, pressed: bool = False) -> None:
         if rect.w <= 0:

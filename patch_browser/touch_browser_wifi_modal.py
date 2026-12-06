@@ -471,7 +471,7 @@ class TouchBrowserWifiModalMixin:
     def _draw_wifi_password_modal(self) -> None:
         self._draw_modal_backdrop(legacy_alpha=150)
         panel_w = min(560, self.width - 24)
-        panel_h = min(self.height - 16, 430)
+        panel_h = min(self.height - 16, 464)  # six rows of 40 px keys
         panel = Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
         self._draw_modal_shell(panel, border_radius=16)
 
