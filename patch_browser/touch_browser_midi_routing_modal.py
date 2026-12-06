@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import pygame
 
-from patch_browser import engine_slots, midi_routing
+from patch_browser import engine_slots, midi_routing, rack_scenes
 from patch_browser.draw_primitives import draw_toggle_switch
 from patch_browser.geometry import Rect
 from patch_browser.touch_ui_constants import SETTINGS_ROW_GAP, SETTINGS_ROW_H, TAP_MOVE_THRESHOLD_PX
@@ -33,6 +33,7 @@ EMPTY_TEXT = "No MIDI controllers connected"
 HINT_TEXT = "Tap a slot to move a controller. Layer on: tick several."
 LAST_SLOT_TOAST = "A controller always plays at least one slot"
 LAYER_LABEL = "Layer"
+ABSENT_NOTE = "In this scene · not connected"
 KIND_LABELS = {"mpe": "MPE controller", "classic": "Classic keyboard"}
 SEGMENT_LABELS = {
     midi_routing.TARGET_SURGE: "Surge",
@@ -60,6 +61,7 @@ class TouchBrowserMidiRoutingModalMixin:
         self._midi_routing_origin = Screen.BROWSER if from_browser else Screen.SETTINGS
         self._midi_routing_segment_rects: list[tuple[str, str, Rect]] = []
         self._midi_routing_layer_rects: list[tuple[str, Rect]] = []
+        self._midi_routing_absent_rects: list[tuple[str, Rect]] = []
         self._midi_routing_done_rect = None
         self._midi_routing_pending: dict[str, tuple[str, ...]] = {}
         self._midi_routing_selected: dict[str, tuple[str, ...]] = {}
@@ -86,6 +88,16 @@ class TouchBrowserMidiRoutingModalMixin:
         stamp = midi_routing.store_stamp(midi_routing.LIVE_DEVICES_FILE)
         if stamp != getattr(self, "_midi_routing_stamp", None):
             self._load_midi_routing_rows()
+
+    def _midi_routing_absent_keys(self) -> list[str]:
+        """The controllers the loaded scene names that are not connected now, in
+        name order. None without the Rack or a loaded scene."""
+        store = getattr(self, "scene_store", None)
+        scene = store.get(store.current) if store is not None and getattr(self, "rack_home_on", False) else None
+        if scene is None:
+            return []
+        connected = {row["key"] for row in self._midi_routing_rows}
+        return sorted(rack_scenes.named_devices(scene) - connected)
 
     def _midi_routing_targets(self, key: str) -> tuple[str, ...]:
         """What a row plays now: the tap not yet confirmed by the daemon, else
@@ -194,6 +206,7 @@ class TouchBrowserMidiRoutingModalMixin:
         sampler_on = self._midi_routing_sampler_on
         self._midi_routing_selected = {row["key"]: self._midi_routing_targets(row["key"]) for row in rows}
 
+        absent = self._midi_routing_absent_keys()
         panel_w = min(PANEL_W, self.width - 32)
         inner_pad = 24
         inner_w = panel_w - inner_pad * 2
@@ -201,12 +214,15 @@ class TouchBrowserMidiRoutingModalMixin:
         title_h = self.font_md.get_height() + 8
         chrome = inner_pad + title_h + hint_h + 4 + 16 + SETTINGS_ROW_H + inner_pad
         avail = self.height - 24 - chrome
-        row_h = max(ROW_H_MIN, min(ROW_H_MAX, (avail + SETTINGS_ROW_GAP) // max(1, len(rows)) - SETTINGS_ROW_GAP))
+        total = len(rows) + len(absent)
+        row_h = max(ROW_H_MIN, min(ROW_H_MAX, (avail + SETTINGS_ROW_GAP) // max(1, total) - SETTINGS_ROW_GAP))
         max_rows = max(1, (avail + SETTINGS_ROW_GAP) // (row_h + SETTINGS_ROW_GAP))
         shown = rows[:max_rows]
         hidden = len(rows) - len(shown)
-        body_rows = max(1, len(shown))
-        grid_h = body_rows * row_h + (body_rows - 1) * SETTINGS_ROW_GAP + (hint_h if hidden else 0)
+        absent_shown = absent[: max(0, max_rows - len(shown))]
+        absent_hidden = len(absent) - len(absent_shown)
+        body_rows = max(1, len(shown) + len(absent_shown))
+        grid_h = body_rows * row_h + (body_rows - 1) * SETTINGS_ROW_GAP + (hint_h if hidden or absent_hidden else 0)
         panel_h = chrome + grid_h
         panel = Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
         self._draw_modal_shell(panel, border_radius=16)
@@ -228,13 +244,20 @@ class TouchBrowserMidiRoutingModalMixin:
 
         self._midi_routing_segment_rects = []
         self._midi_routing_layer_rects = []
-        if not rows:
+        self._midi_routing_absent_rects = []
+        if not rows and not absent:
             self.screen.blit(self.font_md.render(EMPTY_TEXT, True, self.theme.muted), (inner_x, y + 12))
         for index, row in enumerate(shown):
             rect = Rect(inner_x, y + index * (row_h + SETTINGS_ROW_GAP), inner_w, row_h)
             self._draw_midi_routing_row(rect, row)
-        if hidden:
-            more = f"+{hidden} more connected"
+        for offset, key in enumerate(absent_shown):
+            rect = Rect(inner_x, y + (len(shown) + offset) * (row_h + SETTINGS_ROW_GAP), inner_w, row_h)
+            self._draw_midi_routing_absent_row(rect, key)
+        if hidden or absent_hidden:
+            parts = ([f"+{hidden} more connected"] if hidden else []) + (
+                [f"+{absent_hidden} more in this scene"] if absent_hidden else []
+            )
+            more = " · ".join(parts)
             self.screen.blit(
                 self.font_sm.render(more, True, self.theme.muted),
                 (inner_x, y + body_rows * (row_h + SETTINGS_ROW_GAP)),
@@ -299,6 +322,44 @@ class TouchBrowserMidiRoutingModalMixin:
             border_color=None if layer else self.theme.muted,
         )
 
+    def _draw_midi_routing_absent_row(self, rect: Rect, key: str) -> None:
+        """A controller the loaded scene names that is not connected: greyed, its
+        saved route shown, no hit rect on its segments or Layer switch (editing an
+        absent controller is a later step); a tap on the row says why."""
+        theme = self.theme
+        pygame.draw.rect(self.screen, theme.surface_alt, rect.pygame_rect, border_radius=10)
+        scene = self.scene_store.get(self.scene_store.current)
+        saved = scene.state.routes.get(key, ()) if scene is not None else ()
+        layer = bool(scene.state.multi.get(key)) if scene is not None else False
+        seg_w, seg_h = SEGMENT_W, min(SEGMENT_H, rect.h - 8)
+        seg_y = rect.y + (rect.h - seg_h) // 2
+        targets = midi_routing.TARGETS
+        layer_rect = Rect(rect.right - 6 - LAYER_W, rect.y, LAYER_W, rect.h)
+        seg_x = layer_rect.x - 14 - (seg_w * len(targets) + SEGMENT_GAP * (len(targets) - 1))
+        text_x = rect.x + 14
+        text_w = max(NAME_COL_MIN, seg_x - text_x - 8)
+        name_surf = self.font_md.render(self._fit_midi_routing_text(self.font_md, key, text_w), True, theme.muted)
+        self.screen.blit(name_surf, (text_x, rect.y + 6))
+        note = self._fit_midi_routing_text(self.font_sm, ABSENT_NOTE, text_w)
+        self.screen.blit(self.font_sm.render(note, True, theme.muted), (text_x, rect.y + 6 + name_surf.get_height() + 1))
+        for index, target in enumerate(targets):
+            seg = Rect(seg_x + index * (seg_w + SEGMENT_GAP), seg_y, seg_w, seg_h)
+            self._draw_midi_routing_segment(
+                seg, SEGMENT_LABELS[target], selected=False, enabled=False, pressed=False,
+                checkbox=(target in saved) if layer else None,
+            )
+            if target in saved:
+                pygame.draw.rect(self.screen, theme.muted, seg.pygame_rect, width=2, border_radius=8)
+        label_surf = self.font_sm.render(LAYER_LABEL, True, theme.muted)
+        self.screen.blit(label_surf, (layer_rect.x, layer_rect.centery - label_surf.get_height() // 2))
+        switch = Rect(layer_rect.right - LAYER_SWITCH_W, layer_rect.centery - LAYER_SWITCH_H // 2,
+                      LAYER_SWITCH_W, LAYER_SWITCH_H)
+        draw_toggle_switch(
+            self.screen, switch, on=layer, track_on=theme.muted, track_off=theme.surface,
+            knob_color=theme.surface_alt, border_color=theme.muted,
+        )
+        self._midi_routing_absent_rects.append((key, rect))
+
     def _fit_midi_routing_text(self, font, text: str, max_w: int) -> str:
         if max_w <= 0 or font.size(text)[0] <= max_w:
             return text
@@ -310,6 +371,9 @@ class TouchBrowserMidiRoutingModalMixin:
         done = getattr(self, "_midi_routing_done_rect", None)
         if done is not None and done.contains(*pos):
             return "done"
+        for key, rect in getattr(self, "_midi_routing_absent_rects", []):
+            if rect.contains(*pos):
+                return f"absent:{key}"
         for key, rect in getattr(self, "_midi_routing_layer_rects", []):
             if rect.contains(*pos):
                 return f"layer:{key}"
@@ -333,6 +397,8 @@ class TouchBrowserMidiRoutingModalMixin:
         self._clear_modal_pointer()
         if hit == "done":
             self._close_midi_routing_modal()
+        elif hit.startswith("absent:"):
+            self._toast(f"{hit.removeprefix('absent:')} is in this scene but not connected", 2.5)
         elif hit.startswith("layer:"):
             self._toggle_midi_layer(hit.removeprefix("layer:"))
         elif hit.startswith("route:"):
