@@ -94,6 +94,24 @@ class AccentTones(unittest.TestCase):
                 self.assertEqual(light, sorted(light))  # each later slot a step lighter
         self.assertEqual(ui_theme.slot_accent((1, 2, 3), 7), ui_theme.slot_accent((1, 2, 3), 2))
 
+    def test_the_trio_centres_the_accent_with_one_hue_step_either_side(self):
+        # Mitch 2026-12-06: lightness steps were too close to tell apart on the
+        # panel; the default puts the accent in the middle, neighbours in hue.
+        self.assertEqual(ui_theme.SLOT_ACCENT_SPREAD, "trio")
+        for accent in (ui_theme.DEFAULT_ACCENT_RGB, (78, 205, 196), (255, 159, 67)):
+            shades = [ui_theme.slot_accent(accent, i) for i in range(3)]
+            self.assertEqual(shades[1], accent)
+            self.assertEqual(len(set(shades)), 3, accent)
+            l1, c1, h1 = ui_theme._rgb_to_oklch(accent)
+            for i, side in ((0, -1), (2, 1)):
+                l, c, h = ui_theme._rgb_to_oklch(shades[i])
+                self.assertAlmostEqual(l, l1, delta=0.02)
+                dh = ((h - h1 + 180) % 360) - 180
+                self.assertAlmostEqual(dh, side * ui_theme.SLOT_ACCENT_TRIO_DEG, delta=3.0, msg=(accent, i))
+        purple = [ui_theme.slot_accent(ui_theme.DEFAULT_ACCENT_RGB, i) for i in range(3)]
+        self.assertGreater(purple[0][2], purple[0][0])  # slot 1 leans blue
+        self.assertGreater(purple[2][0], purple[1][0])  # slot 3 leans pink
+
     def test_slot_shades_keep_their_colour_and_wide_spreads_further(self):
         accent = ui_theme.DEFAULT_ACCENT_RGB
         _l0, chroma0, _h0 = ui_theme._rgb_to_oklch(accent)
@@ -195,7 +213,7 @@ class SoftOnTheRack(_FadersCase):
             got.setdefault(ch.engine, set()).add(b._channel_accent(ch))
         for engine, shades in got.items():
             self.assertEqual(shades, {want[engine]}, engine)
-        self.assertEqual(want["surge"], accent)  # slot 1 is the accent itself
+        self.assertEqual(want["sampler"], accent)  # the middle slot is the accent itself
         self.assertTrue(set(want[e] for e in engines) <= set(cap_args))
 
     def test_every_rack_fader_is_filled_capped_and_read_in_a_well_with_no_ticks(self):

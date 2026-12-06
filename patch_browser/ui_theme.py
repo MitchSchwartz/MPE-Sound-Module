@@ -222,7 +222,13 @@ SLOT_ACCENT_SPREADS = {
     "medium": (0.09, 4.0),
     "wide": (0.15, 8.0),
 }
-SLOT_ACCENT_SPREAD = "medium"
+SLOT_ACCENT_SPREAD = "trio"
+#: "trio" (Mitch, 2026-12-06: the medium steps were too close to tell apart
+#: on the panel): the accent sits on the middle slot and the outer two step
+#: this many degrees of hue either side of it (slot 1 toward blue on purple,
+#: slot 3 toward pink), at the same OKLCH lightness and
+#: chroma, so the three read as neighbours of one colour.
+SLOT_ACCENT_TRIO_DEG = 25.0
 
 
 def _srgb_to_linear(c: float) -> float:
@@ -278,12 +284,18 @@ def _oklch_to_rgb(big_l: float, chroma: float, hue: float) -> RGB:
 
 @lru_cache(maxsize=32)
 def slot_accent(accent: RGB, index: int, spread: str | None = None) -> RGB:
-    """Slot `index`'s accent (0 = the first slot, the accent unchanged; each
-    later slot a step lighter in OKLCH, chroma kept, hue drifting a little). A
+    """Slot `index`'s accent (0..2). "trio" (the default): the middle slot is
+    the accent and the outer two one hue step either side; the lightness
+    spreads: slot 0 the accent, each later slot a step lighter in OKLCH. A
     function of the index alone, so a slot keeps its shade in 1-, 2- and
     3-slot layouts, for any accent colour."""
     index = max(0, min(2, index))
     accent = tuple(accent)  # type: ignore[assignment]
+    if (spread or SLOT_ACCENT_SPREAD) == "trio":
+        if index == 1:
+            return accent  # type: ignore[return-value]
+        big_l, chroma, hue = _rgb_to_oklch(accent)
+        return _oklch_to_rgb(big_l, chroma, (hue + SLOT_ACCENT_TRIO_DEG * (index - 1)) % 360)
     if index == 0:
         return accent  # type: ignore[return-value]
     step, drift = SLOT_ACCENT_SPREADS.get(spread or SLOT_ACCENT_SPREAD, SLOT_ACCENT_SPREADS["medium"])
