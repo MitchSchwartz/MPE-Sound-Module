@@ -34,6 +34,15 @@ class MixerChannel:
         faders share a channel id and must never be taken for one another."""
         return (self.engine, self.channel_id)
 
+    @property
+    def press_rect(self) -> Rect:
+        """Where a finger-down takes the fader: the track (the thumb travels
+        inside it) down to where the value line starts, across the column's
+        width. The value and name lines under the track are text: a tap on
+        them must not set the level from below the track (its minimum)."""
+        column, track = self.column_rect, self.track_rect
+        return Rect(column.x, track.y, column.w, track.h + FADER_VALUE_DY)
+
 
 def channel_slot(channel) -> str | None:
     """The slot a channel belongs to (a Rack fader's), or None for the Patch

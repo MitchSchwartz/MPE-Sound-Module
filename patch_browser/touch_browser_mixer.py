@@ -152,7 +152,7 @@ class TouchBrowserMixerMixin:
 
     def _mixer_channel_at(self, pos: tuple[int, int]) -> MixerChannel | None:
         for channel in self._live_mixer_channels():
-            if channel.column_rect.contains(*pos):
+            if channel.press_rect.contains(*pos):  # the track, not the text under it
                 return channel
         return None
 
