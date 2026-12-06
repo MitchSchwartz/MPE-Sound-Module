@@ -51,6 +51,21 @@ def iter_hold_osc_paths() -> list[tuple[str, str, str]]:
     return out
 
 
+def patch_file_signature(patch_path: str | os.PathLike | None) -> list[int] | None:
+    """(mtime_ns, size) of the patch file, or None when it cannot be read.
+
+    A baseline is the patch as it is on disk, so it is captured once per
+    version of the file: the signature recorded with it says which version.
+    """
+    if not patch_path:
+        return None
+    try:
+        st = os.stat(patch_path)
+    except (OSError, TypeError, ValueError):
+        return None
+    return [int(st.st_mtime_ns), int(st.st_size)]
+
+
 def empty_baseline() -> dict[str, dict[str, float]]:
     return {scene: {stage: 0.0 for stage in AEG_HOLD_STAGES} for scene in AEG_HOLD_SCENES}
 
@@ -142,7 +157,11 @@ class PatchHoldStore(SidecarKeyMixin):
         *,
         patch_path: str | None = None,
         stable_key: str | None = None,
+        source: list[int] | None = None,
     ) -> None:
+        """Record the patch's envelope as loaded from disk. ``source`` is the
+        file's `patch_file_signature`, so a later load can tell whether the
+        file changed since (and only then capture again)."""
         key = self._storage_key(
             patch_name, patch_path=patch_path, stable_key=stable_key
         )
@@ -154,6 +173,52 @@ class PatchHoldStore(SidecarKeyMixin):
             scene: {stage: float(baseline[scene][stage]) for stage in AEG_HOLD_STAGES}
             for scene in AEG_HOLD_SCENES
         }
+        if source is not None:
+            entry["baseline_source"] = [int(v) for v in source]
+        else:
+            entry.pop("baseline_source", None)
+        if matched and matched != key:
+            self._data.pop(matched, None)
+        self._data[key] = entry
+        self.save()
+
+    def get_baseline_source(
+        self,
+        patch_name: str,
+        *,
+        patch_path: str | None = None,
+        stable_key: str | None = None,
+    ) -> list[int] | None:
+        """The file signature the stored baseline was captured from; None for
+        a baseline from before signatures were kept."""
+        entry = self.get_entry(
+            patch_name, patch_path=patch_path, stable_key=stable_key
+        )
+        raw = (entry or {}).get("baseline_source")
+        if isinstance(raw, list) and len(raw) == 2 and all(isinstance(v, int) for v in raw):
+            return [int(v) for v in raw]
+        return None
+
+    def set_baseline_source(
+        self,
+        patch_name: str,
+        source: list[int],
+        *,
+        patch_path: str | None = None,
+        stable_key: str | None = None,
+    ) -> None:
+        """Adopt ``source`` for the stored baseline without capturing again
+        (a baseline kept from before signatures were recorded)."""
+        key = self._storage_key(
+            patch_name, patch_path=patch_path, stable_key=stable_key
+        )
+        entry, matched = self._lookup(
+            patch_name, patch_path=patch_path, stable_key=stable_key
+        )
+        if not entry or "baseline" not in entry:
+            return
+        entry = dict(entry)
+        entry["baseline_source"] = [int(v) for v in source]
         if matched and matched != key:
             self._data.pop(matched, None)
         self._data[key] = entry
