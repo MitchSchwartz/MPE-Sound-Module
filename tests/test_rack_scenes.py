@@ -92,6 +92,35 @@ class Store(_FileCase):
         self.assertIsNone(store.current, "the current scene was the bad one")
         self.assertEqual(store.next_use, 5, "the counter never reuses a value")
 
+    def test_a_skipped_scene_keeps_the_whole_file_aside_before_the_next_save(self):
+        """One scene that does not parse is skipped, but the store stays
+        writable: the next save (a tap, a rename) would drop it for good. The
+        whole file is copied aside first, as for a corrupt file."""
+        good = rs.scene_to_dict(scene(id="s1", name="Good", used=1))
+        bad = dict(good, id="s2", name="   ")  # one field off
+        dup = dict(good, name="Twin")  # a second s1: also dropped on save
+        for label, entries in (("does not parse", [good, bad]), ("duplicate id", [good, dup])):
+            with self.subTest(label):
+                for old in self.path.parent.iterdir():
+                    old.unlink()
+                self.path.write_text(json.dumps({"version": 1, "current": None, "next_use": 3,
+                                                 "scenes": entries}))
+                before = self.path.read_bytes()
+                with mock.patch("builtins.print") as printed:
+                    store = rs.load_store(self.path)
+                self.assertFalse(store.read_only, "still writable")
+                self.assertEqual([s.id for s in store.scenes], ["s1"])
+                rs.save_store(store, self.path)
+                aside = [p for p in self.path.parent.iterdir() if p.name.startswith("scenes.json.corrupt-")]
+                self.assertEqual(len(aside), 1, "the whole file kept aside")
+                self.assertEqual(aside[0].read_bytes(), before)
+                self.assertTrue(any("Warning" in str(c) for c in printed.call_args_list), "a warning is logged")
+
+    def test_a_clean_file_is_not_set_aside(self):
+        self.path.write_text(json.dumps({"version": 1, "scenes": [rs.scene_to_dict(scene())]}))
+        rs.load_store(self.path)
+        self.assertEqual([p.name for p in self.path.parent.iterdir()], ["scenes.json"])
+
     def test_the_file_is_written_atomically(self):
         with mock.patch("patch_browser.rack_scenes.atomic_write_json") as write:
             rs.save_store(rs.SceneStore(), self.path)

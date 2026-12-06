@@ -314,9 +314,10 @@ class StoreReadOnly(OSError):
     """`save_store` on a store loaded read-only: the file is never written over."""
 
 
-def _set_aside(path: Path) -> bool:
+def _set_aside(path: Path, why: str = "was corrupt") -> bool:
     """Copy a corrupt scenes file to `<file>.corrupt-<timestamp>`, so the empty
-    store that replaces it loses nothing. False when the copy failed."""
+    store that replaces it (or the next save, which drops the scenes that did
+    not load) loses nothing. False when the copy failed."""
     aside = path.with_name(f"{path.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
     n = 2
     while aside.exists():
@@ -327,7 +328,7 @@ def _set_aside(path: Path) -> bool:
     except OSError as exc:
         print(f"Warning: could not set aside the corrupt Rack scenes file {path}: {exc}")
         return False
-    print(f"Warning: the Rack scenes file {path} was corrupt; kept as {aside}")
+    print(f"Warning: the Rack scenes file {path} {why}; kept as {aside}")
     return True
 
 
@@ -336,7 +337,10 @@ def load_store(path: Path | None = None) -> SceneStore:
     one is copied aside first (`<file>.corrupt-<timestamp>`), then the store
     starts empty. A newer version (or a file that cannot be read) is loaded
     read-only: its scenes that parse are listed, and saving is refused, so it
-    is never written over. One bad scene is skipped, the others kept."""
+    is never written over. One bad scene (or a second one with the same id) is
+    skipped, the others kept; the next save would drop it, so the whole file is
+    copied aside first and the store stays writable (read-only only if that
+    copy fails)."""
     path = path or scenes_path()
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -354,13 +358,19 @@ def load_store(path: Path | None = None) -> SceneStore:
     if read_only:
         print(f"Warning: Rack scenes {path} is version {version!r}, not {VERSION}: read-only")
     scenes: list[RackScene] = []
+    skipped = 0
     for item in raw.get("scenes", []):
         try:
             scene = scene_from_dict(item)
         except ValueError:
+            skipped += 1
             continue
         if all(s.id != scene.id for s in scenes):
             scenes.append(scene)
+        else:
+            skipped += 1
+    if skipped and not read_only:
+        read_only = not _set_aside(path, f"had {skipped} scene(s) that could not be loaded")
     current = raw.get("current")
     current = current if isinstance(current, str) and any(s.id == current for s in scenes) else None
     next_use = _int_or_none(raw.get("next_use")) or 1
