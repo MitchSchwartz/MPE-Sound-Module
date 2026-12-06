@@ -898,8 +898,16 @@ def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool,
         set_choice(path, preset=preset, slot=slot)
     except OSError:
         return False, "Could not save the SoundFont choice"
-    if not running and not _change_fonts():
-        return False, "Could not restart the sampler"
+    if not running:
+        if not _change_fonts():
+            return False, "Could not restart the sampler"
+    elif marker_offsets() is not None and held_differs():
+        # The slot moved to a font the engine already holds (the other slot's):
+        # a program change, but its old font may now be wanted by no slot. The
+        # swap unloads it and touches nothing else (C20). Only a swap: if the
+        # command channel is not there the font stays resident, which costs
+        # memory, never a restart that would cut both slots.
+        _request_swap()
     return True, None
 
 

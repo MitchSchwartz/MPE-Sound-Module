@@ -345,5 +345,49 @@ class OneFontTwoSpellings(Base):
         self.assertFalse(es.font_ready(self.font_b, 0.0, self.marker))
 
 
+class AMoveToALoadedFontUnloadsTheOldOne(unittest.TestCase):
+    """C20: a slot moving to a font the engine already holds leaves its old font
+    resident unless it is unloaded; the runtime swap does that when no slot
+    needs it any more, and never for a plain preset change."""
+
+    def setUp(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from tests.test_sampler_slots import FONT_A
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.fa = make_sf2(self.dir / "a.sf2", FONT_A)
+        self.fb = make_sf2(self.dir / "b.sf2", FONT_B)
+        self.marker = self.dir / "ready"
+        for patcher in (mock.patch.object(es, "CHOICE_FILE", self.dir / "ca"),
+                        mock.patch.object(es, "CHOICE_FILE_B", self.dir / "cb"),
+                        mock.patch.dict(os.environ, {"MPE_SAMPLER_READY_FILE": str(self.marker)})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.swap = mock.patch.object(es, "_request_swap", return_value=True).start()
+        self.restart = mock.patch.object(es, "restart_sampler", return_value=True).start()
+        self.addCleanup(mock.patch.stopall)
+        es.set_choice(self.fa, preset=es.Preset(0, 0, "x"))
+        es.set_choice(self.fb, preset=es.Preset(0, 0, "x"), slot=es.SLOT_B)
+
+    def test_b_taking_as_font_asks_the_swap_to_unload_bs_old_font(self):
+        self.marker.write_text(f"{self.fa}\n{self.fb}\t4096\n")
+        self.assertEqual(es.select_preset(self.fa, es.Preset(0, 24, "x"), sampler_off=False, slot=es.SLOT_B),
+                         (True, None))
+        self.swap.assert_called_once()
+        self.restart.assert_not_called()
+
+    def test_a_preset_change_on_a_loaded_font_asks_for_nothing(self):
+        self.marker.write_text(f"{self.fa}\n{self.fb}\t4096\n")
+        es.select_preset(self.fb, es.Preset(8, 24, "x"), sampler_off=False, slot=es.SLOT_B)
+        self.swap.assert_not_called()
+        self.restart.assert_not_called()
+
+    def test_with_no_marker_nothing_is_restarted_for_it(self):
+        es.select_preset(self.fb, es.Preset(8, 24, "x"), sampler_off=False, slot=es.SLOT_B)
+        self.swap.assert_not_called()
+        self.restart.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
