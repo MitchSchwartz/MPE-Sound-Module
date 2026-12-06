@@ -79,7 +79,7 @@ _classify() {
             KIND=synced NAME="${1#.}" ;;
         ".local/share/Surge XT")
             KIND=synced NAME=SurgeXTUserDefaults.xml LIVE="$1/SurgeXTUserDefaults.xml" ;;
-        .patch_browser_device_volume.json|.patch_browser_brightness.json|.patch_browser_midi_routing.json|.patch_browser_sampler_soundfont|.patch_browser_sampler_b_soundfont|.patch_browser_engines_off)
+        .patch_browser_device_volume.json|.patch_browser_brightness.json|.patch_browser_midi_routing.json|.patch_browser_sampler_soundfont|.patch_browser_sampler_b_soundfont|.patch_browser_engines_off|.patch_browser_scenes.json)
             KIND=device NAME="${1#.}" ;;
         /etc/mpe/mpe.env)
             KIND=device NAME=mpe.env ;;
@@ -100,6 +100,7 @@ _live_override() {
         .patch_browser_sampler_preset_fx.json) v="${MPE_SAMPLER_PRESET_FX_FILE:-}" ;;
         .patch_browser_sampler_preset_hold.json) v="${MPE_SAMPLER_PRESET_HOLD_FILE:-}" ;;
         .patch_browser_sampler_preset_norm.json) v="${MPE_SAMPLER_PRESET_NORM_FILE:-}" ;;
+        .patch_browser_scenes.json) v="${MPE_SCENES_FILE:-}" ;;
     esac
     [ -n "$v" ] && printf '%s' "${v/#\~/$HOME}"
     return 0
