@@ -340,6 +340,58 @@ class RowsInTheBrowser(ProviderCase):
         self.assertFalse(hasattr(b.providers["surge"], "row_hold"))
 
 
+class OneFontTwoSpellings(Fixtures):
+    """The library reaches fonts through linked roots, and the ready marker may
+    spell a font differently from the path being judged. One file is one font
+    to the guard, as it is to the engine (`engine_slots.font_key`): already
+    loaded, counted once, never twice."""
+
+    def font(self, name, mb):
+        return sized(make_sf2(self.dir / name, [(0, 0, "P")]), mb / fm.SF2_FACTOR)
+
+    def link(self, target, name):
+        import os
+        path = self.dir / name
+        os.symlink(target, path)
+        return path
+
+    def guard(self, available_mb, loaded=()):
+        return fm.MemoryGuard(available=lambda: available_mb * MB, loaded_fonts=lambda: loaded)
+
+    def test_a_font_loaded_under_another_spelling_is_already_loaded(self):
+        font = self.font("a.sf2", 3000)
+        linked = self.link(font, "linked.sf2")
+        self.assertIsNone(self.guard(100, loaded=[str(font)]).hold_reason(linked, None))
+        self.assertIsNone(self.guard(100, loaded=[str(linked)]).hold_reason(font, None))
+
+    def test_the_other_slot_on_a_link_to_the_same_file_is_loaded_once(self):
+        font = self.font("a.sf2", 1000)
+        linked = self.link(font, "linked.sf2")
+        self.assertIsNone(self.guard(2000).hold_reason(font, linked))  # budget 1600
+
+    def test_a_held_font_listed_under_two_spellings_gives_back_its_memory_once(self):
+        held, new = self.font("held.sf2", 900), self.font("new.sf2", 900)
+        linked = self.link(held, "linked.sf2")
+        # 100 free + 900 held - 400 reserve = 600: the new font does not fit.
+        self.assertEqual(self.guard(100, loaded=[held, linked]).hold_reason(new, None), fm.TOO_LARGE)
+
+    def test_fit_and_margin_count_one_file_once_whatever_its_spelling(self):
+        font = self.font("a.sf2", 600)
+        linked = self.link(font, "linked.sf2")
+        self.assertEqual(fm.fit([font, linked], free=400 * MB, held=[str(linked)]), (None, None),
+                         "the font plays now: nothing arrives")
+        self.assertEqual(fm.margin([font, linked], free=1100 * MB),
+                         1100 * MB - fm.RESERVE_BYTES - fm.estimate_bytes(font))
+        self.assertEqual(fm.margin([font], free=1100 * MB, held=[font, linked]),
+                         1100 * MB - fm.RESERVE_BYTES, "held once, needed once")
+
+    def test_the_same_spelling_is_judged_as_before(self):
+        font, other = self.font("a.sf2", 1000), self.font("b.sf2", 700)
+        self.assertEqual(self.guard(2000).hold_reason(font, other), fm.OVER_MEMORY)
+        self.assertIsNone(self.guard(100, loaded=[font]).hold_reason(font, None))
+        self.assertEqual(fm.fit([font, other], free=1000 * MB, held=[font]), (fm.OVER_MEMORY, other))
+
+
 class SceneFit(Fixtures):
     """A scene's fonts judged together (`fit`, `margin`), against the release 1
     table: Salamander C5 (sf2, 613 MB loaded) and MuseScore General (498 MB)."""

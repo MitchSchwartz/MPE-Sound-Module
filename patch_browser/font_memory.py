@@ -16,6 +16,11 @@ what the fonts it holds now use (a restart frees them), less a reserve for
 everything else. A font is refused when it does not fit beside the font the
 other Sampler slot keeps (`OVER_MEMORY`), or does not fit at all (`TOO_LARGE`).
 
+One file is one font, however it is spelled: the library reaches fonts through
+linked roots and the ready marker may list a font under another path, so fonts
+are compared and counted once by `engine_slots.font_key` (the resolved path),
+as the engine counts them.
+
 Estimates are cached per (path, mtime, size). An sf2 costs a stat; an sf3 is
 parsed once on a daemon thread, and counts as unknown (never refused) until it
 has been. Nothing here starts a process.
@@ -27,6 +32,8 @@ import struct
 import threading
 import time
 from pathlib import Path
+
+from patch_browser.engine_slots import font_key
 
 MB = 1024 * 1024
 #: Left for the OS, the UI, Surge and the looper.
@@ -212,18 +219,25 @@ def verdict(font: int, other: int, budget: int) -> str | None:
     return None
 
 
+def _each_file_once(fonts) -> list[Path]:
+    """The fonts with each file once (by `font_key`), in order, each under the
+    first spelling given."""
+    seen: set[str] = set()
+    unique: list[Path] = []
+    for font in fonts:
+        key = font_key(font)
+        if key not in seen:
+            seen.add(key)
+            unique.append(Path(font))
+    return unique
+
+
 def _need(fonts, held, wait: bool):
     """(the fonts each once, what they need in all, what the held fonts give
     back), or None when any estimate is unknown (an sf3 still being parsed, or a
     file that cannot be stat'ed): unknown is never refused, as the guard's rule."""
-    unique: list[Path] = []
-    for font in fonts:
-        if not any(Path(font) == have for have in unique):
-            unique.append(Path(font))
-    held_paths: list[Path] = []
-    for font in held:
-        if not any(Path(font) == have for have in held_paths):
-            held_paths.append(Path(font))
+    unique = _each_file_once(fonts)
+    held_paths = _each_file_once(held)
     sizes: dict[Path, int] = {}
     for font in unique:
         size = estimate_bytes(font, wait=wait)
@@ -253,7 +267,8 @@ def fit(fonts, *, free: int | None, held=(), wait: bool = False) -> tuple[str | 
     if need is None:
         return None, None
     unique, sizes, held_bytes, held_paths = need
-    arriving = [font for font in unique if font not in held_paths]
+    held_keys = {font_key(p) for p in held_paths}
+    arriving = [font for font in unique if font_key(font) not in held_keys]
     if not arriving:
         return None, None
     # The refusal names the largest font not loaded yet, and its reason is
@@ -299,6 +314,7 @@ class MemoryGuard:
         self._read_at = -1e9
         self._free: int | None = None
         self._loaded: list[Path] = []
+        self._loaded_keys: set[str] = set()
 
     def _state(self) -> tuple[int | None, list[Path]]:
         """Free memory and the fonts the engine holds, read together at most
@@ -307,7 +323,8 @@ class MemoryGuard:
         if now - self._read_at >= MEMINFO_MAX_AGE_S:
             self._read_at = now
             self._free = self._available()
-            self._loaded = [Path(p) for p in self._loaded_fonts()]
+            self._loaded = _each_file_once(self._loaded_fonts())
+            self._loaded_keys = {font_key(p) for p in self._loaded}
         return self._free, self._loaded
 
     def hold_reason(self, font: Path, other: Path | None) -> str | None:
@@ -315,13 +332,14 @@ class MemoryGuard:
         (None for no font); None when it fits, or when it is already loaded
         (a pick is then instant and needs no memory), or when nothing is known."""
         free, loaded = self._state()
-        if Path(font) in loaded:
+        key = font_key(font)
+        if key in self._loaded_keys:
             return None
         wanted = estimate_bytes(font, wait=False)
         if free is None or wanted is None:
             return None
         held = sum(estimate_bytes(p, wait=False) or 0 for p in loaded)
         beside = 0
-        if other is not None and Path(other) != Path(font):
+        if other is not None and font_key(other) != key:
             beside = estimate_bytes(other, wait=False) or 0
         return verdict(wanted, beside, budget_bytes(free, held))
