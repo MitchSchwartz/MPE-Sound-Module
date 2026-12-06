@@ -328,5 +328,68 @@ class RowsInTheBrowser(ProviderCase):
         self.assertFalse(hasattr(b.providers["surge"], "row_hold"))
 
 
+class SceneFit(Fixtures):
+    """A scene's fonts judged together (`fit`, `margin`), against the release 1
+    table: Salamander C5 (sf2, 613 MB loaded) and MuseScore General (498 MB)."""
+
+    def setUp(self):
+        super().setUp()
+        # Salamander's estimate is its measured RSS; MuseScore's is the sf3
+        # fallback of its 84 MB file (6 x), within 5% of the 498 MB measured.
+        self.salamander = sized(make_sf2(self.dir / "Salamander.sf2", [(0, 0, "P")]), 613 / fm.SF2_FACTOR)
+        self.musescore = self.dir / "MuseScore.sf3"
+        self.musescore.write_bytes(b"x")
+        sized(self.musescore, 498 / fm.SF3_FALLBACK_FACTOR)
+        self.pair = [self.salamander, self.musescore]
+        for font in self.pair:
+            fm.estimate_bytes(font)  # parsed, as opening the list warms them
+
+    def test_the_pair_with_1_2_gb_free_and_nothing_held_is_refused_naming_salamander(self):
+        reason, font = fm.fit(self.pair, free=1200 * MB, held=())
+        self.assertEqual(reason, fm.OVER_MEMORY)
+        self.assertEqual(font, self.salamander)
+
+    def test_the_same_pair_with_both_held_fits(self):
+        self.assertEqual(fm.fit(self.pair, free=1200 * MB, held=self.pair), (None, None))
+
+    def test_one_font_loaded_and_the_other_not_is_still_judged(self):
+        # hold_reason passes a font that is loaded without looking at the other:
+        guard = fm.MemoryGuard(available=lambda: 1200 * MB, loaded_fonts=lambda: [self.salamander])
+        self.assertIsNone(guard.hold_reason(self.salamander, self.musescore))
+        reason, font = fm.fit(self.pair, free=600 * MB, held=[self.salamander])
+        self.assertEqual(reason, fm.OVER_MEMORY)
+        self.assertEqual(font, self.musescore, "the font not loaded yet is the one named")
+
+    def test_one_font_too_large_on_its_own(self):
+        self.assertEqual(fm.fit([self.salamander], free=900 * MB), (fm.TOO_LARGE, self.salamander))
+
+    def test_the_same_file_in_both_slots_counts_once(self):
+        self.assertEqual(fm.fit([self.salamander, self.salamander], free=1100 * MB), (None, None))
+        self.assertEqual(fm.margin([self.salamander, self.salamander], free=1100 * MB),
+                         1100 * MB - fm.RESERVE_BYTES - fm.estimate_bytes(self.salamander))
+
+    def test_a_pair_200_mb_under_the_budget_warns_and_400_mb_under_does_not(self):
+        need = sum(fm.estimate_bytes(f) for f in self.pair)
+        for under, warns in ((200 * MB, True), (400 * MB, False)):
+            free = need + fm.RESERVE_BYTES + under
+            with self.subTest(under=under // MB):
+                headroom = fm.margin(self.pair, free=free)
+                self.assertEqual(headroom, under)
+                self.assertEqual(fm.close_to_limit(headroom), warns)
+                self.assertEqual(fm.fit(self.pair, free=free), (None, None), "a warning is not a refusal")
+        self.assertEqual(fm.WARN_MARGIN_BYTES, 300 * MB)
+
+    def test_an_sf3_not_parsed_yet_is_unknown_never_refused_nor_warned(self):
+        fresh = make_sf3(self.dir / "fresh.sf3", [("vorbis", 1000)])
+        self.assertEqual(fm.fit([self.salamander, fresh], free=10 * MB, wait=False), (None, None))
+        other = make_sf3(self.dir / "other.sf3", [("vorbis", 1000)])
+        self.assertIsNone(fm.margin([self.salamander, other], free=10 * MB, wait=False))
+        self.assertFalse(fm.close_to_limit(None))
+
+    def test_unknown_free_memory_refuses_nothing(self):
+        self.assertEqual(fm.fit(self.pair, free=None), (None, None))
+        self.assertIsNone(fm.margin(self.pair, free=None))
+
+
 if __name__ == "__main__":
     unittest.main()
