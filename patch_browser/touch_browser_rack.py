@@ -18,7 +18,7 @@ from patch_browser.mixer import MixerChannel
 from patch_browser.mixer_controls import SlotView
 from patch_browser.rack_home import (
     CARD_PAD,
-    EXPANDED_HEADER_H,
+    CARD_HEADER_H,
     RackCard,
     RackExpanded,
     RackStrip,
@@ -85,22 +85,24 @@ class TouchBrowserRackMixin:
         engines = [e for e in self._rack_slots.engines if e in by_engine]
         if self.rack_expanded not in engines:
             self.rack_expanded = None
-        header_h = 8 + self.font_xs.get_height() + self.font_md.get_height() + self.font_xs.get_height() + 8
+        # A strip has no icons, so its header stays the label, the name and the
+        # font line; a card's is two rows (`rack_home.CARD_HEADER_H`).
+        strip_h = 8 + self.font_xs.get_height() + self.font_md.get_height() + self.font_xs.get_height() + 8
         self.rack_strips, self.rack_expanded_card = {}, None
         if self.rack_expanded is not None:
-            self._layout_rack_expanded(engines, header_h)
+            self._layout_rack_expanded(engines, strip_h)
             return
         cards, plus = rack_columns(
             self._rack_content_rect(), len(engines), self._rack_slots.add is not None
         )
         self.rack_plus_rect = plus if plus is not None else Rect(0, 0, 0, 0)
         self.rack_cards = {
-            engine: card_parts(engine, rect, header_h, menu=engine in slots.SAMPLER_ENGINES)
+            engine: card_parts(engine, rect, CARD_HEADER_H, menu=engine in slots.SAMPLER_ENGINES)
             for engine, rect in zip(engines, cards)
         }
         self._layout_rack_faders()
 
-    def _layout_rack_expanded(self, engines: list[str], header_h: int) -> None:
+    def _layout_rack_expanded(self, engines: list[str], strip_h: int) -> None:
         """One slot open: the others are strips with their Norm, the "+" column
         is hidden, and the open card holds today's fader pane, laid out by the
         Patch screen's own `_layout_detail_panel` with `main_rect` set to the card."""
@@ -108,7 +110,7 @@ class TouchBrowserRackMixin:
         rects = expanded_columns(self._rack_content_rect(), engines, expanded)
         self.rack_plus_rect = Rect(0, 0, 0, 0)
         self.rack_cards = {}
-        self.rack_strips = {e: strip_parts(e, r, header_h) for e, r in rects.items() if e != expanded}
+        self.rack_strips = {e: strip_parts(e, r, strip_h) for e, r in rects.items() if e != expanded}
         card = expanded_parts(expanded, rects[expanded], menu=expanded in slots.SAMPLER_ENGINES)
         self.rack_expanded_card = card
         self.main_rect = card.panel_rect
@@ -293,12 +295,13 @@ class TouchBrowserRackMixin:
     def _rack_name_hit(self, pos: tuple[int, int]) -> str | None:
         """The engine whose name block is under `pos` (the long-press target):
         a card's, the open card's header, or a strip's."""
-        blocks = {e: c.name_rect for e, c in self.rack_cards.items()}
-        blocks.update({e: s.name_rect for e, s in self.rack_strips.items()})
+        blocks: dict[str, list[Rect]] = {e: [c.name_rect, c.label_rect] for e, c in self.rack_cards.items()}
+        blocks.update({e: [s.name_rect] for e, s in self.rack_strips.items()})
         if self.rack_expanded_card is not None:
-            blocks[self.rack_expanded_card.engine] = self.rack_expanded_card.name_rect
-        for engine, rect in blocks.items():
-            if rect.contains(*pos):
+            card = self.rack_expanded_card
+            blocks[card.engine] = [card.name_rect, card.label_rect]
+        for engine, rects in blocks.items():
+            if any(r.contains(*pos) for r in rects):
                 return engine
         return None
 
@@ -339,17 +342,27 @@ class TouchBrowserRackMixin:
 
     def _draw_rack_expanded(self, card: RackExpanded, slot: slots.Slot) -> None:
         pygame.draw.rect(self.screen, expanded_fill(self.theme.bg), card.rect.pygame_rect, border_radius=10)
-        x, inner_w = card.rect.x + CARD_PAD + 2, max(1, card.name_rect.w - CARD_PAD * 2)
-        self.screen.blit(self.font_xs.render(slot.label, True, self.theme.muted), (x, card.rect.y + 6))
-        name = ellipsize_text(self.font_md, slot.title, inner_w)
-        self.screen.blit(
-            self.font_md.render(name, True, self.theme.text), (x, card.rect.y + 6 + self.font_xs.get_height())
-        )
+        self._draw_card_header(card.label_rect, card.name_rect, slot)
         self._draw_patch_control(card.patch_rect, card.engine)
         if card.menu_rect.w > 0:
             self._draw_unload_button(card.menu_rect)
         self._draw_expand_icon(card.collapse_rect, collapse=True)
         self._draw_main_detail()  # today's fader pane, in the card's panel rect
+
+    def _draw_card_header(self, label_rect: Rect, name_rect: Rect, slot: slots.Slot) -> None:
+        """A card's two header rows: the small "SLOT · font or category" line in
+        the top row (the font part is cut to fit, never the slot label), and the
+        patch name across the full width of the row under it."""
+        ctl = slot.controllers
+        detail = slot.subtitle[: len(slot.subtitle) - len(ctl)].rstrip(" ·") if ctl else slot.subtitle
+        lead = f"{slot.label} · " if detail else slot.label
+        room = max(1, label_rect.w - 2 - self.font_xs.size(lead)[0])
+        line = lead + (ellipsize_text(self.font_xs, detail, room) if detail else "")
+        surf = self.font_xs.render(line, True, self.theme.muted)
+        self.screen.blit(surf, (label_rect.x + 2, label_rect.centery - surf.get_height() // 2))
+        name = ellipsize_text(self.font_md, slot.title, max(1, name_rect.w - 2))
+        surf = self.font_md.render(name, True, self.theme.text)
+        self.screen.blit(surf, (name_rect.x + 2, name_rect.centery - surf.get_height() // 2))
 
     def _draw_expand_icon(self, rect: Rect, *, collapse: bool) -> None:
         """The expand and collapse targets: one diagonal with an arrowhead at
@@ -368,19 +381,8 @@ class TouchBrowserRackMixin:
     def _draw_rack_card(self, card: RackCard, slot: slots.Slot) -> None:
         rect = card.rect
         pygame.draw.rect(self.screen, card_fill(self.theme.bg), rect.pygame_rect, border_radius=10)
-        x = rect.x + CARD_PAD + 2
-        inner_w = max(1, card.name_rect.w - CARD_PAD * 2)
-        y = rect.y + 8
-        label = self.font_xs.render(slot.label, True, self.theme.muted)
-        self.screen.blit(label, (x, y))
-        y += self.font_xs.get_height()
-        name = ellipsize_text(self.font_md, slot.title, inner_w)
-        self.screen.blit(self.font_md.render(name, True, self.theme.text), (x, y))
-        y += self.font_md.get_height()
         ctl = slot.controllers
-        detail = slot.subtitle[: len(slot.subtitle) - len(ctl)].rstrip(" ·") if ctl else slot.subtitle
-        line = ellipsize_text(self.font_xs, detail, inner_w)
-        self.screen.blit(self.font_xs.render(line, True, self.theme.muted), (x, y))
+        self._draw_card_header(card.label_rect, card.name_rect, slot)
 
         if card.menu_rect.w > 0:
             self._draw_unload_button(card.menu_rect)

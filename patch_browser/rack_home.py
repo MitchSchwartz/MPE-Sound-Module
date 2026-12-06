@@ -132,6 +132,13 @@ BOTTOM_BTN_H = 46  # the bottom row: controller button and "Patch ›"
 CONTROLLER_SHARE = 0.64
 BOTTOM_GAP = 8
 MIN_TARGET = 40
+#: A card's header is two rows. The top row (the icons' 40 px plus a 4 px
+#: margin) holds the small slot label and font or category at the left and the
+#: icons at the right. The name row under it is as tall as a target and runs
+#: the card's full inner width, so the name is never cut by the icons.
+HEADER_TOP_H = 4 + EXPAND_H
+NAME_ROW_H = MIN_TARGET
+CARD_HEADER_H = HEADER_TOP_H + NAME_ROW_H
 
 
 @dataclass(frozen=True)
@@ -152,6 +159,8 @@ class RackCard:
     #: The minus button (empty the slot), left of ⤢, on Sampler cards only. Surge
     #: cannot be removed, so its card has none: a zero-size rect.
     menu_rect: Rect = field(default_factory=lambda: Rect(0, 0, 0, 0))
+    #: The top row's text area: "SAMPLER A · font", left of the icons.
+    label_rect: Rect = field(default_factory=lambda: Rect(0, 0, 0, 0))
 
 
 def rack_columns(content: Rect, cards: int, plus: bool) -> tuple[list[Rect], Rect | None]:
@@ -168,20 +177,23 @@ def rack_columns(content: Rect, cards: int, plus: bool) -> tuple[list[Rect], Rec
 
 
 def card_parts(engine: str, card: Rect, header_h: int, menu: bool = False) -> RackCard:
-    """The targets inside one card, from its top: the name block, the faders'
-    area, then the bottom row (BOTTOM_BTN_H tall): the controller button and
-    "Patch ›". `menu` adds the minus button left of ⤢; the name block then stops
-    short of it."""
+    """The targets inside one card, from its top: the header's top row (the small
+    text area and the icons), the name row (full width), the faders' area, then
+    the bottom row (BOTTOM_BTN_H tall): the controller button and "Patch ›".
+    `menu` adds the minus button left of ⤢; the small text then stops short of
+    it."""
     row_w = card.w - CARD_PAD * 2
     controller_w = int(row_w * CONTROLLER_SHARE)
     row_y = card.bottom - CARD_PAD - BOTTOM_BTN_H
     controller = Rect(card.x + CARD_PAD, row_y, controller_w, BOTTOM_BTN_H)
     patch = Rect(controller.right + BOTTOM_GAP, row_y, row_w - controller_w - BOTTOM_GAP, BOTTOM_BTN_H)
-    expand = Rect(card.right - CARD_PAD - EXPAND_W, card.y + 6, EXPAND_W, EXPAND_H)
-    menu_rect = Rect(expand.x - MENU_GAP - MENU_W, card.y + 6, MENU_W, EXPAND_H) if menu else Rect(0, 0, 0, 0)
-    name = Rect(card.x, card.y, (menu_rect.x if menu else expand.x) - card.x, header_h)
+    expand = Rect(card.right - CARD_PAD - EXPAND_W, card.y + 4, EXPAND_W, EXPAND_H)
+    menu_rect = Rect(expand.x - MENU_GAP - MENU_W, card.y + 4, MENU_W, EXPAND_H) if menu else Rect(0, 0, 0, 0)
+    stop = menu_rect.x if menu else expand.x
+    label = Rect(card.x + CARD_PAD, card.y + 4, stop - MENU_GAP - (card.x + CARD_PAD), EXPAND_H)
+    name = Rect(card.x + CARD_PAD, card.y + HEADER_TOP_H, row_w, header_h - HEADER_TOP_H)
     faders = Rect(card.x + CARD_PAD, card.y + header_h, row_w, max(0, row_y - CARD_PAD - (card.y + header_h)))
-    return RackCard(engine, card, name, controller, expand, faders, patch, menu_rect)
+    return RackCard(engine, card, name, controller, expand, faders, patch, menu_rect, label)
 
 
 # --- The expanded slot (pure) ---
@@ -190,7 +202,7 @@ def card_parts(engine: str, card: Rect, header_h: int, menu: bool = False) -> Ra
 STRIP_W = 138
 #: The expanded card's header: label and name at the left; "Patch ›", the
 #: dots (Sampler slots) and the collapse target at the right.
-EXPANDED_HEADER_H = 52
+EXPANDED_HEADER_H = CARD_HEADER_H
 PATCH_BTN_W = 96
 
 
@@ -217,6 +229,7 @@ class RackExpanded:
     collapse_rect: Rect
     panel_rect: Rect
     menu_rect: Rect = field(default_factory=lambda: Rect(0, 0, 0, 0))
+    label_rect: Rect = field(default_factory=lambda: Rect(0, 0, 0, 0))
 
 
 def expanded_columns(content: Rect, engines: list[str], expanded: str) -> dict[str, Rect]:
@@ -243,7 +256,7 @@ def strip_parts(engine: str, rect: Rect, header_h: int) -> RackStrip:
 def expanded_parts(engine: str, rect: Rect, menu: bool = False) -> RackExpanded:
     """The header's targets right to left: collapse, the dots (`menu`), "Patch ›";
     the name block takes what is left."""
-    top = rect.y + (EXPANDED_HEADER_H - EXPAND_H) // 2
+    top = rect.y + 4
     collapse = Rect(rect.right - CARD_PAD - EXPAND_W, top, EXPAND_W, EXPAND_H)
     x = collapse.x - MENU_GAP
     menu_rect = Rect(0, 0, 0, 0)
@@ -251,9 +264,10 @@ def expanded_parts(engine: str, rect: Rect, menu: bool = False) -> RackExpanded:
         menu_rect = Rect(x - MENU_W, top, MENU_W, EXPAND_H)
         x = menu_rect.x - MENU_GAP
     patch = Rect(x - PATCH_BTN_W, top, PATCH_BTN_W, EXPAND_H)
-    name = Rect(rect.x, rect.y, patch.x - rect.x - MENU_GAP, EXPANDED_HEADER_H)
+    label = Rect(rect.x + CARD_PAD, top, patch.x - MENU_GAP - (rect.x + CARD_PAD), EXPAND_H)
+    name = Rect(rect.x + CARD_PAD, rect.y + HEADER_TOP_H, rect.w - 2 * CARD_PAD, NAME_ROW_H)
     panel = Rect(rect.x, rect.y + EXPANDED_HEADER_H, rect.w, rect.h - EXPANDED_HEADER_H)
-    return RackExpanded(engine, rect, name, patch, collapse, panel, menu_rect)
+    return RackExpanded(engine, rect, name, patch, collapse, panel, menu_rect, label)
 
 
 # --- Scenes (release 3; pure) ---

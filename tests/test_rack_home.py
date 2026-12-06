@@ -652,6 +652,91 @@ class RackLayout(_CardsCase):
         self.assertEqual(b.rack_plus_rect.w, 0)
 
 
+
+class RackCardHeader(_CardsCase):
+    """The card's header: the small slot label and font/category share the top
+    row with the icons; the patch name has the row under it, the card's full
+    inner width."""
+
+    def draw_header(self, b, engine, **changes):
+        import pygame
+
+        slot = dataclasses.replace(next(s for s in b._engine_slot_list if s.engine == engine), **changes)
+        texts = {"xs": [], "md": []}
+
+        def spy(font, key):
+            real = font.render
+
+            def render(text, *args, **kwargs):
+                texts[key].append(text)
+                return real(text, *args, **kwargs)
+
+            return mock.patch.object(font, "render", side_effect=render)
+
+        with spy(b.font_xs, "xs"), spy(b.font_md, "md"):
+            b._draw_rack_card(b.rack_cards[engine], slot)
+        return texts
+
+    def test_the_name_row_is_the_cards_full_inner_width_under_the_icons(self):
+        for slots in (1, 2, 3):
+            b = self.rack(slots)
+            for engine, card in b.rack_cards.items():
+                with self.subTest(slots=slots, engine=engine):
+                    n = card.name_rect
+                    self.assertEqual((n.x, n.w), (card.rect.x + rack_home.CARD_PAD, card.rect.w - 2 * rack_home.CARD_PAD))
+                    self.assertGreaterEqual(n.h, rack_home.MIN_TARGET)
+                    icons = [card.expand_rect] + ([card.menu_rect] if card.menu_rect.w else [])
+                    for r in icons:
+                        self.assertLessEqual(r.bottom, n.y, "the icons stay out of the name's row")
+                    self.assertEqual(card.fader_rect.y, n.bottom)
+
+    def test_the_top_row_holds_the_label_text_and_the_icons(self):
+        for slots in (1, 3):
+            b = self.rack(slots)
+            for engine, card in b.rack_cards.items():
+                with self.subTest(slots=slots, engine=engine):
+                    top = card.label_rect
+                    self.assertGreaterEqual(top.h, rack_home.MIN_TARGET)
+                    self.assertEqual(top.y, card.expand_rect.y)
+                    stop = card.menu_rect.x if card.menu_rect.w else card.expand_rect.x
+                    self.assertLessEqual(top.right, stop, "the small text stops short of the icons")
+
+    def test_a_long_patch_name_is_not_cut_in_a_three_slot_rack(self):
+        b = self.rack(3)
+        for engine in ("surge", "sampler", "sampler_b"):
+            texts = self.draw_header(b, engine, title="Fingered Bass Deluxe")
+            with self.subTest(engine=engine):
+                self.assertIn("Fingered Bass Deluxe", texts["md"])
+                self.assertFalse([t for t in texts["md"] if "\u2026" in t])
+
+    def test_the_label_and_the_font_share_one_small_line(self):
+        b = self.rack(3)
+        texts = self.draw_header(b, "sampler", subtitle="Piano", controllers="")
+        self.assertIn("SAMPLER A \u00b7 Piano", texts["xs"])
+        self.assertEqual(len([t for t in texts["xs"] if "Piano" in t]), 1, "the font is not also on its own line")
+
+    def test_a_long_font_name_is_cut_not_the_label(self):
+        b = self.rack(3)
+        texts = self.draw_header(b, "sampler", subtitle="A Very Long SoundFont Collection Name 2026", controllers="")
+        line = next(t for t in texts["xs"] if t.startswith("SAMPLER A"))
+        self.assertTrue(line.startswith("SAMPLER A \u00b7 "))
+        self.assertIn("\u2026", line)
+
+    def test_the_expanded_card_has_the_same_two_rows(self):
+        for engine in ("surge", "sampler", "sampler_b"):
+            b = self.rack(3)
+            b._handle_browser_tap(center(b.rack_cards[engine].expand_rect))
+            card = b.rack_expanded_card
+            with self.subTest(engine=engine):
+                n = card.name_rect
+                self.assertEqual((n.x, n.w), (card.rect.x + rack_home.CARD_PAD, card.rect.w - 2 * rack_home.CARD_PAD))
+                for r in (card.patch_rect, card.collapse_rect, card.menu_rect):
+                    if r.w:
+                        self.assertLessEqual(r.bottom, n.y)
+                self.assertLessEqual(card.label_rect.right, card.patch_rect.x)
+                self.assertEqual(card.panel_rect.y, n.bottom)
+
+
 class RackTaps(_CardsCase):
     def test_each_cards_patch_button_opens_its_own_slot(self):
         for engine in ("surge", "sampler", "sampler_b"):

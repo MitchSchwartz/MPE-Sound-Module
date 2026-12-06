@@ -199,7 +199,7 @@ class SlotMenu(_AddRemove):
             r = cards[engine].menu_rect
             self.assertGreaterEqual((r.w, r.h), (40, 40))
             self.assertLessEqual(r.right, cards[engine].expand_rect.x, "left of the expand button")
-            self.assertLessEqual(cards[engine].name_rect.right, r.x, "the name block stops short of it")
+            self.assertLessEqual(cards[engine].label_rect.right, r.x, "the small text stops short of it")
 
     def test_the_button_is_drawn_as_an_x_in_a_circle_outline_not_a_minus(self):
         import pygame
