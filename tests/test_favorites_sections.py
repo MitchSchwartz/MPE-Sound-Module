@@ -334,6 +334,7 @@ class _BrowserCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.browser = TouchPatchBrowser()
+        self.addCleanup(self.browser.stop_monitors)
         self.browser._apply_scan_results()
         self.selected: list[dict] = []
         self.browser._select_patch = self.selected.append  # record, do not load
