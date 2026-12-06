@@ -286,3 +286,68 @@ class UnchangedSlot(SceneCase):
         router.PressureRemapDaemon._refresh_preset(fake)
         self.assertFalse(a_state.preset_dirty, "bank select + program change sent to unchanged A")
         self.assertEqual(es.load_choice(slot=es.SLOT_B), es.Choice(third, 0, 0))
+
+
+class Failures(SceneCase):
+    """A failed step stops the load: no later step, the scene is not current, the
+    scenes file is not written, and the toast says what failed."""
+
+    def assert_stopped(self, b, ok, before, *, keep=()):
+        self.assertFalse(ok)
+        self.assertIsNone(b.scene_store.current)
+        after = self.files()
+        for path in (str(self.routes), str(rs.scenes_path()), *keep):
+            self.assertEqual(after[path], before[path], f"{path} written after the failure")
+        self.assertIn("Scene not loaded", b.toast_message)
+
+    def test_a_failed_b_choice_write_stops_before_the_engine_and_the_routes(self):
+        b = self.browser()
+        before = self.files()
+        real = es.set_choice
+
+        def flaky(*a, **k):
+            if k.get("slot") == es.SLOT_B:
+                raise OSError(28, "No space left on device")
+            return real(*a, **k)
+
+        third = make_sf2(self.fonts / "Third.sf2", [(0, 0, "Grand")])
+        with mock.patch.object(es, "set_choice", side_effect=flaky):
+            ok = b._apply_scene(self.scene(b=rs.SlotPreset(str(third), 0, 0, "Grand")))
+        self.assert_stopped(b, ok, before)
+        self.change.assert_not_called()
+        self.assertIn("Could not save the SoundFont choice", b.toast_message)
+
+    def test_a_sampler_that_does_not_start_stops_before_the_routes(self):
+        b = self.browser()
+        self._stop()
+        b._refresh_engine_slots(force=True)
+        self.restart.side_effect = lambda: False
+        before = self.files()
+        self.assert_stopped(b, b._apply_scene(self.scene()), before)
+        self.assertIn("Could not start the sampler", b.toast_message)
+
+    def test_a_sampler_that_does_not_stop_stops_before_the_routes(self):
+        b = self.browser()
+        self.stop.side_effect = lambda: False
+        before = self.files()
+        self.assert_stopped(b, b._apply_scene(self.scene(sampler_on=False, a=None, b=None)), before)
+        self.assertIn("Could not stop the sampler", b.toast_message)
+
+    def test_a_failed_routes_write_does_not_make_the_scene_current(self):
+        b = self.browser()
+        before = self.files()
+        with mock.patch.object(routing, "set_routes", side_effect=OSError(28, "full")):
+            ok = b._apply_scene(self.scene())
+        self.assert_stopped(b, ok, before)
+        self.assertIn("controller routes", b.toast_message)
+
+    def test_a_failed_surge_load_stops_before_any_sampler_or_route_write(self):
+        b = self.browser()
+        b.loader.load_patch.return_value = False  # the OSC send failed
+        before = self.files()
+        ok = b._apply_scene(self.scene())
+        self.assert_stopped(b, ok, before, keep=(str(self.choice), str(es.choice_file(es.SLOT_B)),
+                                                 str(engine_switch.OFF_FILE)))
+        self.change.assert_not_called()
+        self.restart.assert_not_called()
+        self.assertIn("Bass Ocarina", b.toast_message)

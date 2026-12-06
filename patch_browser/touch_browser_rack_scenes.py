@@ -18,6 +18,11 @@ Order on load (decision 9), so no wrong sound plays:
      in each cycle, so routes go last)
   6. the scenes file (`current`, `used`)
 
+A step that fails (Surge's load, a choice write, the engine start or stop,
+the routing write) stops the load there: the later steps do not run, the
+scene is not made current, and the toast names the step. What was already
+written stays; there is no rollback.
+
 Scenes exist on the Rack only: with `MPE_RACK_HOME=0` none of this is reached.
 """
 
@@ -53,6 +58,8 @@ from patch_browser.ui_text import ellipsize_text, wrap_text_lines
 
 #: What the refusal of a tap during a load says, before the font's name.
 STILL_LOADING = "Still loading"
+#: Added to a failed step's toast: the load stopped there.
+NOT_LOADED = "Scene not loaded"
 #: The Scenes screen's words.
 SCENES_TITLE = "Scenes"
 SCENES_SUBTITLE = "most recently used first"
@@ -206,7 +213,9 @@ class TouchBrowserRackScenesMixin:
 
     def _apply_scene(self, scene: rs.RackScene) -> bool:
         """Make the Rack play `scene`, in the order of decision 9. False when it
-        was refused (a load in progress, not enough memory): nothing changed."""
+        was refused (a load in progress, not enough memory: nothing changed) or
+        a step failed (the steps after it did not run, and the scene is not
+        current)."""
         state = scene.state
         busy = self._scene_load_busy()
         if busy:
@@ -240,17 +249,22 @@ class TouchBrowserRackScenesMixin:
         if refusal:
             self._toast(refusal, 3.0)
             return False
+        if any(midi_routing.normalize_targets(v) is None for v in state.routes.values()):
+            self._toast(f"The scene's controller routes cannot be read. {NOT_LOADED}", 3.0)
+            return False
 
+        # From here each step runs only when the one before it worked: a failed
+        # write stops the load, and the scene is not made current.
         # 2. Surge's patch, only when it differs (the same path: no reload, no blip).
         if surge_row is not None:
             loaded = (self.surge_session.loaded_patch_info or {}).get("path")
             if loaded is None or str(Path(loaded)) != str(Path(surge_row["path"])):
-                self._load_surge_patch(surge_row)
+                if not self._load_surge_patch(surge_row):
+                    return self._scene_failed(f"Surge did not load {surge_row.get('name') or 'the patch'}")
 
         # 3 and 4. The Sampler's choices, then the engine.
-        load: LoadWatch | None = None
-        cancel_load = False
         if provider is not None:
+            samplers = [p for p in (provider, self.providers.get(engine_slots.ENGINE_SAMPLER_B)) if p is not None]
             if state.sampler_on:
                 held = set(engine_slots.marker_offsets() or ()) if sampler_was_on else set()
                 requested_at = time.time()
@@ -258,50 +272,54 @@ class TouchBrowserRackScenesMixin:
                     choices.get(engine_slots.SLOT_A), choices.get(engine_slots.SLOT_B),
                     sampler_off=not sampler_was_on,
                 )
+                for p in samplers:
+                    p._sf = None  # a choice file may have moved, even on a failure
                 if error:
-                    self._toast(error, 3.0)
-                elif not sampler_was_on:
-                    if engine_slots.restart_sampler():
-                        start = [Path(f) for f in fonts] or [provider._start_font()]
-                        load = self._scene_load_watch(start, requested_at)
-                    else:
-                        self._toast("Could not start the sampler", 3.0)
+                    return self._scene_failed(error)
+                load: LoadWatch | None = None
+                if not sampler_was_on:
+                    if not engine_slots.restart_sampler():
+                        return self._scene_failed("Could not start the sampler")
+                    start = [Path(f) for f in fonts] or [provider._start_font()]
+                    load = self._scene_load_watch(start, requested_at)
                 elif changed:
                     arriving = [Path(f) for f in fonts if f not in held]
                     if arriving:
                         load = self._scene_load_watch(arriving, requested_at)
-                for p in (provider, self.providers.get(engine_slots.ENGINE_SAMPLER_B)):
-                    if p is not None:
-                        p.off = False
-                        p._sf = None
+                for p in samplers:
+                    p.off = False
+                if load is not None:
+                    self._begin_engine_load(load)
             elif sampler_was_on:
-                if engine_slots.stop_sampler():
-                    cancel_load = True
-                    for p in (provider, self.providers.get(engine_slots.ENGINE_SAMPLER_B)):
-                        if p is not None:
-                            p.off = True
-                else:
-                    self._toast("Could not stop the sampler", 3.0)
+                if not engine_slots.stop_sampler():
+                    return self._scene_failed("Could not stop the sampler")
+                for p in samplers:
+                    p.off = True
+                self._engine_load = None
+                self._stop_loader_toast()
 
         # 5. The routes, in one write, last.
         if state.routes or state.multi:
             try:
                 midi_routing.set_routes(state.routes, state.multi)
             except (OSError, ValueError):
-                self._toast("Could not save the controller routes", 3.0)
+                return self._scene_failed("Could not save the controller routes")
 
         # 6. The store.
         self._scene_mark_used(scene, current=True)
 
-        if cancel_load:
-            self._engine_load = None
-            self._stop_loader_toast()
-        if load is not None:
-            self._begin_engine_load(load)
         if missing:
             self._toast("Missing: " + ", ".join(missing), 3.0)
         self._refresh_engine_slots(force=True)
         return True
+
+    def _scene_failed(self, what: str) -> bool:
+        """A step of a load failed: say which, and stop. What was already
+        written stays (no rollback); the scene is not made current and the
+        scenes file is not written."""
+        self._toast(f"{what}. {NOT_LOADED}", 3.0)
+        self._refresh_engine_slots(force=True)
+        return False
 
     # --- the store -------------------------------------------------------------------
 
