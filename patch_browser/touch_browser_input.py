@@ -271,6 +271,11 @@ class TouchBrowserInputMixin:
             self._show_rack_view()
             return
 
+        if self.patch_controller_rect.w > 0 and self.patch_controller_rect.contains(*pos):
+            self._touch_press.clear()
+            self._open_midi_routing_modal(from_browser=True)  # the routing chip; Done comes back here
+            return
+
         if self._engine_slot_tap(pos):
             return
 

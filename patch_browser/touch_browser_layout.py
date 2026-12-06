@@ -57,6 +57,7 @@ from patch_browser.touch_ui_constants import (
 )
 from patch_browser.audio_profile import header_badge_label
 from patch_browser.rack_home import (
+    CARD_PAD,
     RACK_BACK_GAP,
     RACK_BACK_W,
     MIN_TARGET,
@@ -71,6 +72,8 @@ from patch_browser.ui_text import text_block_height, wrap_text_lines, wrapped_ro
 
 
 LOOPER_TAB_MIN_W = 76
+#: The routing chip's width on the Patch screen (plug, controller names, caret).
+PATCH_CHIP_W = 150
 
 
 class TouchBrowserLayoutMixin:
@@ -336,6 +339,13 @@ class TouchBrowserLayoutMixin:
             NORM_ROW_W,
             NORM_ROW_H,
         )
+        # The routing chip: the Rack card's controller control, at the control
+        # card's bottom left. Patch screen with the Rack on only; the open Rack
+        # card has its own (the card's), and release 1 keeps the tab's line.
+        self.patch_controller_rect = Rect(0, 0, 0, 0)
+        if self.rack_home_on and self.home_view == VIEW_PATCH and not self._detail_title_hidden():
+            chip_w = max(0, min(PATCH_CHIP_W, self.favorites_btn.x - self.main_rect.x - CARD_PAD * 2))
+            self.patch_controller_rect = Rect(self.main_rect.x + CARD_PAD, bottom_row_y, chip_w, action_row_h)
         self._layout_mod_wheel_row(bottom_row_y, action_row_h)
 
     def _layout_mod_wheel_row(self, bottom_row_y: int | None = None, action_row_h: int | None = None) -> None:
@@ -348,6 +358,9 @@ class TouchBrowserLayoutMixin:
         self._mod_row_args = (bottom_row_y, action_row_h)
         policy = getattr(self, "fx_model", None)
         left = self.main_rect.x + DETAIL_TITLE_PAD_X
+        chip = getattr(self, "patch_controller_rect", None)
+        if chip is not None and chip.w > 0:
+            left = chip.right + 10  # the routing chip holds the row's left end
         right = self.normalize_btn.x - 10
         width = min(MOD_WHEEL_SWITCH_W, right - left)
         self.mod_wheel_switch_rect = Rect(0, 0, 0, 0)

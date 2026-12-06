@@ -265,15 +265,12 @@ class TouchBrowserEngineSlotsMixin:
     # --- taps ------------------------------------------------------------------
 
     def _slot_controller_rect(self, engine: str) -> Rect | None:
-        """The controller line's target on a tab. Rack on: the whole tab, the
-        only way to give it the 40 px every target has in a 40 px tab (it acts
-        on the active tab only, where a tap on the title switched nothing).
-        Rack off (release 1): the tab's lower part, below the title."""
+        """The controller line's target on a tab, release 1 only (Rack off): the
+        tab's lower part, below the title. With the Rack on a tab opens nothing
+        but itself: the routing sheet is the chip on the Patch screen's card."""
         rect = self.engine_slot_rects.get(engine)
-        if rect is None:
+        if rect is None or self.rack_home_on:
             return None
-        if self.rack_home_on:
-            return Rect(rect.x, rect.y, rect.w, rect.h)
         top = rect.y + self.font_md.get_height() + 2
         return Rect(rect.x, top, rect.w, rect.bottom - top)
 

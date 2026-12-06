@@ -40,6 +40,7 @@ class RackHomeMixin:
         self.rack_home_on = rack_home_enabled()
         self.home_view = VIEW_RACK if self.rack_home_on else VIEW_PATCH
         self.rack_back_btn = Rect(0, 0, 0, 0)
+        self.patch_controller_rect = Rect(0, 0, 0, 0)
         #: The looper songs pane was opened from the Rack's Looper tab, so
         #: closing it from the tab goes back to the Rack.
         self._looper_from_rack = False

@@ -392,6 +392,9 @@ class TouchBrowserRackMixin:
                 return f"rack:ctl:{engine}"
             if card.patch_rect.contains(*pos):
                 return f"rack:patch:{engine}"
+        chip = self.patch_controller_rect
+        if chip.w > 0 and self._patch_view_up() and chip.contains(*pos):
+            return f"rack:ctl:{self.active_engine}"  # the Patch screen's own chip
         open_card = self.rack_expanded_card
         if open_card is not None and open_card.patch_rect.contains(*pos):
             return f"rack:patch:{open_card.engine}"

@@ -20,6 +20,7 @@ from patch_browser.touch_browser_fx_effect_modal import EFFECT_CHANNEL_ID
 from patch_browser.peak_meter_math import peak_meter_color_dbfs
 from patch_browser.geometry import Rect
 from patch_browser.rack_home import CARD_PAD, VIEW_RACK
+from patch_browser.engine_slots import NO_CONTROLLER
 from patch_browser.mixer import FADER_NAME_DY, FADER_VALUE_DY, MixerChannel
 from patch_browser.patch_identity import (
     patch_browse_instrument_subtitle,
@@ -1093,6 +1094,7 @@ class TouchBrowserDrawMixin:
         else:
             card = self.control_card_rect
         pygame.draw.rect(self.screen, self._main_detail_fill(), card.pygame_rect, border_radius=10)
+        self._draw_patch_controller_chip()
 
         if not self.detail_patch:
             hint = self.font_md.render("Select a patch", True, self.theme.muted)
@@ -1139,6 +1141,16 @@ class TouchBrowserDrawMixin:
             )
         self._draw_heart_icon(self.favorites_btn, self._patch_is_favorited(self.detail_patch))
         self._draw_mod_wheel_row()
+    def _draw_patch_controller_chip(self) -> None:
+        """The Rack card's controller control, on the Patch screen's card: this
+        slot's controllers (or "No controller"); it opens the routing sheet."""
+        if self.patch_controller_rect.w <= 0:
+            return
+        engine = self.active_engine
+        slot = next((s for s in self._engine_slot_list if s.engine == engine), None)
+        text = (slot.controllers if slot is not None else "") or NO_CONTROLLER
+        self._draw_controller_control(self.patch_controller_rect, text, engine)
+
     def _draw_mod_wheel_row(self) -> None:
         """The switch is the setting (on = Effect); its label is where the knob
         goes now. Not drawn for a patch with no mod-wheel routing
