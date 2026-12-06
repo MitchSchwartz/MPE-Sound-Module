@@ -35,3 +35,46 @@ class LooperSongsPane(_RackCase):
                 self.assertFalse(overlap(back, hint), "hint drawn over Back")
                 self.assertFalse(overlap(title, hint))
                 self.assertGreaterEqual(b._looper_list.rect.y, hint.bottom)
+
+
+class _TallFont:
+    """A font with the heights the 800x480 panel's real fonts have."""
+
+    def __init__(self, height):
+        self.h = height
+
+    def get_height(self):
+        return self.h
+
+    def get_linesize(self):
+        return self.h + 2
+
+    def size(self, text):
+        return (len(text) * 9, self.h)
+
+    def render(self, text, *_a, **_k):
+        from unittest import mock
+
+        surf = mock.MagicMock()
+        surf.get_width.return_value = len(text) * 9
+        surf.get_height.return_value = self.h
+        surf.get_size.return_value = (len(text) * 9, self.h)
+        return surf
+
+
+class BrightnessModal(_RackCase):
+    def test_reset_and_done_are_both_fully_visible_and_at_least_40px(self):
+        b = self.make()
+        b.font_md, b.font_sm = _TallFont(27), _TallFont(22)
+        b._open_brightness_modal()
+        b._draw_brightness_modal()
+        done = b._brightness_modal_cancel_rect
+        rects = [r for r, _p in b._brightness_modal_preset_rects]
+        self.assertEqual(len(rects), 5, "four presets and Reset")
+        for rect in rects + [done]:
+            self.assertGreaterEqual(rect.h, 40)
+            self.assertGreaterEqual(rect.y, 0)
+            self.assertLessEqual(rect.bottom, b.height)
+            self.assertFalse(overlap(rect, done) and rect is not done, "a preset runs under Done")
+        slider = b._brightness_modal_slider_rect
+        self.assertFalse(overlap(slider, done))
