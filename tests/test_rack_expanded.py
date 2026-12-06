@@ -114,6 +114,58 @@ class Expanding(_Expanded):
         self.assertEqual(b.rack_expanded, "sampler_b")
 
 
+class TheNameIsShownOnce(_Expanded):
+    """The header already carries the patch name, so the open card has no big
+    duplicate title under it; the faders take the room."""
+
+    def test_the_big_title_is_not_drawn_in_the_open_card(self):
+        for engine in ENGINES:
+            with self.subTest(engine=engine):
+                b = self.open(engine)
+                big = []
+                real = b.font_lg.render
+                with mock.patch.object(
+                    b.font_lg, "render", side_effect=lambda t, *a, **k: (big.append(t), real(t, *a, **k))[1]
+                ):
+                    b._draw_browser()
+                self.assertEqual([t for t in big if t not in ("♥", "♡")], [], "no large title in the open card (the heart is a large glyph)")
+
+    def test_the_name_appears_once_in_the_open_card(self):
+        for engine in ENGINES:
+            with self.subTest(engine=engine):
+                b = self.open(engine)
+                title = next(s.title for s in b._engine_slot_list if s.engine == engine)
+                seen = []
+                spies = []
+                for font in (b.font_xs, b.font_sm, b.font_md, b.font_lg):
+                    real = font.render
+                    spies.append(
+                        mock.patch.object(font, "render", side_effect=lambda t, *a, _r=real, **k: (seen.append(t), _r(t, *a, **k))[1])
+                    )
+                for spy in spies:
+                    spy.start()
+                try:
+                    b._draw_rack_expanded(b.rack_expanded_card, next(s for s in b._engine_slot_list if s.engine == engine))
+                finally:
+                    for spy in spies:
+                        spy.stop()
+                self.assertEqual(seen.count(title), 1)
+
+    def test_the_faders_start_under_the_header(self):
+        for engine in ENGINES:
+            with self.subTest(engine=engine):
+                b = self.open(engine)
+                panel = b.rack_expanded_card.panel_rect
+                top = min(c.track_rect.y for c in b.mixer_channels)
+                self.assertLessEqual(top - panel.y, 16, "the room the title took is the faders'")
+
+    def test_the_patch_screen_keeps_its_title(self):
+        b = self.rack()
+        b._open_patch_screen("sampler")
+        lines, _cat, *_ = b._detail_title_block()
+        self.assertTrue(lines)
+
+
 class CollapsingAndStrips(_Expanded):
     def test_the_collapse_target_restores_the_rack(self):
         b = self.open("sampler_b")

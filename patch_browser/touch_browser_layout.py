@@ -598,7 +598,11 @@ class TouchBrowserLayoutMixin:
         return defs
 
     def _detail_title_block(self) -> tuple[list[str], list[str], int, int, int]:
-        """Patch name/category lines and y positions (name_y, cat_y, header_bottom)."""
+        """Patch name/category lines and y positions (name_y, cat_y, header_bottom).
+        Empty while a Rack card is open: its header already carries the name."""
+        if self._detail_title_hidden():
+            y = self.main_rect.y
+            return [], [], y, y, y
         text_w = max(1, self.main_rect.w - DETAIL_TITLE_PAD_X * 2)
         name_y = self.main_rect.y + DETAIL_TITLE_PAD_TOP
         if not getattr(self, "detail_patch", None):
@@ -625,7 +629,14 @@ class TouchBrowserLayoutMixin:
         header_bottom = cat_y + cat_block_h
         return name_lines, cat_lines, name_y, cat_y, header_bottom
 
+    def _detail_title_hidden(self) -> bool:
+        """The open Rack card's header holds the patch name, so the pane under it
+        has no title of its own (the Patch screen's pane does)."""
+        return self._rack_view_up() and getattr(self, "rack_expanded_card", None) is not None
+
     def _detail_header_height(self) -> int:
+        if self._detail_title_hidden():
+            return 0
         _, _, _name_y, _, header_bottom = self._detail_title_block()
         return max(DETAIL_HEADER_MIN_H, header_bottom - self.main_rect.y)
 
