@@ -360,11 +360,13 @@ class EveryControlOnEverySlot(_FadersCase):
         # The hidden pane sits where a card's own FX label may be: a press there
         # is that card's (it opens that slot's picker), never the pane's.
         card_label = b._rack_effect_label_at(center(label))
+        active = b.active_engine
         with mock.patch.object(b, "_open_fx_effect_modal", create=True) as modal:
             self.touch("pygame", b, center(label))
         self.assertEqual(modal.called, card_label is not None)
         if card_label is not None:
-            self.assertEqual(b.active_engine, card_label)
+            modal.assert_called_once_with(card_label)
+            self.assertEqual(b.active_engine, active, "the picker does not move the active slot")
         else:
             self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
 
@@ -382,8 +384,8 @@ class EveryControlOnEverySlot(_FadersCase):
                 with self.subTest(path=path, engine=engine):
                     self.touch(path, b, center(label))
                     self.assertEqual(b.screen_state, Screen.FX_EFFECT_MODAL)
-                    self.assertEqual(b.active_engine, engine, "that card's slot is the one the picker acts on")
-                    self.assertIs(b.fx_model, b.providers[engine].fx)
+                    self.assertEqual(b.active_engine, "surge", "the active slot does not move (owner ruling)")
+                    self.assertIs(b.fx_model, b.providers[engine].fx, "the picker acts on that card's slot")
                     self.assertEqual(self.depths(b), depth, "the press set no depth")
                     effect_id = b.fx_model.effect_ids[0]
                     on = {e: self.fx(b, e).is_on(effect_id) for e in ENGINES}
@@ -395,6 +397,8 @@ class EveryControlOnEverySlot(_FadersCase):
                             self.assertEqual(now[other], on[other], f"{other} untouched")
                     b._close_fx_effect_modal()
                     self.assertEqual((b.screen_state, b.home_view, b.rack_expanded), (Screen.BROWSER, "rack", None))
+                    self.assertEqual(b.active_engine, "surge")
+                    self.assertIs(b.fx_model, b.providers["surge"].fx, "closed: the active slot's again")
 
     def test_a_drag_that_starts_on_a_cards_fx_label_does_not_open_the_picker(self):
         b = self.rack()

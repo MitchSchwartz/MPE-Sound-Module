@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from patch_browser.engine_switch import ENGINE_SAMPLER, ENGINE_SURGE  # noqa: F401  (re-exported: the names live there)
-from patch_browser.touch_ui_enums import LeftNavMode
+from patch_browser.touch_ui_enums import LeftNavMode, Screen
 
 
 @dataclass
@@ -112,7 +112,12 @@ class NavSessionsMixin:
     @property
     def fx_model(self):
         """The effects model of the active tab: what the Effect fader, the FX
-        pop-out and the mod-wheel switch read."""
+        pop-out and the mod-wheel switch read. While a Rack card's FX label has
+        the effect picker open, that card's slot's (the active slot does not
+        move for it)."""
+        engine = getattr(self, "_fx_picker_engine", None)
+        if engine is not None and getattr(self, "screen_state", None) == Screen.FX_EFFECT_MODAL:
+            return self.providers[engine].fx
         return self.provider.fx
 
     @property

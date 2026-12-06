@@ -285,11 +285,10 @@ class TouchBrowserFxEffectModalMixin:
         return engine if self._pointer_move_distance(start, pos) <= TAP_MOVE_THRESHOLD_PX else None
 
     def _open_rack_fx_picker(self, engine: str) -> None:
-        """The effect picker for a collapsed card's slot: that slot becomes the
-        active one (the Rack stays up), so the picker, which acts on the active
-        slot, changes that slot's chain alone. Closing returns to the Rack."""
-        self._set_active_engine(engine)
-        self._open_fx_effect_modal()
+        """The effect picker for a collapsed card's slot: it acts on that slot's
+        chain alone (`fx_model` answers that slot's while the picker is up), and
+        the active slot does not move. Closing returns to the Rack."""
+        self._open_fx_effect_modal(engine)
 
     def _effect_label_pointer_down(self, pos: tuple[int, int]) -> bool:
         """A press on the label: remember it; the release decides. True if taken."""
@@ -352,9 +351,13 @@ class TouchBrowserFxEffectModalMixin:
 
     # -- the panel -------------------------------------------------------------
 
-    def _open_fx_effect_modal(self) -> None:
-        if not self.fx_model.enabled:
+    def _open_fx_effect_modal(self, engine: str | None = None) -> None:
+        """The effect picker, on the active slot's chain, or on `engine`'s (a
+        Rack card's FX label: see `fx_model`)."""
+        fx = self.fx_model if engine is None else self.providers[engine].fx
+        if not fx.enabled:
             return
+        self._fx_picker_engine = engine
         self._clear_modal_pointer()
         self._fx_level_dragging = None
         self.screen_state = Screen.FX_EFFECT_MODAL
@@ -368,6 +371,7 @@ class TouchBrowserFxEffectModalMixin:
             self._fx_bass_dragging = False
             self.fx_model.finish_bass()
         self.screen_state = Screen.BROWSER
+        self._fx_picker_engine = None
 
     def _toggle_fx_effect(self, effect_id: int) -> None:
         """A row tap: that effect on or off. The panel stays open."""
