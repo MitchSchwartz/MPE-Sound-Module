@@ -121,6 +121,8 @@ class TouchBrowserEngineSlotsMixin:
             self._layout()
         elif relayout and self.home_view == VIEW_RACK and (rack_before != self._rack_slots or old != new):
             self._layout()  # the Rack's cards follow the slots in use and their text
+        if relayout:
+            self._relayout_if_looper_tab_moved()  # the Looper switch's stamp moved
 
     def _browsable_slot(self, engine: str) -> bool:
         """With the Rack on: a slot in use, or the Sampler slot the "+" offers

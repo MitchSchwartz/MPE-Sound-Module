@@ -386,6 +386,14 @@ class TouchBrowserLayoutMixin:
     def _close_settings_panel(self) -> None:
         self._reset_settings_navigation()
         self.screen_state = Screen.BROWSER
+        self._relayout_if_looper_tab_moved()  # Settings > Looper may have switched it
+
+    def _relayout_if_looper_tab_moved(self) -> None:
+        """The Looper tab's rect is laid out only in `_layout`: when the switch
+        (or Show tempo bar) no longer agrees with it, lay out again, so an
+        invisible tab takes no tap and a shown one has a target."""
+        if (self.looper_hud_rect.w > 0) != self._looper_tab_on():
+            self._layout()
     def _panel_local_to_screen(self, rect: Rect, *, scrolled: bool = False) -> Rect:
         px = self._settings_panel_x()
         py = self.settings_panel_rect.y

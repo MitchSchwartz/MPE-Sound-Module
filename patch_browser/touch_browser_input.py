@@ -225,7 +225,7 @@ class TouchBrowserInputMixin:
             self._open_settings_panel()
             return
 
-        if self.rack_home_on and self.looper_hud_rect.w > 0 and self.looper_hud_rect.contains(*pos):
+        if self.rack_home_on and self._looper_tab_on() and self.looper_hud_rect.w > 0 and self.looper_hud_rect.contains(*pos):
             self._looper_tab_tap()  # the Looper tab; with the Looper off there is no rect
             return
 

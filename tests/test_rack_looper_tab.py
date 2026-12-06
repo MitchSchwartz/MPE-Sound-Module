@@ -188,6 +188,61 @@ class LooperOn(_TabCase):
             self.assertGreater(b.browse_looper_open_btn.w, 0, "release 1 keeps the nav header icon")
 
 
+class SwitchedWhileUp(_RackCase):
+    """The tab's rect is laid out in `_layout` only. Switched the way the player
+    does it (Settings > Looper, then Settings closed), or by the switch's own
+    stamp moving, the rect must follow at once: an invisible tab took the tap
+    (opening the songs pane) and a switched-on Looper had no tab."""
+
+    def toggle_via_settings(self, b):
+        b._open_settings_panel()
+        with mock.patch.object(slots, "set_looper", return_value=True):
+            b._toggle_engine("looper")
+        b._close_settings_panel()
+
+    def make_with(self, looper_on, view="rack"):
+        b = self.make()
+        b.switches["looper"].off = not looper_on
+        b._layout()
+        if view == "patch":
+            b._show_patch_view()
+        return b
+
+    def test_looper_off_from_settings_removes_the_tab_and_its_target(self):
+        for view in ("rack", "patch"):
+            with self.subTest(view=view):
+                b = self.make_with(True, view)
+                tab = b.looper_hud_rect
+                self.assertGreater(tab.w, 0)
+                self.toggle_via_settings(b)
+                self.assertTrue(b.switches["looper"].off)
+                self.assertEqual(b.looper_hud_rect.w, 0, "Looper off but its tab rect is still laid out")
+                with mock.patch.object(b, "_looper_tab_tap") as tap:
+                    self.tap("pygame", b, center(tab))
+                tap.assert_not_called()
+
+    def test_looper_on_from_settings_shows_the_tab(self):
+        for view in ("rack", "patch"):
+            with self.subTest(view=view):
+                b = self.make_with(False, view)
+                self.assertEqual(b.looper_hud_rect.w, 0)
+                self.toggle_via_settings(b)
+                self.assertFalse(b.switches["looper"].off)
+                self.assertGreater(b.looper_hud_rect.w, 0, "Looper on but its tab has no rect")
+
+    def test_a_switch_stamp_move_relays_out_the_tab(self):
+        b = self.make_with(True)
+        self.assertGreater(b.looper_hud_rect.w, 0)
+        switch = b.switches["looper"]
+
+        def refresh(live, _s=switch):
+            _s.off = True  # the Looper was switched off elsewhere: its stamp moved
+
+        with mock.patch.object(switch, "refresh", side_effect=refresh):
+            b._refresh_engine_slots(force=True)
+        self.assertEqual(b.looper_hud_rect.w, 0)
+
+
 class TapOnThePatchScreen(_TabCase):
     def test_a_tap_opens_the_songs_pane_and_a_second_tap_closes_it(self):
         b = self.patch_view()
