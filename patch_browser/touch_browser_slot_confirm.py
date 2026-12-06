@@ -39,13 +39,32 @@ class TouchBrowserSlotConfirmMixin:
         self._empty_confirm_empty = Rect(0, 0, 0, 0)
         self._empty_confirm_ignore_up = False
         self._empty_confirm_down: str | None = None
+        #: The right button's label and what it runs; the Rack scene's Delete
+        #: uses the same popup with its own (`_open_confirm_popup`).
+        self._empty_confirm_ok_label = "Empty"
+        self._empty_confirm_action = None
+        self._empty_confirm_return = Screen.BROWSER
 
     def _open_empty_confirm(self, engine: str) -> None:
         slot = next((s for s in self._engine_slot_list if s.engine == engine), None)
         provider = self.providers[engine]
+        self._open_confirm_popup(
+            confirm_title(slot.label if slot else engine),
+            provider.memory_line() if hasattr(provider, "memory_line") else "",
+        )
         self._empty_confirm_engine = engine
-        self._empty_confirm_title = confirm_title(slot.label if slot else engine)
-        self._empty_confirm_memory = provider.memory_line() if hasattr(provider, "memory_line") else ""
+
+    def _open_confirm_popup(self, title: str, line: str = "", *, ok_label: str = "Empty", action=None,
+                            return_screen: Screen = Screen.BROWSER) -> None:
+        """The popup itself: `title`, an optional muted line, Cancel and
+        `ok_label` (danger). `action` runs on the right button (None: empty the
+        slot in `_empty_confirm_engine`); closing goes to `return_screen`."""
+        self._empty_confirm_engine = None
+        self._empty_confirm_title = title
+        self._empty_confirm_memory = line
+        self._empty_confirm_ok_label = ok_label
+        self._empty_confirm_action = action
+        self._empty_confirm_return = return_screen
         w = min(PANEL_W, self.width - 48)
         panel = Rect((self.width - w) // 2, (self.height - PANEL_H) // 2, w, PANEL_H)
         btn_w = (w - PANEL_PAD * 2 - BTN_GAP) // 2
@@ -63,7 +82,10 @@ class TouchBrowserSlotConfirmMixin:
         self._empty_confirm_engine = None
         self._empty_confirm_ignore_up = False
         self._empty_confirm_down = None
-        self.screen_state = Screen.BROWSER
+        self.screen_state = self._empty_confirm_return
+        self._empty_confirm_return = Screen.BROWSER
+        self._empty_confirm_action = None
+        self._empty_confirm_ok_label = "Empty"
 
     def _empty_confirm_hit(self, pos: tuple[int, int]) -> str | None:
         if self._empty_confirm_cancel.contains(*pos):
@@ -94,9 +116,11 @@ class TouchBrowserSlotConfirmMixin:
         if hit == CANCEL:
             self._close_empty_confirm()
             return
-        engine = self._empty_confirm_engine
+        engine, action = self._empty_confirm_engine, self._empty_confirm_action
         self._close_empty_confirm()
-        if engine is not None:
+        if action is not None:
+            action()
+        elif engine is not None:
             self._show_toggle(self.providers[engine].unload_slot())
 
     def _draw_empty_confirm(self) -> None:
@@ -112,4 +136,4 @@ class TouchBrowserSlotConfirmMixin:
             line = ellipsize_text(self.font_sm, self._empty_confirm_memory, panel.w - PANEL_PAD * 2)
             self.screen.blit(self.font_sm.render(line, True, self.theme.muted), (x, y + title.get_height() + 8))
         self._draw_button(self._empty_confirm_cancel, "Cancel")
-        self._draw_button(self._empty_confirm_empty, "Empty", danger=True)
+        self._draw_button(self._empty_confirm_empty, self._empty_confirm_ok_label, danger=True)

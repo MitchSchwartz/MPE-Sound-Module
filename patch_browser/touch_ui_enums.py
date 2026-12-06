@@ -27,6 +27,7 @@ class Screen(Enum):
     LOOPER_CONFIRM = auto()
     LOOPER_NAME = auto()
     SCENES = auto()
+    SCENE_NAME = auto()
     TERMINAL = auto()
 
 

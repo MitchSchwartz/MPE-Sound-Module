@@ -46,7 +46,8 @@ from patch_browser.rack_home import (
     scenes_viewport,
 )
 from patch_browser.scroll_widgets import ContentScrollArea
-from patch_browser.touch_ui_constants import TAP_MOVE_THRESHOLD_PX
+from patch_browser.context_menu import ContextTarget
+from patch_browser.touch_ui_constants import LONG_PRESS_S, TAP_MOVE_THRESHOLD_PX
 from patch_browser.touch_ui_enums import Screen
 from patch_browser.ui_text import ellipsize_text, wrap_text_lines
 
@@ -84,6 +85,9 @@ class TouchBrowserRackScenesMixin:
         self._scenes_scroll = ContentScrollArea(Rect(0, 0, 0, 0))
         #: A finger down on the Scenes screen: where, on which tile (or ✓), when.
         self._scenes_press: dict | None = None
+        #: The rename prompt: the scene it renames and the text typed so far.
+        self._scene_name_target: str | None = None
+        self._scene_name_text = ""
 
     # --- what the Rack plays ---------------------------------------------------------
 
@@ -396,10 +400,126 @@ class TouchBrowserRackScenesMixin:
             self._scene_tile_tap(target)
 
     def _tick_scenes_screen(self, dt: float) -> bool:
-        """The list's momentum; True while it moves (the frame rate stays up)."""
+        """The list's momentum, and a scene tile held for LONG_PRESS_S (its
+        menu). True while either is in progress (the frame rate stays up)."""
         if self.screen_state != Screen.SCENES:
             return False
-        return bool(self._scenes_scroll.tick(dt))
+        press = self._scenes_press
+        if press is not None and not press["fired"] and isinstance(press["target"], int):
+            if time.time() - press["started"] >= LONG_PRESS_S:
+                self._scene_long_press(press)
+                return True
+        return bool(self._scenes_scroll.tick(dt)) or press is not None
+
+    def _scene_long_press(self, press: dict) -> None:
+        """A scene tile held: the shared context menu with its three rows,
+        closing back to the Scenes screen. The hold's own lift presses nothing."""
+        tiles = self._scene_tiles()
+        index = press["target"]
+        if not 0 <= index < len(tiles) or tiles[index][0] != TILE_SCENE:
+            return  # the action tiles have no menu
+        press["fired"] = True
+        self._scenes_press = None  # the lift goes to the menu, which ignores it
+        self._scenes_scroll.pointer_up(press["origin"])
+        scene = tiles[index][1]
+        self._open_context_menu(ContextTarget(kind="scene", category=scene.id, folder_name=scene.name),
+                                return_screen=Screen.SCENES)
+        self._ignore_release_of_long_press()
+
+    def _scenes_beneath(self) -> bool:
+        """The overlay up is one of the Scenes screen's own (its long-press menu,
+        the rename keyboard, the delete confirmation), drawn over the list."""
+        state = self.screen_state
+        if state == Screen.SCENE_NAME:
+            return True
+        if state == Screen.CONTEXT_MENU:
+            target = getattr(self, "_context_target", None)
+            return target is not None and target.kind == "scene"
+        if state == Screen.EMPTY_CONFIRM:
+            return getattr(self, "_empty_confirm_return", Screen.BROWSER) == Screen.SCENES
+        return False
+
+    # --- the long-press menu: overwrite, rename, delete --------------------------------
+
+    def _run_scene_action(self, action_id: str, scene_id: str) -> None:
+        scene = self.scene_store.get(scene_id)
+        self._close_context_menu()  # back to the Scenes screen
+        if scene is None:
+            return
+        if action_id == "scene_overwrite":
+            self._overwrite_scene(scene)  # picked from a menu: runs at once
+        elif action_id == "scene_rename":
+            self._open_scene_name_prompt(scene)
+        elif action_id == "scene_delete":
+            self._open_confirm_popup(f"Delete {scene.name}?", ok_label="Delete",
+                                     action=lambda: self._delete_scene(scene.id), return_screen=Screen.SCENES)
+
+    def _delete_scene(self, scene_id: str) -> None:
+        """Remove a scene. The loaded one takes the button back to "Scenes ▾"."""
+        scene = self.scene_store.get(scene_id)
+        if scene is None or not self.scene_store.remove(scene_id):
+            return
+        if self.scene_store.current is None:
+            self.scene_modified = False
+        self._save_scene_store()
+        self._toast(f"Deleted {scene.name}", 1.5)
+
+    def _open_scene_name_prompt(self, scene: rs.RackScene) -> None:
+        self._scene_name_target = scene.id
+        self._scene_name_text = scene.name
+        self._clear_modal_pointer()
+        self.screen_state = Screen.SCENE_NAME
+
+    def _draw_scene_name_modal(self) -> None:
+        """The looper songs' keyboard prompt, for a scene's name."""
+        self._draw_name_entry_modal("Scene name", "Rename this scene", self._scene_name_text, "Save",
+                                    prefix="scene:name:")
+
+    def _handle_scene_name_pointer_down(self, pos: tuple[int, int]) -> None:
+        panel = getattr(self, "_name_entry_panel", None)
+        if panel is not None and panel.w > 0 and not panel.contains(*pos):
+            return
+        self._clear_modal_pointer()
+        self._modal_press_hit(pos, self._name_entry_hit_at("scene:name:", pos))
+
+    def _handle_scene_name_pointer_up(self, pos: tuple[int, int]) -> None:
+        panel = getattr(self, "_name_entry_panel", None)
+        if panel is not None and panel.w > 0 and not panel.contains(*pos):
+            self._clear_modal_pointer()
+            self._close_scene_name_prompt()  # a tap outside is Back, as the looper's
+            return
+        hit = self._modal_release_hit(pos)
+        if hit:
+            self._apply_scene_name_hit(hit)
+
+    def _close_scene_name_prompt(self) -> None:
+        self._scene_name_target = None
+        self.screen_state = Screen.SCENES
+
+    def _apply_scene_name_hit(self, hit: str) -> None:
+        prefix = "scene:name:"
+        if not hit.startswith(prefix):
+            return
+        key = hit[len(prefix):]
+        if key == "save":
+            name = self._scene_name_text.strip()
+            if not name:
+                self._toast("Name required", 2.0)  # as the looper's prompt
+                return
+            scene = self.scene_store.get(self._scene_name_target)
+            if scene is not None:
+                # A renamed scene keeps its name from now on; its place in the list is unchanged.
+                self.scene_store.put(rs.RackScene(scene.id, name, scene.state, False, scene.used))
+                self._save_scene_store()
+            self._close_scene_name_prompt()
+        elif key == "cancel":
+            self._close_scene_name_prompt()
+        elif key == "backspace":
+            self._scene_name_text = self._scene_name_text[:-1]
+        elif key == " ":
+            self._scene_name_text += " "
+        elif key:
+            self._scene_name_text += key
 
     def _scene_tile_tap(self, index: int) -> None:
         tiles = self._scene_tiles()

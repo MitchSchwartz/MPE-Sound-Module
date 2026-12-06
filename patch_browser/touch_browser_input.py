@@ -122,6 +122,7 @@ class TouchBrowserInputMixin:
             Screen.NAME_PROMPT,
             Screen.LOOPER_CONFIRM,
             Screen.LOOPER_NAME,
+            Screen.SCENE_NAME,
             Screen.FX_EFFECT_MODAL,
         )
         panel_visible = self.screen_state == Screen.SETTINGS or self._settings_slide > 0.004
@@ -165,7 +166,10 @@ class TouchBrowserInputMixin:
             elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
                 self._draw_midi_routing_modal()
         elif overlay_modal:
-            self._draw_browser()
+            if self._scenes_beneath():
+                self._draw_scenes_screen()  # its long-press menu, rename and delete sit over the list
+            else:
+                self._draw_browser()
             if self.screen_state == Screen.CONTEXT_MENU:
                 self._draw_context_menu()
             elif self.screen_state == Screen.EMPTY_CONFIRM:
@@ -176,6 +180,8 @@ class TouchBrowserInputMixin:
                 self._draw_looper_confirm_modal()
             elif self.screen_state == Screen.LOOPER_NAME:
                 self._draw_looper_name_modal()
+            elif self.screen_state == Screen.SCENE_NAME:
+                self._draw_scene_name_modal()
             elif self.screen_state == Screen.FX_EFFECT_MODAL:
                 self._draw_fx_effect_modal()
             elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
@@ -902,6 +908,9 @@ class TouchBrowserInputMixin:
             if self.screen_state == Screen.LOOPER_NAME:
                 self._handle_looper_name_pointer_up(event.pos)
                 return
+            if self.screen_state == Screen.SCENE_NAME:
+                self._handle_scene_name_pointer_up(event.pos)
+                return
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if self.screen_state == Screen.EMPTY_CONFIRM:
@@ -915,6 +924,9 @@ class TouchBrowserInputMixin:
                 return
             if self.screen_state == Screen.LOOPER_NAME:
                 self._handle_looper_name_pointer_down(event.pos)
+                return
+            if self.screen_state == Screen.SCENE_NAME:
+                self._handle_scene_name_pointer_down(event.pos)
                 return
             if self.screen_state == Screen.SETTINGS:
                 self._handle_settings_pointer_down(event.pos)

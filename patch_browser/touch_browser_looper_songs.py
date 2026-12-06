@@ -600,36 +600,50 @@ class TouchBrowserLooperSongsMixin:
         return None
 
     def _draw_looper_name_modal(self) -> None:
+        self._draw_name_entry_modal(
+            "Song name", "Enter a name for this song", self._looper_name_text, "Save", prefix="looper:name:"
+        )
+        self._looper_name_panel = self._name_entry_panel
+        self._looper_name_field = self._name_entry_field
+        self._looper_name_cancel = self._name_entry_cancel
+        self._looper_name_ok = self._name_entry_ok
+        self._looper_name_keyboard = self._name_entry_keyboard
+
+    def _draw_name_entry_modal(self, title: str, hint: str, text: str, ok_label: str, *,
+                               prefix: str = "looper:name:") -> None:
+        """The on-screen keyboard prompt: a title, a hint, the field, the
+        keyboard, Back and `ok_label`. Shared by the looper's song name and the
+        Rack scene's rename; `prefix` is the hit ids' prefix (for the pressed key)."""
         self._draw_modal_backdrop(legacy_alpha=150)
         panel_w = min(560, self.width - 24)
         panel_h = min(self.height - 16, 430)
         panel = Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
-        self._looper_name_panel = panel
+        self._name_entry_panel = panel
         self._draw_modal_shell(panel, border_radius=16)
 
         inner_x = panel.x + 16
         inner_w = panel.w - 32
         y = panel.y + 14
-        self.screen.blit(self.font_md.render("Song name", True, self.theme.text), (inner_x, y))
+        self.screen.blit(self.font_md.render(title, True, self.theme.text), (inner_x, y))
         y += self.font_md.get_height() + 2
-        hint = self.font_sm.render("Enter a name for this song", True, self.theme.muted)
-        self.screen.blit(hint, (inner_x, y))
-        y += hint.get_height() + 8
+        hint_surf = self.font_sm.render(hint, True, self.theme.muted)
+        self.screen.blit(hint_surf, (inner_x, y))
+        y += hint_surf.get_height() + 8
 
         field_h = 44
-        self._looper_name_field = Rect(inner_x, y, inner_w, field_h)
+        self._name_entry_field = Rect(inner_x, y, inner_w, field_h)
         pygame.draw.rect(
-            self.screen, self.theme.surface_alt, self._looper_name_field.pygame_rect, border_radius=8
+            self.screen, self.theme.surface_alt, self._name_entry_field.pygame_rect, border_radius=8
         )
-        shown = self._looper_name_text or "Enter name…"
-        color = self.theme.muted if not self._looper_name_text else self.theme.text
-        clipped = ellipsize_text(self.font_md, shown, max(1, self._looper_name_field.w - 16))
+        shown = text or "Enter name…"
+        color = self.theme.muted if not text else self.theme.text
+        clipped = ellipsize_text(self.font_md, shown, max(1, self._name_entry_field.w - 16))
         surf = self.font_md.render(clipped, True, color)
         self.screen.blit(
             surf,
             (
-                self._looper_name_field.x + 8,
-                self._looper_name_field.y + (self._looper_name_field.h - surf.get_height()) // 2,
+                self._name_entry_field.x + 8,
+                self._name_entry_field.y + (self._name_entry_field.h - surf.get_height()) // 2,
             ),
         )
         y += field_h + 8
@@ -638,44 +652,49 @@ class TouchBrowserLooperSongsMixin:
         btn_gap = 10
         btn_w = (inner_w - btn_gap) // 2
         btn_y = panel.bottom - 16 - btn_h
-        self._looper_name_cancel = Rect(inner_x, btn_y, btn_w, btn_h)
-        self._looper_name_ok = Rect(inner_x + btn_w + btn_gap, btn_y, btn_w, btn_h)
-        pressed_key = self._looper_name_active_key()
+        self._name_entry_cancel = Rect(inner_x, btn_y, btn_w, btn_h)
+        self._name_entry_ok = Rect(inner_x + btn_w + btn_gap, btn_y, btn_w, btn_h)
+        active = self._touch_press.active_id
+        pressed_key = active[len(prefix):] if active and active.startswith(prefix) else None
         self._draw_button(
-            self._looper_name_cancel,
+            self._name_entry_cancel,
             "Back",
             pressed=pressed_key == "cancel",
         )
         self._draw_button(
-            self._looper_name_ok,
-            "Save",
+            self._name_entry_ok,
+            ok_label,
             accent=True,
             pressed=pressed_key == "save",
         )
 
         keyboard_panel = Rect(inner_x, y, inner_w, btn_y - y - 8)
-        self._looper_name_keyboard = TouchKeyboardLayout(
+        self._name_entry_keyboard = TouchKeyboardLayout(
             keyboard_panel,
             profile=KeyboardProfile.TEXT,
         )
         draw_touch_keyboard(
-            self._looper_name_keyboard,
+            self._name_entry_keyboard,
             draw_button=self._draw_button,
             pressed_key=pressed_key,
         )
 
     def _looper_name_hit_at(self, pos: tuple[int, int]) -> str | None:
-        ok = getattr(self, "_looper_name_ok", None)
+        return self._name_entry_hit_at("looper:name:", pos)
+
+    def _name_entry_hit_at(self, prefix: str, pos: tuple[int, int]) -> str | None:
+        """What a touch on the name prompt hits: `prefix` + save, cancel or a key."""
+        ok = getattr(self, "_name_entry_ok", None)
         if ok is not None and ok.contains(*pos):
-            return "looper:name:save"
-        cancel = getattr(self, "_looper_name_cancel", None)
+            return f"{prefix}save"
+        cancel = getattr(self, "_name_entry_cancel", None)
         if cancel is not None and cancel.contains(*pos):
-            return "looper:name:cancel"
-        keyboard = getattr(self, "_looper_name_keyboard", None)
+            return f"{prefix}cancel"
+        keyboard = getattr(self, "_name_entry_keyboard", None)
         if keyboard is not None:
             key = keyboard.hit(pos)
             if key is not None:
-                return f"looper:name:{key}"
+                return f"{prefix}{key}"
         return None
 
     def _apply_looper_name_hit(self, hit: str) -> None:

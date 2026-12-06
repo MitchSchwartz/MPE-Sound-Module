@@ -190,7 +190,10 @@ class TouchBrowserContextMixin:
         )
         self._context_menu_panel = self._context_action_sheet.panel
 
-    def _open_context_menu(self, target: ContextTarget) -> None:
+    def _open_context_menu(self, target: ContextTarget, return_screen: Screen = Screen.BROWSER) -> None:
+        """`return_screen` is where closing the menu goes: the browser for every
+        caller but the Rack's Scenes screen, which passes `Screen.SCENES`."""
+        self._context_return_screen = return_screen
         self.nav_list.stop_momentum()
         self.nav_list.cancel_active_pointer()
         self._context_target = target
@@ -230,6 +233,8 @@ class TouchBrowserContextMixin:
             self._empty_confirm_ignore_up = True
 
     def _context_menu_heading(self, target: ContextTarget) -> str:
+        if target.kind == "scene":
+            return target.folder_name or "Scene"
         if target.kind == "slot":
             return self._slot_menu_title(target.category)
         if target.kind == "patch" and target.patch:
@@ -245,7 +250,8 @@ class TouchBrowserContextMixin:
         self._clear_modal_pointer()
         self._context_action_sheet.pressed_action_id = None
         self._context_action_sheet.scroll.reset()
-        self.screen_state = Screen.BROWSER
+        self.screen_state = getattr(self, "_context_return_screen", Screen.BROWSER)
+        self._context_return_screen = Screen.BROWSER
         self._context_target = None
         self._context_menu_view = "main"
         self._context_menu_actions = []
@@ -314,6 +320,9 @@ class TouchBrowserContextMixin:
             return
         if target.kind == "slot":
             self._run_slot_action(action_id, target.category)
+            return
+        if target.kind == "scene":
+            self._run_scene_action(action_id, target.category)
             return
 
         if action_id == "add_all_qa":
