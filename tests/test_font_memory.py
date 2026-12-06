@@ -176,6 +176,18 @@ class Budget(unittest.TestCase):
         self.assertEqual(fm.verdict(2500 * MB, 600 * MB, 2000 * MB), "too large")
 
 
+class VerdictBoundary(unittest.TestCase):
+    """A font that needs exactly the budget fits: the refusal starts one byte over,
+    alone (too large) and beside the other slot's (over memory)."""
+
+    def test_exactly_the_budget_fits_and_one_byte_more_does_not(self):
+        budget = 2000 * MB
+        self.assertIsNone(fm.verdict(budget, 0, budget))
+        self.assertEqual(fm.verdict(budget + 1, 0, budget), fm.TOO_LARGE)
+        self.assertIsNone(fm.verdict(1400 * MB, 600 * MB, budget))
+        self.assertEqual(fm.verdict(1400 * MB, 600 * MB + 1, budget), fm.OVER_MEMORY)
+
+
 class Guard(Fixtures):
     def guard(self, available_mb, loaded=()):
         return fm.MemoryGuard(available=lambda: available_mb * MB, loaded_fonts=lambda: loaded)

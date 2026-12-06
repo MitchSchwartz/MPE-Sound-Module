@@ -333,6 +333,21 @@ class ModalSlots(ModalCase):
         self.tap(browser, _center(self.layer_rect(browser, LUMI_KEY)))
         self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("surge",)})
 
+    def test_layer_off_skips_a_first_slot_that_cannot_play_for_the_next_that_can(self):
+        """A emptied from the Rack is first in slot order but silent: Layer off
+        keeps B, the first ticked slot that can play, not A."""
+        self.fill_b()
+        patcher = mock.patch.object(es, "CHOICE_FILE", self.root / "choice-a")  # A's file: this test's own
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        es._write_choice_text(f"{es.A_EMPTY}\n", es.SLOT_A)
+        self.publish(dict(ROW_LUMI, target="sampler_a", targets=["sampler_a", "sampler_b"]))
+        routing.set_route(LUMI_KEY, ["sampler_a", "sampler_b"], self.store, multi=True)
+        browser = self.open_modal()
+        self.assertTrue(browser._midi_routing_a_empty)
+        self.tap(browser, _center(self.layer_rect(browser, LUMI_KEY)))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("sampler_b",)})
+
     def test_checkboxes_are_drawn_only_while_layer_is_on(self):
         self.fill_b()
         self.publish(dict(ROW_LUMI, targets=["surge", "sampler_a"]), dict(ROW_KEYS, target="sampler_a"))

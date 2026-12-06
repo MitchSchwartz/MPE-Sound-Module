@@ -217,6 +217,30 @@ class SaveOver(_DotCase):
                 self.assertEqual(b.scene_store.get("s1").auto_name, auto)
 
 
+class SaveClearsTheDot(_DotCase):
+    def test_saving_current_as_a_scene_clears_the_dot_at_once(self):
+        """Decisions 2 and 6: the new scene is current and the Rack plays it,
+        so no dot, before any refresh (nothing moves the refresh key after a save)."""
+        b, _scene = self.loaded()
+        routing.set_route("Seaboard", "sampler_b")
+        self.settle(b)
+        self.assertTrue(b.scene_modified)
+        saved = b._save_current_as_scene()
+        self.assertEqual(b.scene_store.current, saved.id)
+        self.assertFalse(b.scene_modified)
+
+    def test_overwriting_an_auto_named_scene_with_the_same_contents_keeps_its_name(self):
+        """Decision 4: the auto-name is derived again, and the scene's own old name
+        is not a clash with itself (no " 2")."""
+        b = self.browser()
+        self.settle(b)
+        scene = b._save_current_as_scene()
+        self.assertTrue(scene.auto_name)
+        updated = b._overwrite_scene(scene)
+        self.assertEqual(updated.name, scene.name)
+        self.assertEqual([s.name for s in b.scene_store.scenes], [scene.name])
+
+
 class Boot(_DotCase):
     def fresh(self, surge):
         """A new UI on the same files (the choice files are left as they are)."""

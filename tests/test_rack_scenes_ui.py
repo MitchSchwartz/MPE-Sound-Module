@@ -272,10 +272,42 @@ class SaveWarning(_UiCase):
                 self.assertEqual(b.toast_message == trs.SAVED_NEAR_LIMIT, warns, b.toast_message)
 
 
-if __name__ == "__main__":
-    import unittest
+class SaveWarningNeverParses(_UiCase):
+    def test_saving_never_parses_a_font_for_the_warning(self):
+        """Decision 16: an sf3 not parsed yet gives no save warning; the save
+        must not parse it (on the UI thread) to find out."""
+        b = self.opened()
+        seen = []
+        real = fm.estimate_bytes
+        with mock.patch.object(fm, "estimate_bytes", side_effect=lambda p, wait=True: seen.append(wait) or real(p, wait=wait)):
+            self.tap(b, self.tile(b, 0))
+        self.assertTrue(seen, "the warning asked for the fonts' sizes")
+        self.assertNotIn(True, seen, "an estimate waited on a parse")
 
-    unittest.main()
+    def test_an_unknown_size_saves_without_the_warning(self):
+        b = self.opened()
+        self.free.return_value = 1  # any known size would be over the limit
+        with mock.patch.object(fm, "estimate_bytes", side_effect=lambda p, wait=True: None if not wait else 10**12):
+            self.tap(b, self.tile(b, 0))
+        self.assertNotEqual(b.toast_message, trs.SAVED_NEAR_LIMIT)
+
+
+class DoneNeedsTheLiftInside(_UiCase):
+    def test_a_lift_just_outside_the_check_does_not_close(self):
+        """✓ acts on finger-up over it: down on its edge, a lift a few pixels
+        outside (under the drag threshold) is not a tap."""
+        from patch_browser.rack_home import scenes_done_rect
+
+        for path in ("pygame", "evdev"):
+            b = self.opened()
+            done = scenes_done_rect(b.width)
+            down = (done.x + 2, done.centery)
+            up = (done.x - 4, done.centery)
+            self.press(b, down, path=path, end=up)
+            with self.subTest(path=path):
+                self.assertEqual(b.screen_state, Screen.SCENES)
+            self.press(b, center(done), path=path)
+            self.assertNotEqual(b.screen_state, Screen.SCENES, "a real tap on it closes")
 
 
 class OpenCard(_UiCase):
@@ -316,3 +348,8 @@ class OpenCard(_UiCase):
             self.assertTrue(b._apply_scene(scene))
         self.assertNotIn("sampler_b", b._rack_slots.engines)
         self.assertIsNone(b.rack_expanded, "B is gone: the Rack, not Surge's card opened")
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

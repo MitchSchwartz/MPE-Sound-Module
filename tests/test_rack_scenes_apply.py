@@ -488,6 +488,16 @@ class RestartIsBusy(SceneCase):
         os.utime(self.marker, (later, later))
         self.assertTrue(b._apply_scene(self.scene()))
 
+    def test_a_tap_during_a_font_swap_is_refused_and_writes_nothing(self):
+        """Decision 10: a scene tap waits for a running font swap, as for a restart."""
+        b = self.browser()
+        before = self.files()
+        with mock.patch.object(es, "_swap_running", True):
+            self.assertFalse(b._apply_scene(self.scene()))
+        self.assertEqual(b.toast_message, "Still loading the Sampler")
+        self.assertEqual(self.files(), before)
+        self.assertIsNone(b._scene_load_busy(), "the swap is done")
+
     def test_a_restart_that_never_finishes_stops_counting_after_the_load_timeout(self):
         b = self.browser()
         self.marker.unlink()

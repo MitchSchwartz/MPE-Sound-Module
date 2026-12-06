@@ -192,6 +192,47 @@ class ChipTouch(_ChipCase):
         apply.assert_not_called()
         self.assertTrue(b._vol_popover_up())
 
+    def test_a_finger_down_inside_the_popover_reaches_nothing_under_it(self):
+        """The popover owns the finger-down: one inside it, off its own fader,
+        neither starts a drag on a Rack fader under it nor presses a card's name
+        block (a held press there would open the slot's menu)."""
+        for path in self.PATHS:
+            b = self.make()
+            self.tap(path, b, center(b.vol_chip_rect))
+            pop, vol = b.vol_popover_rect, b.vol_channel.press_rect
+            spots = []
+            for c in b.rack_channels:
+                r = c.press_rect
+                for x in range(max(pop.x, r.x), min(pop.right, r.right)):
+                    for y in (max(pop.y, r.y) + 4, min(pop.bottom, r.bottom) - 4):
+                        if pop.contains(x, y) and r.contains(x, y) and not vol.contains(x, y):
+                            spots.append((x, y))
+            for card in b.rack_cards.values():
+                r = card.name_rect
+                for x in range(max(pop.x, r.x), min(pop.right, r.right)):
+                    y = max(pop.y, r.y) + 2
+                    if pop.contains(x, y) and r.contains(x, y) and not vol.contains(x, y):
+                        spots.append((x, y))
+            self.assertTrue(spots, "the fixture puts a Rack control under the popover")
+            for pos in spots[:: max(1, len(spots) // 6)]:
+                with self.subTest(path=path, pos=pos):
+                    self.finger(path, b, "down", pos)
+                    self.assertIn(b._dragging_mixer_id, (None, b.vol_channel.key), "a Rack fader took the finger")
+                    self.assertIsNone(b._engine_slot_press, "a card's name block took the finger")
+                    self.finger(path, b, "up", pos)
+                    self.assertTrue(b._vol_popover_up())
+
+    @staticmethod
+    def finger(path, b, kind, pos):
+        import pygame
+
+        if path == "pygame":
+            event = pygame.MOUSEBUTTONDOWN if kind == "down" else pygame.MOUSEBUTTONUP
+            b._handle_event(pygame.event.Event(event, {"pos": pos, "button": 1}))
+        else:
+            b._evdev_touch_queue.put((kind, pos))
+            b._drain_evdev_touch_queue()
+
     def test_a_double_tap_on_the_fader_resets_volume_as_on_the_patch_screen(self):
         b = self.make()
         self.tap("pygame", b, center(b.vol_chip_rect))
