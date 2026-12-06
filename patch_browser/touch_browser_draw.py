@@ -790,7 +790,8 @@ class TouchBrowserDrawMixin:
                 self._draw_looper_tab(self.looper_hud_rect)
         elif getattr(self, "show_looper_hud", True):
             self._draw_looper_hud(self.looper_hud_rect)
-        self._draw_audio_profile_badge(self.audio_profile_badge_rect)
+        if self.audio_profile_badge_rect.w > 0:
+            self._draw_audio_profile_badge(self.audio_profile_badge_rect)
         if self.vol_chip_rect.w > 0:
             self._draw_vol_chip()  # the OUT meter, as the master Vol's chip
         elif self.show_peak_meter:

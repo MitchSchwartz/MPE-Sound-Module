@@ -128,3 +128,27 @@ class RackBackButton(_Tabs):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoAudioBadgeOnThePatchScreen(_Tabs):
+    """Mitch, 2026-12-06: the Patch screen's top bar drops the audio badge
+    ("Analog") so the slot tabs get its width; the Rack keeps it."""
+
+    def test_the_patch_screen_has_no_badge_and_the_tabs_get_the_room(self):
+        b = self.patch_screen(looper=True)
+        self.assertEqual(b.audio_profile_badge_rect.w, 0)
+        with mock.patch.object(b, "_draw_audio_profile_badge") as badge:
+            b._draw_status_bar_widgets()
+        badge.assert_not_called()
+
+    def test_the_rack_keeps_the_badge(self):
+        b = self.rack(3)
+        self.assertGreater(b.audio_profile_badge_rect.w, 0)
+
+    def test_the_tabs_are_wider_than_with_the_badge(self):
+        b = self.patch_screen(looper=True)
+        without = sum(r.w for r in b.engine_slot_rects.values())
+        with mock.patch.object(type(b), "_audio_badge_shown", lambda self: True, create=True):
+            b._layout()
+            with_badge = sum(r.w for r in b.engine_slot_rects.values())
+        self.assertGreater(without, with_badge)

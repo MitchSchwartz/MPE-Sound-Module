@@ -246,7 +246,7 @@ class TouchBrowserInputMixin:
         if self.vol_chip_rect.w > 0 and self.vol_chip_rect.contains(*pos):
             self._toggle_vol_popover()
             return
-        if self.audio_profile_badge_rect.contains(*pos):
+        if self.audio_profile_badge_rect.w > 0 and self.audio_profile_badge_rect.contains(*pos):
             self._open_settings_panel(focus="audio_profile")
             return
 

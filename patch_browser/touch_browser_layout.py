@@ -115,6 +115,12 @@ class TouchBrowserLayoutMixin:
         _label_w, label_h = self._peak_meter_text_size()
         return label_h
 
+    def _audio_badge_shown(self) -> bool:
+        """The audio badge ("Analog") is in the top bar except on the Rack's
+        Patch screen, where the slot tabs take its width (Mitch, 2026-12-06).
+        The Rack and release 1 keep it."""
+        return not (self.rack_home_on and self.home_view != VIEW_RACK)
+
     def _audio_badge_width(self) -> int:
         label_w = self.font_sm.size(header_badge_label())[0]
         return label_w + AUDIO_BADGE_PAD_X * 2
@@ -196,15 +202,18 @@ class TouchBrowserLayoutMixin:
             right_cursor -= STATUS_BAR_ITEM_GAP
         else:
             self.peak_meter_rect = Rect(right_cursor, self.status_rect.y + 6, 0, 0)
-        audio_badge_w = self._audio_badge_width()
-        right_cursor -= audio_badge_w
-        self.audio_profile_badge_rect = Rect(
-            right_cursor,
-            self.status_rect.y + 10,
-            audio_badge_w,
-            24,
-        )
-        right_cursor -= STATUS_BAR_ITEM_GAP
+        if self._audio_badge_shown():
+            audio_badge_w = self._audio_badge_width()
+            right_cursor -= audio_badge_w
+            self.audio_profile_badge_rect = Rect(
+                right_cursor,
+                self.status_rect.y + 10,
+                audio_badge_w,
+                24,
+            )
+            right_cursor -= STATUS_BAR_ITEM_GAP
+        else:
+            self.audio_profile_badge_rect = Rect(right_cursor, self.status_rect.y + 10, 0, 0)
         slots_right = self._layout_engine_slots(right_cursor)
         self.scenes_btn_rect = Rect(0, 0, 0, 0)
         if self.home_view == VIEW_RACK:
