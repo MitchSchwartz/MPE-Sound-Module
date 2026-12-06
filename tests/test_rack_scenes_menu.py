@@ -163,8 +163,8 @@ class LooperPromptUnchanged(_RackCase):
 
     BEFORE = {"panel": (120, 25, 560, 430), "field": (136, 81, 528, 44),
               "cancel": (136, 395, 259, 44), "ok": (405, 395, 259, 44)}
-    HITS = 1687
-    HITS_SHA = "fd2b1c0bc5cfd83406024d38c3123bcc716bd73bad5f72fec7bbff43b56ec2d5"
+    HITS = 1841  # 40 px keys (was 1687 with 36 px ones); the rects are unchanged
+    HITS_SHA = "cf22d096cb5eb589275e705905e10bbbd7e2a829c171fd6c4a8598d52b008aeb"
 
     def test_same_rects_and_same_hits(self):
         import hashlib
