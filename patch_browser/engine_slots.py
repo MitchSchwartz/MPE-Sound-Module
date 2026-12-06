@@ -929,10 +929,16 @@ def apply_choices(a: Choice | None, b: Choice | None, *, sampler_off: bool,
     slot given None is emptied (A's file says `A_EMPTY`, B's is removed). Then
     one `_change_fonts()`, only when the engine runs and the fonts it holds
     differ from what the choices want: a scene that changes only presets on
-    loaded fonts is program changes the router sends, with no swap. Returns
-    (fonts_changed, error); with the Sampler off nothing is requested."""
+    loaded fonts is program changes the router sends, with no swap. A slot
+    whose file already says what the scene wants is not written: the router
+    follows each file's mtime, so a rewrite would send bank select and program
+    change to a slot that did not change (release 1: only the slot that
+    changed is cut). Returns (fonts_changed, error); with the Sampler off
+    nothing is requested."""
     try:
         for slot, choice in ((SLOT_A, a), (SLOT_B, b)):
+            if _choice_unchanged(slot, choice):
+                continue
             if choice is not None:
                 preset = None if choice.bank is None or choice.program is None else Preset(
                     choice.bank, choice.program, "")
@@ -948,6 +954,29 @@ def apply_choices(a: Choice | None, b: Choice | None, *, sampler_off: bool,
     if not _change_fonts():
         return False, "Could not restart the sampler"
     return True, None
+
+
+def _choice_unchanged(slot: str, choice: Choice | None) -> bool:
+    """The slot's file already says `choice`: the same font, bank and program;
+    for None, A's file says `A_EMPTY` or B has no file. A with no file plays the
+    default font at its effective preset, which counts as that choice too."""
+    saved = load_choice(slot=slot)
+    if choice is None:
+        if slot == SLOT_A:
+            return saved is not None and str(saved.font) == A_EMPTY
+        return not choice_file(slot).exists()
+    if saved is not None:
+        return (str(saved.font) == str(choice.font)
+                and (saved.bank, saved.program) == (choice.bank, choice.program))
+    if slot != SLOT_A or choice_file(slot).exists():
+        return False
+    effective = effective_soundfont(slot=slot)
+    if effective is None or effective.fallback or str(effective.path) != str(choice.font):
+        return False
+    if choice.bank is None or choice.program is None:
+        return True
+    preset = effective.preset
+    return preset is not None and (preset.bank, preset.program) == (choice.bank, choice.program)
 
 
 def _write_choice_text(text: str, slot: str) -> None:

@@ -124,6 +124,25 @@ class ApplyChoices(SwapCase):
         self.restarted.assert_called_once()
         self.assertNotIn("load", self.shell.verbs(), "nothing half made")
 
+    def test_a_slot_that_already_says_the_choice_is_not_rewritten(self):
+        # The router follows each file's mtime: a rewrite is a program change
+        # sent to a slot that did not change.
+        a_stamp = es.choice_stamp(slot=es.SLOT_A)
+        self.apply(es.Choice(self.font_a, 0, 0), es.Choice(self.font_b, 0, 24))
+        self.assertEqual(es.choice_stamp(slot=es.SLOT_A), a_stamp, "A rewritten although unchanged")
+        self.assertEqual(es.load_choice(slot=es.SLOT_B), es.Choice(self.font_b, 0, 24))
+
+    def test_a_slot_already_empty_is_not_written_again(self):
+        es._write_choice_text(f"{es.A_EMPTY}\n", es.SLOT_A)
+        es.choice_file(es.SLOT_B).unlink()
+        a_stamp = es.choice_stamp(slot=es.SLOT_A)
+        with mock.patch.object(es, "_write_choice_text") as write:
+            self.apply(None, None)
+        self.settle()
+        write.assert_not_called()
+        self.assertEqual(es.choice_stamp(slot=es.SLOT_A), a_stamp)
+        self.assertFalse(es.choice_file(es.SLOT_B).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

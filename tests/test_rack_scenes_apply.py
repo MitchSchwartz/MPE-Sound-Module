@@ -3,7 +3,11 @@ of decision 9 (`touch_browser_rack_scenes`), with no UI."""
 
 from __future__ import annotations
 
+import importlib.util
 import os
+import sys
+import time
+import types
 from pathlib import Path
 from unittest import mock
 
@@ -20,6 +24,7 @@ from patch_browser.engine_provider import LoadWatch  # noqa: E402
 from tests.sf2_builder import make_sf2  # noqa: E402
 from tests.test_rack_home import _CardsCase  # noqa: E402
 
+REPO = Path(__file__).resolve().parents[1]
 PATCH_A = {"name": "Kick", "category": "Argitoth", "path": None, "stable_key": None}
 
 
@@ -249,3 +254,35 @@ class Roundtrip(SceneCase):
         self.assertEqual(st.b.font, str(self.other))
         self.assertEqual(st.routes["Seaboard"], ("surge", "sampler_b"))
         self.assertEqual(st.multi, {"Seaboard": True})
+
+
+def _router_module():
+    with mock.patch.dict(sys.modules, {"rtmidi": types.SimpleNamespace(MidiOut=object)}):
+        spec = importlib.util.spec_from_file_location("remap_scenes", REPO / "scripts" / "mpe-pressure-remap.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    return module
+
+
+class UnchangedSlot(SceneCase):
+    """Release 1's rule, kept by scenes: only the slot that changes is touched."""
+
+    def test_a_scene_that_changes_only_b_sends_nothing_to_a(self):
+        b = self.browser()
+        router = _router_module()
+        a_state = router.SlotPreset(es.SLOT_A)
+        a_state.stamp = es.choice_stamp(slot=es.SLOT_A)
+        a_state.preset_dirty = False
+        time.sleep(0.02)  # a rewrite would move the mtime
+        third = make_sf2(self.fonts / "Third.sf2", [(0, 0, "Grand")])
+        scene = self.scene(a=rs.SlotPreset(str(self.big), 0, 0, "Grand"),
+                           b=rs.SlotPreset(str(third), 0, 0, "Grand"))
+        self.assertTrue(b._apply_scene(scene))
+        fake = types.SimpleNamespace(
+            _slots={es.SLOT_A: a_state}, _marker_fonts=es.marker_offsets(self.marker),
+            _clock=time.monotonic, _preset_is_drum=lambda slot: False,
+            _sampler_cfg=types.SimpleNamespace(drum_for=lambda slot: False),
+            _slot_notes_off=lambda *a, **k: None)
+        router.PressureRemapDaemon._refresh_preset(fake)
+        self.assertFalse(a_state.preset_dirty, "bank select + program change sent to unchanged A")
+        self.assertEqual(es.load_choice(slot=es.SLOT_B), es.Choice(third, 0, 0))
