@@ -155,12 +155,14 @@ class TouchBrowserRackScenesMixin:
     # --- bringing a scene back -------------------------------------------------------
 
     def _scene_load_busy(self) -> str | None:
-        """The font still loading (a scene tap is refused until it is in), or None."""
+        """The font still loading (a scene tap is refused until it is in): the
+        loader toast's font, a font swap, or a sampler restart not finished
+        yet. None when nothing is loading."""
         if self._engine_load is not None:
             label = self._engine_load[0].label
             return label[len("Loading "):] if label.startswith("Loading ") else label
-        if engine_slots._swap_running:
-            return "the Sampler"
+        if engine_slots._swap_running or engine_slots.restart_in_progress():
+            return "the Sampler"  # a swap, or a restart (a swap failure falls back to one)
         return None
 
     def _scene_surge_target(self, patch: rs.SurgePatch) -> dict | None:

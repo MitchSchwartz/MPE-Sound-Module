@@ -995,12 +995,43 @@ def _write_choice_text(text: str, slot: str) -> None:
         raise
 
 
+#: Wall-clock time of the last sampler restart this process asked for (a swap
+#: failure's fallback included), until `restart_in_progress` sees it finish.
+_restart_requested_at: float | None = None
+
+
 def restart_sampler() -> bool:
     """Switch the sampler on (if it was off) and restart it onto the saved
     SoundFont. `restart` also starts a stopped unit."""
-    return _remember(engine_switch.ENGINE_SAMPLER, False) and _apply_background(
+    global _restart_requested_at
+    requested_at = time.time()
+    started = _remember(engine_switch.ENGINE_SAMPLER, False) and _apply_background(
         engine_switch.ENGINE_SAMPLER, True, "restart"
     )
+    if started:
+        _restart_requested_at = requested_at
+    return started
+
+
+def restart_in_progress(marker: Path | None = None) -> bool:
+    """A restart this process asked for has not written its ready marker yet
+    (`start-sampler.sh` removes the marker when it starts and writes it once the
+    fonts are in), and `LOAD_TIMEOUT_S` has not passed. One stat while it runs,
+    none once it is over."""
+    global _restart_requested_at
+    since = _restart_requested_at
+    if since is None:
+        return False
+    if time.time() - since > LOAD_TIMEOUT_S:
+        _restart_requested_at = None
+        return False
+    try:
+        if (marker or ready_path()).stat().st_mtime >= since:
+            _restart_requested_at = None
+            return False
+    except OSError:
+        pass  # no marker: the engine is still starting
+    return True
 
 
 def stop_sampler() -> bool:

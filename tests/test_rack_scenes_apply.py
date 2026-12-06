@@ -52,6 +52,7 @@ class SceneCase(_CardsCase):
         self.restart.side_effect = self._start
         # Plenty of memory unless a test says otherwise.
         self.free = mock.patch.object(fm, "available_bytes", return_value=8000 * fm.MB).start()
+        mock.patch.object(es, "_restart_requested_at", None).start()  # no restart pending
 
     def _stop(self):
         engine_switch.set_off(engine_switch.ENGINE_SAMPLER, True, path=engine_switch.OFF_FILE)
@@ -447,3 +448,35 @@ class MemoryOnLoad(SceneCase):
             b._open_scenes_screen()
         self.assertIn((self.big, False), seen)
         self.assertIn((self.other, False), seen)
+
+
+class RestartIsBusy(SceneCase):
+    """A sampler restart not finished yet (a swap failure falls back to one, or
+    one the UI started) refuses a scene tap like a swap does."""
+
+    def test_a_tap_during_a_restart_is_refused_until_the_marker_is_written(self):
+        b = self.browser()
+        old = time.time() - 60
+        os.utime(self.marker, (old, old))  # the marker from before the restart
+        with mock.patch.object(es, "_remember", return_value=True), \
+                mock.patch.object(es, "_apply_background", return_value=True):
+            self.assertTrue(_REAL_RESTART())
+        before = self.files()
+        self.assertFalse(b._apply_scene(self.scene()))
+        self.assertEqual(b.toast_message, "Still loading the Sampler")
+        self.assertEqual(self.files(), before)
+        es._write_marker([(str(self.big), 0), (str(self.other), 4096)], self.marker)  # the engine is up
+        later = time.time() + 1  # file times use a coarse clock: keep it clearly after the request
+        os.utime(self.marker, (later, later))
+        self.assertTrue(b._apply_scene(self.scene()))
+
+    def test_a_restart_that_never_finishes_stops_counting_after_the_load_timeout(self):
+        b = self.browser()
+        self.marker.unlink()
+        es._restart_requested_at = time.time() - es.LOAD_TIMEOUT_S - 1
+        self.assertIsNone(b._scene_load_busy())
+        es._restart_requested_at = time.time()
+        self.assertEqual(b._scene_load_busy(), "the Sampler", "no marker yet: still starting")
+
+
+_REAL_RESTART = es.restart_sampler  # before any test case mocks it
