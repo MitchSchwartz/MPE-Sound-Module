@@ -106,6 +106,8 @@ class TouchBrowserEngineSlotsMixin:
             provider.refresh(live)
         self._rack_slots = slots.rack_slots(providers, live)  # after refresh: it reads each slot's font
         self._engine_slot_list = slots.build_slots(providers, live, hint)
+        # Only here, after a stamp moved: the scene compare costs nothing per frame.
+        self._refresh_scene_modified()
         new = [(s.title, s.subtitle) for s in self._engine_slot_list]
         if self.active_engine not in {s.engine for s in self._engine_slot_list}:
             self._set_active_engine(providers[0].engine)  # this tab's slot is gone: leave it

@@ -118,8 +118,9 @@ class List(_UiCase):
         for path in ("pygame", "evdev"):
             b = self.opened()
             scene = self.add(b, self.scene())
+            index = next(i for i, (k, sc) in enumerate(b._scene_tiles()) if k == trs.TILE_SCENE and sc is scene)
             with self.subTest(path=path), mock.patch.object(b, "_apply_scene", wraps=b._apply_scene) as apply:
-                self.tap(b, self.tile(b, 1), path=path)
+                self.tap(b, self.tile(b, index), path=path)
                 apply.assert_called_once_with(scene)
                 self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
 

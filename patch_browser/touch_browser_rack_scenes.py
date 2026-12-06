@@ -130,6 +130,15 @@ class TouchBrowserRackScenesMixin:
             multi=dict(multi),
         ).saved()
 
+    def _refresh_scene_modified(self) -> None:
+        """The dot: whether the Rack still plays the loaded scene. Called by
+        `_refresh_engine_slots` only after one of its stamps moved (the routing
+        file, the live devices, the switch, each slot's choice or Surge's
+        patch), so it reads nothing on a quiet frame. At boot the first refresh
+        compares against `current` from the file (decision 15)."""
+        current = self.scene_store.get(self.scene_store.current) if self.rack_home_on else None
+        self.scene_modified = current is not None and not rs.matches(current, self._capture_scene_state())
+
     # --- bringing a scene back -------------------------------------------------------
 
     def _scene_load_busy(self) -> str | None:
@@ -399,6 +408,8 @@ class TouchBrowserRackScenesMixin:
         kind, scene = tiles[index]
         if kind == TILE_SAVE_NEW:
             self._save_current_as_scene()
+        elif kind == TILE_SAVE_OVER and scene is not None:
+            self._overwrite_scene(scene)
         elif kind == TILE_SCENE and scene is not None:
             if self._apply_scene(scene):
                 self._close_scenes_screen()
@@ -429,6 +440,25 @@ class TouchBrowserRackScenesMixin:
         self._scenes_scroll.content_height = scenes_content_height(len(self._scene_tiles()))
         self._scene_memory_toast(state, f"Saved {name}")
         return scene
+
+    def _overwrite_scene(self, scene: rs.RackScene) -> rs.RackScene:
+        """"Save over <name>" (and the long-press "Overwrite with current"): the
+        scene takes what the Rack plays now, goes to the top and is the loaded
+        scene. An auto-named
+        scene is renamed from its new contents; a renamed one keeps its name."""
+        state = self._capture_scene_state()
+        store = self.scene_store
+        name = scene.name
+        if scene.auto_name:
+            name = rs.unique_name(rs.auto_name(state), (s.name for s in store.scenes if s.id != scene.id))
+        updated = rs.RackScene(scene.id, name, state, scene.auto_name, store.take_use())
+        store.put(updated)
+        # The Rack plays exactly this scene now: it is the loaded one, with no dot.
+        store.current = updated.id
+        self.scene_modified = False
+        self._save_scene_store()
+        self._scene_memory_toast(state, f"Saved {name}")
+        return updated
 
     # --- draw -------------------------------------------------------------------------
 
