@@ -303,6 +303,22 @@ class SlotMenu(_AddRemove):
         self.assertIn(Path(self.big), [Path(c.args[0]) for c in estimate.call_args_list])
         self.assertEqual(b._empty_confirm_memory, "Frees ~123 MB")
 
+    def test_the_minus_tap_never_waits_on_a_font_parse(self):
+        """The popup opens on the UI thread: an sf3 not parsed yet must not be
+        parsed there. Every estimate is asked with wait=False, and an unknown
+        size gives a line without a number."""
+        from patch_browser import sampler_provider
+
+        for engine in ("sampler", "sampler_b"):
+            b = self.rack(3)
+            with mock.patch.object(font_memory, "estimate_bytes", return_value=None) as estimate:
+                b._handle_browser_tap(center(b.rack_cards[engine].menu_rect))
+            with self.subTest(engine=engine):
+                self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+                self.assertTrue(estimate.call_args_list)
+                self.assertEqual([c for c in estimate.call_args_list if c.kwargs.get("wait", True)], [])
+                self.assertEqual(b._empty_confirm_memory, sampler_provider.FREES_UNKNOWN)
+
     def test_a_font_the_other_slot_plays_is_not_freed_and_the_line_says_which(self):
         es.set_choice(self.big, slot=es.SLOT_A)
         self.give_b_a_preset()  # B on Big too

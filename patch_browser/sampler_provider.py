@@ -26,6 +26,11 @@ from patch_browser.soundfont_catalog import ALL_LABEL, FAVORITES_LABEL, Soundfon
 from patch_browser.soundfont_presets import Preset
 
 
+
+#: The empty confirmation's memory line while the font's size is not known yet
+#: (an sf3 still being parsed in the background).
+FREES_UNKNOWN = "Frees the font's memory"
+
 class SamplerProvider:
     """Sampler A. `SamplerBProvider` is this class on B's files; the two share one
     catalog and one set of per-preset stores, and each has its own navigator
@@ -265,7 +270,7 @@ class SamplerProvider:
         """What the empty confirmation says about memory, from the same
         estimate the list's memory greying uses (`font_memory`): what emptying
         frees, or that the font stays loaded because the other slot plays it.
-        Empty when there is no font, or no estimate."""
+        Empty when there is no font."""
         mine = self.effective_font()
         if mine is None:
             return ""
@@ -273,9 +278,12 @@ class SamplerProvider:
         other = engine_slots.effective_soundfont(slot=other_slot)
         if other is not None and engine_slots._same_font(other.path, mine.path):
             return f"Font stays loaded (used by {'B' if other_slot == engine_slots.SLOT_B else 'A'})"
-        size = font_memory.estimate_bytes(mine.path)
+        # Never wait: the popup opens on the minus tap, on the UI thread, and an
+        # sf3 not parsed yet would be parsed there. Not known yet, the line
+        # says so without a number (the parse starts now, for the next time).
+        size = font_memory.estimate_bytes(mine.path, wait=False)
         if size is None:
-            return ""
+            return FREES_UNKNOWN
         return f"Frees ~{max(1, round(size / (1024 * 1024)))} MB"
 
     def _toggle(self) -> ToggleResult:
