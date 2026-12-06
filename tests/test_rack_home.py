@@ -721,18 +721,52 @@ class RackCardHeader(_CardsCase):
                 self.assertIn("Fingered Bass Deluxe", texts["md"])
                 self.assertFalse([t for t in texts["md"] if "\u2026" in t])
 
-    def test_the_label_and_the_font_share_one_small_line(self):
-        b = self.rack(3)
-        texts = self.draw_header(b, "sampler", subtitle="Piano", controllers="")
-        self.assertIn("SAMPLER A \u00b7 Piano", texts["xs"])
-        self.assertEqual(len([t for t in texts["xs"] if "Piano" in t]), 1, "the font is not also on its own line")
+    def header_lines(self, b, engine, **changes):
+        """(text, y) for each line the header draws, in draw order."""
+        drawn = []
+        rendered = []
+        real_blit = b.screen.blit
+        with mock.patch.object(b.screen, "blit", side_effect=lambda surf, pos, *a, **k: drawn.append(pos[1]) or real_blit(surf, pos, *a, **k)):
+            slot = dataclasses.replace(next(s for s in b._engine_slot_list if s.engine == engine), **changes)
+            spies = []
+            for font in (b.font_xs, b.font_md):
+                real = font.render
+                spies.append(mock.patch.object(font, "render", side_effect=lambda t, *a, _r=real, **k: rendered.append(t) or _r(t, *a, **k)))
+            for sp in spies:
+                sp.start()
+            try:
+                card = b.rack_cards[engine]
+                b._draw_card_header(card.label_rect, card.name_rect, slot)
+            finally:
+                for sp in spies:
+                    sp.stop()
+        return list(zip(rendered, drawn))
 
-    def test_a_long_font_name_is_cut_not_the_label(self):
+    def test_the_label_and_the_font_are_two_small_lines_above_the_name(self):
+        # Mitch, 2026-12-06: one shared line did not work; split it in two.
         b = self.rack(3)
-        texts = self.draw_header(b, "sampler", subtitle="A Very Long SoundFont Collection Name 2026", controllers="")
-        line = next(t for t in texts["xs"] if t.startswith("SAMPLER A"))
-        self.assertTrue(line.startswith("SAMPLER A \u00b7 "))
-        self.assertIn("\u2026", line)
+        lines = self.header_lines(b, "sampler", subtitle="FluidR3 GM", controllers="")
+        self.assertEqual([t for t, _y in lines], ["SAMPLER A", "FluidR3 GM", lines[2][0]])
+        (_l, label_y), (_f, font_y), (_n, name_y) = lines
+        self.assertLess(label_y, font_y)
+        self.assertLess(font_y, name_y)
+
+    def test_the_font_line_has_the_cards_full_width_and_a_long_one_ends_in_an_ellipsis(self):
+        b = self.rack(3)
+        card = b.rack_cards["sampler"]
+        long = "A Very Long SoundFont Collection Name 2026"
+        lines = self.header_lines(b, "sampler", subtitle=long, controllers="")
+        self.assertEqual(lines[0][0], "SAMPLER A", "the label is never cut")
+        font = lines[1][0]
+        self.assertTrue(font.endswith("\u2026") and long.startswith(font[:-1]), font)
+        self.assertLessEqual(b.font_xs.size(font)[0], card.name_rect.w)
+        self.assertGreater(b.font_xs.size(font)[0], card.label_rect.w, "wider than the old shared line allowed")
+
+    def test_no_font_draws_only_the_label(self):
+        b = self.rack(3)
+        lines = self.header_lines(b, "sampler", subtitle="", controllers="")
+        self.assertEqual([t for t, _y in lines][:1], ["SAMPLER A"])
+        self.assertEqual(len(lines), 2, "label and name only")
 
     def test_the_expanded_card_has_the_same_two_rows(self):
         for engine in ("surge", "sampler", "sampler_b"):

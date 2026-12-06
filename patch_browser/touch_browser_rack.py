@@ -44,6 +44,10 @@ from patch_browser.ui_text import ellipsize_text
 PLUS_LABELS = {slots.ADD_SAMPLER_ON: "Add Sampler", slots.ADD_SAMPLER_A: "Add A", slots.ADD_SAMPLER_B: "Add B"}
 
 #: The radius of the ring around the empty-slot minus.
+#: The header's small lines: the label's top inside the top row, and the gap
+#: before the font line under it.
+CARD_LABEL_TOP = 6
+CARD_LABEL_GAP = 2
 UNLOAD_X_HALF = 7  # half the X's width: 14 px, the size of the expand icon beside it
 #: The controller control's MIDI plug (ring radius) and caret width.
 RACK_PLUG_R = 7
@@ -365,16 +369,19 @@ class TouchBrowserRackMixin:
         self._draw_main_detail()  # today's fader pane, in the card's panel rect
 
     def _draw_card_header(self, label_rect: Rect, name_rect: Rect, slot: slots.Slot) -> None:
-        """A card's two header rows: the small "SLOT · font or category" line in
-        the top row (the font part is cut to fit, never the slot label), and the
-        patch name across the full width of the row under it."""
+        """A card's header: the small slot label at the top left (beside the
+        icons), the font or category on its own small line under it across the
+        card's full inner width (cut with an ellipsis to fit), then the patch
+        name across the full width of the row under that (Mitch, 2026-12-06:
+        label and font on one shared line did not work)."""
         ctl = slot.controllers
         detail = slot.subtitle[: len(slot.subtitle) - len(ctl)].rstrip(" ·") if ctl else slot.subtitle
-        lead = f"{slot.label} · " if detail else slot.label
-        room = max(1, label_rect.w - 2 - self.font_xs.size(lead)[0])
-        line = lead + (ellipsize_text(self.font_xs, detail, room) if detail else "")
-        surf = self.font_xs.render(line, True, self.theme.muted)
-        self.screen.blit(surf, (label_rect.x + 2, label_rect.centery - surf.get_height() // 2))
+        label = self.font_xs.render(ellipsize_text(self.font_xs, slot.label, max(1, label_rect.w - 2)), True, self.theme.muted)
+        y = label_rect.y + CARD_LABEL_TOP
+        self.screen.blit(label, (label_rect.x + 2, y))
+        if detail:
+            line = ellipsize_text(self.font_xs, detail, max(1, name_rect.w - 2))
+            self.screen.blit(self.font_xs.render(line, True, self.theme.muted), (name_rect.x + 2, y + label.get_height() + CARD_LABEL_GAP))
         name = ellipsize_text(self.font_md, slot.title, max(1, name_rect.w - 2))
         surf = self.font_md.render(name, True, self.theme.text)
         self.screen.blit(surf, (name_rect.x + 2, name_rect.centery - surf.get_height() // 2))

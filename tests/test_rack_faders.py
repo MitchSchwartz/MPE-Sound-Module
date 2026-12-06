@@ -456,9 +456,8 @@ class ColoursOfTheCards(_FadersCase):
         theme = b.theme
         colour = dict((t, c) for t, c in seen)
         self.assertEqual(colour["Kick"], theme.text)
-        # The label and the font or category are one small line now.
-        for lead in ("SURGE · Argitoth", "SAMPLER A · "):
-            line = next(t for t in colour if t.startswith(lead.rstrip()))
+        # The label and the font or category are two small lines, both dim.
+        for line in ("SURGE", "Argitoth", "SAMPLER A"):
             self.assertEqual(colour[line], theme.muted, line)
 
 
