@@ -169,6 +169,50 @@ class LooperPromptUnchanged(_RackCase):
         self.assertEqual(hashlib.sha256(json.dumps(sorted(hits.items())).encode()).hexdigest(), self.HITS_SHA)
 
 
+class NamePromptShared(_RackCase):
+    """The scene rename and the looper's song name share one key rule and one
+    pointer handling, and the looper's behaviour is the one kept."""
+
+    def test_the_looper_keys_type_as_before(self):
+        b = self.make()
+        b._open_looper_name_prompt()
+        b._looper_name_text = "Son"
+        for hit in ("looper:name:g", "looper:name: ", "looper:name:X", "looper:name:backspace", "looper:name:"):
+            b._apply_looper_name_hit(hit)
+        self.assertEqual(b._looper_name_text, "Song ")
+
+    def test_both_prompts_type_through_the_one_key_rule(self):
+        b = self.make()
+        with mock.patch.object(b, "_name_entry_typed", wraps=b._name_entry_typed) as typed:
+            b._looper_name_text = "Ab"
+            b._apply_looper_name_hit("looper:name:backspace")
+            b._scene_name_text = "Ab"
+            b._apply_scene_name_hit("scene:name:c")
+        self.assertEqual([c.args for c in typed.call_args_list], [("Ab", "backspace"), ("Ab", "c")])
+        self.assertEqual((b._looper_name_text, b._scene_name_text), ("A", "Abc"))
+
+    def test_both_prompts_use_the_one_pointer_handling(self):
+        b = self.make()
+        with mock.patch.object(b, "_name_entry_pointer_down") as down, \
+                mock.patch.object(b, "_name_entry_pointer_up") as up:
+            b._handle_looper_name_pointer_down((1, 1))
+            b._handle_scene_name_pointer_down((1, 1))
+            b._handle_looper_name_pointer_up((1, 1))
+            b._handle_scene_name_pointer_up((1, 1))
+        self.assertEqual([c.args[1] for c in down.call_args_list], ["looper:name:", "scene:name:"])
+        self.assertEqual([c.kwargs["apply_hit"] for c in up.call_args_list],
+                         [b._apply_looper_name_hit, b._apply_scene_name_hit])
+
+    def test_a_lift_outside_the_looper_prompt_is_back(self):
+        b = self.make()
+        b._open_looper_name_prompt()
+        b._draw_looper_name_modal()
+        with mock.patch.object(b, "_looper_pane_go_back") as back:
+            b._handle_looper_name_pointer_down((2, 2))
+            b._handle_looper_name_pointer_up((2, 2))
+        back.assert_called_once()
+
+
 class Delete(_MenuCase):
     def test_delete_asks_then_removes_and_the_loaded_scenes_button_goes_back(self):
         for path in ("pygame", "evdev"):

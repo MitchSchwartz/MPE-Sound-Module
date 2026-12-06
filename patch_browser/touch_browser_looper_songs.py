@@ -711,13 +711,17 @@ class TouchBrowserLooperSongsMixin:
             self._looper_pane_go_back()
             return
         if hit.startswith("looper:name:"):
-            key = hit[len("looper:name:") :]
-            if key == "backspace":
-                self._looper_name_text = self._looper_name_text[:-1]
-            elif key == " ":
-                self._looper_name_text += " "
-            elif key:
-                self._looper_name_text += key
+            self._looper_name_text = self._name_entry_typed(self._looper_name_text, hit[len("looper:name:"):])
+
+    @staticmethod
+    def _name_entry_typed(text: str, key: str) -> str:
+        """The name prompt's text after one keyboard key: backspace, space or a
+        character. Shared by the looper's song name and the scene rename."""
+        if key == "backspace":
+            return text[:-1]
+        if key == " ":
+            return text + " "
+        return text + key if key else text
 
     def _run_looper_save(
         self,
@@ -800,21 +804,30 @@ class TouchBrowserLooperSongsMixin:
         )
 
     def _handle_looper_name_pointer_down(self, pos: tuple[int, int]) -> None:
-        panel = getattr(self, "_looper_name_panel", None)
+        self._name_entry_pointer_down(getattr(self, "_looper_name_panel", None), "looper:name:", pos)
+
+    def _handle_looper_name_pointer_up(self, pos: tuple[int, int]) -> None:
+        self._name_entry_pointer_up(getattr(self, "_looper_name_panel", None), pos,
+                                    apply_hit=self._apply_looper_name_hit, back=self._looper_pane_go_back)
+
+    def _name_entry_pointer_down(self, panel: Rect | None, prefix: str, pos: tuple[int, int]) -> None:
+        """A finger down on a name prompt: presses the key or button under it.
+        Outside the panel it does nothing (the lift is Back)."""
         if panel is not None and panel.w > 0 and not panel.contains(*pos):
             return
         self._clear_modal_pointer()
-        self._modal_press_hit(pos, self._looper_name_hit_at(pos))
+        self._modal_press_hit(pos, self._name_entry_hit_at(prefix, pos))
 
-    def _handle_looper_name_pointer_up(self, pos: tuple[int, int]) -> None:
-        panel = getattr(self, "_looper_name_panel", None)
+    def _name_entry_pointer_up(self, panel: Rect | None, pos: tuple[int, int], *, apply_hit, back) -> None:
+        """A lift on a name prompt: outside the panel is `back`, else the press
+        that is still under the finger goes to `apply_hit`."""
         if panel is not None and panel.w > 0 and not panel.contains(*pos):
-            self._looper_pane_go_back()
+            back()
             self._clear_modal_pointer()
             return
         hit = self._modal_release_hit(pos)
         if hit:
-            self._apply_looper_name_hit(hit)
+            apply_hit(hit)
 
     def _handle_browse_pointer_down(self, pos: tuple[int, int]) -> bool:
         if (

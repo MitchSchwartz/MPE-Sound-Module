@@ -539,21 +539,12 @@ class TouchBrowserRackScenesMixin:
                                     prefix="scene:name:")
 
     def _handle_scene_name_pointer_down(self, pos: tuple[int, int]) -> None:
-        panel = getattr(self, "_name_entry_panel", None)
-        if panel is not None and panel.w > 0 and not panel.contains(*pos):
-            return
-        self._clear_modal_pointer()
-        self._modal_press_hit(pos, self._name_entry_hit_at("scene:name:", pos))
+        self._name_entry_pointer_down(getattr(self, "_name_entry_panel", None), "scene:name:", pos)
 
     def _handle_scene_name_pointer_up(self, pos: tuple[int, int]) -> None:
-        panel = getattr(self, "_name_entry_panel", None)
-        if panel is not None and panel.w > 0 and not panel.contains(*pos):
-            self._clear_modal_pointer()
-            self._close_scene_name_prompt()  # a tap outside is Back, as the looper's
-            return
-        hit = self._modal_release_hit(pos)
-        if hit:
-            self._apply_scene_name_hit(hit)
+        # A tap outside is Back, as the looper's.
+        self._name_entry_pointer_up(getattr(self, "_name_entry_panel", None), pos,
+                                    apply_hit=self._apply_scene_name_hit, back=self._close_scene_name_prompt)
 
     def _close_scene_name_prompt(self) -> None:
         self._scene_name_target = None
@@ -577,12 +568,8 @@ class TouchBrowserRackScenesMixin:
             self._close_scene_name_prompt()
         elif key == "cancel":
             self._close_scene_name_prompt()
-        elif key == "backspace":
-            self._scene_name_text = self._scene_name_text[:-1]
-        elif key == " ":
-            self._scene_name_text += " "
-        elif key:
-            self._scene_name_text += key
+        else:
+            self._scene_name_text = self._name_entry_typed(self._scene_name_text, key)
 
     def _scene_tile_tap(self, key: str) -> None:
         tile = self._scene_tile_by_key(key)
