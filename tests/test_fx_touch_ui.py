@@ -199,6 +199,7 @@ class _BrowserCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         browser = TouchPatchBrowser()
+        self.addCleanup(browser.stop_monitors)
         # These suites pin the Flat skin's drawing; the Soft skin's own tests
         # (test_soft_skin) set it themselves. Pinned so a developer's saved base
         # theme, or the Soft default for a fresh prefs file, cannot change them.

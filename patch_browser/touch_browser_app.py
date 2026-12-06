@@ -569,6 +569,20 @@ class TouchPatchBrowser(
         self._tick_long_press()
         return busy
 
+    def stop_monitors(self) -> None:
+        """Stop every background poller this browser started.
+
+        ``run`` calls it on the way out. Tests that build a browser call it in
+        cleanup: each unstopped browser leaves two polling threads behind, and
+        a full suite builds hundreds, which is how the process reached ~2000
+        threads and ~27 GB of virtual size, enough for ``pty.fork`` to fail
+        with ENOMEM on a small CI runner.
+        """
+        for name in ("cpu_monitor", "peak_monitor", "looper_monitor", "engine_monitor"):
+            monitor = getattr(self, name, None)
+            if monitor is not None:
+                monitor.stop()
+
     def run(self) -> None:
         signal.signal(signal.SIGUSR1, self._signal_start_screen_record)
         signal.signal(signal.SIGUSR2, self._signal_stop_screen_record)
@@ -662,8 +676,7 @@ class TouchPatchBrowser(
             self._evdev_bridge.stop()
         if self._screen_recorder is not None:
             self._screen_recorder.close()
-        self.cpu_monitor.stop()
-        self.peak_monitor.stop()
+        self.stop_monitors()
         # A change made in the last STORE_WRITE_DELAY_S is still pending.
         for provider in self.providers.values():
             provider.fx.flush_store()
