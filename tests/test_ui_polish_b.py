@@ -91,3 +91,25 @@ class SlotNames(_RackCase):
         ]
         self.assertEqual(b._slot_menu_title("sampler"), "Sampler A")
         self.assertEqual(b._slot_menu_title("sampler_b"), "Sampler B")
+
+
+class FilterPaneStaysOnThePatchScreen(_RackCase):
+    def test_leaving_the_patch_screen_closes_the_filter_pane_and_the_rack_never_shows_it(self):
+        b = self.make()
+        b._show_patch_view()
+        self.assertTrue(b._browse_carousel_active(), "the carousel is the Patch screen's layout")
+        b._open_browse_filter()
+        self.assertEqual(b._browse_carousel.stop, "filter")
+        pane = b.browse_filter_rect
+        self.assertGreater(pane.w, 0, "the pane is open on the Patch screen")
+        b._handle_browser_tap((b.rack_back_btn.centerx, b.rack_back_btn.centery))
+        self.assertEqual(b.home_view, "rack")
+        self.assertEqual(b._browse_carousel.stop, "home")
+        b._draw()  # the Rack draws without the pane
+        self.assertFalse(b._browse_carousel.stop == "filter")
+        # No taps: a tap where the pane was does not reach it.
+        b._handle_browser_tap((pane.x + 20, pane.y + 20))
+        self.assertNotEqual(b._browse_carousel.stop, "filter")
+        # Back on the Patch screen it may be closed.
+        b._show_patch_view()
+        self.assertEqual(b._browse_carousel.stop, "home")
