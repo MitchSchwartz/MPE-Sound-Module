@@ -397,3 +397,53 @@ class OddScenesFile(SceneCase):
         b._save_current_as_scene()
         aside = [p for p in path.parent.iterdir() if p.name.startswith(path.name + ".corrupt-")]
         self.assertEqual([p.read_text() for p in aside], [torn])
+
+
+class MemoryOnLoad(SceneCase):
+    """The memory check on load is judged, never skipped for an unknown size:
+    both the arriving and the held fonts are estimated with wait=True."""
+
+    def test_an_unparsed_sf3_that_cannot_fit_is_refused(self):
+        b = self.browser()
+        huge = self.fonts / "Huge.sf3"
+        huge.write_bytes(b"x" * 10)
+        self.free.return_value = 100 * fm.MB
+        real = fm.estimate_bytes
+
+        def est(p, wait=True):
+            if Path(p).suffix == ".sf3":
+                return 5000 * fm.MB if wait else None  # not parsed yet
+            return real(p, wait=wait)
+
+        before = self.files()
+        with mock.patch.object(fm, "estimate_bytes", side_effect=est):
+            ok = b._apply_scene(self.scene(a=rs.SlotPreset(str(huge), 0, 0, "Huge")))
+        self.assertFalse(ok, "an sf3 not parsed yet went ahead with 100 MB free")
+        self.assertEqual(self.files(), before)
+        self.assertIn("Huge", b.toast_message)
+
+    def test_a_held_sf3_not_parsed_yet_still_gives_its_memory_back(self):
+        b = self.browser()
+        held = self.fonts / "OldBig.sf3"
+        held.write_bytes(b"x" * 10)
+        es._write_marker([(str(held), 0)], self.marker)
+        new = make_sf2(self.fonts / "New.sf2", [(0, 0, "Grand")])
+        sizes = {held: 700 * fm.MB, new: 600 * fm.MB}
+        self.free.return_value = 500 * fm.MB
+
+        def cold(p, wait=True):
+            if Path(p).suffix == ".sf3" and not wait:
+                return None
+            return sizes[Path(p)]
+
+        with mock.patch.object(fm, "estimate_bytes", side_effect=cold):
+            ok = b._apply_scene(self.scene(a=rs.SlotPreset(str(new), 0, 0, "Grand"), b=None))
+        self.assertTrue(ok, f"a scene that fits was refused on a cold cache: {b.toast_message!r}")
+
+    def test_opening_the_scenes_screen_warms_the_held_fonts_too(self):
+        b = self.browser()
+        seen = []
+        with mock.patch.object(fm, "estimate_bytes", side_effect=lambda p, wait=True: seen.append((Path(p), wait))):
+            b._open_scenes_screen()
+        self.assertIn((self.big, False), seen)
+        self.assertIn((self.other, False), seen)

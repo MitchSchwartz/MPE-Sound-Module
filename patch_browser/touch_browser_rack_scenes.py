@@ -9,8 +9,8 @@ at UI start, the routing file only when its stamp moved.
 
 Order on load (decision 9), so no wrong sound plays:
 
-  1. checks, with no writes: a load in progress, the memory check (`font_memory.fit`),
-     missing files
+  1. checks, with no writes: a load in progress, the memory check (`font_memory.fit`
+     with `wait=True`, for the arriving and the held fonts), missing files
   2. Surge's patch, if it differs from the loaded one
   3. both Sampler choice files, A then B
   4. the engine: on to off, off to on (one restart), or one swap request
@@ -191,11 +191,16 @@ class TouchBrowserRackScenesMixin:
         return chosen
 
     def _scene_memory_refusal(self, fonts: list[str], sampler_running: bool) -> str | None:
+        """The memory check on load, judged, never skipped: both the arriving
+        fonts and the held ones (what a swap gives back) are estimated with
+        `wait=True`, so an sf3 not parsed yet is parsed now (spec step 5 accepts
+        the moment it takes; opening the Scenes screen starts these estimates).
+        Only the save warning treats an unknown size as no warning."""
         if not fonts:
             return None
         held = list(engine_slots.marker_offsets() or ()) if sampler_running else []
         reason, font = font_memory.fit([Path(f) for f in fonts], free=font_memory.available_bytes(),
-                                       held=held, wait=False)
+                                       held=held, wait=True)
         if reason is None or font is None:
             return None
         name = engine_slots.soundfont_display_name(font)
@@ -371,15 +376,16 @@ class TouchBrowserRackScenesMixin:
 
     def _open_scenes_screen(self) -> None:
         """The Rack bar's Scenes button: the list, opened at the top. The fonts of
-        every listed scene start their estimate now (`wait=False`), so a tap
-        rarely waits on an sf3 parse."""
+        every listed scene, and the fonts the engine holds now, start their
+        estimate now (`wait=False`), so a tap rarely waits on an sf3 parse."""
         self._refresh_engine_slots(force=True)
         self._scenes_scroll = ContentScrollArea(self._scenes_viewport())
         self._scenes_scroll.content_height = scenes_content_height(len(self._scene_tiles()))
         self._scenes_press = None
-        for scene in self.scene_store.scenes:
-            for font in scene.state.fonts():
-                font_memory.estimate_bytes(Path(font), wait=False)
+        warm = [Path(font) for scene in self.scene_store.scenes for font in scene.state.fonts()]
+        warm += [Path(font) for font in engine_slots.marker_offsets() or ()]
+        for font in dict.fromkeys(warm):
+            font_memory.estimate_bytes(font, wait=False)
         self.screen_state = Screen.SCENES
 
     def _close_scenes_screen(self) -> None:
