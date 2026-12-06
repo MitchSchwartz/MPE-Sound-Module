@@ -42,6 +42,9 @@ from patch_browser.ui_text import ellipsize_text
 #: Sampler is already on, only a slot is added.
 PLUS_LABELS = {slots.ADD_SAMPLER_ON: "Add Sampler", slots.ADD_SAMPLER_A: "Add A", slots.ADD_SAMPLER_B: "Add B"}
 
+#: The radius of the ring around the empty-slot minus.
+MINUS_RING_R = 13
+
 RACK_FADERS = (("norm", "Norm"), ("patch_mod", "Mod"), ("effect", "FX"))
 
 
@@ -338,14 +341,14 @@ class TouchBrowserRackMixin:
         btn = button_fill(expanded_fill(self.theme.bg))
         self._draw_button(card.patch_rect, "Patch ›", small=True, fill=btn)
         if card.menu_rect.w > 0:
-            self._draw_minus_button(card.menu_rect, btn)
-        self._draw_expand_icon(card.collapse_rect, collapse=True, fill=btn)
+            self._draw_minus_button(card.menu_rect)
+        self._draw_expand_icon(card.collapse_rect, collapse=True)
         self._draw_main_detail()  # today's fader pane, in the card's panel rect
 
-    def _draw_expand_icon(self, rect: Rect, *, collapse: bool, fill: tuple[int, int, int] | None = None) -> None:
+    def _draw_expand_icon(self, rect: Rect, *, collapse: bool) -> None:
         """The expand and collapse targets: one diagonal with an arrowhead at
-        each end, pointing out to expand and in to collapse. Shapes, not glyphs."""
-        pygame.draw.rect(self.screen, fill or self.theme.surface_alt, rect.pygame_rect, border_radius=8)
+        each end, pointing out to expand and in to collapse. Shapes, not glyphs,
+        drawn bare: no filled box (the hit target is `rect`, invisible)."""
         cx, cy, reach, wing = rect.centerx, rect.centery, 8, 6
         color = self.theme.text
         pygame.draw.line(self.screen, color, (cx - reach, cy + reach), (cx + reach, cy - reach), 2)
@@ -375,8 +378,8 @@ class TouchBrowserRackMixin:
 
         btn = button_fill(card_fill(self.theme.bg))
         if card.menu_rect.w > 0:
-            self._draw_minus_button(card.menu_rect, btn)
-        self._draw_expand_icon(card.expand_rect, collapse=False, fill=btn)
+            self._draw_minus_button(card.menu_rect)
+        self._draw_expand_icon(card.expand_rect, collapse=False)
         # The bottom row: two buttons in one style (the controller names, or
         # "No controller", and Patch ›).
         self._draw_button(
@@ -390,12 +393,13 @@ class TouchBrowserRackMixin:
             if channel.engine == card.engine:
                 self._draw_vertical_fader(channel)
 
-    def _draw_minus_button(self, rect: Rect, fill: tuple[int, int, int] | None = None) -> None:
-        """The empty-slot button: a minus drawn as a shape (no glyph to depend
-        on a font), on the same button fill as the controller and Patch buttons."""
-        pygame.draw.rect(self.screen, fill or self.theme.surface_alt, rect.pygame_rect, border_radius=8)
+    def _draw_minus_button(self, rect: Rect) -> None:
+        """The empty-slot control: a minus inside a circle outline, both drawn as
+        shapes (no glyph to depend on a font), bare: no filled box. The hit
+        target is `rect`, invisible."""
+        pygame.draw.circle(self.screen, self.theme.text, (rect.centerx, rect.centery), MINUS_RING_R, 2)
         pygame.draw.line(
-            self.screen, self.theme.text, (rect.centerx - 9, rect.centery), (rect.centerx + 9, rect.centery), 3
+            self.screen, self.theme.text, (rect.centerx - 7, rect.centery), (rect.centerx + 7, rect.centery), 2
         )
 
     def _draw_rack_plus(self, rect: Rect) -> None:

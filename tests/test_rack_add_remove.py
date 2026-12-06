@@ -201,18 +201,63 @@ class SlotMenu(_AddRemove):
             self.assertLessEqual(r.right, cards[engine].expand_rect.x, "left of the expand button")
             self.assertLessEqual(cards[engine].name_rect.right, r.x, "the name block stops short of it")
 
-    def test_the_button_is_drawn_as_a_minus_shape_not_dots(self):
+    def test_the_button_is_drawn_as_a_minus_in_a_circle_outline_not_dots(self):
         import pygame
 
         b = self.rack(3)
         r = b.rack_cards["sampler"].menu_rect
         with mock.patch.object(pygame.draw, "line") as line, mock.patch.object(pygame.draw, "circle") as circle:
             b._draw_minus_button(r)
-        circle.assert_not_called()
-        (_surf, _color, start, end, width), _kw = line.call_args
+        (_surf, _color, center_xy, radius), kw = circle.call_args[0][:4], {}
+        width = circle.call_args[0][4] if len(circle.call_args[0]) > 4 else circle.call_args[1].get("width", 0)
+        self.assertEqual(center_xy, (r.centerx, r.centery))
+        self.assertGreaterEqual(width, 1, "an outline, not a disc")
+        self.assertLess(radius * 2, min(r.w, r.h), "the ring sits inside the hit target")
+        (_surf, _color, start, end, line_w), _kw = line.call_args
         self.assertEqual((start[1], end[1]), (r.centery, r.centery), "horizontal")
-        self.assertGreaterEqual(end[0] - start[0], 12)
-        self.assertGreaterEqual(width, 2)
+        self.assertGreaterEqual(end[0] - start[0], 10)
+        self.assertLess(end[0] - start[0], radius * 2, "the minus is inside the ring")
+        self.assertGreaterEqual(line_w, 2)
+
+    def test_the_card_header_icons_have_no_filled_box(self):
+        import pygame
+
+        b = self.rack(3)
+        card = b.rack_cards["sampler"]
+        for name, draw, rect in (
+            ("minus", b._draw_minus_button, card.menu_rect),
+            ("expand", lambda r: b._draw_expand_icon(r, collapse=False), card.expand_rect),
+            ("collapse", lambda r: b._draw_expand_icon(r, collapse=True), card.expand_rect),
+        ):
+            with self.subTest(icon=name), mock.patch.object(pygame.draw, "rect") as boxes:
+                draw(rect)
+            boxes.assert_not_called()
+        self.assertGreaterEqual((card.expand_rect.w, card.expand_rect.h), (40, 40), "the hit target stays")
+        self.assertGreaterEqual((card.menu_rect.w, card.menu_rect.h), (40, 40))
+
+    def test_no_filled_box_behind_the_icons_on_a_whole_rack_and_patch_screen(self):
+        import pygame
+
+        b = self.rack(3)
+        boxes = []
+        real = pygame.draw.rect
+
+        def spy(surface, colour, r, *args, **kwargs):
+            boxes.append((r.x, r.y, r.w, r.h) if hasattr(r, "x") else tuple(r))
+            return real(surface, colour, r, *args, **kwargs)
+
+        with mock.patch.object(pygame.draw, "rect", side_effect=spy):
+            b._draw_rack()
+        for engine, card in b.rack_cards.items():
+            for rect in (card.expand_rect, card.menu_rect):
+                if rect.w > 0:
+                    self.assertNotIn((rect.x, rect.y, rect.w, rect.h), boxes, engine)
+        boxes.clear()
+        b._open_patch_screen("sampler")
+        with mock.patch.object(pygame.draw, "rect", side_effect=spy):
+            b._draw_main_detail()
+        r = b.slot_menu_btn
+        self.assertNotIn((r.x, r.y, r.w, r.h), boxes, "the Patch screen's minus is bare too")
 
     def test_tapping_the_minus_opens_the_confirmation_for_that_slot(self):
         b = self.rack(3)
