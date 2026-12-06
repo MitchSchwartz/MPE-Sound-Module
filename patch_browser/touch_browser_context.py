@@ -760,8 +760,7 @@ class TouchBrowserContextMixin:
                 draw_button=lambda rect, label, **kw: self._draw_button(
                     rect,
                     label.upper() if len(label) == 1 else label,
-                    small=True,
-                    **kw,
+                    **kw,  # draw_touch_keyboard already passes small=True
                 ),
                 pressed_key=pressed_key,
             )
