@@ -301,5 +301,49 @@ class ARetiredSurgeLegEndsOnlyItsOwn(Layered):
         self.assertLessEqual(held, pedal.pedal_held(), "KEYS' pedal-held note rings on")
 
 
+class OneFontTwoSpellings(Base):
+    """C11: font paths are compared resolved everywhere (the router's offset, the
+    UI's font_ready and font_running), so a symlink to a loaded font is it."""
+
+    def link_to(self, target, name="linked.sf2"):
+        import os
+        link = Path(self._tmp.name) / name
+        os.symlink(target, link)
+        return link
+
+    def test_b_on_a_symlink_to_as_font_plays(self):
+        link = self.link_to(self.font_a)
+        self.pick(es.SLOT_A, 0, 0)
+        self.pick(es.SLOT_B, 0, 24, font=link)
+        self.write_marker((self.font_a, 0))  # the engine loads the file once
+        self.assertFalse(es.held_differs(self.marker))
+        out = self.start()
+        self.settled()
+        self.tick()
+        self.assertIn([0xC1, 24], out.sent, "B's preset waits for a font the engine already has")
+        out.sent.clear()
+        self.daemon._emit_to_sampler(self.leg(es.SLOT_B), [0x90, 60, 100])
+        self.assertIn([0x91, 60, 100], out.sent, "B is silent: its font is loaded under A's spelling")
+
+    def test_a_marker_listing_a_link_is_the_font_it_points_at(self):
+        link = self.link_to(self.font_b, "run-link.sf2")
+        self.pick(es.SLOT_A, 0, 0)
+        self.pick(es.SLOT_B, 8, 24)
+        self.write_marker((self.font_a, 0), (link, 4096))
+        out = self.start()
+        self.settled()
+        self.tick()
+        self.assertIn([0xB1, 0, 32], out.sent, "B's bank select carries the linked font's offset")
+
+    def test_font_ready_and_font_running_follow_the_file_not_the_spelling(self):
+        link = self.link_to(self.font_a)
+        self.pick(es.SLOT_A, 0, 0)
+        self.write_marker((self.font_a, 0))
+        self.assertTrue(es.font_ready(link, 0.0, self.marker))
+        self.assertTrue(es.font_running(link, sampler_off=False, slot=es.SLOT_B))
+        self.assertTrue(es.font_running(link, sampler_off=False))
+        self.assertFalse(es.font_ready(self.font_b, 0.0, self.marker))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -159,6 +159,17 @@ class SlotPreset:
         self.preset_dirty = True
         self.expression_dirty = True
 
+    @property
+    def font(self) -> Path | None:
+        return self._font
+
+    @font.setter
+    def font(self, value: Path | None) -> None:
+        # The resolved spelling is worked out once per font change, never per
+        # message: the marker is keyed the same way (C11).
+        self._font = value
+        self.font_key = None if value is None else engine_slots.font_key(value)
+
 
 class SlotFx:
     """What the router tracks for one Sampler slot's effects and level: its wheel
@@ -254,7 +265,8 @@ class PressureRemapDaemon:
         # UI writes. Applied over MIDI on connect and when a file's mtime moves.
         self._slots = {slot: SlotPreset(slot) for slot in SAMPLER_TARGETS}
         # The fonts the engine has loaded and each one's bank offset, from the
-        # ready marker as of the port's last (re)open. None: no marker yet.
+        # ready marker as of the port's last (re)open, keyed by
+        # `engine_slots.font_key` (resolved). None: no marker yet.
         self._marker_fonts: dict[str, int] | None = None
         self._clock = time.monotonic
         self._sampler_switch = engine_switch.CachedDecision(engine_switch.ENGINE_SAMPLER)
@@ -478,7 +490,7 @@ class PressureRemapDaemon:
             # lost our subscription: 12-03) is a different engine and takes the
             # full reopen below. Nothing is reopened or re-sent here; only a slot
             # whose own font moved hears anything.
-            fonts = engine_slots.marker_offsets()
+            fonts = engine_slots.resolved_offsets(engine_slots.marker_offsets())
             if fonts is not None:
                 self._sampler_ready_mtime = ready_mtime
                 self._marker_swapped(fonts)
@@ -497,7 +509,7 @@ class PressureRemapDaemon:
         self._sampler_engine = generation
         self._sampler_warned = False
         self._fx_dirty = True
-        self._marker_fonts = engine_slots.marker_offsets()
+        self._marker_fonts = engine_slots.resolved_offsets(engine_slots.marker_offsets())
         for slot in self._slots.values():
             slot.preset_dirty = True  # a restarted engine is back on program 0
             slot.expression_dirty = True  # ... and may hold the last swell level
@@ -513,7 +525,7 @@ class PressureRemapDaemon:
         self._marker_fonts = fonts
         until = self._clock() + SAMPLER_RESTART_SETTLE_S
         for slot, state in self._slots.items():
-            font = None if state.font is None else str(state.font)
+            font = state.font_key
             was = before.get(font) if font is not None else None
             now = fonts.get(font) if font is not None else None
             if was == now and (font is None or now is not None):
@@ -987,7 +999,8 @@ class PressureRemapDaemon:
             return 0  # A's font is positional; an emptied A has none to play
         if font is None or fonts is None:
             return None
-        return fonts.get(str(font))
+        # Both sides resolved: B on a symlink to A's font is A's font (C11).
+        return fonts.get(self._slots[slot].font_key)
 
     def _slot_notes_off(self, slot: str, *, reset_expression: bool = False) -> None:
         """End the notes on one slot's channel only: a preset change on one slot
@@ -1020,7 +1033,7 @@ class PressureRemapDaemon:
             if font != state.font:
                 swapping = (state.font is not None and font is not None
                             and self._marker_fonts is not None
-                            and str(font) not in self._marker_fonts)
+                            and engine_slots.font_key(font) not in self._marker_fonts)
                 if swapping:
                     # The slot's font is being swapped in the running engine:
                     # its held notes end now, pedal up and notes off on its
@@ -1037,7 +1050,7 @@ class PressureRemapDaemon:
                     # Emptied: its notes end and nothing more is sent to it. No
                     # restart is implied, so the other slot is not held back.
                     self._slot_notes_off(slot, reset_expression=True)
-                elif str(font) not in (self._marker_fonts or {}):
+                elif state.font_key not in (self._marker_fonts or {}):
                     # Not loaded yet: it is being swapped in (or the unit is
                     # restarting). Only this slot waits; the other is not touched.
                     # A font the marker lists is a program change, applied at once.

@@ -471,9 +471,9 @@ def font_running(path: Path, *, sampler_off: bool, slot: str = SLOT_A) -> bool:
     if sampler_off:
         return False
     current = effective_soundfont(slot=slot)
-    if current is not None and not current.fallback and current.path == path:
+    if current is not None and not current.fallback and _same_font(current.path, path):
         return True
-    return str(path) in (marker_offsets() or {})
+    return _loaded_key(path, marker_offsets() or {}) is not None
 
 
 def ready_path() -> Path:
@@ -558,7 +558,7 @@ def font_ready(path: Path, since: float, marker: Path | None = None) -> bool:
     except OSError:
         return False
     fonts = marker_offsets(marker)
-    return fonts is not None and str(path) in fonts
+    return fonts is not None and _loaded_key(path, fonts) is not None
 
 
 # --- a font change in the running engine ------------------------------------------
@@ -595,6 +595,25 @@ def _same_font(a: str | Path, b: str | Path) -> bool:
         return Path(a).resolve() == Path(b).resolve()
     except OSError:
         return False
+
+
+def font_key(path: str | Path) -> str:
+    """One spelling per font file: the resolved path, so a symlink and its
+    target (or two spellings of one path) are the same font, as the engine's
+    dedupe and `fonts` table count them (C11). The spelling as given when it
+    cannot be resolved."""
+    try:
+        return str(Path(path).resolve())
+    except (OSError, RuntimeError):
+        return str(path)
+
+
+def resolved_offsets(fonts: Mapping[str, int] | None) -> dict[str, int] | None:
+    """`marker_offsets` keyed by `font_key`, for a caller that looks fonts up
+    often (the router): resolve once per marker, not once per lookup."""
+    if fonts is None:
+        return None
+    return {font_key(path): offset for path, offset in fonts.items()}
 
 
 def _loaded_key(path: Path, fonts: Mapping[str, int]) -> str | None:
@@ -872,7 +891,7 @@ def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool,
     error): (False, None) means it was already playing."""
     current = effective_soundfont(slot=slot)
     running = font_running(path, sampler_off=sampler_off, slot=slot)
-    same = (running and current is not None and not current.fallback and current.path == path)
+    same = (running and current is not None and not current.fallback and _same_font(current.path, path))
     if same and (preset is None or preset == current.preset):
         return False, None
     try:
