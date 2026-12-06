@@ -35,6 +35,19 @@ AUTHORED = {
 TAIL = 1.1185394667552804
 
 
+def fxp_bytes(env: dict) -> bytes:
+    """A Surge .fxp as far as the Tail reads it: a binary header, then the patch
+    XML holding each amp-EG stage's plain value (decay and release in log2
+    seconds, -8..5; sustain 0..1), from the normalized values `env` gives."""
+    params = []
+    for scene, stages in env.items():
+        for stage, norm in stages.items():
+            plain = norm if stage == "sustain" else norm * 13.0 - 8.0
+            params.append(f'<{scene}_env1_{stage} type="2" value="{plain:.14f}" />')
+            params.append(f'<{scene}_env2_{stage} type="2" value="0.5" />')  # the filter EG: not the Tail's
+    return b"CcnK\x00\x00sub3<patch revision=\"16\"><parameters>" + "".join(params).encode() + b"</parameters></patch>\x00wt"
+
+
 class _Osc:
     def __init__(self, surge: "_FakeSurge") -> None:
         self.surge = surge
@@ -88,9 +101,9 @@ class _Rig:
         self.dir = tmp
         self.patch = tmp / "Tuned Patches" / "Bass Ocarina.fxp"
         self.patch.parent.mkdir(parents=True)
-        self.patch.write_bytes(b"fxp")
+        self.patch.write_bytes(fxp_bytes(AUTHORED))
         self.other = tmp / "Tuned Patches" / "Other.fxp"
-        self.other.write_bytes(b"fxp")
+        self.other.write_bytes(fxp_bytes(AUTHORED))
         self.key = "user:Tuned Patches/Bass Ocarina"
         self.no_ext = str(self.patch)[:-4]
         self.surge = _FakeSurge({self.no_ext: AUTHORED, str(self.other)[:-4]: AUTHORED})
@@ -174,10 +187,12 @@ class BaselineRatchetTests(unittest.TestCase):
         rig = self.rig
         rig.surge.boot_with(str(rig.other)[:-4])
         rig.load(rig.loader())
-        rig.surge.files[rig.no_ext] = {
+        edited = {
             "a": {"sustain": 0.9, "decay": 0.3, "release": 0.4},
             "b": {"sustain": 0.9, "decay": 0.3, "release": 0.2},
         }
+        rig.surge.files[rig.no_ext] = edited
+        rig.patch.write_bytes(fxp_bytes(edited))
         st = os.stat(rig.patch)
         os.utime(rig.patch, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
         loader = rig.loader()
@@ -213,6 +228,103 @@ class BaselineRatchetTests(unittest.TestCase):
         keys = set(json.loads(rig.hold_path.read_text()))
         self.assertEqual(keys, {rig.key})
 
+
+class _SlowSurgeRig(_Rig):
+    """Surge has not landed the queued load within the browse's confirm
+    window: `/q/patch` still names the outgoing patch."""
+
+    def __init__(self, tmp: Path) -> None:
+        super().__init__(tmp)
+        self.slow = True
+        real = self.surge.query_patch
+        self.surge.query_patch = lambda: self.surge.path if self.slow else real()
+
+
+class BaselineIsTheFileTests(unittest.TestCase):
+    """The baseline is read from the patch file, so neither an unconfirmed
+    load nor a baseline that compounded before signatures can lock a tail
+    the patch never had."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+
+    def assert_authored(self, got: dict) -> None:
+        for scene, stages in AUTHORED.items():
+            for stage, value in stages.items():
+                self.assertAlmostEqual(got[scene][stage], value, places=4, msg=f"{scene}/{stage}: {got}")
+
+    def test_an_unconfirmed_first_load_does_not_store_the_outgoing_patchs_envelope(self) -> None:
+        rig = _SlowSurgeRig(Path(self._tmp.name))
+        rig.surge.boot_with(str(rig.other)[:-4], stretch=1.7)  # Other plays with a long Tail
+        rig.load(rig.loader())  # first ever load of Bass Ocarina; Surge slow
+        rig.slow = False
+        rig.load(rig.loader())  # next boot: the file is unchanged
+        self.assert_authored(rig.baseline())
+
+    def test_a_legacy_compounded_baseline_is_repaired_from_the_file(self) -> None:
+        """A baseline from before signatures may be a live capture that
+        ratcheted (Bass Ocarina, 1.1185^5): it is read again from the file,
+        on a cold load and on a reload of the patch Surge holds alike."""
+        ratcheted = {sc: {k: min(1.0, v * TAIL**5) for k, v in st.items()} for sc, st in AUTHORED.items()}
+        for warm in (False, True):
+            with self.subTest(warm=warm):
+                rig = _Rig(Path(self._tmp.name) / str(warm))
+                PatchHoldStore(rig.hold_path).set_baseline("Bass Ocarina", ratcheted, stable_key=rig.key)
+                if warm:
+                    rig.surge.boot_with(rig.no_ext, stretch=TAIL**5)  # Surge holds it, stretched
+                else:
+                    rig.surge.boot_with(str(rig.other)[:-4])
+                rig.load(rig.loader())
+                self.assert_authored(rig.baseline())
+                self.assertIsNotNone(PatchHoldStore(rig.hold_path).get_baseline_source("Bass Ocarina", stable_key=rig.key))
+
+    def test_surges_live_envelope_is_never_read(self) -> None:
+        rig = _Rig(Path(self._tmp.name))
+        rig.surge.boot_with(str(rig.other)[:-4])
+        asked = []
+        real = rig.surge.query_param
+        rig.surge.query_param = lambda path: asked.append(path) or real(path)  # `_Rig.load` routes queries here
+        rig.load(rig.loader())
+        self.assertEqual([p for p in asked if "/aeg/" in p], [])
+        self.assert_authored(rig.baseline())
+
+    def test_a_file_without_an_amp_envelope_keeps_the_stored_baseline(self) -> None:
+        rig = _Rig(Path(self._tmp.name))
+        stored = {sc: {k: 0.3 for k in st} for sc, st in AUTHORED.items()}
+        PatchHoldStore(rig.hold_path).set_baseline("Bass Ocarina", stored, stable_key=rig.key)
+        rig.patch.write_bytes(b"not a patch")
+        rig.surge.boot_with(str(rig.other)[:-4], stretch=1.7)
+        rig.load(rig.loader())
+        self.assertEqual(rig.baseline(), stored)
+
+
+class ReadPatchAegTests(unittest.TestCase):
+    def test_the_plain_values_become_surges_normalized_ones(self) -> None:
+        """Bass Ocarina's file: decay -2, release -0.68457 (a) and -5 (b), sustain 1;
+        Surge's OSC answered 0.4615, 0.5627 and 0.2308 for them on the device."""
+        from patch_browser.patch_hold import read_patch_aeg_baseline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.fxp"
+            path.write_bytes(
+                b"hdr<patch><parameters>"
+                b'<a_env1_attack type="2" value="-8.0" /><a_env1_decay type="2" value="-2.00000000000000" />'
+                b'<a_env1_sustain type="2" value="1.0" /><a_env1_release type="2" value="-0.68457031250000" />'
+                b'<a_env2_decay type="2" value="5.0" />'
+                b'<b_env1_decay type="2" value="-2.0" /><b_env1_sustain type="2" value="1.0" />'
+                b'<b_env1_release type="2" value="-5.0" /></parameters></patch>\x00'
+            )
+            got = read_patch_aeg_baseline(path)
+            self.assertAlmostEqual(got["a"]["decay"], 0.4615, places=4)
+            self.assertAlmostEqual(got["a"]["release"], 0.5627, places=4)
+            self.assertAlmostEqual(got["b"]["release"], 0.2308, places=4)
+            self.assertEqual(got["a"]["sustain"], 1.0)
+            path.write_bytes(b'hdr<patch><a_env1_decay type="2" value="0" /></patch>')
+            self.assertIsNone(read_patch_aeg_baseline(path), "a stage missing")
+            path.write_bytes(b"fxp")
+            self.assertIsNone(read_patch_aeg_baseline(path))
+            self.assertIsNone(read_patch_aeg_baseline(Path(tmp) / "missing.fxp"))
 
 if __name__ == "__main__":
     unittest.main()

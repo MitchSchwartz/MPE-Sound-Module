@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,63 @@ def patch_file_signature(patch_path: str | os.PathLike | None) -> list[int] | No
     except (OSError, TypeError, ValueError):
         return None
     return [int(st.st_mtime_ns), int(st.st_size)]
+
+
+#: Surge's envelope-time range for the amp EG's decay and release (`ct_envtime`,
+#: `ct_envtime_deformable`, Parameter.cpp): log2 seconds, -8..5. The patch XML
+#: holds that plain value; OSC `/param` and `/q/param` use the normalized one,
+#: (value - min) / (max - min) (`Parameter::value_to_normalized`). Sustain is
+#: `ct_percent`, 0..1, so the same either way.
+ENVTIME_MIN = -8.0
+ENVTIME_MAX = 5.0
+
+#: One amp-EG stage in the patch XML: scene a or b, envelope 1 (the amp EG; 2
+#: is the filter EG), e.g. `<a_env1_release type="2" value="-0.68457" />`.
+_AEG_XML_RE = re.compile(rb'<([ab])_env1_(sustain|decay|release)\b[^>]*?\bvalue="([^"]*)"')
+
+
+def aeg_normalized(stage: str, value: float) -> float:
+    """A stage's plain patch-file value as the normalized value OSC uses."""
+    if stage != "sustain":
+        value = (value - ENVTIME_MIN) / (ENVTIME_MAX - ENVTIME_MIN)
+    return max(AEG_PARAM_MIN, min(AEG_PARAM_MAX, value))
+
+
+def read_patch_aeg_baseline(patch_path: str | os.PathLike | None) -> dict[str, dict[str, float]] | None:
+    """The amp EG's sustain, decay and release of both scenes as the patch file
+    holds them, normalized as Surge's OSC reports them; None when the file
+    cannot be read or lacks any of the six.
+
+    This is the Tail baseline: the patch as authored on disk. A Surge .fxp is a
+    binary header, the patch XML, then optional wavetable data; only the XML up
+    to `</patch>` is searched. Never Surge's live values, which may still be
+    the outgoing patch's, or this patch's already stretched by the Tail.
+    """
+    if not patch_path:
+        return None
+    try:
+        raw = Path(patch_path).read_bytes()
+    except (OSError, TypeError, ValueError):
+        return None
+    start = raw.find(b"<patch")
+    end = raw.find(b"</patch>", start if start >= 0 else 0)
+    if start < 0 or end < 0:
+        return None
+    found: dict[str, dict[str, float]] = {scene: {} for scene in AEG_HOLD_SCENES}
+    for match in _AEG_XML_RE.finditer(raw, start, end):
+        scene, stage = match.group(1).decode(), match.group(2).decode()
+        if stage in found[scene]:
+            continue  # the first is the parameter itself
+        try:
+            value = float(match.group(3))
+        except ValueError:
+            return None
+        if not math.isfinite(value):
+            return None
+        found[scene][stage] = aeg_normalized(stage, value)
+    if any(set(found[scene]) != set(AEG_HOLD_STAGES) for scene in AEG_HOLD_SCENES):
+        return None
+    return found
 
 
 def empty_baseline() -> dict[str, dict[str, float]]:
