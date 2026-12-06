@@ -23,11 +23,6 @@ RACK_HOME_ENV = "MPE_RACK_HOME"
 VIEW_RACK = "rack"
 VIEW_PATCH = "patch"
 
-#: What the Rack's top bar says where the Patch screen names the loaded patch.
-#: Nothing in the Rack bar's top left for now: release 3 puts the current
-#: scene there (its name, a dot when changed, "Scenes" when none is loaded).
-RACK_TITLE = ""
-
 #: The Patch screen's "‹ Rack" button, at the left of the top bar.
 RACK_BACK_W = 64
 RACK_BACK_GAP = 8
@@ -141,7 +136,6 @@ BOTTOM_BTN_H = 46  # the bottom row: controller button and "Patch ›"
 #: than "Patch ›"); the rest is Patch.
 CONTROLLER_SHARE = 0.64
 BOTTOM_GAP = 8
-SCENES_W = 150  # release 3's Scenes button; the Rack bar keeps the place, empty
 MIN_TARGET = 40
 
 
@@ -265,3 +259,51 @@ def expanded_parts(engine: str, rect: Rect, menu: bool = False) -> RackExpanded:
     name = Rect(rect.x, rect.y, patch.x - rect.x - MENU_GAP, EXPANDED_HEADER_H)
     panel = Rect(rect.x, rect.y + EXPANDED_HEADER_H, rect.w, rect.h - EXPANDED_HEADER_H)
     return RackExpanded(engine, rect, name, patch, collapse, panel, menu_rect)
+
+
+# --- Scenes (release 3; pure) ---
+
+#: The Rack bar's Scenes button, at the bar's left edge, as tall as the tabs.
+SCENES_W = 200
+#: Its text when no scene is loaded (a caret is drawn after it).
+SCENES_LABEL = "Scenes"
+#: The Scenes screen, over the Rack (800x480): a header, then tiles three across.
+SCENES_MARGIN = 16
+SCENES_HEADER_Y = 16
+SCENES_HEADER_H = 44
+SCENES_DONE_W = 68
+SCENES_CONTENT_TOP = 70
+SCENES_CONTENT_BOTTOM = 472
+SCENE_TILE_W = 250
+SCENE_TILE_H = 196
+SCENE_TILE_GAP = 8
+SCENE_COLS = 3
+SCENE_ROW_PITCH = SCENE_TILE_H + SCENE_TILE_GAP
+
+
+def scenes_viewport(width: int, height: int) -> Rect:
+    """Where the tiles scroll: y 70 to 472, inside the side margins."""
+    bottom = min(SCENES_CONTENT_BOTTOM, height - 8)
+    return Rect(SCENES_MARGIN, SCENES_CONTENT_TOP, width - SCENES_MARGIN * 2, bottom - SCENES_CONTENT_TOP)
+
+
+def scenes_done_rect(width: int) -> Rect:
+    """✓ at the top right: closes the list without loading."""
+    return Rect(width - SCENES_MARGIN - SCENES_DONE_W, SCENES_HEADER_Y, SCENES_DONE_W, SCENES_HEADER_H)
+
+
+def scene_tile_rect(index: int, viewport: Rect, scroll: float = 0.0) -> Rect:
+    """Tile `index` (actions first, then the scenes), three across, rows
+    SCENE_ROW_PITCH apart, moved up by `scroll`."""
+    col, row = index % SCENE_COLS, index // SCENE_COLS
+    return Rect(
+        viewport.x + col * (SCENE_TILE_W + SCENE_TILE_GAP),
+        viewport.y + row * SCENE_ROW_PITCH - int(scroll),
+        SCENE_TILE_W,
+        SCENE_TILE_H,
+    )
+
+
+def scenes_content_height(count: int) -> int:
+    rows = (count + SCENE_COLS - 1) // SCENE_COLS
+    return max(0, rows * SCENE_ROW_PITCH - SCENE_TILE_GAP)

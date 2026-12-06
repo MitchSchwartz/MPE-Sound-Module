@@ -58,7 +58,7 @@ from patch_browser.audio_profile import header_badge_label
 from patch_browser.rack_home import (
     RACK_BACK_GAP,
     RACK_BACK_W,
-    RACK_TITLE,
+    MIN_TARGET,
     SCENES_W,
     SLOT_MENU_BTN_H,
     SLOT_MENU_BTN_W,
@@ -203,22 +203,26 @@ class TouchBrowserLayoutMixin:
         )
         right_cursor -= STATUS_BAR_ITEM_GAP
         slots_right = self._layout_engine_slots(right_cursor)
+        self.scenes_btn_rect = Rect(0, 0, 0, 0)
+        if self.home_view == VIEW_RACK:
+            # Release 3's Scenes button: the bar's left edge, as tall as the tabs.
+            self.scenes_btn_rect = Rect(self.status_rect.x + 4, self.status_rect.y + 2, SCENES_W, status_h - 4)
         if self._looper_tab_on():
             # Elastic: the sweep takes everything between the patch title and
             # the badge to its right. More pixels is strictly better here — the
             # leading edge has more room to move, which is the whole reason
             # f069648 went to a single sweep in the first place.
             info = getattr(self, "loaded_patch_info", None) or {}
-            if self.home_view == VIEW_RACK:
-                title_w = self.font_md.size(RACK_TITLE)[0]
-            else:
-                title_w = max(
-                    self.font_md.size(info.get("name") or "No patch loaded")[0],
-                    self.font_sm.size(info.get("category") or "")[0],
-                )
+            title_w = max(
+                self.font_md.size(info.get("name") or "No patch loaded")[0],
+                self.font_sm.size(info.get("category") or "")[0],
+            )
             title_w = min(title_w, int(self.status_rect.w * LOOPER_HUD_TITLE_MAX_FRAC))
             hud_left = self.status_title_x + title_w + LOOPER_HUD_TITLE_GAP
-            if slots_right is not None:
+            if self.home_view == VIEW_RACK:
+                # The Rack's top left is the Scenes button; the tab starts after it.
+                hud_left = self.scenes_btn_rect.right + STATUS_BAR_ITEM_GAP
+            elif slots_right is not None:
                 # Engine slots replace the title block; the sweep takes the rest.
                 hud_left = slots_right + LOOPER_HUD_TITLE_GAP
             looper_w = max(0, right_cursor - hud_left)
@@ -242,24 +246,15 @@ class TouchBrowserLayoutMixin:
             right_cursor = hud_left - STATUS_BAR_ITEM_GAP
         else:
             self.looper_hud_rect = Rect(right_cursor, self.status_rect.y + 10, 0, 0)
-        self.scenes_btn_rect = Rect(0, 0, 0, 0)
-        if self.home_view == VIEW_RACK:
-            # Release 3's Scenes button keeps its place left of the Looper tab:
-            # nothing is drawn there and it takes no tap. The HUD gives up the width.
+        if self.home_view == VIEW_RACK and self.scenes_btn_rect.right + STATUS_BAR_ITEM_GAP > (
+            self.looper_hud_rect.x if self.looper_hud_rect.w > 0 else right_cursor + STATUS_BAR_ITEM_GAP
+        ):
+            # The Looper tab keeps its minimum: the Scenes button gives up the width.
+            limit = self.looper_hud_rect.x if self.looper_hud_rect.w > 0 else right_cursor + STATUS_BAR_ITEM_GAP
             self.scenes_btn_rect = Rect(
-                self.looper_hud_rect.x, self.status_rect.y + 2, SCENES_W, status_h - 4
+                self.scenes_btn_rect.x, self.scenes_btn_rect.y,
+                max(MIN_TARGET, limit - STATUS_BAR_ITEM_GAP - self.scenes_btn_rect.x), self.scenes_btn_rect.h,
             )
-            if self.looper_hud_rect.w > 0:
-                self.looper_hud_rect = Rect(
-                    self.scenes_btn_rect.right + STATUS_BAR_ITEM_GAP,
-                    self.looper_hud_rect.y,
-                    max(0, self.looper_hud_rect.right - self.scenes_btn_rect.right - STATUS_BAR_ITEM_GAP),
-                    self.looper_hud_rect.h,
-                )
-            else:
-                self.scenes_btn_rect = Rect(
-                    right_cursor - SCENES_W, self.scenes_btn_rect.y, SCENES_W, status_h - 4
-                )
         right_cursor -= STATUS_BAR_ITEM_GAP
         # Engine HUD retired: it read "JACK" permanently, which is not news, and
         # it occupied the space left of Analog where the beat counter belongs.

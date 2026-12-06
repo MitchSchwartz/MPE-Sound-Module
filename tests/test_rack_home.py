@@ -612,18 +612,27 @@ class RackLayout(_CardsCase):
             b = self.rack(slots)
             b._draw_browser()
 
-    def test_the_scenes_place_is_150_px_inside_the_bar_clear_of_the_hud_and_empty(self):
-        b = self.rack(2)
-        r = b.scenes_btn_rect
-        self.assertEqual(r.w, 150)
-        self.assertTrue(b.status_rect.x <= r.x and r.right <= b.status_rect.right)
-        self.assertTrue(b.status_rect.y <= r.y and r.bottom <= b.status_rect.bottom)
-        self.assertLessEqual(r.right, b.looper_hud_rect.x)
-        self.assertLessEqual(b.looper_hud_rect.right, b.audio_profile_badge_rect.x)
+    def test_the_scenes_button_is_200_px_at_the_bars_left_clear_of_the_tab_out_and_the_badge(self):
+        for looper_on in (False, True):
+            b = self.rack(2)
+            b.switches["looper"].off = not looper_on
+            b._layout()
+            r = b.scenes_btn_rect
+            with self.subTest(looper_on=looper_on):
+                self.assertEqual(r.w, rack_home.SCENES_W)
+                self.assertEqual(r.w, 200)
+                self.assertEqual(r.x, b.status_rect.x + 4, "the bar's left edge")
+                self.assertGreaterEqual(r.h, 40)
+                self.assertTrue(b.status_rect.y <= r.y and r.bottom <= b.status_rect.bottom)
+                for other in (b.looper_hud_rect, b.vol_chip_rect, b.audio_profile_badge_rect):
+                    if other.w > 0:
+                        self.assertLessEqual(r.right, other.x, other)
+                if looper_on:
+                    self.assertGreaterEqual(b.looper_hud_rect.w, 76, "the Looper tab keeps its minimum")
         b._show_patch_view()
         self.assertEqual(b.scenes_btn_rect.w, 0, "only the Rack's bar has it")
 
-    def test_a_tap_on_the_scenes_place_does_nothing(self):
+    def test_a_tap_on_the_scenes_button_opens_the_scenes_screen(self):
         b = self.rack(2)
         with mock.patch.object(b, "_open_patch_screen") as patch, mock.patch.object(
             b, "_open_midi_routing_modal"
@@ -631,7 +640,7 @@ class RackLayout(_CardsCase):
             b._handle_browser_tap(center(b.scenes_btn_rect))
         for spy in (patch, sheet, settings):
             spy.assert_not_called()
-        self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
+        self.assertEqual((b.screen_state, b.home_view), (Screen.SCENES, "rack"))
 
     def test_the_slots_in_use_follow_the_providers_and_the_cards_relayout(self):
         b = self.rack(2)

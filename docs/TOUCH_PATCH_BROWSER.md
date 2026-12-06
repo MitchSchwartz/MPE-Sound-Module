@@ -60,7 +60,9 @@ Interaction model:
 
 `Screen.BROWSER` is home and shows one of two views (`home_view`: `rack` or `patch`). The unit boots to the Rack. Settings, the routing sheet and every other modal close back to the view that opened them. With `MPE_RACK_HOME=0` the view is always the Patch screen and none of the Rack draws or takes a touch.
 
-**Rack top bar** (left to right): `MPE`, a place kept empty for Scenes (release 3; it takes no taps), the **Looper tab**, the audio badge, **OUT**, CPU, **⋯** (Settings).
+**Rack top bar** (left to right): the **Scenes** button, the **Looper tab**, the audio badge, **OUT**, CPU, **⋯** (Settings).
+
+- **Scenes** (200 px, at the bar's left edge) reads **Scenes ▾** while no scene is loaded and the loaded scene's name once one is. A tap opens the Scenes screen (see **Scenes** below).
 
 - **OUT** is a bordered chip holding a speaker icon, the master Vol value and the level meter. A tap drops one master **Vol** fader under the chip; a tap anywhere else closes it. There is no Vol column on the cards.
 - **Looper tab** is the looper HUD, with a looper glyph, and takes taps. It shows only while the Looper is switched on (Settings); with the Looper off there is no tab, no HUD and no clock tempo readout. **Show tempo bar** still hides the sweep inside it. On the Rack a tap opens the active slot's Patch screen with the looper songs pane open, and closing the pane (the tab again) returns to the Rack. On the Patch screen a tap toggles the songs pane; a collapsed navigator, or the All list, first returns to the folder list, because the pane lives in the navigator's carousel.

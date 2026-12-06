@@ -646,6 +646,7 @@ class TouchPatchBrowser(
                     scroll.tick_edge_hints(dt)
                     busy |= bool(scroll.tick(dt))
             busy |= self._tick_nav_frame(dt)
+            busy |= self._tick_scenes_screen(dt)
             self._tick_engine_slot_press()
             self._draw()
             clock.tick(self._frame_rate_for(busy))

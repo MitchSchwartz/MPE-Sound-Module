@@ -48,7 +48,7 @@ class ChipGeometry(_ChipCase):
                 self.assertGreaterEqual(c.h, 40)
                 self.assertTrue(bar.x <= c.x and c.right <= bar.right and bar.y <= c.y and c.bottom <= bar.bottom)
 
-    def test_the_chip_clears_the_scenes_place_the_looper_hud_the_badge_and_cpu(self):
+    def test_the_chip_clears_the_scenes_button_the_looper_hud_the_badge_and_cpu(self):
         for view in ("rack", "patch"):
             b = self.make()
             b.home_view = view

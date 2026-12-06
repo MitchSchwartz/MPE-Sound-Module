@@ -26,12 +26,48 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import pygame
+
 from patch_browser import engine_slots, engine_switch, font_memory, midi_routing
 from patch_browser import rack_scenes as rs
 from patch_browser.engine_provider import LoadWatch
+from patch_browser.geometry import Rect
+from patch_browser.rack_home import (
+    SCENES_HEADER_H,
+    SCENES_HEADER_Y,
+    SCENES_LABEL,
+    SCENES_MARGIN,
+    VIEW_RACK,
+    card_fill,
+    expanded_fill,
+    scene_tile_rect,
+    scenes_content_height,
+    scenes_done_rect,
+    scenes_viewport,
+)
+from patch_browser.scroll_widgets import ContentScrollArea
+from patch_browser.touch_ui_constants import TAP_MOVE_THRESHOLD_PX
+from patch_browser.touch_ui_enums import Screen
+from patch_browser.ui_text import ellipsize_text, wrap_text_lines
 
 #: What the refusal of a tap during a load says, before the font's name.
 STILL_LOADING = "Still loading"
+#: The Scenes screen's words.
+SCENES_TITLE = "Scenes"
+SCENES_SUBTITLE = "most recently used first"
+SAVE_NEW_LABEL = "+ Save current as scene"
+SAVE_OVER_LABEL = "Save over"
+EMPTY_HINT = "Saves what the Rack plays now."
+LOADED_LABEL = "loaded"
+SAVED_NEAR_LIMIT = "Saved. Close to the memory limit: it may not load later."
+#: A tile's slot lines: what an empty slot and a Sampler that is off read.
+EMPTY_SLOT = "\u2014"
+SAMPLER_OFF = "off"
+#: Tile kinds, in the order they are listed.
+TILE_SAVE_OVER, TILE_SAVE_NEW, TILE_SCENE = "save_over", "save_new", "scene"
+TILE_PAD = 12
+CARET_W = 8
+DOT_R = 4
 
 
 class TouchBrowserRackScenesMixin:
@@ -45,6 +81,9 @@ class TouchBrowserRackScenesMixin:
         #: (routing stamp, routes, multi): the routing file is read again only
         #: when its stamp moved.
         self._scene_routes_cache: tuple | None = None
+        self._scenes_scroll = ContentScrollArea(Rect(0, 0, 0, 0))
+        #: A finger down on the Scenes screen: where, on which tile (or ✓), when.
+        self._scenes_press: dict | None = None
 
     # --- what the Rack plays ---------------------------------------------------------
 
@@ -269,3 +308,309 @@ class TouchBrowserRackScenesMixin:
             rs.save_store(self.scene_store)
         except OSError as exc:
             self._toast(f"Could not save the scenes ({type(exc).__name__})", 3.0)
+
+    # --- the Scenes screen -----------------------------------------------------------
+
+    def _scene_tiles(self) -> list[tuple[str, rs.RackScene | None]]:
+        """The tiles in order: "Save over <name>" while the loaded scene is
+        modified, "+ Save current as scene", then the scenes, most recently used
+        first."""
+        tiles: list[tuple[str, rs.RackScene | None]] = []
+        current = self.scene_store.get(self.scene_store.current)
+        if current is not None and self.scene_modified:
+            tiles.append((TILE_SAVE_OVER, current))
+        tiles.append((TILE_SAVE_NEW, None))
+        tiles.extend((TILE_SCENE, scene) for scene in rs.mru(self.scene_store.scenes))
+        return tiles
+
+    def _scenes_viewport(self) -> Rect:
+        return scenes_viewport(self.width, self.height)
+
+    def _open_scenes_screen(self) -> None:
+        """The Rack bar's Scenes button: the list, opened at the top. The fonts of
+        every listed scene start their estimate now (`wait=False`), so a tap
+        rarely waits on an sf3 parse."""
+        self._refresh_engine_slots(force=True)
+        self._scenes_scroll = ContentScrollArea(self._scenes_viewport())
+        self._scenes_scroll.content_height = scenes_content_height(len(self._scene_tiles()))
+        self._scenes_press = None
+        for scene in self.scene_store.scenes:
+            for font in scene.state.fonts():
+                font_memory.estimate_bytes(Path(font), wait=False)
+        self.screen_state = Screen.SCENES
+
+    def _close_scenes_screen(self) -> None:
+        self._scenes_press = None
+        self.screen_state = Screen.BROWSER
+        self.home_view = VIEW_RACK
+        self._layout()
+
+    def _scene_tile_at(self, pos: tuple[int, int]) -> int | None:
+        viewport = self._scenes_viewport()
+        if not viewport.contains(*pos):
+            return None
+        scroll = self._scenes_scroll.scroll_pixels
+        for index in range(len(self._scene_tiles())):
+            if scene_tile_rect(index, viewport, scroll).contains(*pos):
+                return index
+        return None
+
+    def _scenes_pointer(self, kind: str, pos: tuple[int, int]) -> None:
+        """One press logic for both input paths: a tap acts on finger-up over
+        the tile it went down on; a drag scrolls the list."""
+        if kind == "down":
+            target: str | int | None = "done" if scenes_done_rect(self.width).contains(*pos) else self._scene_tile_at(pos)
+            self._scenes_press = {"target": target, "origin": pos, "started": time.time(), "fired": False}
+            if isinstance(target, int) or target is None:
+                self._scenes_scroll.viewport = self._scenes_viewport()
+                self._scenes_scroll.content_height = scenes_content_height(len(self._scene_tiles()))
+                self._scenes_scroll.pointer_down(pos)
+            return
+        press = self._scenes_press
+        if kind == "motion":
+            if press is None:
+                return
+            self._scenes_scroll.pointer_move(pos)
+            if self._pointer_move_distance(press["origin"], pos) > TAP_MOVE_THRESHOLD_PX:
+                press["target"] = None  # a drag, not a tap
+            return
+        self._scenes_press = None
+        scrolled = self._scenes_scroll.pointer_up(pos)
+        if press is None or press["fired"] or scrolled:
+            return
+        target = press["target"]
+        if target == "done":
+            if scenes_done_rect(self.width).contains(*pos):
+                self._close_scenes_screen()
+            return
+        if isinstance(target, int) and self._scene_tile_at(pos) == target:
+            self._scene_tile_tap(target)
+
+    def _tick_scenes_screen(self, dt: float) -> bool:
+        """The list's momentum; True while it moves (the frame rate stays up)."""
+        if self.screen_state != Screen.SCENES:
+            return False
+        return bool(self._scenes_scroll.tick(dt))
+
+    def _scene_tile_tap(self, index: int) -> None:
+        tiles = self._scene_tiles()
+        if not 0 <= index < len(tiles):
+            return
+        kind, scene = tiles[index]
+        if kind == TILE_SAVE_NEW:
+            self._save_current_as_scene()
+        elif kind == TILE_SCENE and scene is not None:
+            if self._apply_scene(scene):
+                self._close_scenes_screen()
+
+    def _scene_memory_toast(self, state: rs.SceneState, saved: str) -> None:
+        """After a save: the one-line warning when the scene's fonts are close
+        to the budget (decision 6: saving never refuses), else `saved`."""
+        running = self._scene_sampler_provider() is not None and not engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
+        held = list(engine_slots.marker_offsets() or ()) if running else []
+        headroom = font_memory.margin([Path(f) for f in state.fonts()], free=font_memory.available_bytes(),
+                                      held=held, wait=False)
+        if font_memory.close_to_limit(headroom):
+            self._toast(SAVED_NEAR_LIMIT, 3.5)
+        else:
+            self._toast(saved, 1.5)
+
+    def _save_current_as_scene(self) -> rs.RackScene:
+        """"+ Save current as scene": what the Rack plays, auto-named, first in
+        the list, and current."""
+        state = self._capture_scene_state()
+        store = self.scene_store
+        name = rs.unique_name(rs.auto_name(state), (s.name for s in store.scenes))
+        scene = rs.RackScene(store.new_id(), name, state, True, store.take_use())
+        store.put(scene)
+        store.current = scene.id
+        self.scene_modified = False
+        self._save_scene_store()
+        self._scenes_scroll.content_height = scenes_content_height(len(self._scene_tiles()))
+        self._scene_memory_toast(state, f"Saved {name}")
+        return scene
+
+    # --- draw -------------------------------------------------------------------------
+
+    def _scenes_button_text(self) -> str | None:
+        """The loaded scene's name, or None when none is loaded ("Scenes ▾")."""
+        current = self.scene_store.get(self.scene_store.current)
+        return None if current is None else current.name
+
+    def _draw_caret(self, x: int, cy: int, color) -> None:
+        half = CARET_W // 2
+        pygame.draw.polygon(self.screen, color, [(x, cy - 2), (x + CARET_W, cy - 2), (x + half, cy + half - 2)])
+
+    def _draw_scenes_button(self) -> None:
+        """The Rack bar's top left: "Scenes ▾", or the loaded scene's name (and,
+        once anything changed, a dot after it; the dot is never cut)."""
+        rect = self.scenes_btn_rect
+        if rect.w <= 0:
+            return
+        from patch_browser.touch_browser_engine_slots import DIM_BG, SLOT_PAD_X
+
+        pygame.draw.rect(self.screen, DIM_BG, rect.pygame_rect, border_radius=8)
+        cy = rect.centery
+        name = self._scenes_button_text()
+        inner = rect.w - SLOT_PAD_X * 2
+        if name is None:
+            label = ellipsize_text(self.font_md, SCENES_LABEL, max(1, inner - CARET_W - 6))
+            surf = self.font_md.render(label, True, self.theme.text)
+            self.screen.blit(surf, (rect.x + SLOT_PAD_X, cy - surf.get_height() // 2))
+            self._draw_caret(rect.x + SLOT_PAD_X + surf.get_width() + 6, cy, self.theme.muted)
+            return
+        dot = self._scene_dot_shown()
+        room = inner - (DOT_R * 2 + 8 if dot else 0)
+        label = ellipsize_text(self.font_md, name, max(1, room))
+        surf = self.font_md.render(label, True, self.theme.text)
+        self.screen.blit(surf, (rect.x + SLOT_PAD_X, cy - surf.get_height() // 2))
+        if dot:
+            pygame.draw.circle(self.screen, self.theme.accent,
+                               (rect.x + SLOT_PAD_X + surf.get_width() + 6 + DOT_R, cy), DOT_R)
+
+    def _scene_dot_shown(self) -> bool:
+        return bool(self.scene_store.current) and self.scene_modified
+
+    def _draw_check(self, rect: Rect, color) -> None:
+        cx, cy = rect.centerx, rect.centery
+        pygame.draw.lines(self.screen, color, False, [(cx - 9, cy), (cx - 3, cy + 6), (cx + 9, cy - 7)], 3)
+
+    def _draw_dashed_rect(self, rect: Rect, color, dash: int = 8, gap: int = 6, radius: int = 10) -> None:
+        """A dashed outline along the straight edges; the corners stay open."""
+        x0, x1, y0, y1 = rect.x + radius, rect.right - radius, rect.y + radius, rect.bottom - radius
+        x = x0
+        while x < x1:
+            end = min(x + dash, x1)
+            pygame.draw.line(self.screen, color, (x, rect.y), (end, rect.y), 2)
+            pygame.draw.line(self.screen, color, (x, rect.bottom - 2), (end, rect.bottom - 2), 2)
+            x += dash + gap
+        y = y0
+        while y < y1:
+            end = min(y + dash, y1)
+            pygame.draw.line(self.screen, color, (rect.x, y), (rect.x, end), 2)
+            pygame.draw.line(self.screen, color, (rect.right - 2, y), (rect.right - 2, end), 2)
+            y += dash + gap
+
+    def _name_lines(self, name: str, width: int, max_lines: int) -> list[str]:
+        """A name wrapped to `max_lines`, the last line ellipsized when cut."""
+        lines = wrap_text_lines(self.font_md, name, width, max_lines=max_lines + 1)
+        if len(lines) > max_lines:
+            lines = lines[:max_lines]
+            lines[-1] = ellipsize_text(self.font_md, lines[-1].rstrip() + "\u2026", width)
+        return lines
+
+    def _scene_tile_lines(self, scene: rs.RackScene) -> list[tuple[str, str]]:
+        """One line per slot: S, A, B and what it plays."""
+        st = scene.state
+        surge = (st.surge.name or Path(st.surge.path).stem) if st.surge is not None else EMPTY_SLOT
+        if not st.sampler_on:
+            return [("S", surge), ("A", SAMPLER_OFF), ("B", SAMPLER_OFF)]
+        return [("S", surge),
+                ("A", st.a.name if st.a is not None else EMPTY_SLOT),
+                ("B", st.b.name if st.b is not None else EMPTY_SLOT)]
+
+    def _draw_scene_tile(self, rect: Rect, kind: str, scene: rs.RackScene | None, pressed: bool) -> None:
+        theme = self.theme
+        inner_w = rect.w - TILE_PAD * 2
+        if kind == TILE_SAVE_NEW:
+            if pressed:
+                pygame.draw.rect(self.screen, card_fill(theme.bg), rect.pygame_rect, border_radius=10)
+            self._draw_dashed_rect(rect, theme.accent if pressed else theme.muted)
+            lines = wrap_text_lines(self.font_md, SAVE_NEW_LABEL, inner_w, max_lines=2)
+            h = len(lines) * (self.font_md.get_height() + 2)
+            y = rect.centery - h // 2
+            for line in lines:
+                surf = self.font_md.render(line, True, theme.accent if pressed else theme.text)
+                self.screen.blit(surf, (rect.centerx - surf.get_width() // 2, y))
+                y += self.font_md.get_height() + 2
+            return
+        loaded = scene is not None and scene.id == self.scene_store.current
+        fill = expanded_fill(theme.bg) if (loaded or kind == TILE_SAVE_OVER) else card_fill(theme.bg)
+        if pressed:
+            fill = theme.surface_alt
+        pygame.draw.rect(self.screen, fill, rect.pygame_rect, border_radius=10)
+        x, y = rect.x + TILE_PAD, rect.y + TILE_PAD
+        if kind == TILE_SAVE_OVER:
+            pygame.draw.rect(self.screen, theme.accent, rect.pygame_rect, width=2, border_radius=10)
+            head = self.font_md.render(SAVE_OVER_LABEL, True, theme.accent)
+            self.screen.blit(head, (x, y))
+            y += head.get_height() + 4
+            for line in self._name_lines(scene.name if scene else "", inner_w, 3):
+                surf = self.font_md.render(line, True, theme.text)
+                self.screen.blit(surf, (x, y))
+                y += surf.get_height() + 2
+            return
+        for line in self._name_lines(scene.name, inner_w, 2):
+            surf = self.font_md.render(line, True, theme.text)
+            self.screen.blit(surf, (x, y))
+            y += surf.get_height() + 2
+        y += 6
+        label_w = self.font_sm.size("M")[0] + 10
+        for label, text in self._scene_tile_lines(scene):
+            lab = self.font_sm.render(label, True, theme.muted)
+            self.screen.blit(lab, (x, y))
+            value = ellipsize_text(self.font_sm, text, max(1, inner_w - label_w))
+            dim = text in (EMPTY_SLOT, SAMPLER_OFF)
+            self.screen.blit(self.font_sm.render(value, True, theme.muted if dim else theme.text), (x + label_w, y))
+            y += self.font_sm.get_height() + 4
+        if loaded:
+            text = self.font_sm.render(LOADED_LABEL, True, theme.accent)
+            ty = rect.bottom - TILE_PAD - text.get_height()
+            pygame.draw.circle(self.screen, theme.accent, (x + DOT_R, ty + text.get_height() // 2), DOT_R)
+            self.screen.blit(text, (x + DOT_R * 2 + 6, ty))
+
+    def _draw_scenes_screen(self) -> None:
+        """The full-screen list over the Rack (decision 12)."""
+        self._refresh_engine_slots()  # keeps "Save over" and the dot current
+        theme = self.theme
+        self.screen.fill(theme.bg)
+        title = self.font_md.render(SCENES_TITLE, True, theme.text)
+        ty = SCENES_HEADER_Y + (SCENES_HEADER_H - title.get_height()) // 2
+        self.screen.blit(title, (SCENES_MARGIN, ty))
+        sub = self.font_sm.render(SCENES_SUBTITLE, True, theme.muted)
+        self.screen.blit(sub, (SCENES_MARGIN + title.get_width() + 12, ty + title.get_height() - sub.get_height() - 1))
+        done = scenes_done_rect(self.width)
+        press = self._scenes_press
+        done_pressed = press is not None and press["target"] == "done"
+        pygame.draw.rect(self.screen, theme.accent if done_pressed else theme.surface_alt, done.pygame_rect,
+                         border_radius=8)
+        self._draw_check(done, theme.bg if done_pressed else theme.text)
+
+        tiles = self._scene_tiles()
+        viewport = self._scenes_viewport()
+        self._scenes_scroll.viewport = viewport
+        self._scenes_scroll.content_height = scenes_content_height(len(tiles))
+        scroll = self._scenes_scroll.scroll_pixels
+        clip = self.screen.get_clip()
+        self.screen.set_clip(viewport.pygame_rect)
+        pressed_index = press["target"] if press is not None and isinstance(press["target"], int) else None
+        for index, (kind, scene) in enumerate(tiles):
+            rect = scene_tile_rect(index, viewport, scroll)
+            if rect.bottom < viewport.y or rect.y > viewport.bottom:
+                continue  # only the visible rows are drawn
+            self._draw_scene_tile(rect, kind, scene, index == pressed_index)
+        if not self.scene_store.scenes:
+            first = scene_tile_rect(len(tiles), viewport, scroll)
+            hint = self.font_sm.render(EMPTY_HINT, True, theme.muted)
+            self.screen.blit(hint, (first.x + 4, first.centery - hint.get_height() // 2))
+        self.screen.set_clip(clip)
+        self._draw_scenes_scroll_chrome(viewport)
+
+    def _draw_scenes_scroll_chrome(self, viewport: Rect) -> None:
+        """A fade at the bottom edge while more is below, and a thin thumb."""
+        scroll = self._scenes_scroll
+        content = scroll.content_height
+        if content <= viewport.h:
+            return
+        if scroll.scroll_pixels < content - viewport.h - 1:
+            fade_h = 28
+            r, g, b = self.theme.bg
+            fade = pygame.Surface((viewport.w, fade_h), pygame.SRCALPHA)
+            for row in range(fade_h):
+                fade.fill((r, g, b, int(255 * row / fade_h)), pygame.Rect(0, row, viewport.w, 1))
+            self.screen.blit(fade, (viewport.x, viewport.bottom - fade_h))
+        thumb_h = max(24, int(viewport.h * viewport.h / content))
+        travel = viewport.h - thumb_h
+        top = viewport.y + int(travel * scroll.scroll_pixels / max(1, content - viewport.h))
+        pygame.draw.rect(self.screen, self.theme.muted,
+                         pygame.Rect(self.width - SCENES_MARGIN // 2 - 2, top, 3, thumb_h), border_radius=2)

@@ -19,7 +19,7 @@ from patch_browser.fx_policy import MOD_WHEEL_EFFECT
 from patch_browser.touch_browser_fx_effect_modal import EFFECT_CHANNEL_ID
 from patch_browser.peak_meter_math import peak_meter_color_dbfs
 from patch_browser.geometry import Rect
-from patch_browser.rack_home import RACK_TITLE, VIEW_RACK
+from patch_browser.rack_home import VIEW_RACK
 from patch_browser.mixer import FADER_NAME_DY, FADER_VALUE_DY, MixerChannel
 from patch_browser.patch_identity import (
     patch_browse_instrument_subtitle,
@@ -748,11 +748,7 @@ class TouchBrowserDrawMixin:
 
         self._refresh_engine_slots()
         if self.home_view == VIEW_RACK:
-            if RACK_TITLE:
-                self.screen.blit(
-                    self.font_md.render(RACK_TITLE, True, self.theme.text),
-                    (self.status_title_x, self.status_rect.y + (self.status_rect.h - self.font_md.get_height()) // 2),
-                )
+            self._draw_scenes_button()
             self._draw_status_bar_widgets()
             return
         if self.rack_back_btn.w > 0:

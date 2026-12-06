@@ -180,6 +180,8 @@ class TouchBrowserInputMixin:
                 self._draw_fx_effect_modal()
             elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
                 self._draw_midi_routing_modal()
+        elif self.screen_state == Screen.SCENES:
+            self._draw_scenes_screen()
         else:
             self._draw_browser()
         if getattr(self, "_audio_profile_switching", False):
@@ -219,6 +221,10 @@ class TouchBrowserInputMixin:
 
         if self.rack_home_on and self.looper_hud_rect.w > 0 and self.looper_hud_rect.contains(*pos):
             self._looper_tab_tap()  # the Looper tab; with the Looper off there is no rect
+            return
+
+        if self._rack_view_up() and self.scenes_btn_rect.w > 0 and self.scenes_btn_rect.contains(*pos):
+            self._open_scenes_screen()  # the Rack bar's top left
             return
 
         if not self._patch_view_up():
@@ -825,6 +831,11 @@ class TouchBrowserInputMixin:
             and self._vol_popover_intercept(pointer_kind, event.pos)
         ):
             return
+
+        if self.screen_state == Screen.SCENES:
+            if pointer_kind is not None and getattr(event, "button", 1) == 1:
+                self._scenes_pointer(pointer_kind, event.pos)
+            return  # the Scenes screen is full-screen: nothing under it takes a touch
 
         if (self._patch_view_up() or self._rack_view_up()) and getattr(event, "button", 1) == 1:
             # The Patch screen's tabs, or the Rack's name blocks: one press logic.

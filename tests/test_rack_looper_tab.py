@@ -126,6 +126,8 @@ class LooperOn(_TabCase):
                 self.assertTrue(b.status_rect.y <= r.y and r.bottom <= b.status_rect.bottom)
                 self.assertLessEqual(r.right, b.audio_profile_badge_rect.x)
                 if view == "rack":
+                    # The Scenes button holds the bar's left edge; the tab starts after it.
+                    self.assertEqual(b.scenes_btn_rect.x, b.status_rect.x + 4)
                     self.assertLessEqual(b.scenes_btn_rect.right, r.x)
 
     def test_the_tab_never_overlaps_a_slot_tab_on_the_patch_screen(self):
