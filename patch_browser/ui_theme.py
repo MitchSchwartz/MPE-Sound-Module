@@ -215,27 +215,80 @@ def accent_tones(accent: RGB) -> AccentTones:
 #: gradient (Mitch, 2026-12-06). Slot 1 is the accent itself. "lightness":
 #: each later slot a step lighter; "hue": each later slot a small hue step
 #: round the wheel at the same lightness. The card backgrounds stay neutral.
-SLOT_ACCENT_MODE = "lightness"
-SLOT_ACCENT_LIGHT_STEP = 0.18  # of the way to white, per slot
-SLOT_ACCENT_HUE_STEP = 15.0  # degrees, per slot
+#: How far apart the three slot shades sit. Each is (OKLCH lightness step per
+#: slot, hue drift in degrees per slot). Stepping in OKLCH keeps the chroma up,
+#: where mixing toward white greys the colour out.
+SLOT_ACCENT_SPREADS = {
+    "medium": (0.09, 4.0),
+    "wide": (0.15, 8.0),
+}
+SLOT_ACCENT_SPREAD = "medium"
+
+
+def _srgb_to_linear(c: float) -> float:
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _linear_to_srgb(c: float) -> float:
+    return c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+
+
+def _rgb_to_oklch(rgb: RGB) -> tuple[float, float, float]:
+    import math
+
+    r, g, b = (_srgb_to_linear(c / 255) for c in rgb)
+    l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) ** (1 / 3)
+    m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) ** (1 / 3)
+    s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) ** (1 / 3)
+    big_l = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    return big_l, math.hypot(a, bb), math.degrees(math.atan2(bb, a)) % 360
+
+
+def _oklch_to_linear(big_l: float, chroma: float, hue: float) -> tuple[float, float, float]:
+    import math
+
+    a = chroma * math.cos(math.radians(hue))
+    b = chroma * math.sin(math.radians(hue))
+    l = (big_l + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    m = (big_l - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    s = (big_l - 0.0894841775 * a - 1.2914855480 * b) ** 3
+    return (
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+    )
+
+
+def _oklch_to_rgb(big_l: float, chroma: float, hue: float) -> RGB:
+    """Into sRGB, giving up only as much chroma as the gamut needs."""
+    lo, hi = 0.0, chroma
+    lin = _oklch_to_linear(big_l, chroma, hue)
+    if not all(-1e-6 <= c <= 1 + 1e-6 for c in lin):
+        for _ in range(24):
+            mid = (lo + hi) / 2
+            if all(-1e-6 <= c <= 1 + 1e-6 for c in _oklch_to_linear(big_l, mid, hue)):
+                lo = mid
+            else:
+                hi = mid
+        lin = _oklch_to_linear(big_l, lo, hue)
+    return tuple(max(0, min(255, round(_linear_to_srgb(max(0.0, min(1.0, c))) * 255))) for c in lin)  # type: ignore[return-value]
 
 
 @lru_cache(maxsize=32)
-def slot_accent(accent: RGB, index: int, mode: str | None = None) -> RGB:
-    """Slot `index`'s accent (0 = the first slot, the accent unchanged). A
+def slot_accent(accent: RGB, index: int, spread: str | None = None) -> RGB:
+    """Slot `index`'s accent (0 = the first slot, the accent unchanged; each
+    later slot a step lighter in OKLCH, chroma kept, hue drifting a little). A
     function of the index alone, so a slot keeps its shade in 1-, 2- and
     3-slot layouts, for any accent colour."""
-    import colorsys
-
     index = max(0, min(2, index))
     accent = tuple(accent)  # type: ignore[assignment]
     if index == 0:
         return accent  # type: ignore[return-value]
-    if (mode or SLOT_ACCENT_MODE) == "hue":
-        h, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in accent))
-        r, g, b = colorsys.hls_to_rgb((h + SLOT_ACCENT_HUE_STEP * index / 360.0) % 1.0, l, sat)
-        return (round(r * 255), round(g * 255), round(b * 255))
-    return mix_rgb(accent, WHITE, SLOT_ACCENT_LIGHT_STEP * index)
+    step, drift = SLOT_ACCENT_SPREADS.get(spread or SLOT_ACCENT_SPREAD, SLOT_ACCENT_SPREADS["medium"])
+    big_l, chroma, hue = _rgb_to_oklch(accent)
+    return _oklch_to_rgb(min(0.97, big_l + step * index), chroma, (hue + drift * index) % 360)
 
 
 @dataclass(frozen=True)

@@ -86,13 +86,28 @@ class AccentTones(unittest.TestCase):
 
     def test_slot_one_is_the_accent_and_each_later_slot_its_own_shade(self):
         for accent in (ui_theme.DEFAULT_ACCENT_RGB, (78, 205, 196)):
-            for mode in ("lightness", "hue"):
-                shades = [ui_theme.slot_accent(accent, i, mode) for i in range(3)]
+            for spread in ui_theme.SLOT_ACCENT_SPREADS:
+                shades = [ui_theme.slot_accent(accent, i, spread) for i in range(3)]
                 self.assertEqual(shades[0], accent)
-                self.assertEqual(len(set(shades)), 3, (accent, mode))
-            light = [sum(ui_theme.slot_accent(accent, i, "lightness")) for i in range(3)]
-            self.assertEqual(light, sorted(light))  # each later slot a step lighter
+                self.assertEqual(len(set(shades)), 3, (accent, spread))
+                light = [ui_theme._rgb_to_oklch(c)[0] for c in shades]
+                self.assertEqual(light, sorted(light))  # each later slot a step lighter
         self.assertEqual(ui_theme.slot_accent((1, 2, 3), 7), ui_theme.slot_accent((1, 2, 3), 2))
+
+    def test_slot_shades_keep_their_colour_and_wide_spreads_further(self):
+        accent = ui_theme.DEFAULT_ACCENT_RGB
+        _l0, chroma0, _h0 = ui_theme._rgb_to_oklch(accent)
+        for spread in ui_theme.SLOT_ACCENT_SPREADS:
+            for i in (1, 2):
+                # Not greyed out toward white: most of the chroma survives.
+                self.assertGreater(ui_theme._rgb_to_oklch(ui_theme.slot_accent(accent, i, spread))[1], chroma0 * 0.5)
+        gap = {sp: ui_theme._rgb_to_oklch(ui_theme.slot_accent(accent, 2, sp))[0] - _l0
+               for sp in ("medium", "wide")}
+        self.assertGreater(gap["wide"], gap["medium"])
+
+    def test_oklch_round_trip(self):
+        for rgb in ((127, 27, 228), (78, 205, 196), (10, 10, 12), (250, 250, 250)):
+            self.assertEqual(ui_theme._oklch_to_rgb(*ui_theme._rgb_to_oklch(rgb)), rgb)
 
 
 class BaseThemePrefs(unittest.TestCase):

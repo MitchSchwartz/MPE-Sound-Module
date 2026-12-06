@@ -44,7 +44,7 @@ FILL_OPACITY = 0.85
 #: Which end of a fader's fill is the bright one: "top" (at the cap, fading
 #: to a deep foot: the mockup) or "foot" (deep at the cap, brightening to the
 #: foot).
-FILL_BRIGHT_END = "top"
+FILL_BRIGHT_END = "foot"
 
 
 # --- the cache ---------------------------------------------------------------
@@ -149,12 +149,51 @@ def _blur(surface: Any, radius: int) -> Any:
     return surface
 
 
+#: One light source, at the top left. A raised shape is lit on its top-left
+#: edges and casts its shadow to the bottom right; a recessed one the inverse.
+LIGHT_SIDE = "tl"
+SHADOW_SIDE = "br"
+#: How sharply the lit side hands over to the shadowed side across the
+#: shape's diagonal (higher = less overlap at the off-diagonal corners).
+SIDE_SHARPNESS = 2.4
+
+
+def _side_mask(w: int, h: int, side: str) -> Any:
+    """White with an alpha ramp: opaque on `side` ("tl" or "br") of the
+    shape's diagonal, clear on the other, a soft hand-over between. Shaded on a
+    small grid and smoothed up (build time only)."""
+    transform = getattr(pygame, "transform", None)
+    gw, gh = 24, 24
+    grid = pygame.Surface((gw, gh), getattr(pygame, "SRCALPHA", 0))
+    if not hasattr(grid, "set_at") or transform is None:
+        return None
+    sign = -1.0 if side == "tl" else 1.0
+    for gy in range(gh):
+        for gx in range(gw):
+            u = ((gx + 0.5) / gw - 0.5) + ((gy + 0.5) / gh - 0.5)
+            t = max(0.0, min(1.0, 0.5 + sign * u * SIDE_SHARPNESS))
+            t = t * t * (3 - 2 * t)  # smoothstep
+            grid.set_at((gx, gy), (255, 255, 255, round(255 * t)))
+    return transform.smoothscale(grid, (w, h))
+
+
+def _keep_side(layer: Any, side: str | None) -> Any:
+    """Multiply `layer`'s alpha by the side mask, so it shows on one side only."""
+    flag = getattr(pygame, "BLEND_RGBA_MULT", None)
+    if side is None or flag is None or not hasattr(layer, "get_size"):
+        return layer
+    mask = _side_mask(*layer.get_size(), side)
+    if mask is not None:
+        layer.blit(mask, (0, 0), special_flags=flag)
+    return layer
+
+
 def _shadow_layer(w: int, h: int, radius: int, colour: RGB, offset: tuple[int, int], blur: int, margin: int,
-                  alpha: int = 255) -> Any:
+                  alpha: int = 255, side: str | None = None) -> Any:
     layer = _new_alpha(w + margin * 2, h + margin * 2, colour)
     rect = pygame.Rect(margin + offset[0], margin + offset[1], w, h)
     pygame.draw.rect(layer, (*colour, alpha), rect, border_radius=radius)
-    return _blur(layer, blur)
+    return _keep_side(_blur(layer, blur), side)
 
 
 @dataclass(frozen=True)
@@ -189,9 +228,11 @@ class Raise:
 #    the faintest sheen;
 #  - cap: the controls, firmer and more defined so they stand off the card,
 #    with a light sheen.
-CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-2, -2), 16, (2, 4), 22, 190, 190, 0)
-BUTTON_RAISE = Raise((0x34, 0x35, 0x3A), (0x0A, 0x0A, 0x0C), (-1, -1), 10, (1, 3), 12, 130, 140, 4)
-CAP_RAISE = Raise(INSTRUMENT.cap_light, INSTRUMENT.cap_dark, (-1, -1), 4, (2, 3), 6, 230, 255, 12)
+# Each is lit from the top left (LIGHT_SIDE): the light layer shows only on
+# the top-left edges, the dark only on the bottom-right.
+CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-3, -3), 14, (4, 5), 18, 210, 220, 0)
+BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-2, -2), 8, (3, 3), 10, 170, 180, 4)
+CAP_RAISE = Raise((0x3C, 0x3D, 0x43), INSTRUMENT.cap_dark, (-1, -1), 3, (2, 3), 5, 230, 255, 12)
 
 
 def _dome_face(w: int, h: int, radius: int, fill: RGB, lift: int, key: RGB | None = None) -> Any:
@@ -240,8 +281,10 @@ WHOLE_MAX_AREA = 120 * 60
 def _raised_pieces(w: int, h: int, radius: int, fill: RGB, style: Raise) -> list[tuple[Any, tuple[int, int]]]:
     m = style.margin
     full = _new_alpha(w + m * 2, h + m * 2, style.dark)
-    full.blit(_shadow_layer(w, h, radius, style.dark, style.dark_offset, style.dark_blur, m, style.dark_alpha), (0, 0))
-    full.blit(_shadow_layer(w, h, radius, style.light, style.light_offset, style.light_blur, m, style.light_alpha), (0, 0))
+    full.blit(_shadow_layer(w, h, radius, style.dark, style.dark_offset, style.dark_blur, m, style.dark_alpha,
+                            SHADOW_SIDE), (0, 0))
+    full.blit(_shadow_layer(w, h, radius, style.light, style.light_offset, style.light_blur, m, style.light_alpha,
+                            LIGHT_SIDE), (0, 0))
     whole = w * h <= WHOLE_MAX_AREA
     if whole:
         pygame.draw.rect(full, (*fill, 255), pygame.Rect(m, m, w, h), border_radius=radius)
@@ -302,10 +345,13 @@ class Inset:
     light_alpha: int = 255
 
 
-# Soft-edged inner shadows: wide blur, small offset.
-SLOT_INSET = Inset(INSTRUMENT.slot_dark, INSTRUMENT.slot_light, (1, 2), 7, (-1, -1), 4, 230, 160)
-LCD_INSET = Inset(BLACK, None, (1, 1), 5, dark_alpha=220)
-WELL_INSET = Inset(INSTRUMENT.slot_dark, (0x2E, 0x2F, 0x34), (1, 2), 8, (-1, -1), 4, 220, 150)
+# Recessed: the inverse of raised under the same top-left light. The outside
+# shifted down-right darkens the top-left inner edges; shifted up-left, the
+# light lifts the bottom-right ones. The blur stays near the offset so the
+# direction reads (a blur much wider than the offset is a uniform ring).
+SLOT_INSET = Inset(INSTRUMENT.slot_dark, (0x34, 0x35, 0x3A), (2, 3), 4, (-2, -2), 3, 240, 170)
+LCD_INSET = Inset(BLACK, (0x2C, 0x2D, 0x32), (2, 2), 3, (-1, -1), 2, 230, 150)
+WELL_INSET = Inset(INSTRUMENT.slot_dark, (0x34, 0x35, 0x3A), (2, 3), 5, (-2, -2), 3, 230, 160)
 
 
 def _recessed_pieces(w: int, h: int, radius: int, fill: RGB, style: Inset) -> list[tuple[Any, tuple[int, int]]]:
