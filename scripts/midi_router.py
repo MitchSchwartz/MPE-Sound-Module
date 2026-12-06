@@ -270,6 +270,7 @@ def find_sampler_port_index(output_ports) -> int | None:
 CC_EXPRESSION = 11
 CC_SUSTAIN = 64
 CC_ALL_NOTES_OFF = 123
+CC_ALL_SOUND_OFF = 120
 #: Expression with no pressure on a held note. Pressure raises it to 127, so a
 #: resting finger is quieter rather than silent. One number to tune by ear.
 SWELL_FLOOR = 64
@@ -295,6 +296,24 @@ def is_preset_selection(raw: list[int]) -> bool:
     if status == 0xC0:
         return True
     return status == 0xB0 and len(raw) >= 2 and raw[1] in (CC_BANK_MSB, CC_BANK_LSB)
+
+
+def ends_sound(raw: list[int]) -> bool:
+    """A message that can only end sound, never start it: note-off (or note-on at
+    velocity 0), sustain released (CC 64 below 64), all sound off (CC 120) and all
+    notes off (CC 123). A slot whose font is not in the engine still takes these:
+    they cannot play the wrong font, and dropping them leaves a voice held on the
+    font that is going away (cycle 1 C3)."""
+    if len(raw) < 3:
+        return False
+    status = raw[0] & 0xF0
+    if status == 0x80:
+        return True
+    if status == 0x90:
+        return raw[2] == 0
+    if status == 0xB0:
+        return (raw[1] == CC_SUSTAIN and raw[2] < 64) or raw[1] in (CC_ALL_SOUND_OFF, CC_ALL_NOTES_OFF)
+    return False
 
 
 def sampler_preset_messages(bank: int, program: int, channel: int, bank_offset: int = 0) -> list[list[int]]:

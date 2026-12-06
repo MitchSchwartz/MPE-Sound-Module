@@ -74,6 +74,7 @@ from midi_router import (  # noqa: E402
     all_notes_off_messages,
     bind_source,
     bind_sources,
+    ends_sound,
     find_sampler_port_index,
     reconnect_decision,
     route_targets,
@@ -524,9 +525,13 @@ class PressureRemapDaemon:
         print("Sampler: fonts changed in the running engine", flush=True)
 
     def _emit_to_sampler(self, binding: SourceBinding, message: list[int]) -> None:
-        if self._slot_offset(binding.target) is None:
-            # Sampler B with no font in the engine: its channel would play the
-            # first font, the wrong sound. Silent rather than wrong.
+        if self._slot_offset(binding.target) is None and not ends_sound(message):
+            # A slot with no font in the engine (B empty, or its new font still
+            # loading): its channel would play the first font, the wrong sound.
+            # Silent rather than wrong. A message that can only end sound
+            # (note-off, pedal up, notes off) still goes: it cannot play the
+            # wrong font, and a note-off dropped during the slot's own font swap
+            # left the voice held for good (cycle 1 C3).
             return
         try:
             out_msgs = binding.apply(message, self._floor)
@@ -1011,6 +1016,20 @@ class PressureRemapDaemon:
             state.preset = effective.preset if effective else None
             font = effective.path if effective else None
             if font != state.font:
+                swapping = (state.font is not None and font is not None
+                            and self._marker_fonts is not None
+                            and str(font) not in self._marker_fonts)
+                if swapping:
+                    # The slot's font is being swapped in the running engine:
+                    # its held notes end now, pedal up and notes off on its
+                    # channel only, as the swap starts. The other slot hears
+                    # nothing (release 1: a change cuts only the slot that
+                    # changed). Without this a note held across the swap rang on
+                    # the outgoing font with nothing left to end it (C3). A font
+                    # already loaded is a program change (its note-offs flow as
+                    # ever), and with no marker a font change is a restart, which
+                    # ends every note itself.
+                    self._slot_notes_off(slot)
                 state.font = font
                 if font is None:
                     # Emptied: its notes end and nothing more is sent to it. No
