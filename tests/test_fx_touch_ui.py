@@ -117,6 +117,10 @@ class _BrowserCase(unittest.TestCase):
         self.addCleanup(self._dir.cleanup)
         self.root = Path(self._dir.name)
         self.prefs = self.root / "ui.json"
+        # The Rack scenes store: never the real home.
+        scenes_patch = mock.patch.dict(os.environ, {"MPE_SCENES_FILE": str(self.root / "scenes.json")})
+        scenes_patch.start()
+        self.addCleanup(scenes_patch.stop)
         for target in ("patch_browser.ui_prefs.UI_STATE_FILE",):
             patcher = mock.patch(target, self.prefs)
             patcher.start()
