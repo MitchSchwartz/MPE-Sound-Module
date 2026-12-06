@@ -957,26 +957,32 @@ def apply_choices(a: Choice | None, b: Choice | None, *, sampler_off: bool,
 
 
 def _choice_unchanged(slot: str, choice: Choice | None) -> bool:
-    """The slot's file already says `choice`: the same font, bank and program;
-    for None, A's file says `A_EMPTY` or B has no file. A with no file plays the
-    default font at its effective preset, which counts as that choice too."""
+    """The slot already plays `choice`: its file names the same font, and the
+    same bank and program, or a preset that resolves to them (scenes store the
+    EFFECTIVE preset: an old one-line file, or a preset the font no longer has,
+    plays the font's first one). For None, A's file says `A_EMPTY` or B has no
+    file. A with no file plays the default font at its effective preset, which
+    counts as that choice too."""
     saved = load_choice(slot=slot)
     if choice is None:
         if slot == SLOT_A:
             return saved is not None and str(saved.font) == A_EMPTY
         return not choice_file(slot).exists()
     if saved is not None:
-        return (str(saved.font) == str(choice.font)
-                and (saved.bank, saved.program) == (choice.bank, choice.program))
-    if slot != SLOT_A or choice_file(slot).exists():
+        if str(saved.font) != str(choice.font):
+            return False
+        if (saved.bank, saved.program) == (choice.bank, choice.program):
+            return True
+    elif slot != SLOT_A or choice_file(slot).exists():
         return False
     effective = effective_soundfont(slot=slot)
     if effective is None or effective.fallback or str(effective.path) != str(choice.font):
         return False
-    if choice.bank is None or choice.program is None:
-        return True
     preset = effective.preset
-    return preset is not None and (preset.bank, preset.program) == (choice.bank, choice.program)
+    if saved is None and (choice.bank is None or choice.program is None):
+        return True
+    playing = (None, None) if preset is None else (preset.bank, preset.program)
+    return playing == (choice.bank, choice.program)
 
 
 def _write_choice_text(text: str, slot: str) -> None:

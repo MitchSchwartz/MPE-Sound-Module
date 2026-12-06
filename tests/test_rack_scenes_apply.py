@@ -289,6 +289,24 @@ class UnchangedSlot(SceneCase):
         self.assertFalse(a_state.preset_dirty, "bank select + program change sent to unchanged A")
         self.assertEqual(es.load_choice(slot=es.SLOT_B), es.Choice(third, 0, 0))
 
+    def test_reloading_the_scene_the_rack_plays_leaves_a_choice_file_without_a_usable_preset(self):
+        """Capture stores the slot's effective preset; the file may not say it
+        (an old one-line file, or a preset the font no longer has). Loading the
+        scene the Rack already plays must not rewrite the file: the router would
+        resend bank select + program change to a slot that did not change."""
+        for label, preset in (("one-line file", None), ("preset gone from the font", es.Preset(5, 99, ""))):
+            with self.subTest(label):
+                b = self.browser()
+                es.set_choice(self.big, preset=preset, slot=es.SLOT_A)
+                b._refresh_engine_slots(force=True)
+                scene = rs.RackScene("s9", "Same", b._capture_scene_state())
+                self.assertTrue(rs.matches(scene, b._capture_scene_state()))
+                before = es.choice_stamp(slot=es.SLOT_A)
+                time.sleep(0.02)  # a rewrite would move the mtime
+                self.assertTrue(b._apply_scene(scene))
+                self.assertEqual(es.choice_stamp(slot=es.SLOT_A), before,
+                                 "A's choice file rewritten although the Rack already played the scene")
+
 
 class Failures(SceneCase):
     """A failed step stops the load: no later step, the scene is not current, the
