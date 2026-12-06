@@ -231,7 +231,7 @@ class Raise:
 # Each is lit from the top left (LIGHT_SIDE): the light layer shows only on
 # the top-left edges, the dark only on the bottom-right.
 CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-3, -3), 14, (4, 5), 18, 210, 220, 0)
-BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-2, -2), 8, (3, 3), 10, 170, 180, 4)
+BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-2, -2), 12, (3, 3), 16, 120, 125, 4)
 CAP_RAISE = Raise((0x3C, 0x3D, 0x43), INSTRUMENT.cap_dark, (-1, -1), 3, (2, 3), 5, 230, 255, 12)
 
 
