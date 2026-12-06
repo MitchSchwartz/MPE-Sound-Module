@@ -370,15 +370,26 @@ class SayingNothingIsWorking(unittest.TestCase):
         self.assertIn("unreachable", said[0])
 
     def test_refusals_are_counted_not_repeated_every_time(self):
+        """Many refusals, one complaint. The kernel rate-limits ICMP
+        port-unreachable (net.ipv4.icmp_ratelimit, 1 s by default), so a burst
+        to a real closed port yields one refusal and could never show the
+        counting. The real socket path is proved by the test above; here the
+        socket refuses every datagram, and the sender's own `send` and
+        `_note_refusal` run unchanged."""
+
+        class RefusingSocket:
+            def send(self, _payload):
+                raise ConnectionRefusedError(111, "Connection refused")
+
+            def close(self):
+                pass
+
         said = []
-        sender = self._unreachable_sender(said)
-        try:
-            self._send_until_refused(sender)
-            for n in range(20):
-                sender.send((n + 1) / 200.0)
-        finally:
-            sender.close()
-        self.assertGreater(sender.refused_total, 1)
+        sender = LiveMonitorSender(port=9, log=said.append)
+        sender._sock = RefusingSocket()
+        for n in range(20):
+            sender.send((n + 1) / 200.0)
+        self.assertEqual(sender.refused_total, 20)
         self.assertEqual(len(said), 1, "one complaint, not one per datagram")
 
     def test_a_delivered_level_clears_the_error(self):

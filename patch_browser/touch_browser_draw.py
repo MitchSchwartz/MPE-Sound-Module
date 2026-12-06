@@ -19,6 +19,7 @@ from patch_browser.fx_policy import MOD_WHEEL_EFFECT
 from patch_browser.touch_browser_fx_effect_modal import EFFECT_CHANNEL_ID
 from patch_browser.peak_meter_math import peak_meter_color_dbfs
 from patch_browser.geometry import Rect
+from patch_browser.rack_home import CARD_PAD, RACK_BACK_LABEL, VIEW_RACK
 from patch_browser.mixer import FADER_NAME_DY, FADER_VALUE_DY, MixerChannel
 from patch_browser.patch_identity import (
     patch_browse_instrument_subtitle,
@@ -28,16 +29,17 @@ from patch_browser.patch_identity import (
 from patch_browser.dsi_splash import shutdown_animation_phase
 from patch_browser.favorites_sections import HEADER_KIND, section_tag
 from patch_browser.jump_strip import section_cell_bounds, thumb_top
+from patch_browser.touch_browser_engine_slots import ACTIVE_BG, ACTIVE_EDGE, DIM_BG
 from patch_browser.touch_ui_constants import (
     CPU_METER_BAR_W,
     CPU_METER_LABEL_GAP,
     PEAK_METER_ORANGE_RGB,
     PEAK_METER_YELLOW_RGB,
-    DETAIL_TITLE_PAD_X,
     FADER_HANDLE_H,
     FADER_HANDLE_W,
     LONG_PRESS_S,
     LOOPER_HUD_COUNTER_GAP,
+    LOOPER_HUD_H,
     LOOPER_HUD_PAD_X,
     LOOPER_HUD_V_PAD,
     SETTINGS_PANEL_FOOTER_H,
@@ -373,6 +375,14 @@ class TouchBrowserDrawMixin:
             tx = rect.x + (rect.w - surf.get_width()) // 2
             ty = start_y + i * (font.get_linesize() + 2)
             self.screen.blit(surf, (tx, ty))
+    def _draw_rack_back_button(self) -> None:
+        """"‹ Rack" on one line, as wide as its text: a wrapped two-line label
+        in a narrow button read as two tiny lines."""
+        rect = self.rack_back_btn
+        pygame.draw.rect(self.screen, self.theme.surface, rect.pygame_rect, border_radius=8)
+        surf = self.font_sm.render(RACK_BACK_LABEL, True, self.theme.muted)
+        self.screen.blit(surf, (rect.centerx - surf.get_width() // 2, rect.centery - surf.get_height() // 2))
+
     def _draw_vertical_fader(self, channel: MixerChannel) -> None:
         value = self._mixer_value(channel)
         handle_y = self._value_to_handle_y(channel, value)
@@ -419,10 +429,12 @@ class TouchBrowserDrawMixin:
             2,
         )
 
-        control = self._mixer_control(channel.channel_id)
+        control = self._channel_control(channel)
         if control is not None:
             format_for = getattr(control, "format_for", None)
-            value_label = format_for(self, value) if format_for else control.format(value)
+            value_label = (
+                format_for(self._channel_target(channel), value) if format_for else control.format(value)
+            )
         else:
             value_label = "—"
         val_s = self.font_sm.render(value_label, True, self.theme.muted)
@@ -472,6 +484,10 @@ class TouchBrowserDrawMixin:
         bar_x = rect.x + label.get_width() + CPU_METER_LABEL_GAP
         bar_y = label_y
         bar_rect = pygame.Rect(bar_x, bar_y, CPU_METER_BAR_W, bar_h)
+        self._draw_peak_bar(bar_rect, snap)
+
+    def _draw_peak_bar(self, bar_rect: pygame.Rect, snap: dict) -> None:
+        """The OUT meter's bar, in `bar_rect`: the OUT label's own, or the Vol chip's."""
         pygame.draw.rect(self.screen, self.theme.surface_alt, bar_rect, border_radius=3)
 
         if not snap["online"]:
@@ -576,6 +592,37 @@ class TouchBrowserDrawMixin:
             edge = pygame.Surface((1, track.h), pygame.SRCALPHA)
             edge.fill((rgb.r, rgb.g, rgb.b, int(remainder * 255)))
             self.screen.blit(edge, (track.x + whole, track.y))
+
+    def _looper_pane_open(self) -> bool:
+        """The looper songs pane is the carousel's current stop."""
+        return (
+            self._browse_carousel_active()
+            and self._browse_carousel.stop == "filter"
+            and getattr(self, "_browse_left_pane_mode", "filter") == "looper"
+        )
+
+    def _draw_looper_tab(self, rect: Rect) -> None:
+        """The Looper tab (Rack on): the HUD in a tab like the slot tabs, with a
+        looper glyph; the accent edge shows the songs pane is open. The sweep,
+        the count and the clock tempo are the HUD's own, drawn inside it."""
+        if rect.w <= 0:
+            return
+        open_ = self._looper_pane_open()
+        pygame.draw.rect(self.screen, ACTIVE_BG if open_ else DIM_BG, rect.pygame_rect, border_radius=8)
+        if open_:
+            pygame.draw.rect(
+                self.screen,
+                ACTIVE_EDGE,
+                Rect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2).pygame_rect,
+                width=2,
+                border_radius=7,
+            )
+        glyph = Rect(rect.x + 4, rect.y + (rect.h - 28) // 2, 28, 28)
+        draw_looper_icon(self.screen, glyph, self.theme.accent if open_ else self.theme.text)
+        inner_x = glyph.right + 2
+        self._draw_looper_hud(
+            Rect(inner_x, rect.y + (rect.h - LOOPER_HUD_H) // 2, max(0, rect.right - inner_x), LOOPER_HUD_H)
+        )
 
     def _draw_looper_hud(self, rect: Rect) -> None:
         if rect.w <= 0:
@@ -707,6 +754,12 @@ class TouchBrowserDrawMixin:
             subtitle = recovery_hint
 
         self._refresh_engine_slots()
+        if self.home_view == VIEW_RACK:
+            self._draw_scenes_button()
+            self._draw_status_bar_widgets()
+            return
+        if self.rack_back_btn.w > 0:
+            self._draw_rack_back_button()
         if self._engine_slots_visible():
             self._draw_engine_slots()
             self._draw_status_bar_widgets()
@@ -732,10 +785,16 @@ class TouchBrowserDrawMixin:
         self._draw_status_bar_widgets()
 
     def _draw_status_bar_widgets(self) -> None:
-        if getattr(self, "show_looper_hud", True):
+        if self.rack_home_on:
+            if self._looper_tab_on():
+                self._draw_looper_tab(self.looper_hud_rect)
+        elif getattr(self, "show_looper_hud", True):
             self._draw_looper_hud(self.looper_hud_rect)
-        self._draw_audio_profile_badge(self.audio_profile_badge_rect)
-        if self.show_peak_meter:
+        if self.audio_profile_badge_rect.w > 0:
+            self._draw_audio_profile_badge(self.audio_profile_badge_rect)
+        if self.vol_chip_rect.w > 0:
+            self._draw_vol_chip()  # the OUT meter, as the master Vol's chip
+        elif self.show_peak_meter:
             self._draw_peak_meter(self.peak_meter_rect)
         if self.show_cpu_meter:
             self._draw_cpu_meter(self.cpu_meter_rect)
@@ -1022,13 +1081,28 @@ class TouchBrowserDrawMixin:
             self.nav_list.row_touch_feedback = self._row_touch_feedback
             self.nav_list.draw(self.screen, font, self.theme)
             self.nav_list.row_touch_feedback = None
+    def _main_detail_fill(self) -> tuple[int, int, int]:
+        """The fader pane's canvas: the Rack card's own fill on the Patch screen
+        (the control section is a card, like a Rack slot), and the open card's
+        fill inside the Rack's open card, or the card would show only its header."""
+        if self._detail_title_hidden():
+            from patch_browser.rack_home import expanded_fill
+
+            return expanded_fill(self.theme.bg)
+        from patch_browser.rack_home import card_fill
+
+        return card_fill(self.theme.bg)
+
     def _draw_main_detail(self) -> None:
-        pygame.draw.rect(
-            self.screen,
-            self.theme.content_surface(),
-            self.main_rect.pygame_rect,
-            border_radius=10,
-        )
+        """The patch title on the page, and the controls in a rounded card under
+        it (the Rack's card fill and radius). The open Rack card's pane is the
+        whole card, with no title: its header has the name."""
+        if self._detail_title_hidden() or not self.detail_patch:
+            card = self.main_rect
+        else:
+            card = self.control_card_rect
+        pygame.draw.rect(self.screen, self._main_detail_fill(), card.pygame_rect, border_radius=10)
+        self._draw_patch_controller_chip()
 
         if not self.detail_patch:
             hint = self.font_md.render("Select a patch", True, self.theme.muted)
@@ -1044,11 +1118,12 @@ class TouchBrowserDrawMixin:
             return
 
         name_lines, cat_lines, name_y, cat_y, _header_bottom = self._detail_title_block()
+        title_x = self.main_rect.x + CARD_PAD + 2  # lined up with a Rack card's text
         blit_text_block(
             self.screen,
             self.font_lg,
             name_lines,
-            self.main_rect.x + DETAIL_TITLE_PAD_X,
+            title_x,
             name_y,
             self.theme.text,
             line_spacing=4,
@@ -1058,7 +1133,7 @@ class TouchBrowserDrawMixin:
             self.screen,
             self.font_sm,
             cat_lines,
-            self.main_rect.x + DETAIL_TITLE_PAD_X,
+            title_x,
             cat_y,
             self.theme.muted,
             line_spacing=2,
@@ -1080,15 +1155,22 @@ class TouchBrowserDrawMixin:
         (`_mod_wheel_switch_shown`): the knob goes to the effect regardless."""
         if not self._mod_wheel_switch_shown():
             return
+        self._layout_mod_wheel_row()  # the label may have changed (effects ticked): the row follows it
         self._draw_normalize_toggle(
             self.mod_wheel_switch_rect,
             self.fx_model.target == MOD_WHEEL_EFFECT,
             has_gain=True,
             label=self._mod_knob_switch_label(),
+            compact=self.mod_wheel_slot_rect.w < 180,
+            label_max_w=max(1, self._mod_wheel_label_w),
         )
     def _draw_browser(self) -> None:
         self.screen.fill(self.theme.bg)
         self._draw_status_bar()
+        if self.home_view == VIEW_RACK:
+            self._draw_rack()
+            self._draw_vol_popover()
+            return
         self._draw_browse_filter_pane()
 
         if self.left_nav_collapsed:
@@ -1098,6 +1180,7 @@ class TouchBrowserDrawMixin:
 
         if self.left_nav_mode != LeftNavMode.ALL_PATCHES:
             self._draw_main_detail()
+        self._draw_vol_popover()
 
     def _draw_settings_action_row(
         self,

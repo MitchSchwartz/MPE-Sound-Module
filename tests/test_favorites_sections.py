@@ -4,6 +4,7 @@ to patch mapping, the restored selection, and the jump strip (2026-10-13)."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import tempfile
 import unittest
@@ -291,6 +292,10 @@ class HeaderRows(unittest.TestCase):
 
 class _BrowserCase(unittest.TestCase):
     def setUp(self) -> None:
+        # Release 1's UI is what these cases test; the Rack is the default now.
+        env_patch = mock.patch.dict(os.environ, {"MPE_RACK_HOME": "0"})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         self.library = _Library()
         self.addCleanup(self.library.close)
         loader = mock.Mock()

@@ -712,13 +712,16 @@ class RebindOnChange(RoutingDaemon):
         self.assertTrue(self.surge)
 
     def test_an_mpe_device_moving_off_surge_ends_its_voices_there(self):
-        """No translator tracks an MPE device's notes, so a held one would ring
-        on in Surge after the move. All-notes-off on every channel ends it."""
+        """No translator tracks an MPE device's notes, so its binding records
+        what it held and the move ends exactly those, never CC 123 on every
+        channel (which ended the other controllers' notes too: C5)."""
         self.tick()
+        self.midi_in(LUMI).callback([0x92, 60, 100])
+        self.daemon._drain_queue()
         self.surge.clear()
         self.route(LUMI_KEY, "sampler")
         self.tick()
-        self.assertEqual(self.surge, mr.all_notes_off_messages())
+        self.assertEqual(self.surge, [[0x82, 60, 0]])
 
     def test_an_unchanged_store_is_not_even_read(self):
         self.tick()

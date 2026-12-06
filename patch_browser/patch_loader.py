@@ -20,6 +20,8 @@ from patch_browser.patch_hold import (
     PatchHoldStore,
     effective_aeg_value,
     iter_hold_osc_paths,
+    patch_file_signature,
+    read_patch_aeg_baseline,
 )
 from patch_browser.patch_pressure import PatchPressureStore
 from patch_browser.patch_normalization import (
@@ -440,27 +442,55 @@ class PatchLoader:
         )
         return False
 
-    def _capture_hold_baseline(self, patch_name: str) -> bool:
-        """Read AEG sustain/decay/release from Surge after patch load."""
+    def _hold_baseline_stale(self, kw: dict) -> tuple[bool, list[int] | None]:
+        """After a load: must the Tail baseline be read from the patch file?
+
+        The baseline is the patch as it is on disk, read from the file itself
+        (`read_patch_aeg_baseline`), never from Surge's live envelope: right
+        after ``/patch/load`` (queued for the audio thread) ``/q/param`` can
+        answer the outgoing patch's values, or this patch's stretched by the
+        Tail, and either, stored, locked a tail the patch never had (the
+        2026-12-05 ratchet, 1.1185^5, and loads Surge had not confirmed).
+
+        So the file is read when nothing is stored, when it changed since the
+        stored baseline was read (its mtime and size are kept with it), and
+        for a baseline from before signatures, which may be a live capture
+        that compounded. Returns (read it, file signature).
+        """
+        source = patch_file_signature(kw.get("patch_path"))
+        if source is None:
+            return False, None  # unreadable: whatever is stored stays
+        if self.hold.get_baseline(**kw) is not None and self.hold.get_baseline_source(**kw) == source:
+            return False, source
+        return True, source
+
+    def _derive_stable_key(self, patch_path) -> str | None:
+        """The patch's stable key from its path, as the browser would key it.
+
+        A loader no scanner bound (a load script, a measurement harness) falls
+        back to the standard patch roots, so every process writes one patch
+        under one key, never a bare stem beside the browser's stable key.
+        """
+        from patch_browser.patch_sidecar_key import stable_key_from_absolute_path
+
+        dirs = self.hold._patch_dirs
+        if not dirs:
+            from patch_browser import patch_scanner
+
+            dirs = tuple(patch_scanner.SURGE_PATCH_DIRS)
+        try:
+            return stable_key_from_absolute_path(patch_path, dirs) if dirs else None
+        except (OSError, ValueError):
+            return None
+
+    def _capture_hold_baseline(self, patch_name: str, source: list[int] | None = None) -> bool:
+        """Store the loaded patch's AEG sustain, decay and release as its file
+        holds them (see `_hold_baseline_stale`). False when the file has none."""
         kw = self._sidecar_kw()
-        baseline: dict[str, dict[str, float]] = {"a": {}, "b": {}}
-        captured = False
-        for scene, stage, osc_path in iter_hold_osc_paths():
-            value = self._query_osc_float(osc_path)
-            if value is None:
-                continue
-            baseline[scene][stage] = value
-            captured = True
-        if not captured:
+        baseline = read_patch_aeg_baseline(kw.get("patch_path"))
+        if baseline is None:
             return False
-        for scene, stage, _osc_path in iter_hold_osc_paths():
-            if stage not in baseline[scene]:
-                stored = self.hold.get_baseline(patch_name, **kw)
-                if stored and stage in stored.get(scene, {}):
-                    baseline[scene][stage] = stored[scene][stage]
-                else:
-                    baseline[scene][stage] = 0.0
-        self.hold.set_baseline(patch_name, baseline, **kw)
+        self.hold.set_baseline(patch_name, baseline, source=source, **kw)
         return True
 
     def _send_hold_osc(self, patch_name: str) -> bool:
@@ -572,6 +602,9 @@ class PatchLoader:
                 path_no_ext = path_no_ext[:-4]
 
             patch_name = Path(patch_path).stem
+            if capture_hold and not stable_key:
+                # (Calibration, which never writes Hold, keeps its keyless load.)
+                stable_key = self._derive_stable_key(patch_path)
             # A cut lands before the load, so the outgoing patch's tail ducks
             # rather than playing at the new patch's boost; a raise waits until
             # Surge confirms the load below. Before the load the authored volume
@@ -618,8 +651,9 @@ class PatchLoader:
             # Calibration measures the patch as authored and must not write
             # the Hold store: its loads carry no stable key.
             if capture_hold:
-                if not self._capture_hold_baseline(patch_name):
-                    print(f"Hold baseline query failed for {patch_name}; using stored values if any")
+                stale, source = self._hold_baseline_stale({"patch_name": patch_name, **self._sidecar_kw()})
+                if stale and not self._capture_hold_baseline(patch_name, source):
+                    print(f"No amp envelope in {patch_name}'s file; using stored Tail baseline if any")
                 self._send_hold_osc(patch_name)
             # The source file, not the Reuse Single copy: same routings, and
             # the copy may not exist when the feature is off.

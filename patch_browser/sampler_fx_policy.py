@@ -92,6 +92,11 @@ class SamplerFxPolicy(fp.FxPolicy):
             return fp.MOD_KNOB_PREFIX + fp.PATCH_MOD_FADER_LABEL
         return fp.MOD_KNOB_PREFIX + self.chain_label(lambda names: fits(fp.MOD_KNOB_PREFIX + names))
 
+    def switch_label(self, fits=fp._always_fits) -> str:
+        if self.destination != fp.CC1_TO_FX:
+            return fp.PATCH_MOD_FADER_LABEL
+        return self.chain_label(fits)
+
     # --- a preset loads -------------------------------------------------------
 
     def _reads_mod_wheel(self, patch_path) -> bool | None:

@@ -22,9 +22,12 @@ class Screen(Enum):
     MIDI_ROUTING_MODAL = auto()
     FX_EFFECT_MODAL = auto()
     CONTEXT_MENU = auto()
+    EMPTY_CONFIRM = auto()
     NAME_PROMPT = auto()
     LOOPER_CONFIRM = auto()
     LOOPER_NAME = auto()
+    SCENES = auto()
+    SCENE_NAME = auto()
     TERMINAL = auto()
 
 

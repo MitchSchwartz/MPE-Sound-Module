@@ -94,6 +94,23 @@ def plan_fonts(a: Path, b: Path | None) -> FontPlan:
     return FontPlan(tuple(fonts), tuple(notes))
 
 
+def plan_fonts_a_empty(default: Path, b: Path | None) -> FontPlan:
+    """The plan for an engine start with Sampler A emptied (`engine_slots.
+    A_EMPTY`). B's font, when it can be read, is the positional font at offset 0:
+    FluidSynth needs one, and a font loaded there needs no bank-offset check. With
+    B empty too, nothing is wanted, but the engine still starts: it loads
+    `default` as its positional font and the marker lists it, because it is in
+    memory. No slot plays it (A's choice is `@empty`, B has none), and the
+    runtime swap unloads it when a slot picks a font. Never raises."""
+    notes: list[str] = []
+    if b is not None:
+        if read_presets(b) is not None:
+            return FontPlan(((b, 0),))
+        notes.append(f"Sampler B's font {b} is not a readable SoundFont; Sampler B stays silent")
+    notes.append("Sampler A and B are empty")
+    return FontPlan(((default, 0),), tuple(notes))
+
+
 def write_plan(plan: FontPlan, directory: Path) -> None:
     """Leave the plan in `directory` (the run directory): the `-f` config and
     its symlink when there are extra fonts, and the marker's content. Stale
@@ -118,12 +135,17 @@ def main(argv: list[str]) -> int:
     """`python3 -m patch_browser.sampler_fonts <A's font> <run directory>`:
     plan from Sampler B's saved choice and write the plan files. Notes go to
     stderr, which is the unit's log."""
+    a_empty = "--a-empty" in argv
+    argv = [arg for arg in argv if arg != "--a-empty"]
     if len(argv) != 2:
-        print("usage: sampler_fonts <font of Sampler A> <run directory>", file=sys.stderr)
+        print("usage: sampler_fonts <font of Sampler A> <run directory> [--a-empty]", file=sys.stderr)
         return 2
     a, directory = Path(argv[0]), Path(argv[1])
     chosen = engine_slots.effective_soundfont(slot=engine_slots.SLOT_B)
-    plan = plan_fonts(a, None if chosen is None else chosen.path)
+    b = None if chosen is None else chosen.path
+    # --a-empty: A's choice file says `@empty`; `a` is then the default font, used
+    # only when B is empty too.
+    plan = plan_fonts_a_empty(a, b) if a_empty else plan_fonts(a, b)
     write_plan(plan, directory)
     for note in plan.notes:
         print(f"mpe-sampler: {note}", file=sys.stderr, flush=True)

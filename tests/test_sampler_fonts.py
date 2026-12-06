@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests.fake_pygame import install_fake_pygame
@@ -221,6 +222,52 @@ class StartSamplerFonts(unittest.TestCase):
         self.choose_b()
         p = self.start()
         self.assertIn(self.READY_RE, p.stdout + p.stderr)
+
+    def empty_a(self):
+        (self.dir / "choice-a").write_text("@empty\n")
+        return {"MPE_SAMPLER_SF2_CHOICE": str(self.dir / "choice-a")}
+
+    def test_a_empty_with_b_chosen_makes_b_the_positional_font_at_offset_zero(self):
+        self.choose_b()
+        p = self.start(**self.empty_a())
+        argv = self.argv()
+        self.assertNotIn("-f", argv)
+        self.assertEqual(argv[-1], str(self.b))
+        self.assertNotIn(str(self.a), argv, "the default font is not loaded")
+        self.assertEqual(self.wait_marker(), f"{self.b}\n")
+        self.assertNotIn("unreadable", p.stdout + p.stderr)
+        self.assertEqual(es.marker_offsets(self.marker), {str(self.b): 0})
+
+    def test_a_empty_and_b_empty_still_starts_and_no_slot_claims_the_loaded_font(self):
+        env = self.empty_a()
+        p = self.start(**env)
+        self.assertEqual(self.argv()[-1], str(self.a), "FluidSynth still gets a positional font")
+        self.assertNotIn("-f", self.argv())
+        self.assertIn("Sampler A and B are empty", p.stdout + p.stderr)
+        self.assertNotIn("unreadable", p.stdout + p.stderr)
+        self.assertEqual(self.wait_marker(), f"{self.a}\n")
+        with mock.patch.object(es, "CHOICE_FILE", self.dir / "choice-a"), \
+                mock.patch.object(es, "CHOICE_FILE_B", self.choice_b):
+            self.assertIsNone(es.effective_soundfont(slot=es.SLOT_A))
+            self.assertIsNone(es.effective_soundfont(slot=es.SLOT_B))
+
+    def test_a_missing_default_font_with_a_and_b_empty_does_not_start(self):
+        p = self.start(**self.empty_a(), MPE_SAMPLER_SF2=str(self.dir / "gone.sf2"))
+        self.assertFalse((self.dir / "started").exists())
+        self.assertIn("not starting", p.stdout + p.stderr)
+
+    def test_an_unreadable_a_choice_still_reports_and_falls_back(self):
+        (self.dir / "choice-a").write_text(f"{self.dir}/gone.sf2\n")
+        p = self.start(MPE_SAMPLER_SF2_CHOICE=str(self.dir / "choice-a"))
+        self.assertIn("unreadable", p.stdout + p.stderr)
+        self.assertEqual(self.argv()[-1], str(self.a))
+
+    def test_check_with_a_empty_does_not_call_it_a_font(self):
+        p = subprocess.run(["bash", str(self.SCRIPT), "--check"], env=self.env(**self.empty_a()),
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("Sampler A is empty", p.stdout + p.stderr)
+        self.assertNotIn("unreadable", p.stdout + p.stderr)
 
     def test_the_stdin_fifo_arrangement_is_kept(self):
         text = self.SCRIPT.read_text()

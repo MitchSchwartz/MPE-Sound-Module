@@ -255,6 +255,47 @@ class AFontChangeCutsOnlyThatSlot(SwapCase):
         self.restarted.assert_not_called()
 
 
+class EmptyingA(SwapCase):
+    """Sampler A can be emptied like B: only its font goes, B keeps playing."""
+
+    def setUp(self):
+        super().setUp()
+        self.choose(es.SLOT_A, self.font_a)
+        self.choose(es.SLOT_B, self.font_b, 8, 24)
+        self.shell = self.engine((self.font_a, 0), (self.font_b, 4096))
+
+    def test_emptying_a_unloads_as_font_and_leaves_bs_font_loaded_at_its_offset(self):
+        self.assertEqual(es.empty_slot(es.SLOT_A), (True, None))
+        self.settle()
+        self.assertEqual(self.shell.verbs(), ["fonts", "unload"])
+        self.assertIn("unload 1 0", self.shell.commands)
+        self.assertEqual(self.marker_text(), f"{self.font_b}\t4096\n", "B's font stays where B's bank select expects it")
+        self.assertIn(str(self.font_b), self.shell.table.values())
+        self.restarted.assert_not_called()
+
+    def test_b_keeps_its_font_and_preset_and_a_reads_empty(self):
+        es.empty_slot(es.SLOT_A)
+        self.settle()
+        self.assertIsNone(es.effective_soundfont(slot=es.SLOT_A), "A without a file would play the default font")
+        b = es.effective_soundfont(slot=es.SLOT_B)
+        self.assertEqual((b.path, b.preset.bank, b.preset.program), (self.font_b, 8, 24))
+        self.assertIsNone(es.sampler_preset(slot=es.SLOT_A))
+
+    def test_a_font_a_shares_with_b_stays_loaded_when_a_is_emptied(self):
+        self.choose(es.SLOT_B, self.font_a)
+        self.assertEqual(es.empty_slot(es.SLOT_A), (True, None))
+        self.settle()
+        self.assertNotIn("unload", self.shell.verbs())
+
+    def test_a_tap_on_a_preset_fills_the_emptied_a_again_at_the_free_offset(self):
+        es.empty_slot(es.SLOT_A)
+        self.settle()
+        self.assertEqual(self.select(es.SLOT_A, self.font_c, 0, 0), (True, None))
+        self.settle()
+        self.assertEqual(es.effective_soundfont(slot=es.SLOT_A).path, self.font_c)
+        self.assertEqual(self.marker_text(), f"{self.font_c}\n{self.font_b}\t4096\n")
+
+
 class OneFontInBothSlots(SwapCase):
     def setUp(self):
         super().setUp()
@@ -376,3 +417,93 @@ class EngineGenerationIgnoresWrites(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnEngineStartedWithAEmpty(SwapCase):
+    """`start-sampler.sh` with A's choice `@empty`: B's font is positional at
+    offset 0, or the default font sits at 0 with no slot playing it. The runtime
+    swap must still find a free offset for whichever slot is filled next."""
+
+    def test_b_on_the_positional_font_swaps_to_a_new_font_at_offset_zero(self):
+        es._write_choice_text(f"{es.A_EMPTY}\n", es.SLOT_A)
+        self.choose(es.SLOT_B, self.font_b)
+        shell = self.engine((self.font_b, 0))
+        self.assertEqual(self.select(es.SLOT_B, self.font_c, 8, 24), (True, None))
+        self.settle()
+        load = next(c for c in shell.commands if c.startswith("load"))
+        self.assertTrue(load.endswith(" 0 0"), load)
+        self.assertEqual(self.marker_text(), f"{self.font_c}\n")
+        self.restarted.assert_not_called()
+
+    def test_a_filled_while_b_holds_offset_zero_loads_at_the_bank_offset(self):
+        es._write_choice_text(f"{es.A_EMPTY}\n", es.SLOT_A)
+        self.choose(es.SLOT_B, self.font_b)
+        shell = self.engine((self.font_b, 0))
+        self.assertEqual(self.select(es.SLOT_A, self.font_a), (True, None))
+        self.settle()
+        self.assertTrue(next(c for c in shell.commands if c.startswith("load")).endswith(" 0 4096"))
+        self.assertEqual(self.marker_text(), f"{self.font_a}\t4096\n{self.font_b}\n")
+        self.restarted.assert_not_called()
+
+    def test_the_unused_default_font_is_unloaded_and_the_new_font_takes_offset_zero(self):
+        es._write_choice_text(f"{es.A_EMPTY}\n", es.SLOT_A)
+        shell = self.engine((self.font_c, 0))  # the default font nobody plays
+        self.assertEqual(self.select(es.SLOT_B, self.font_b, 8, 24), (True, None))
+        self.settle()
+        self.assertEqual(shell.verbs(), ["fonts", "unload", "load"])
+        self.assertEqual(self.marker_text(), f"{self.font_b}\n")
+
+
+class AnEngineHoldingNoFontIsAValidSwapState(SwapCase):
+    """Emptying the last loaded Sampler slot leaves a running engine with an empty
+    ready marker. That is not "no marker": the next pick swaps in at offset 0."""
+
+    def assert_clean_swap_to_a(self):
+        self.assertEqual(self.select(es.SLOT_A, self.font_c, 8, 24), (True, None))
+        self.settle()
+        self.restarted.assert_not_called()
+        self.assertEqual(list(es._failures), [])
+        load = next(c for c in self.shell.commands if c.startswith("load"))
+        self.assertTrue(load.endswith(" 0 0"), load)
+        self.assertEqual(self.marker_text(), f"{self.font_c}\n")
+
+    def test_emptying_only_a_keeps_an_empty_marker_and_the_next_pick_swaps(self):
+        self.choose(es.SLOT_A, self.font_a)
+        self.shell = self.engine((self.font_a, 0))
+        es.empty_slot(es.SLOT_A)
+        self.settle()
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(self.marker_text(), "")
+        self.assertEqual(es.marker_offsets(self.marker), {})
+        self.restarted.assert_not_called()
+        self.assert_clean_swap_to_a()
+
+    def test_emptying_a_then_b_then_picking_on_a(self):
+        self.choose(es.SLOT_A, self.font_a)
+        self.choose(es.SLOT_B, self.font_b, 8, 24)
+        self.shell = self.engine((self.font_a, 0), (self.font_b, 4096))
+        es.empty_slot(es.SLOT_A)
+        self.settle()
+        es.empty_slot(es.SLOT_B)
+        self.settle()
+        self.assertEqual(self.marker_text(), "")
+        self.assert_clean_swap_to_a()
+
+    def test_emptying_b_then_a_then_picking_on_a(self):
+        self.choose(es.SLOT_A, self.font_a)
+        self.choose(es.SLOT_B, self.font_b, 8, 24)
+        self.shell = self.engine((self.font_a, 0), (self.font_b, 4096))
+        es.empty_slot(es.SLOT_B)
+        self.settle()
+        es.empty_slot(es.SLOT_A)
+        self.settle()
+        self.assertEqual(self.marker_text(), "")
+        self.assert_clean_swap_to_a()
+
+    def test_a_missing_marker_still_restarts(self):
+        self.choose(es.SLOT_A, self.font_a)
+        self.shell = self.engine((self.font_a, 0))
+        self.marker.unlink()
+        self.select(es.SLOT_A, self.font_c, 8, 24)
+        self.settle()
+        self.restarted.assert_called()

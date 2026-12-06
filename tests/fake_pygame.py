@@ -152,6 +152,7 @@ def install_fake_pygame(*, minimal: bool = False) -> None:
         line=mock.Mock(),
         lines=mock.Mock(),
         polygon=mock.Mock(),
+        arc=mock.Mock(),
         circle=mock.Mock(),
     )
 

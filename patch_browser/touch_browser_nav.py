@@ -89,6 +89,9 @@ class TouchBrowserNavMixin:
             self._relayout()
         else:
             self._update_nav_list_geometry()
+            # Back is laid out for the mode it was laid out in: Folders has none,
+            # a folder has one. A mode change that keeps the geometry still moves it.
+            self._layout_nav_buttons()
             self._refresh_lists(scroll_to_selection=scroll_to_selection)
 
         if restore_all_scroll and mode == LeftNavMode.ALL_PATCHES:

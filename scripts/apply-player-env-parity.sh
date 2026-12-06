@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Merge board-specific player-env-parity.pi*.env into /etc/mpe/mpe.env.
 # Preserves path keys from configure-pi-paths.sh; may preserve appliance-tuned buffer keys.
+# Preserves operator choices (MPE_RACK_HOME) the board files deliberately never set.
 # MPE_POLY_* keys: all-or-nothing from the board file — never partial carry-forward.
 #
 # Usage (on Pi):
@@ -32,7 +33,9 @@ while [ $# -gt 0 ]; do
 done
 
 PATH_KEY_RE='^(MPE_PI_USER|MPE_HOME|MPE_MODULE_REPO|MPE_PERSONAL_REPO|MPE_SURGE_ROOT|MPE_SURGE_DOCS|MPE_SURGE_LOG)='
-PRESERVE_KEY_RE='^(MPE_JACK_BUFFER|MPE_JACK_PERIODS|MPE_SURGE_BUFFER_SIZE|MPE_SURGE_SAMPLE_RATE|MPE_DAC_VOLUME_DB)='
+# Kept from the appliance when already set there. A board file's value is the
+# fallback; a key no board file sets (MPE_RACK_HOME) is carried, never added.
+PRESERVE_KEY_RE='^(MPE_JACK_BUFFER|MPE_JACK_PERIODS|MPE_SURGE_BUFFER_SIZE|MPE_SURGE_SAMPLE_RATE|MPE_DAC_VOLUME_DB|MPE_RACK_HOME)='
 POLY_KEY_RE='^MPE_POLY_'
 
 _resolve_platform() {
@@ -79,15 +82,16 @@ tmp="$(mktemp)"
             *) continue ;;
         esac
         key="${line%%=*}"
+        if [[ "$key=" =~ $PRESERVE_KEY_RE ]]; then
+            preserved="$(_read_preserved "$key" || true)"
+            if [ -n "$preserved" ]; then
+                echo "$preserved"
+            else
+                echo "$line"
+            fi
+            continue
+        fi
         case "$key" in
-            MPE_JACK_BUFFER|MPE_JACK_PERIODS|MPE_SURGE_BUFFER_SIZE|MPE_SURGE_SAMPLE_RATE|MPE_DAC_VOLUME_DB)
-                preserved="$(_read_preserved "$key" || true)"
-                if [ -n "$preserved" ]; then
-                    echo "$preserved"
-                else
-                    echo "$line"
-                fi
-                ;;
             MPE_POLY_*)
                 echo "$line"
                 ;;
@@ -96,6 +100,14 @@ tmp="$(mktemp)"
                 ;;
         esac
     done < <(grep -v '^#' "$PARITY" | grep -v '^$')
+    # Preserved keys the board file does not set: carried as they are, if set.
+    if [ -f "$TARGET" ]; then
+        while IFS= read -r key; do
+            if ! grep -qE "^${key}=" "$PARITY"; then
+                _read_preserved "$key" || true
+            fi
+        done < <(grep -oE "$PRESERVE_KEY_RE" "$TARGET" | sed 's/=$//' | sort -u)
+    fi
 } > "$tmp"
 
 if [ "$DRY" = true ]; then

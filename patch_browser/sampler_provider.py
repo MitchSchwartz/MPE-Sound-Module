@@ -26,6 +26,11 @@ from patch_browser.soundfont_catalog import ALL_LABEL, FAVORITES_LABEL, Soundfon
 from patch_browser.soundfont_presets import Preset
 
 
+
+#: The empty confirmation's memory line while the font's size is not known yet
+#: (an sf3 still being parsed in the background).
+FREES_UNKNOWN = "Frees the font's memory"
+
 class SamplerProvider:
     """Sampler A. `SamplerBProvider` is this class on B's files; the two share one
     catalog and one set of per-preset stores, and each has its own navigator
@@ -161,8 +166,13 @@ class SamplerProvider:
         take that preset's own setup, and the selection with it, so Norm and
         Tail edit the preset that plays."""
         item = self.current_item(sf) if sf is not None else None
-        if item is None or item.get("stable_key") == self.fx.preset_key:
+        if item is None:
             return
+        if item.get("stable_key") == self.fx.preset_key and (
+            self.session.loaded_patch_info is not None or not self.session.categories
+        ):
+            return  # already this preset's. (Emptied, the slot lost its row but
+            # kept the key: a refill with the same preset must take it again.)
         self.fx.on_preset_loaded(item)
         self.voice_changed(item)
         if self.session.categories:  # before the first sync the session opens on this row itself
@@ -222,10 +232,15 @@ class SamplerProvider:
     def slot_stamp(self):
         return (engine_slots.choice_stamp(slot=self.slot_id), engine_switch.off_stamp())
 
+    def effective_font(self):
+        """What the slot plays: the font `refresh` found, or read afresh. None
+        for Sampler B while it has nothing."""
+        return self._sf or engine_slots.effective_soundfont(slot=self.slot_id)
+
     def slot(self, live, hint: str | None):
         if not self.provisioned:
             return None
-        sf = self._sf or engine_slots.effective_soundfont(slot=self.slot_id)
+        sf = self.effective_font()
         return engine_slots.sampler_slot(live, sf, self.off, self.slot_id)
 
     def playing(self):
@@ -236,6 +251,46 @@ class SamplerProvider:
             return None
         return SettingsToggle("Sampler", lambda: not self.off, self._toggle)
 
+    def _start_font(self) -> Path:
+        """The font a restart is waited on: A's, else B's (A was emptied), else
+        the default the engine starts with."""
+        for slot in (engine_slots.SLOT_A, engine_slots.SLOT_B):
+            sf = engine_slots.effective_soundfont(slot=slot)
+            if sf is not None:
+                return sf.path
+        return engine_slots.default_soundfont()
+
+    def unload_slot(self) -> ToggleResult:
+        """"Empty" on the confirmation (or release 1's menu row): forget its preset, so
+        the router stops sending to it, and unload its font if no other slot
+        plays it. The other slot keeps playing."""
+        done, error = engine_slots.empty_slot(self.slot_id)
+        if not done:
+            return ToggleResult(error, failed=True)
+        self.session.clear_loaded()
+        self._sf = None
+        return ToggleResult(f"Sampler {'B' if self.slot_id == engine_slots.SLOT_B else 'A'} emptied")
+
+    def memory_line(self) -> str:
+        """What the empty confirmation says about memory, from the same
+        estimate the list's memory greying uses (`font_memory`): what emptying
+        frees, or that the font stays loaded because the other slot plays it.
+        Empty when there is no font."""
+        mine = self.effective_font()
+        if mine is None:
+            return ""
+        other_slot = engine_slots.SLOT_B if self.slot_id == engine_slots.SLOT_A else engine_slots.SLOT_A
+        other = engine_slots.effective_soundfont(slot=other_slot)
+        if other is not None and engine_slots._same_font(other.path, mine.path):
+            return f"Font stays loaded (used by {'B' if other_slot == engine_slots.SLOT_B else 'A'})"
+        # Never wait: the popup opens on the minus tap, on the UI thread, and an
+        # sf3 not parsed yet would be parsed there. Not known yet, the line
+        # says so without a number (the parse starts now, for the next time).
+        size = font_memory.estimate_bytes(mine.path, wait=False)
+        if size is None:
+            return FREES_UNKNOWN
+        return f"Frees ~{max(1, round(size / (1024 * 1024)))} MB"
+
     def _toggle(self) -> ToggleResult:
         """Settings > Sampler. Off stops the unit and keeps it off through a
         reboot (`engine_slots.stop_sampler`). On restarts it onto the saved font,
@@ -245,7 +300,7 @@ class SamplerProvider:
             if not engine_slots.restart_sampler():
                 return ToggleResult("Could not start the sampler", failed=True)
             self.off = False
-            return ToggleResult(load=self.load_watch(engine_slots.effective_soundfont().path, requested_at))
+            return ToggleResult(load=self.load_watch(self._start_font(), requested_at))
         if not engine_slots.stop_sampler():
             return ToggleResult("Could not stop the sampler", failed=True)
         self.off = True
@@ -284,9 +339,5 @@ class SamplerBProvider(SamplerProvider):
         return None
 
     def empty_slot(self) -> ToggleResult:
-        """Long-press on B's tab, "Empty this slot"."""
-        done, error = engine_slots.empty_slot(self.slot_id)
-        if not done:
-            return ToggleResult(error, failed=True)
-        self.session.clear_loaded()
-        return ToggleResult("Sampler B emptied")
+        """Long-press on B's tab (Rack off), "Empty this slot"."""
+        return self.unload_slot()

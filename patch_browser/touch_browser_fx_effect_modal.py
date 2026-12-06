@@ -26,7 +26,7 @@ level to the FX host as you drag. An unticked effect's slider is greyed out
 (the play screen's locked-fader look: dim track, hollow handle, muted text),
 keeps its value, and takes no touch.
 
-The header holds one more slider, between the title and Done: the bass
+One more slider has a row of its own under the header (Surge only): the bass
 bypass (#173), labelled "Dry bass". Below its crossover the lows skip the
 effects and stay dry. Its positions are Off at the left, then
 `fx_host_protocol.BASS_STEPS_HZ` (80-300 Hz) evenly spaced, and the value
@@ -98,6 +98,9 @@ FX_EFFECT_MODAL_W = 600
 #: Side padding, and the (smaller) padding above the header and below the list.
 FX_EFFECT_MODAL_PAD = 24
 FX_EFFECT_MODAL_PAD_V = 16
+#: Vertical padding while the bass slider's row is shown (Surge): 8 + 44 + 6 + 44
+#: + 6 + seven rows (344) + 8 = 460 px of the 480.
+FX_EFFECT_MODAL_PAD_V_BASS = 8
 FX_EFFECT_OPTION_H = 44
 FX_EFFECT_ROW_GAP = 6
 #: The header row: the title at the left, the close check button at the right, one row tall,
@@ -118,13 +121,9 @@ FX_LEVEL_HANDLE_H = 32
 #: Taller while held, so the finger's slider shows it has it.
 FX_LEVEL_HANDLE_H_DRAG = 40
 FX_LEVEL_TRACK_H = 8
-#: The bass bypass slider in the header (#173): it starts this far right of
-#: the panel's inner edge (the title, "Effects", 68 px in DejaVu Sans 22, and
-#: air) and stops this far short of Done. Its label column ("Dry bass", ~79 px
-#: in DejaVu Sans 18) and its value column ("300 Hz", ~62 px) are fixed, so
-#: the track is the same wherever the fonts measure.
-FX_BASS_TITLE_W = 76
-FX_BASS_GAP = 12
+#: The bass bypass slider (#173), on a row of its own under the header. Its label
+#: column ("Dry bass", ~79 px in DejaVu Sans 18) and its value column ("300 Hz",
+#: ~62 px) are fixed, so the track is the same wherever the fonts measure.
 FX_BASS_LABEL = "Dry bass"
 FX_BASS_LABEL_W = 84
 FX_BASS_VALUE_W = 64
@@ -210,13 +209,14 @@ class TouchBrowserFxEffectModalMixin:
                 return channel
         return None
 
-    def _effect_label_rect(self) -> Rect:
+    def _effect_label_rect(self, channel=None) -> Rect:
         """The Effect fader's label, the picker's tap target. Empty when no fader.
+        `channel` is a Rack card's FX fader; none means the Patch pane's.
 
         The strip under the track (value and name lines), the column's width,
         widened to the right when the caret reaches past the column.
         """
-        channel = self._effect_channel()
+        channel = channel or self._effect_channel()
         if channel is None:
             return Rect(0, 0, 0, 0)
         column, track = channel.column_rect, channel.track_rect
@@ -234,7 +234,8 @@ class TouchBrowserFxEffectModalMixin:
         return Rect(x, mid_y - EFFECT_CARET_H // 2, EFFECT_CARET_W, EFFECT_CARET_H)
 
     def _draw_effect_caret(self, channel, color) -> None:
-        """The up caret after the Effect fader's label, in the label's colour.
+        """The up caret after the Effect fader's label, in the label's colour:
+        on the Patch pane's and on a Rack card's (both open the picker).
         Every other fader draws nothing here."""
         if channel.channel_id != EFFECT_CHANNEL_ID:
             return
@@ -251,6 +252,42 @@ class TouchBrowserFxEffectModalMixin:
             return False
         rect = self._effect_label_rect()
         return rect.w > 0 and rect.h > 0 and rect.contains(*pos)
+
+    def _rack_effect_label_at(self, pos: tuple[int, int]) -> str | None:
+        """The slot whose collapsed card has its FX label under `pos`, if any.
+        A card's FX fader exists only where that slot's effect host does."""
+        for channel in getattr(self, "rack_channels", ()):
+            if channel.channel_id != EFFECT_CHANNEL_ID or channel.engine is None:
+                continue
+            rect = self._effect_label_rect(channel)
+            if rect.w > 0 and rect.h > 0 and rect.contains(*pos):
+                return channel.engine
+        return None
+
+    def _rack_effect_label_pointer_down(self, pos: tuple[int, int]) -> bool:
+        """A press on a collapsed card's FX label: remember the slot; the release
+        decides (it must not start a drag, which would set that slot's depth)."""
+        engine = self._rack_effect_label_at(pos)
+        self._effect_label_down_pos = pos if engine else None
+        self._rack_effect_label_engine = engine
+        return engine is not None
+
+    def _rack_effect_label_tapped(self, pos: tuple[int, int]) -> str | None:
+        """The slot whose card FX label this release tapped (it began there and
+        stayed there), else None."""
+        start = getattr(self, "_effect_label_down_pos", None)
+        engine = getattr(self, "_rack_effect_label_engine", None)
+        self._effect_label_down_pos = None
+        self._rack_effect_label_engine = None
+        if start is None or engine is None or self._rack_effect_label_at(pos) != engine:
+            return None
+        return engine if self._pointer_move_distance(start, pos) <= TAP_MOVE_THRESHOLD_PX else None
+
+    def _open_rack_fx_picker(self, engine: str) -> None:
+        """The effect picker for a collapsed card's slot: it acts on that slot's
+        chain alone (`fx_model` answers that slot's while the picker is up), and
+        the active slot does not move. Closing returns to the Rack."""
+        self._open_fx_effect_modal(engine)
 
     def _effect_label_pointer_down(self, pos: tuple[int, int]) -> bool:
         """A press on the label: remember it; the release decides. True if taken."""
@@ -302,19 +339,24 @@ class TouchBrowserFxEffectModalMixin:
         return self.fx_model.chain_label(fits)
 
     def _mod_knob_switch_label(self) -> str:
-        """Where the knob goes, naming the chain only if it fits the switch's
-        label budget (`_toggle_label_budget`, what the draw wraps to)."""
-        rect = getattr(self, "mod_wheel_switch_rect", None)
+        """The current selection alone ("Patch mod" or the chain), naming the
+        chain only if it fits the switch's label budget (`_toggle_label_budget`,
+        what the draw wraps to)."""
+        rect = getattr(self, "mod_wheel_slot_rect", None)
         if rect is None or rect.w <= 0:
-            return self.fx_model.knob_label()
+            return self.fx_model.switch_label()
         font, budget = self._toggle_label_budget(rect)
-        return self.fx_model.knob_label(lambda text: self._text_px(font, text) <= budget)
+        return self.fx_model.switch_label(lambda text: self._text_px(font, text) <= budget)
 
     # -- the panel -------------------------------------------------------------
 
-    def _open_fx_effect_modal(self) -> None:
-        if not self.fx_model.enabled:
+    def _open_fx_effect_modal(self, engine: str | None = None) -> None:
+        """The effect picker, on the active slot's chain, or on `engine`'s (a
+        Rack card's FX label: see `fx_model`)."""
+        fx = self.fx_model if engine is None else self.providers[engine].fx
+        if not fx.enabled:
             return
+        self._fx_picker_engine = engine
         self._clear_modal_pointer()
         self._fx_level_dragging = None
         self.screen_state = Screen.FX_EFFECT_MODAL
@@ -328,6 +370,7 @@ class TouchBrowserFxEffectModalMixin:
             self._fx_bass_dragging = False
             self.fx_model.finish_bass()
         self.screen_state = Screen.BROWSER
+        self._fx_picker_engine = None
 
     def _toggle_fx_effect(self, effect_id: int) -> None:
         """A row tap: that effect on or off. The panel stays open."""
@@ -338,13 +381,20 @@ class TouchBrowserFxEffectModalMixin:
         draw and hit test."""
         ids = self.fx_model.effect_ids
         pad, pad_v = FX_EFFECT_MODAL_PAD, FX_EFFECT_MODAL_PAD_V
+        gap = FX_EFFECT_HEADER_GAP
+        bass_h = 0
+        if self.fx_model.has_bass:
+            # The bass slider's own row under the header: tighter padding keeps the
+            # seven rows, the header and this row inside 480 px.
+            pad_v, gap = FX_EFFECT_MODAL_PAD_V_BASS, FX_EFFECT_ROW_GAP
+            bass_h = FX_EFFECT_OPTION_H + gap
         panel_w = min(FX_EFFECT_MODAL_W, self.width - 48)
         list_h = len(ids) * FX_EFFECT_OPTION_H + max(0, len(ids) - 1) * FX_EFFECT_ROW_GAP
-        panel_h = pad_v + FX_EFFECT_HEADER_H + FX_EFFECT_HEADER_GAP + list_h + pad_v
+        panel_h = pad_v + FX_EFFECT_HEADER_H + gap + bass_h + list_h + pad_v
         panel = Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
         inner_x = panel.x + pad
         inner_w = panel.w - pad * 2
-        y = panel.y + pad_v + FX_EFFECT_HEADER_H + FX_EFFECT_HEADER_GAP
+        y = panel.y + pad_v + FX_EFFECT_HEADER_H + gap + bass_h
         options = [
             (split_effect_row(row)[0], effect_id) for row, effect_id in self._fx_effect_rows(inner_x, y, inner_w)
         ]
@@ -352,11 +402,11 @@ class TouchBrowserFxEffectModalMixin:
         return panel, options, done
 
     def _fx_bass_layout(self) -> tuple[Rect, Rect]:
-        """(slider touch target, drawn track) of the header's bass slider:
-        between the title and Done, the header row's full height."""
+        """(slider touch target, drawn track) of the bass slider: a row of its
+        own under the header, the full inner width, one option row tall."""
         panel, _options, done = self._fx_effect_modal_layout()
-        x = panel.x + FX_EFFECT_MODAL_PAD + FX_BASS_TITLE_W + FX_BASS_GAP
-        slider = Rect(x, done.y, max(1, done.x - FX_BASS_GAP - x), done.h)
+        x = panel.x + FX_EFFECT_MODAL_PAD
+        slider = Rect(x, done.bottom + FX_EFFECT_ROW_GAP, panel.w - FX_EFFECT_MODAL_PAD * 2, FX_EFFECT_OPTION_H)
         return slider, bass_track(slider)
 
     def _fx_effect_rows(self, inner_x: int, y: int, inner_w: int) -> list[tuple[Rect, int]]:
@@ -448,7 +498,7 @@ class TouchBrowserFxEffectModalMixin:
         self._draw_fx_effect_done(done, pressed=self._pressed("done"))
 
     def _draw_fx_bass(self) -> None:
-        """The header's bass slider: its label, then a level slider's track,
+        """The bass slider: its label, then a level slider's track,
         fill, handle and value, greyed out the same way when locked."""
         theme = self.theme
         slider, track = self._fx_bass_layout()
@@ -512,7 +562,7 @@ class TouchBrowserFxEffectModalMixin:
 
     def _fx_effect_modal_hit_at(self, pos: tuple[int, int]) -> str | None:
         """"done", "effect:<id>" (a row's toggle), "level:<id>" (a ticked
-        effect's slider), "bass" (the header's slider, when an effect is
+        effect's slider), "bass" (the bass slider, when an effect is
         ticked) or None. A greyed slider is None: it takes no touch."""
         _panel, options, done = self._fx_effect_modal_layout()
         if done.contains(*pos):

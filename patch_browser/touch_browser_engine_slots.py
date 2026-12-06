@@ -12,6 +12,7 @@ no rects, no tap targets.
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 import pygame
 
@@ -21,6 +22,7 @@ from patch_browser import midi_routing
 from patch_browser.context_menu import ContextTarget
 from patch_browser.engine_provider import LoadWatch, ToggleResult
 from patch_browser.geometry import Rect
+from patch_browser.rack_home import VIEW_RACK
 from patch_browser.touch_ui_constants import (
     LONG_PRESS_S,
     LOOPER_HUD_MIN_W,
@@ -35,6 +37,8 @@ ACTIVE_EDGE = (0xA4, 0x3B, 0xE6)
 DIM_BG = (0x1C, 0x1C, 0x1C)
 EDGE_W = 2  # drawn inset; 1.5 px rounds up so it reads on the 800x480 panel
 SLOT_PAD_X = 8
+#: The tab of Sampler B while its font list is open from the Rack's "+".
+CHOOSE_TITLE = "Choose preset"
 STAT_INTERVAL_S = 0.5
 
 
@@ -43,7 +47,11 @@ class TouchBrowserEngineSlotsMixin:
 
     def _init_engine_slots(self) -> None:
         self.engine_slot_rects: dict[str, Rect] = {}
+        self._tab_font = self.font_md  # what the Rack-on tabs draw their name in
         self._engine_slot_list: list[slots.Slot] = []
+        #: What the Patch screen's tabs show: every slot with the Rack off; with
+        #: it on, the slots in use plus the slot being browsed (`_tab_slots`).
+        self._engine_tab_slots: list[slots.Slot] = []
         self._engine_slot_key = None
         self._engine_slot_checked_at = -1e9
         #: What each engine that opts in (`EngineProvider.playing`) played last.
@@ -94,16 +102,50 @@ class TouchBrowserEngineSlotsMixin:
         for switch in self.switches.values():
             switch.refresh(live)
         old = [(s.title, s.subtitle) for s in self._engine_slot_list]
+        rack_before = self._rack_slots
         for provider in providers:
             provider.refresh(live)
+        self._rack_slots = slots.rack_slots(providers, live)  # after refresh: it reads each slot's font
         self._engine_slot_list = slots.build_slots(providers, live, hint)
+        # Only here, after a stamp moved: the scene compare costs nothing per frame.
+        self._refresh_scene_modified()
         new = [(s.title, s.subtitle) for s in self._engine_slot_list]
         if self.active_engine not in {s.engine for s in self._engine_slot_list}:
             self._set_active_engine(providers[0].engine)  # this tab's slot is gone: leave it
+        elif self.rack_home_on and not self._browsable_slot(self.active_engine):
+            # The Sampler was turned off from the Rack (or B emptied while not
+            # browsed): the Patch screen's slot is no longer one that can be shown.
+            self._set_active_engine(providers[0].engine)
         # With one engine the old bar is untouched: no relayout on a patch
         # change. With more, slot text sets the slot widths, so it relays out.
         if relayout and old != new and (len(old) != len(new) or len(new) > 1):
             self._layout()
+        elif relayout and self.home_view == VIEW_RACK and (rack_before != self._rack_slots or old != new):
+            self._layout()  # the Rack's cards follow the slots in use and their text
+        if relayout:
+            self._relayout_if_looper_tab_moved()  # the Looper switch's stamp moved
+
+    def _browsable_slot(self, engine: str) -> bool:
+        """With the Rack on: a slot in use, or the Sampler slot the "+" offers
+        while its font list is open (it is not in use until a preset is tapped)."""
+        if engine in self._rack_slots.engines:
+            return True
+        return slots.ADD_ENGINE.get(self._rack_slots.add) == engine
+
+    def _tab_slots(self) -> list[slots.Slot]:
+        """The Patch screen's tabs (decision 5). Rack off: release 1's, every
+        slot, "Off" and "Empty" included. Rack on: the slots in use plus the one
+        being browsed; none reads "Off", and the browsed slot that is not in use
+        reads "Choose" until a preset is tapped, since "+" is how a slot comes back."""
+        if not self.rack_home_on:
+            return list(self._engine_slot_list)
+        tabs = []
+        for slot in self._engine_slot_list:
+            if slot.engine in self._rack_slots.engines:
+                tabs.append(slot)
+            elif slot.engine == self.active_engine and self._browsable_slot(slot.engine):
+                tabs.append(replace(slot, title=CHOOSE_TITLE))
+        return tabs
 
     def _set_active_engine(self, engine: str) -> None:
         """The play screen and the navigator follow the engine: the tab's own
@@ -113,6 +155,7 @@ class TouchBrowserEngineSlotsMixin:
             return
         self.session.scroll_pixels = float(self.nav_list.scroll_pixels)
         self.active_engine = engine
+        self._follow_expanded(engine)
         first_visit = not self.session.categories
         if first_visit:
             self._sync_session_catalog(engine)
@@ -152,17 +195,25 @@ class TouchBrowserEngineSlotsMixin:
         slots end (the looper HUD starts after it), or None with only one engine."""
         self._refresh_engine_slots(force=True, relayout=False)
         self.engine_slot_rects = {}
-        if len(self._engine_slot_list) < 2:
-            return None
+        self._engine_tab_slots = self._tab_slots()
+        if len(self._engine_tab_slots) < 2 or self.home_view == VIEW_RACK:
+            return None  # one engine, or the Rack: no tabs, no tab targets
         x = self.status_title_x
-        hud_on = getattr(self, "show_looper_hud", True)
+        hud_on = self._looper_tab_on()
         reserve = (LOOPER_HUD_MIN_W + LOOPER_HUD_TITLE_GAP) if hud_on else 0
+        # Rack on: a tab is the patch name alone, so only the name sets its width,
+        # in the smaller font when the names do not all fit in the bigger one.
+        self._tab_font = self.font_md
+        pad = SLOT_PAD_X * 2
+        room = right_cursor - x - reserve - slots.SLOT_GAP * (len(self._engine_tab_slots) - 1)
+        if self.rack_home_on and sum(self.font_md.size(s.title)[0] + pad for s in self._engine_tab_slots) > room:
+            self._tab_font = self.font_sm
         naturals = [
-            max(self.font_md.size(s.title)[0], self.font_xs.size(s.subtitle)[0]) + SLOT_PAD_X * 2
-            for s in self._engine_slot_list
+            max(self._tab_font.size(s.title)[0], 0 if self.rack_home_on else self.font_xs.size(s.subtitle)[0]) + pad
+            for s in self._engine_tab_slots
         ]
         widths = slots.slot_widths(right_cursor - x, naturals, reserve=reserve)
-        for slot, w in zip(self._engine_slot_list, widths):
+        for slot, w in zip(self._engine_tab_slots, widths):
             self.engine_slot_rects[slot.engine] = Rect(
                 x, self.status_rect.y + 2, w, self.status_rect.h - 4
             )
@@ -175,7 +226,7 @@ class TouchBrowserEngineSlotsMixin:
         return bool(self.engine_slot_rects)
 
     def _draw_engine_slots(self) -> None:
-        for slot in self._engine_slot_list:
+        for slot in self._engine_tab_slots:
             rect = self.engine_slot_rects.get(slot.engine)
             if rect is None:
                 continue
@@ -193,8 +244,14 @@ class TouchBrowserEngineSlotsMixin:
             title_color = self.theme.text if active else self.theme.muted
             # Cut with an ellipsis: word-wrapping to one line kept only the words
             # that fit ("Bass" for "Bass Ocarina") and gave no sign of the rest.
-            title = ellipsize_text(self.font_md, slot.title, inner_w)
-            title_surf = self.font_md.render(title, True, title_color)
+            font = self._tab_font if self.rack_home_on else self.font_md
+            title = ellipsize_text(font, slot.title, inner_w)
+            title_surf = font.render(title, True, title_color)
+            if self.rack_home_on:
+                # The patch name alone, on one line, centred in the tab: the
+                # controllers are the chip on the Patch screen's card.
+                self.screen.blit(title_surf, (rect.x + SLOT_PAD_X, rect.centery - title_surf.get_height() // 2))
+                continue
             self.screen.blit(title_surf, (rect.x + SLOT_PAD_X, rect.y + 1))
             sub = self._slot_line_text(slot, inner_w)
             self.screen.blit(
@@ -222,9 +279,11 @@ class TouchBrowserEngineSlotsMixin:
     # --- taps ------------------------------------------------------------------
 
     def _slot_controller_rect(self, engine: str) -> Rect | None:
-        """The controller line of a tab: its lower part, below the title."""
+        """The controller line's target on a tab, release 1 only (Rack off): the
+        tab's lower part, below the title. With the Rack on a tab opens nothing
+        but itself: the routing sheet is the chip on the Patch screen's card."""
         rect = self.engine_slot_rects.get(engine)
-        if rect is None:
+        if rect is None or self.rack_home_on:
             return None
         top = rect.y + self.font_md.get_height() + 2
         return Rect(rect.x, top, rect.w, rect.bottom - top)
@@ -238,6 +297,8 @@ class TouchBrowserEngineSlotsMixin:
         return bool(slot and slot.controllers and line is not None and line.contains(*pos))
 
     def _engine_slot_hit(self, pos: tuple[int, int]) -> str | None:
+        if self._rack_view_up():
+            return None  # a card's heading is no target: the X empties a slot
         for engine, rect in self.engine_slot_rects.items():
             if rect.contains(*pos):
                 return engine
@@ -279,20 +340,39 @@ class TouchBrowserEngineSlotsMixin:
         """A tab held for LONG_PRESS_S opens its menu, if its provider has one
         (`empty_slot`: Sampler B). Any other tab stays a plain tab press."""
         press = self._engine_slot_press
-        if press is None or press["fired"] or press["released"] or self.screen_state != Screen.BROWSER:
+        if press is None or press["fired"] or press["released"]:
             return
+        if not self._patch_view_up():
+            return  # tabs only: the Rack's cards have the X
         if time.time() - press["started"] < LONG_PRESS_S:
             return
-        if not hasattr(self.providers.get(press["engine"]), "empty_slot"):
+        engine = press["engine"]
+        if self.rack_home_on:
+            if engine not in slots.SAMPLER_ENGINES:
+                return  # Surge has no menu: it cannot be removed
+        elif not hasattr(self.providers.get(engine), "empty_slot"):
             return
         press["fired"] = True
-        self._open_context_menu(ContextTarget(kind="slot", category=press["engine"]))
+        self._open_slot_menu(engine)
+        self._ignore_release_of_long_press()
+
+    def _open_slot_menu(self, engine: str | None = None) -> None:
+        """A long press on a slot, or the X on a Rack card. With the Rack on it
+        opens the empty confirmation (the only action a slot has; the Sampler's
+        on/off stays in Settings); with it off, B's tab keeps release 1's one-row
+        menu."""
+        engine = engine or self.active_engine
+        if self.rack_home_on:
+            self._open_empty_confirm(engine)
+            return
+        self._open_context_menu(ContextTarget(kind="slot", category=engine))
 
     def _slot_menu_title(self, engine: str) -> str:
         slot = next((s for s in self._engine_slot_list if s.engine == engine), None)
-        return slot.label.capitalize() if slot else "Slot"
+        return slot.label.title() if slot else "Slot"
 
     def _run_slot_action(self, action_id: str, engine: str) -> None:
+        """Release 1's menu row (Rack off): empty B."""
         if action_id == "empty_slot":
             self._show_toggle(self.providers[engine].empty_slot())
         self._close_context_menu()

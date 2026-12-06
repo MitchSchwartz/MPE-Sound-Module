@@ -270,6 +270,8 @@ def find_sampler_port_index(output_ports) -> int | None:
 CC_EXPRESSION = 11
 CC_SUSTAIN = 64
 CC_ALL_NOTES_OFF = 123
+CC_ALL_SOUND_OFF = 120
+CC_MOD_WHEEL = 1
 #: Expression with no pressure on a held note. Pressure raises it to 127, so a
 #: resting finger is quieter rather than silent. One number to tune by ear.
 SWELL_FLOOR = 64
@@ -295,6 +297,24 @@ def is_preset_selection(raw: list[int]) -> bool:
     if status == 0xC0:
         return True
     return status == 0xB0 and len(raw) >= 2 and raw[1] in (CC_BANK_MSB, CC_BANK_LSB)
+
+
+def ends_sound(raw: list[int]) -> bool:
+    """A message that can only end sound, never start it: note-off (or note-on at
+    velocity 0), sustain released (CC 64 below 64), all sound off (CC 120) and all
+    notes off (CC 123). A slot whose font is not in the engine still takes these:
+    they cannot play the wrong font, and dropping them leaves a voice held on the
+    font that is going away (cycle 1 C3)."""
+    if len(raw) < 3:
+        return False
+    status = raw[0] & 0xF0
+    if status == 0x80:
+        return True
+    if status == 0x90:
+        return raw[2] == 0
+    if status == 0xB0:
+        return (raw[1] == CC_SUSTAIN and raw[2] < 64) or raw[1] in (CC_ALL_SOUND_OFF, CC_ALL_NOTES_OFF)
+    return False
 
 
 def sampler_preset_messages(bank: int, program: int, channel: int, bank_offset: int = 0) -> list[list[int]]:
@@ -417,6 +437,12 @@ class SamplerSwell:
         self._channel_pressure: dict[tuple[str, int], int] = {}
         self._key_pressure: dict[tuple[str, int, int], int] = {}
         self._sent: dict[int, int] = {}  # output channel -> last CC 11 value
+        # Each device's channel controls, so a device that leaves the slot puts
+        # back only what it moved (cycle 1 C4, C5, C10). Kept across `clear()`:
+        # ending notes does not lift a pedal or recentre a wheel.
+        self._pedal: set[tuple[str, int]] = set()  # (owner, source channel) with CC 64 down
+        self._bend: dict[tuple[str, int], tuple[int, int]] = {}  # off-centre pitch bend (lsb, msb)
+        self._mod: dict[tuple[str, int], int] = {}  # CC 1 above 0, when the wheel is the device's own
 
     @staticmethod
     def is_pressure(raw: list[int]) -> bool:
@@ -426,6 +452,33 @@ class SamplerSwell:
         self._held.clear()
         self._channel_pressure.clear()
         self._key_pressure.clear()
+        self._sent.clear()
+
+    def forget_pedals(self) -> None:
+        """Pedal up was sent on the slot's channel: no device holds it down now."""
+        self._pedal.clear()
+
+    def _controls(self, raw: list[int], owner: str, track_mod: bool) -> None:
+        status, key = raw[0] & 0xF0, (owner, raw[0] & 0x0F)
+        if status == 0xE0:
+            if raw[1:3] == [0x00, 0x40]:
+                self._bend.pop(key, None)
+            else:
+                self._bend[key] = (raw[1], raw[2])
+        elif raw[1] == CC_SUSTAIN:
+            if raw[2] >= 64:
+                self._pedal.add(key)
+            else:
+                self._pedal.discard(key)
+        elif raw[1] == CC_MOD_WHEEL and track_mod:
+            if raw[2]:
+                self._mod[key] = raw[2]
+            else:
+                self._mod.pop(key, None)
+
+    def forget_levels(self) -> None:
+        """The engine's expression was reset behind this tracker's back: forget
+        the CC 11 values sent, keep the held notes and their pressure."""
         self._sent.clear()
 
     def set_drum(self, drum: bool) -> bool:
@@ -477,12 +530,16 @@ class SamplerSwell:
             return []
         return self._swell_for(self._out_channel(source, forced), forced)
 
-    def track(self, raw: list[int], forced: int | None, owner: str = "") -> tuple[list[list[int]], list[list[int]]]:
+    def track(self, raw: list[int], forced: int | None, owner: str = "",
+              *, track_mod: bool = True) -> tuple[list[list[int]], list[list[int]]]:
         """Note bookkeeping. Returns (before, after): CC 11 messages to send
-        before the note message and after it."""
+        before the note message and after it. Also records the device's pedal,
+        pitch bend and (with `track_mod`) mod wheel, for `release_owner`."""
         if not raw:
             return [], []
         status, source = raw[0] & 0xF0, raw[0] & 0x0F
+        if len(raw) >= 3 and (status == 0xE0 or (status == 0xB0 and raw[1] in (CC_SUSTAIN, CC_MOD_WHEEL))):
+            self._controls(raw, owner, track_mod)
         out = self._out_channel(source, forced)
         if status == 0x90 and len(raw) >= 3 and raw[2] > 0:
             first_here = not self._held_on(out, forced)
@@ -507,14 +564,30 @@ class SamplerSwell:
 
     def release_owner(self, owner: str, forced: int | None) -> list[list[int]]:
         """End one device's held notes and forget its pressure, leaving every
-        other device's notes and swell alone. Returns the note-offs for the
-        engine, then expression re-derived where another device still holds a
-        note on the channel. Where nothing does, expression is left where it
-        was: the release tails decay at the level they were played at, and the
-        next first note sets the level."""
+        other device's notes and swell alone. Returns, for the engine: pedal up,
+        the note-offs, expression re-derived where another device still holds a
+        note on the channel, then the pitch bend and mod wheel put back. Where
+        no device holds a note, expression is left where it was: the release
+        tails decay at the level they were played at, and the next first note
+        sets the level.
+
+        The narrowest release MIDI allows. Notes end one by one (note-off), never
+        by a channel-wide CC 123. Sustain, bend and mod are one value per channel:
+        - pedal up (CC 64 = 0) only where this device has its pedal down and no
+          other device does; under another device's pedal this device's notes
+          ring until that pedal lifts, as they would on one keyboard;
+        - pitch bend goes to another device's bend on the channel, else centre;
+        - CC 1 goes to another device's value, else 0. Only when the wheel is the
+          device's own: with an FX wheel router CC 1 is the slot's Patch mod, a
+          value the screen shows, and it is not the device's to put back."""
         mine = sorted(n for n in self._held if n[0] == owner)
         pressured = {k for k in self._channel_pressure if k[0] == owner}
         out: list[list[int]] = []
+        mine_pedal = {k for k in self._pedal if k[0] == owner}
+        self._pedal -= mine_pedal
+        held_down = {self._out_channel(src, forced) for _, src in self._pedal}
+        for ch in sorted({self._out_channel(src, forced) for _, src in mine_pedal} - held_down):
+            out.append([0xB0 | ch, CC_SUSTAIN, 0])
         channels: list[int] = []
         for _, source, note in mine:
             ch = self._out_channel(source, forced)
@@ -533,11 +606,29 @@ class SamplerSwell:
                 out.extend(self._swell_for(ch, forced))
             else:
                 self._sent.pop(ch, None)
+        out.extend(self._put_back(self._bend, owner, forced,
+                                  lambda ch, v: [0xE0 | ch, v[0], v[1]], lambda ch: [0xE0 | ch, 0x00, 0x40]))
+        out.extend(self._put_back(self._mod, owner, forced,
+                                  lambda ch, v: [0xB0 | ch, CC_MOD_WHEEL, v], lambda ch: [0xB0 | ch, CC_MOD_WHEEL, 0]))
+        return out
+
+    def _put_back(self, table: dict, owner: str, forced: int | None, value_msg, rest_msg) -> list[list[int]]:
+        """Forget `owner`'s entries in a per-channel control table; for each
+        output channel it moved, the value another device left there, or rest."""
+        mine = [k for k in table if k[0] == owner]
+        channels = sorted({self._out_channel(src, forced) for _, src in mine})
+        for key in mine:
+            del table[key]
+        out = []
+        for ch in channels:
+            other = next((v for (o, src), v in sorted(table.items()) if self._out_channel(src, forced) == ch), None)
+            out.append(rest_msg(ch) if other is None else value_msg(ch, other))
         return out
 
     def release_all(self) -> list[list[int]]:
         """CC 123 from a controller: forget what is held. No expression is sent,
-        so the tails the panic leaves ringing do not jump to full."""
+        so the tails the panic leaves ringing do not jump to full. The pedal and
+        wheels stay as they are: CC 123 does not lift them."""
         self.clear()
         return []
 
@@ -565,6 +656,12 @@ class SourceBinding:
     #: still queued or scheduled for it are dropped, or a note-on would play with
     #: nobody left to end it.
     retired: bool = field(default=False, repr=False, compare=False)
+    #: Surge legs: the channels this device's pedal holds down in the stream it
+    #: sends, so a retire lifts only its own pedal (C5).
+    surge_pedals: set = field(default_factory=set, repr=False, compare=False)
+    #: MPE Surge legs (no translator): the (channel, note) it holds, so a retire
+    #: or unplug ends its own notes, not every channel's (C5).
+    _surge_held: set = field(default_factory=set, repr=False, compare=False)
 
     @property
     def was_promoted(self) -> bool:
@@ -588,17 +685,45 @@ class SourceBinding:
         if self.targets_sampler:
             return self._sampler_messages(raw)
         if self.translator is None:
-            # MPE path: byte-identical to the pre-router daemon.
+            # MPE path: byte-identical to the pre-router daemon. What goes out
+            # is only looked at (held notes, pedal), never changed.
             out = remap_midi_message(raw, floor)
-            return [out] if out else []
+            if not out:
+                return []
+            self._observe_surge(out)
+            return [out]
 
         # A device classified classic that behaves like MPE was misjudged.
         # Left alone it still makes sound, so nothing errors -- only its
         # per-note expression collapses, silently. Promote it instead.
         if self.detector is not None and self.detector.observe(raw):
-            return self._promote(raw, floor)
+            msgs = self._promote(raw, floor)
+        else:
+            msgs = self.translator.translate(raw)
+        for msg in msgs:
+            self._observe_surge(msg)
+        return msgs
 
-        return self.translator.translate(raw)
+    def _observe_surge(self, msg: list[int]) -> None:
+        """Record this device's held notes (MPE path only: a translator keeps its
+        own) and pedal from a message going to Surge."""
+        if len(msg) < 3:
+            return
+        status = msg[0] & 0xF0
+        if status == 0xB0:
+            if msg[1] == CC_SUSTAIN:
+                if msg[2] >= 64:
+                    self.surge_pedals.add(msg[0] & 0x0F)
+                else:
+                    self.surge_pedals.discard(msg[0] & 0x0F)
+            return
+        if self.translator is not None or status not in (0x80, 0x90):
+            return
+        key = (msg[0] & 0x0F, msg[1])
+        if status == 0x90 and msg[2] > 0:
+            self._surge_held.add(key)
+        else:
+            self._surge_held.discard(key)
 
     def _sampler_messages(self, raw: list[int]) -> list[list[int]]:
         """The controller's own stream with the optional channel rewrite.
@@ -623,7 +748,7 @@ class SourceBinding:
             raw = [raw[0], 1, probe[2]]
         # Always tracked: the held notes are also what ends one device's notes
         # when it moves off the sampler. With the swell off it sends nothing.
-        before, after = self._swell.track(raw, self.channel, self.port_name)
+        before, after = self._swell.track(raw, self.channel, self.port_name, track_mod=self.wheel is None)
         return [*before, self._to_sampler(raw), *after]
 
     def _to_sampler(self, raw: list[int]) -> list[int]:
@@ -658,10 +783,12 @@ class SourceBinding:
         return released + ([out] if out else [])
 
     def reset(self) -> list[list[int]]:
-        """Release anything held. Called on unplug so a yanked cable
-        cannot leave a note sounding forever."""
+        """Release anything held: note-offs for this device's own notes only.
+        Called on unplug so a yanked cable cannot leave a note sounding forever,
+        and when the leg is retired."""
         if self.translator is None:
-            return []
+            held, self._surge_held = sorted(self._surge_held), set()
+            return [[0x80 | ch, note, 0] for ch, note in held]
         return self.translator.all_notes_off()
 
 

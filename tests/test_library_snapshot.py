@@ -182,6 +182,28 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(elsewhere.read_text(), '{"user:Override": {}}')
         self.assertFalse((home / ".patch_browser_fx.json").exists())
 
+    def test_the_scenes_file_is_device_state_captured_and_snapshotted(self) -> None:
+        """Release 3's scenes name this device's controllers, like Sampler B's
+        choice file: reprovision captures it and the snapshot keeps it per device."""
+        name = ".patch_browser_scenes.json"
+        listed = (SCRIPT.parents[1] / "config/platform/external-state-paths.list").read_text().split()
+        self.assertIn(name, listed)
+        (self.capture / "home" / name).write_text('{"version": 1, "scenes": []}')
+        proc = self.run_script("--from", str(self.capture), "--device-id", "dev1")
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        s = self.repo / "settings"
+        self.assertEqual((s / "device/dev1/patch_browser_scenes.json").read_text(), '{"version": 1, "scenes": []}')
+
+    def test_the_scenes_files_override_is_honoured_for_the_live_side(self) -> None:
+        home = self.root / "liveh"
+        home.mkdir()
+        elsewhere = self.root / "elsewhere" / "scenes.json"
+        elsewhere.parent.mkdir()
+        elsewhere.write_text('{"version": 1}')
+        proc = self.run_script("--from", str(home), "--device-id", "dev1", extra_env={"MPE_SCENES_FILE": str(elsewhere)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((self.repo / "settings/device/dev1/patch_browser_scenes.json").read_text(), '{"version": 1}')
+
     def test_credential_in_a_setting_aborts_the_snapshot(self) -> None:
         token = "ghp_" + "A" * 30
         (self.capture / "home/.patch_browser_ui.json").write_text('{"note": "%s"}' % token)

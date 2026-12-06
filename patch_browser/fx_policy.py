@@ -271,6 +271,16 @@ def mod_knob_label(destination: str, mask: int = FACTORY_MASK, fits=_always_fits
     return MOD_KNOB_PREFIX + chain_label(mask, lambda names: fits(MOD_KNOB_PREFIX + names))
 
 
+def mod_knob_switch_label(destination: str, mask: int = FACTORY_MASK, fits=_always_fits) -> str:
+    """The play-screen switch's label: only where the knob goes now ("Patch mod",
+    or the chain as the Effect fader names it). The toast keeps the
+    "Mod knob ->" prefix (`mod_knob_label`); the switch sits next to a control
+    that already says what it is, so the prefix is dropped there."""
+    if destination != CC1_TO_FX:
+        return PATCH_MOD_FADER_LABEL
+    return chain_label(mask, fits)
+
+
 def mod_knob_labels() -> tuple[str, ...]:
     """Every label the switch can show, for layout checks."""
     return (mod_knob_label(CC1_TO_SURGE),) + tuple(MOD_KNOB_PREFIX + label for label in chain_labels())
@@ -764,6 +774,10 @@ class FxPolicy:
     def knob_label(self, fits=_always_fits) -> str:
         """The mod-knob switch's label within the caller's budget."""
         return mod_knob_label(self.destination, self.mask, fits)
+
+    def switch_label(self, fits=_always_fits) -> str:
+        """The mod-knob switch's own label: the selection alone."""
+        return mod_knob_switch_label(self.destination, self.mask, fits)
 
     #: What a patch with no stored effects starts with (an engine may differ).
     factory_mask: int = FACTORY_MASK

@@ -38,6 +38,9 @@ BYTES_PER_FRAME = 2
 
 OVER_MEMORY = "over memory"
 TOO_LARGE = "too large"
+#: A scene whose fonts leave less than this under the budget still saves, with a
+#: warning that it may not load once memory is tighter (release 3, decision 16).
+WARN_MARGIN_BYTES = 300 * MB
 
 MEMINFO = Path("/proc/meminfo")
 #: A meminfo read is shared by every row of a list rebuild.
@@ -207,6 +210,80 @@ def verdict(font: int, other: int, budget: int) -> str | None:
     if font + other > budget:
         return OVER_MEMORY
     return None
+
+
+def _need(fonts, held, wait: bool):
+    """(the fonts each once, what they need in all, what the held fonts give
+    back), or None when any estimate is unknown (an sf3 still being parsed, or a
+    file that cannot be stat'ed): unknown is never refused, as the guard's rule."""
+    unique: list[Path] = []
+    for font in fonts:
+        if not any(Path(font) == have for have in unique):
+            unique.append(Path(font))
+    held_paths: list[Path] = []
+    for font in held:
+        if not any(Path(font) == have for have in held_paths):
+            held_paths.append(Path(font))
+    sizes: dict[Path, int] = {}
+    for font in unique:
+        size = estimate_bytes(font, wait=wait)
+        if size is None:
+            return None
+        sizes[font] = size
+    held_bytes = sum(estimate_bytes(p, wait=wait) or 0 for p in held_paths)
+    return unique, sizes, held_bytes, held_paths
+
+
+def fit(fonts, *, free: int | None, held=(), wait: bool = False) -> tuple[str | None, Path | None]:
+    """Whether a set of fonts (a scene's two Sampler slots) fits, judged together.
+
+    `free` is MemAvailable, `held` the fonts the engine holds now (a restart or
+    a swap gives their memory back). The budget is `budget_bytes(free, held)`;
+    the fonts' estimates are summed, each file once. Returns (reason, font):
+    reason is `verdict`'s for font, the largest font not loaded yet, the one a
+    refusal names (`TOO_LARGE` when it alone does not fit, `OVER_MEMORY` when
+    the set does not). (None, None) when the set fits, when every font is
+    already loaded (it plays now), or when anything is unknown.
+
+    Unlike `MemoryGuard.hold_reason`, a loaded font does not end the check: one
+    font loaded and the other not is still judged as a pair."""
+    if free is None:
+        return None, None
+    need = _need(fonts, held, wait)
+    if need is None:
+        return None, None
+    unique, sizes, held_bytes, held_paths = need
+    arriving = [font for font in unique if font not in held_paths]
+    if not arriving:
+        return None, None
+    # The refusal names the largest font not loaded yet, and its reason is
+    # that font's own: `TOO_LARGE` only when it alone breaks the budget. A big
+    # font that stays loaded beside a small arriving one makes the set over
+    # memory, never the small one too large.
+    named = max(arriving, key=lambda f: sizes[f])
+    total = sum(sizes.values())
+    reason = verdict(sizes[named], total - sizes[named], budget_bytes(free, held_bytes))
+    if reason is None:
+        return None, None
+    return reason, named
+
+
+def margin(fonts, *, free: int | None, held=(), wait: bool = False) -> int | None:
+    """What a set of fonts leaves under the budget, in bytes (negative when it
+    does not fit); None when anything is unknown, or there are no fonts. The
+    save warning is a margin under `WARN_MARGIN_BYTES`."""
+    if free is None:
+        return None
+    need = _need(fonts, held, wait)
+    if need is None or not need[0]:
+        return None
+    _unique, sizes, held_bytes, _held = need
+    return budget_bytes(free, held_bytes) - sum(sizes.values())
+
+
+def close_to_limit(headroom: int | None) -> bool:
+    """The save warning: known, and under `WARN_MARGIN_BYTES`."""
+    return headroom is not None and headroom < WARN_MARGIN_BYTES
 
 
 class MemoryGuard:

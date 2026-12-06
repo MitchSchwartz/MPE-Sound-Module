@@ -242,7 +242,9 @@ class SurgeProvider:
 
     def slot_stamp(self):
         loaded = self._loaded()
-        return (loaded.get("name"), loaded.get("category"))
+        # Path and key too: two patches of one name and category in different
+        # folders are different patches (the scene dot compares them by file).
+        return (loaded.get("name"), loaded.get("category"), loaded.get("path"), loaded.get("stable_key"))
 
     def slot(self, live, hint: str | None):
         return engine_slots.surge_slot(self.session.loaded_patch_info or None, hint, live)

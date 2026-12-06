@@ -128,10 +128,10 @@ class TouchBrowserNormalizationMixin:
         pad = (row.h - th) // 2
         return Rect(row.right - pad - tw, row.y + pad, tw, th)
 
-    def _toggle_label_budget(self, rect: Rect) -> tuple:
+    def _toggle_label_budget(self, rect: Rect, *, compact: bool | None = None) -> tuple:
         """(font, max width in px) for a toggle row's label: the one budget the
         draw wraps to and a label chooser measures against."""
-        compact = rect.w < 180
+        compact = rect.w < 180 if compact is None else compact
         toggle = self._toggle_switch_rect(rect, compact=compact)
         return (self.font_sm if compact else self.font_md), max(1, rect.w - toggle.w - 28)
 
@@ -143,15 +143,20 @@ class TouchBrowserNormalizationMixin:
         has_gain: bool,
         disabled: bool = False,
         label: str = "Norm.",
+        compact: bool | None = None,
+        label_max_w: int | None = None,
     ) -> None:
-        compact = rect.w < 180
+        """`compact` and `label_max_w` are for a row sized to its label (the mod
+        switch): the row is narrower than its label budget, so both come from
+        the layout instead of from `rect`."""
+        compact = rect.w < 180 if compact is None else compact
         toggle = self._toggle_switch_rect(rect, compact=compact)
         row_bg = self.theme.surface if disabled else self.theme.surface
         pygame.draw.rect(self.screen, row_bg, rect.pygame_rect, border_radius=10)
 
         text_color = self.theme.muted if disabled else self.theme.text
-        label_font, label_max_w = self._toggle_label_budget(rect)
-        lines = wrap_text_lines(label_font, label, label_max_w, max_lines=2)
+        label_font, budget_w = self._toggle_label_budget(rect, compact=compact)
+        lines = wrap_text_lines(label_font, label, label_max_w or budget_w, max_lines=2)
         block_h = text_block_height(label_font, len(lines), line_spacing=2)
         start_y = rect.y + max(0, (rect.h - block_h) // 2)
         blit_text_block(

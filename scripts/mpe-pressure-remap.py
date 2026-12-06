@@ -74,6 +74,7 @@ from midi_router import (  # noqa: E402
     all_notes_off_messages,
     bind_source,
     bind_sources,
+    ends_sound,
     find_sampler_port_index,
     reconnect_decision,
     route_targets,
@@ -157,6 +158,17 @@ class SlotPreset:
         self.settle_until = 0.0
         self.preset_dirty = True
         self.expression_dirty = True
+
+    @property
+    def font(self) -> Path | None:
+        return self._font
+
+    @font.setter
+    def font(self, value: Path | None) -> None:
+        # The resolved spelling is worked out once per font change, never per
+        # message: the marker is keyed the same way (C11).
+        self._font = value
+        self.font_key = None if value is None else engine_slots.font_key(value)
 
 
 class SlotFx:
@@ -253,7 +265,8 @@ class PressureRemapDaemon:
         # UI writes. Applied over MIDI on connect and when a file's mtime moves.
         self._slots = {slot: SlotPreset(slot) for slot in SAMPLER_TARGETS}
         # The fonts the engine has loaded and each one's bank offset, from the
-        # ready marker as of the port's last (re)open. None: no marker yet.
+        # ready marker as of the port's last (re)open, keyed by
+        # `engine_slots.font_key` (resolved). None: no marker yet.
         self._marker_fonts: dict[str, int] | None = None
         self._clock = time.monotonic
         self._sampler_switch = engine_switch.CachedDecision(engine_switch.ENGINE_SAMPLER)
@@ -477,7 +490,7 @@ class PressureRemapDaemon:
             # lost our subscription: 12-03) is a different engine and takes the
             # full reopen below. Nothing is reopened or re-sent here; only a slot
             # whose own font moved hears anything.
-            fonts = engine_slots.marker_offsets()
+            fonts = engine_slots.resolved_offsets(engine_slots.marker_offsets())
             if fonts is not None:
                 self._sampler_ready_mtime = ready_mtime
                 self._marker_swapped(fonts)
@@ -496,7 +509,7 @@ class PressureRemapDaemon:
         self._sampler_engine = generation
         self._sampler_warned = False
         self._fx_dirty = True
-        self._marker_fonts = engine_slots.marker_offsets()
+        self._marker_fonts = engine_slots.resolved_offsets(engine_slots.marker_offsets())
         for slot in self._slots.values():
             slot.preset_dirty = True  # a restarted engine is back on program 0
             slot.expression_dirty = True  # ... and may hold the last swell level
@@ -512,7 +525,7 @@ class PressureRemapDaemon:
         self._marker_fonts = fonts
         until = self._clock() + SAMPLER_RESTART_SETTLE_S
         for slot, state in self._slots.items():
-            font = None if state.font is None else str(state.font)
+            font = state.font_key
             was = before.get(font) if font is not None else None
             now = fonts.get(font) if font is not None else None
             if was == now and (font is None or now is not None):
@@ -524,9 +537,13 @@ class PressureRemapDaemon:
         print("Sampler: fonts changed in the running engine", flush=True)
 
     def _emit_to_sampler(self, binding: SourceBinding, message: list[int]) -> None:
-        if self._slot_offset(binding.target) is None:
-            # Sampler B with no font in the engine: its channel would play the
-            # first font, the wrong sound. Silent rather than wrong.
+        if self._slot_offset(binding.target) is None and not ends_sound(message):
+            # A slot with no font in the engine (B empty, or its new font still
+            # loading): its channel would play the first font, the wrong sound.
+            # Silent rather than wrong. A message that can only end sound
+            # (note-off, pedal up, notes off) still goes: it cannot play the
+            # wrong font, and a note-off dropped during the slot's own font swap
+            # left the voice held for good (cycle 1 C3).
             return
         try:
             out_msgs = binding.apply(message, self._floor)
@@ -891,11 +908,12 @@ class PressureRemapDaemon:
         return True
 
     def _slot_ready(self, slot: str) -> bool:
-        """The engine is up and can be told about this slot. Sampler A always
-        can; Sampler B only when the engine has its font."""
+        """The engine is up and can be told about this slot: it has the slot's
+        font. Sampler A's is the engine's positional one until the Rack empties
+        it, so only an emptied A (or a marker without its font) is not ready."""
         if not self._sampler_connected:
             return False
-        return slot != TARGET_SAMPLER_B or self._slot_offset(slot) is not None
+        return self._slot_offset(slot) is not None
 
     def _deliver_to_slot_b(self, messages: list[list[int]]) -> bool:
         """Sampler B's way out: nothing is sent for a slot with no font, or its
@@ -954,7 +972,9 @@ class PressureRemapDaemon:
             fx.voice_cc = cc if isinstance(cc, int) and not isinstance(cc, bool) and 0 <= cc <= 127 else None
             fx.tail_tc = tail if isinstance(tail, int) and not isinstance(tail, bool) and abs(tail) <= 2400 else None
         channel = self._sampler_cfg.channel_for(fx.slot)
-        deliver = self._deliver_to_slot_b if fx.slot == TARGET_SAMPLER_B else self._deliver_to_sampler
+        def deliver(messages):
+            return self._slot_ready(fx.slot) and self._deliver_to_sampler(messages)
+
         if fx.voice_cc is not None and fx.voice_cc != fx.voice_sent:
             if deliver([[0xB0 | channel, 7, fx.voice_cc]]):
                 fx.voice_sent = fx.voice_cc
@@ -975,18 +995,21 @@ class PressureRemapDaemon:
         marker says so."""
         font = self._slots[slot].font
         fonts = self._marker_fonts
-        if slot != TARGET_SAMPLER_B and fonts is None:
-            return 0
+        if slot != TARGET_SAMPLER_B and fonts is None and font is not None:
+            return 0  # A's font is positional; an emptied A has none to play
         if font is None or fonts is None:
             return None
-        return fonts.get(str(font))
+        # Both sides resolved: B on a symlink to A's font is A's font (C11).
+        return fonts.get(self._slots[slot].font_key)
 
     def _slot_notes_off(self, slot: str, *, reset_expression: bool = False) -> None:
         """End the notes on one slot's channel only: a preset change on one slot
         must not cut the other's. The slot's swell forgets what it held."""
-        self._sampler_cfg.swell_for(slot).clear()
+        swell = self._sampler_cfg.swell_for(slot)
+        swell.clear()
         if not self._sampler_connected:
             return
+        swell.forget_pedals()  # the messages below lift the pedal on the channel
         channel = self._sampler_cfg.channel_for(slot)
         for msg in sampler_slot_notes_off_messages(channel, reset_expression=reset_expression):
             try:
@@ -1008,12 +1031,26 @@ class PressureRemapDaemon:
             state.preset = effective.preset if effective else None
             font = effective.path if effective else None
             if font != state.font:
+                swapping = (state.font is not None and font is not None
+                            and self._marker_fonts is not None
+                            and engine_slots.font_key(font) not in self._marker_fonts)
+                if swapping:
+                    # The slot's font is being swapped in the running engine:
+                    # its held notes end now, pedal up and notes off on its
+                    # channel only, as the swap starts. The other slot hears
+                    # nothing (release 1: a change cuts only the slot that
+                    # changed). Without this a note held across the swap rang on
+                    # the outgoing font with nothing left to end it (C3). A font
+                    # already loaded is a program change (its note-offs flow as
+                    # ever), and with no marker a font change is a restart, which
+                    # ends every note itself.
+                    self._slot_notes_off(slot)
                 state.font = font
                 if font is None:
                     # Emptied: its notes end and nothing more is sent to it. No
                     # restart is implied, so the other slot is not held back.
                     self._slot_notes_off(slot, reset_expression=True)
-                elif str(font) not in (self._marker_fonts or {}):
+                elif state.font_key not in (self._marker_fonts or {}):
                     # Not loaded yet: it is being swapped in (or the unit is
                     # restarting). Only this slot waits; the other is not touched.
                     # A font the marker lists is a program change, applied at once.
@@ -1035,12 +1072,21 @@ class PressureRemapDaemon:
         if not self._sampler_connected:
             return
         for state in self._slots.values():
-            if self._clock() < state.settle_until:
+            reassert = self._marker_fonts is None and self._clock() < state.settle_until
+            if reassert:
+                # No ready marker: nothing says when a restarted engine has its
+                # font again, so the preset, expression and effects go out each
+                # poll for the window. With a marker they are not repeated: the
+                # slot's preset waits for its font to be listed (`_slot_offset`)
+                # and goes out once, and the marker's change is what marks it
+                # dirty. Repeating it every poll re-sent bank, program and CC 11
+                # for six seconds and wiped the slot's held-note record, so a
+                # note played meanwhile could not be ended by a retire (C19).
                 state.preset_dirty = state.expression_dirty = True
                 self._slot_fx[state.slot].dirty = True
-            self._apply_slot_preset(state)
+            self._apply_slot_preset(state, reassert=reassert)
 
-    def _apply_slot_preset(self, state: SlotPreset) -> None:
+    def _apply_slot_preset(self, state: SlotPreset, *, reassert: bool = False) -> None:
         if not self._sampler_connected or not state.preset_dirty:
             return
         offset = self._slot_offset(state.slot)
@@ -1054,7 +1100,13 @@ class PressureRemapDaemon:
                 except Exception as exc:
                     self._sampler_outage(f"send failed: {exc!r}")
                     return
-            self._sampler_cfg.swell_for(slot).clear()
+            swell = self._sampler_cfg.swell_for(slot)
+            if reassert:
+                # A repeat in the settle window: the level is forgotten, the
+                # notes still held are not (a retire must still end them).
+                swell.forget_levels()
+            else:
+                swell.clear()
             state.expression_dirty = False
         preset = state.preset
         if preset is not None:
@@ -1076,15 +1128,13 @@ class PressureRemapDaemon:
             # Only this device's notes: another controller on the sampler keeps
             # what it is holding, and so does its swell.
             if self._sampler_connected:
+                # Pedal up where this device holds it (and nobody else does),
+                # its own note-offs, then its bend and wheel put back: never a
+                # channel-wide CC 123 or a pedal another controller holds
+                # (`SamplerSwell.release_owner`; C4, C5, C10).
                 offs = self._sampler_cfg.swell_for(binding.target).release_owner(
                     binding.port_name, binding.channel
                 )
-                # Pedal up on the slot first when there is anything to end: a
-                # note-off while the pedal is down is held by it, and nothing
-                # would lift it once the leg is gone.
-                if offs:
-                    channel = self._sampler_cfg.channel_for(binding.target)
-                    offs = [[0xB0 | channel, CC_SUSTAIN, 0]] + offs
                 for msg in offs:
                     try:
                         self._sampler_out.send_message(msg)
@@ -1095,16 +1145,23 @@ class PressureRemapDaemon:
                     binding.port_name, binding.channel
                 )
             return
+        # Only this device's notes and pedal, never another controller's (C5).
+        # Its held notes end one by one (the translator's, or for an MPE device
+        # the ones its binding saw go out). Then its pedal comes up on the
+        # channels it holds down that no other Surge controller also holds: a
+        # pedal-up through the pedal filter frees the notes it was holding, and
+        # nothing is released early under another device's pedal. CC 123 on
+        # every channel, and releasing every pedal-held note, used to end the
+        # other controllers' notes too.
         for msg in binding.reset():
             self._send(msg)
-        self._release_pedal_held()
-        if binding.translator is None:
-            # An MPE device's notes are tracked by nobody here (no translator),
-            # so its held voices would ring on in Surge after the move. CC 123
-            # on every channel ends them -- and any other controller's held
-            # Surge notes with them, a cost paid only at a deliberate menu tap.
-            for msg in all_notes_off_messages():
-                self._send_to_surge(msg)
+        others: set[int] = set()
+        for other in self._bindings:
+            if other is not binding and not other.targets_sampler and not other.retired:
+                others |= other.surge_pedals
+        for channel in sorted(binding.surge_pedals - others):
+            self._send([0xB0 | channel, CC_SUSTAIN, 0])
+        binding.surge_pedals.clear()
 
     def _rebind_changed_targets(self) -> None:
         """Move only the devices whose targets changed, and within one, only

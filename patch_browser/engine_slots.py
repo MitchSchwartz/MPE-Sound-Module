@@ -101,6 +101,16 @@ OFF_TITLE = "Off"
 
 # --- which SoundFont ----------------------------------------------------------
 
+#: What Sampler A's choice file says once its slot was emptied (the Rack's
+#: "Empty this slot"). A is the engine's positional font and has a default, so
+#: "no file" cannot mean empty for it, as it does for B. `start-sampler.sh` reads
+#: it at engine start: B's font (if any) becomes the positional font at offset 0,
+#: and with B empty too the engine loads the default font that no slot plays
+#: (`sampler_fonts.plan_fonts_a_empty`). The slot stays empty (nothing is sent
+#: to it) until a preset is tapped.
+A_EMPTY = "@empty"
+
+
 def default_soundfont() -> Path:
     return Path((os.environ.get("MPE_SAMPLER_SF2") or "").strip() or DEFAULT_SF2)
 
@@ -173,10 +183,12 @@ class EffectiveSoundfont:
 
 
 def effective_soundfont(choice_path: Path | None = None, slot: str = SLOT_A) -> EffectiveSoundfont | None:
-    """What a slot plays. Sampler A always plays something: its saved choice, or
-    the default font. Sampler B has no default: None when nothing readable is
-    chosen (the slot is empty)."""
+    """What a slot plays. Sampler A plays something: its saved choice, or the
+    default font; None only once it was emptied (`A_EMPTY`). Sampler B has no
+    default: None when nothing readable is chosen (the slot is empty)."""
     chosen = load_choice(choice_path, slot)
+    if slot == SLOT_A and chosen is not None and str(chosen.font) == A_EMPTY:
+        return None
     if chosen is not None and _readable_file(chosen.font):
         font, fallback = chosen.font, False
     elif slot == SLOT_B:
@@ -327,16 +339,65 @@ def build_slots(providers, live: midi_routing.LiveDevices, hint: str | None = No
     return [slot for slot in (provider.slot(live, hint) for provider in providers) if slot is not None]
 
 
+@dataclass(frozen=True)
+class RackSlots:
+    """Which slots the Rack shows, in tab order, and what its "+" does."""
+
+    engines: tuple[str, ...]
+    #: None (no "+"), ADD_SAMPLER_ON (the Sampler is off), or ADD_SAMPLER_A /
+    #: ADD_SAMPLER_B (the first Sampler slot with no preset).
+    add: str | None = None
+
+
+#: Both Sampler slots, in tab order.
+SAMPLER_ENGINES = (ENGINE_SAMPLER, ENGINE_SAMPLER_B)
+
+ADD_SAMPLER_ON = "sampler_on"
+ADD_SAMPLER_A = "sampler_a"
+ADD_SAMPLER_B = "sampler_b"
+
+#: The slot a "+" action opens a Patch screen for.
+ADD_ENGINE = {ADD_SAMPLER_A: ENGINE_SAMPLER, ADD_SAMPLER_B: ENGINE_SAMPLER_B}
+
+
+def rack_slots(providers, live: midi_routing.LiveDevices) -> RackSlots:
+    """The slots in use. Surge always. A Sampler slot while the unit has a
+    sampler, it is on, and the slot has a preset (either slot can be emptied on
+    its own, and the other keeps playing). The "+" is offered while the unit has
+    a sampler: turning it on when it is off, otherwise filling the first empty
+    slot, A before B."""
+    by_engine = {p.engine: p for p in providers}
+    engines: list[str] = []
+    if ENGINE_SURGE in by_engine:
+        engines.append(ENGINE_SURGE)
+    sampler = by_engine.get(ENGINE_SAMPLER)
+    if sampler is None or not live.sampler_provisioned:
+        return RackSlots(tuple(engines))
+    if sampler.off:
+        return RackSlots(tuple(engines), ADD_SAMPLER_ON)
+    add = None
+    for engine, action in ((ENGINE_SAMPLER, ADD_SAMPLER_A), (ENGINE_SAMPLER_B, ADD_SAMPLER_B)):
+        provider = by_engine.get(engine)
+        if provider is None:
+            continue
+        if provider.effective_font() is not None:
+            engines.append(engine)
+        elif add is None:
+            add = action
+    return RackSlots(tuple(engines), add)
+
+
 # --- geometry -----------------------------------------------------------------
 
 SLOT_GAP = 6
 SLOT_MAX_W = 176
-SLOT_MIN_W = 96
+SLOT_MIN_W = 72
 
 
 def slot_widths(available: int, naturals: list[int], *, reserve: int) -> list[int]:
     """Width of each slot: its natural width, within [SLOT_MIN_W, SLOT_MAX_W],
-    shrunk evenly so that `reserve` px stay free for what shares the bar."""
+    shrunk, the widest first, so that `reserve` px stay free for what shares the
+    bar: a short name keeps the room it needs while a long one gives way."""
     count = len(naturals)
     if count == 0:
         return []
@@ -344,8 +405,9 @@ def slot_widths(available: int, naturals: list[int], *, reserve: int) -> list[in
     room = available - reserve - SLOT_GAP * (count - 1)
     over = sum(widths) - room
     while over > 0 and any(w > SLOT_MIN_W for w in widths):
+        widest = max(widths)
         for i, w in enumerate(widths):
-            if over > 0 and w > SLOT_MIN_W:
+            if over > 0 and w == widest:
                 widths[i] -= 1
                 over -= 1
     return widths
@@ -411,9 +473,9 @@ def font_running(path: Path, *, sampler_off: bool, slot: str = SLOT_A) -> bool:
     if sampler_off:
         return False
     current = effective_soundfont(slot=slot)
-    if current is not None and not current.fallback and current.path == path:
+    if current is not None and not current.fallback and _same_font(current.path, path):
         return True
-    return str(path) in (marker_offsets() or {})
+    return _loaded_key(path, marker_offsets() or {}) is not None
 
 
 def ready_path() -> Path:
@@ -497,7 +559,7 @@ def font_ready(path: Path, since: float, marker: Path | None = None) -> bool:
     except OSError:
         return False
     fonts = marker_offsets(marker)
-    return fonts is not None and str(path) in fonts
+    return fonts is not None and _loaded_key(path, fonts) is not None
 
 
 # --- a font change in the running engine ------------------------------------------
@@ -534,6 +596,25 @@ def _same_font(a: str | Path, b: str | Path) -> bool:
         return Path(a).resolve() == Path(b).resolve()
     except OSError:
         return False
+
+
+def font_key(path: str | Path) -> str:
+    """One spelling per font file: the resolved path, so a symlink and its
+    target (or two spellings of one path) are the same font, as the engine's
+    dedupe and `fonts` table count them (C11). The spelling as given when it
+    cannot be resolved."""
+    try:
+        return str(Path(path).resolve())
+    except (OSError, RuntimeError):
+        return str(path)
+
+
+def resolved_offsets(fonts: Mapping[str, int] | None) -> dict[str, int] | None:
+    """`marker_offsets` keyed by `font_key`, for a caller that looks fonts up
+    often (the router): resolve once per marker, not once per lookup."""
+    if fonts is None:
+        return None
+    return {font_key(path): offset for path, offset in fonts.items()}
 
 
 def _loaded_key(path: Path, fonts: Mapping[str, int]) -> str | None:
@@ -660,9 +741,13 @@ def swap_fonts(shell: _Shell, marker: Path | None = None) -> None:
     from patch_browser import sampler_fonts
 
     marker = marker or ready_path()
-    loaded = dict(marker_offsets(marker) or {})
-    if not loaded:
+    found = marker_offsets(marker)
+    if found is None:
+        # No marker file: the engine is not known to be up. An empty marker is
+        # different: a running engine holding no font (every Sampler slot
+        # emptied) is a valid state to swap into.
         raise SwapFailed("the engine has no ready marker")
+    loaded = dict(found)
     wanted = _wanted_fonts()
     keep = {key: off for key, off in loaded.items() if any(_same_font(key, w) for w in wanted)}
     gone = [key for key in loaded if key not in keep]
@@ -807,27 +892,39 @@ def select_preset(path: Path, preset: Preset | None, *, sampler_off: bool,
     error): (False, None) means it was already playing."""
     current = effective_soundfont(slot=slot)
     running = font_running(path, sampler_off=sampler_off, slot=slot)
-    same = (running and current is not None and not current.fallback and current.path == path)
+    same = (running and current is not None and not current.fallback and _same_font(current.path, path))
     if same and (preset is None or preset == current.preset):
         return False, None
     try:
         set_choice(path, preset=preset, slot=slot)
     except OSError:
         return False, "Could not save the SoundFont choice"
-    if not running and not _change_fonts():
-        return False, "Could not restart the sampler"
+    if not running:
+        if not _change_fonts():
+            return False, "Could not restart the sampler"
+    elif marker_offsets() is not None and held_differs():
+        # The slot moved to a font the engine already holds (the other slot's):
+        # a program change, but its old font may now be wanted by no slot. The
+        # swap unloads it and touches nothing else (C20). Only a swap: if the
+        # command channel is not there the font stays resident, which costs
+        # memory, never a restart that would cut both slots.
+        _request_swap()
     return True, None
 
 
 def empty_slot(slot: str = SLOT_B, marker: Path | None = None) -> tuple[bool, str | None]:
-    """Sampler B's "Empty this slot": forget its choice, so the router stops
-    sending to it. B's font is unloaded only when it was loaded just for B
-    (listed at an offset, and not the font A plays), without touching A; a font
-    shared with A, or one A has since taken, stays loaded. Returns (done,
-    error)."""
+    """A Sampler slot's "Empty this slot": forget its choice, so the router stops
+    sending to it. The slot's font is unloaded only when it was loaded just for
+    this slot (listed in the marker, and not the font the other slot plays),
+    without touching the other slot; a font the other slot also plays stays
+    loaded. B's choice file is removed; A's is marked `A_EMPTY`, since A without
+    a file plays the default font. Returns (done, error)."""
     chosen = effective_soundfont(slot=slot)
     try:
-        choice_file(slot).unlink(missing_ok=True)
+        if slot == SLOT_A:
+            _write_choice_text(f"{A_EMPTY}\n", SLOT_A)
+        else:
+            choice_file(slot).unlink(missing_ok=True)
     except OSError:
         return False, "Could not empty the slot"
     if chosen is None:
@@ -841,12 +938,134 @@ def empty_slot(slot: str = SLOT_B, marker: Path | None = None) -> tuple[bool, st
     return True, None
 
 
+def held_differs(marker: Path | None = None) -> bool:
+    """The fonts the engine holds (the ready marker) are not what the two
+    choices want, each file once. No marker counts as different: what the
+    engine holds is not known."""
+    loaded = marker_offsets(marker)
+    if loaded is None:
+        return True
+    wanted = _wanted_fonts()
+    if any(_loaded_key(path, loaded) is None for path in wanted):
+        return True
+    return any(not any(_same_font(key, w) for w in wanted) for key in loaded)
+
+
+def apply_choices(a: Choice | None, b: Choice | None, *, sampler_off: bool,
+                  marker: Path | None = None) -> tuple[bool, str | None]:
+    """Write both Sampler slots' choices in one go (a Rack scene), A then B: a
+    slot given None is emptied (A's file says `A_EMPTY`, B's is removed). Then
+    one `_change_fonts()`, only when the engine runs and the fonts it holds
+    differ from what the choices want: a scene that changes only presets on
+    loaded fonts is program changes the router sends, with no swap. A slot
+    whose file already says what the scene wants is not written: the router
+    follows each file's mtime, so a rewrite would send bank select and program
+    change to a slot that did not change (release 1: only the slot that
+    changed is cut). Returns (fonts_changed, error); with the Sampler off
+    nothing is requested."""
+    try:
+        for slot, choice in ((SLOT_A, a), (SLOT_B, b)):
+            if _choice_unchanged(slot, choice):
+                continue
+            if choice is not None:
+                preset = None if choice.bank is None or choice.program is None else Preset(
+                    choice.bank, choice.program, "")
+                set_choice(Path(choice.font), preset=preset, slot=slot)
+            elif slot == SLOT_A:
+                _write_choice_text(f"{A_EMPTY}\n", SLOT_A)
+            else:
+                choice_file(slot).unlink(missing_ok=True)
+    except OSError:
+        return False, "Could not save the SoundFont choice"
+    if sampler_off or not held_differs(marker):
+        return False, None
+    if not _change_fonts():
+        return False, "Could not restart the sampler"
+    return True, None
+
+
+def _choice_unchanged(slot: str, choice: Choice | None) -> bool:
+    """The slot already plays `choice`: its file names the same font, and the
+    same bank and program, or a preset that resolves to them (scenes store the
+    EFFECTIVE preset: an old one-line file, or a preset the font no longer has,
+    plays the font's first one). For None, A's file says `A_EMPTY` or B has no
+    file. A with no file plays the default font at its effective preset, which
+    counts as that choice too."""
+    saved = load_choice(slot=slot)
+    if choice is None:
+        if slot == SLOT_A:
+            return saved is not None and str(saved.font) == A_EMPTY
+        return not choice_file(slot).exists()
+    if saved is not None:
+        if str(saved.font) != str(choice.font):
+            return False
+        if (saved.bank, saved.program) == (choice.bank, choice.program):
+            return True
+    elif slot != SLOT_A or choice_file(slot).exists():
+        return False
+    effective = effective_soundfont(slot=slot)
+    if effective is None or effective.fallback or str(effective.path) != str(choice.font):
+        return False
+    preset = effective.preset
+    if saved is None and (choice.bank is None or choice.program is None):
+        return True
+    playing = (None, None) if preset is None else (preset.bank, preset.program)
+    return playing == (choice.bank, choice.program)
+
+
+def _write_choice_text(text: str, slot: str) -> None:
+    """Replace a slot's choice file with `text`, atomically."""
+    target = choice_file(slot)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target)
+    except Exception:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+#: Wall-clock time of the last sampler restart this process asked for (a swap
+#: failure's fallback included), until `restart_in_progress` sees it finish.
+_restart_requested_at: float | None = None
+
+
 def restart_sampler() -> bool:
     """Switch the sampler on (if it was off) and restart it onto the saved
     SoundFont. `restart` also starts a stopped unit."""
-    return _remember(engine_switch.ENGINE_SAMPLER, False) and _apply_background(
+    global _restart_requested_at
+    requested_at = time.time()
+    started = _remember(engine_switch.ENGINE_SAMPLER, False) and _apply_background(
         engine_switch.ENGINE_SAMPLER, True, "restart"
     )
+    if started:
+        _restart_requested_at = requested_at
+    return started
+
+
+def restart_in_progress(marker: Path | None = None) -> bool:
+    """A restart this process asked for has not written its ready marker yet
+    (`start-sampler.sh` removes the marker when it starts and writes it once the
+    fonts are in), and `LOAD_TIMEOUT_S` has not passed. One stat while it runs,
+    none once it is over."""
+    global _restart_requested_at
+    since = _restart_requested_at
+    if since is None:
+        return False
+    if time.time() - since > LOAD_TIMEOUT_S:
+        _restart_requested_at = None
+        return False
+    try:
+        if (marker or ready_path()).stat().st_mtime >= since:
+            _restart_requested_at = None
+            return False
+    except OSError:
+        pass  # no marker: the engine is still starting
+    return True
 
 
 def stop_sampler() -> bool:
