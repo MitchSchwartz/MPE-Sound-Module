@@ -42,7 +42,7 @@ from patch_browser.ui_text import ellipsize_text
 PLUS_LABELS = {slots.ADD_SAMPLER_ON: "Add Sampler", slots.ADD_SAMPLER_A: "Add A", slots.ADD_SAMPLER_B: "Add B"}
 
 #: The radius of the ring around the empty-slot minus.
-MINUS_RING_R = 13
+UNLOAD_RING_R = 13
 #: The controller control's MIDI plug (ring radius) and caret width.
 RACK_PLUG_R = 7
 RACK_CARET_W = 8
@@ -347,7 +347,7 @@ class TouchBrowserRackMixin:
         )
         self._draw_patch_control(card.patch_rect, card.engine)
         if card.menu_rect.w > 0:
-            self._draw_minus_button(card.menu_rect)
+            self._draw_unload_button(card.menu_rect)
         self._draw_expand_icon(card.collapse_rect, collapse=True)
         self._draw_main_detail()  # today's fader pane, in the card's panel rect
 
@@ -383,7 +383,7 @@ class TouchBrowserRackMixin:
         self.screen.blit(self.font_xs.render(line, True, self.theme.muted), (x, y))
 
         if card.menu_rect.w > 0:
-            self._draw_minus_button(card.menu_rect)
+            self._draw_unload_button(card.menu_rect)
         self._draw_expand_icon(card.expand_rect, collapse=False)
         # The bottom row: two bare text controls, no filled box. The controller's
         # (a MIDI plug, the names or "No controller", a caret) and "Patch ›".
@@ -442,14 +442,14 @@ class TouchBrowserRackMixin:
         surf = self.font_sm.render("Patch ›", True, color)
         self.screen.blit(surf, (rect.right - surf.get_width() - 4, rect.centery - surf.get_height() // 2))
 
-    def _draw_minus_button(self, rect: Rect) -> None:
-        """The empty-slot control: a minus inside a circle outline, both drawn as
+    def _draw_unload_button(self, rect: Rect) -> None:
+        """The empty-slot control: an X inside a circle outline, both drawn as
         shapes (no glyph to depend on a font), bare: no filled box. The hit
         target is `rect`, invisible."""
-        pygame.draw.circle(self.screen, self.theme.text, (rect.centerx, rect.centery), MINUS_RING_R, 2)
-        pygame.draw.line(
-            self.screen, self.theme.text, (rect.centerx - 7, rect.centery), (rect.centerx + 7, rect.centery), 2
-        )
+        cx, cy, k = rect.centerx, rect.centery, 5
+        pygame.draw.circle(self.screen, self.theme.text, (cx, cy), UNLOAD_RING_R, 2)
+        pygame.draw.line(self.screen, self.theme.text, (cx - k, cy - k), (cx + k, cy + k), 2)
+        pygame.draw.line(self.screen, self.theme.text, (cx - k, cy + k), (cx + k, cy - k), 2)
 
     def _draw_rack_plus(self, rect: Rect) -> None:
         pygame.draw.rect(self.screen, card_fill(self.theme.bg), rect.pygame_rect, border_radius=10)

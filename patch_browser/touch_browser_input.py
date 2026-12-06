@@ -216,6 +216,13 @@ class TouchBrowserInputMixin:
     def _note_press_origin(self, pos: tuple[int, int]) -> None:
         self._tap_press_origin = pos
 
+    def _browser_release(self, pos: tuple[int, int]) -> None:
+        """A lift that no list or strip took: a tap, unless the press was a drag."""
+        if self._press_may_tap(pos):
+            self._handle_browser_tap(pos)
+        else:
+            self._touch_press.clear()  # the pressed highlight still ends with the finger
+
     def _press_may_tap(self, pos: tuple[int, int]) -> bool:
         """A button acts only if the press also began on it. A press that began
         in the navigator list is a scroll or a row tap, never a tap elsewhere,
@@ -262,10 +269,6 @@ class TouchBrowserInputMixin:
 
         if self.rack_back_btn.w > 0 and self.rack_back_btn.contains(*pos):
             self._show_rack_view()
-            return
-
-        if self.slot_menu_btn.w > 0 and self.slot_menu_btn.contains(*pos):
-            self._open_slot_menu()
             return
 
         if self._engine_slot_tap(pos):
@@ -1045,8 +1048,8 @@ class TouchBrowserInputMixin:
                 idx = self.nav_list.take_tap_index() if self._patch_view_up() else None
                 if idx is not None and self._patch_view_up():
                     self._select_nav_index(idx)
-                elif not was_mixer and self._press_may_tap(event.pos):
-                    self._handle_browser_tap(event.pos)
+                elif not was_mixer:
+                    self._browser_release(event.pos)
         elif event.type == pygame.MOUSEMOTION:
             if self._handle_az_rail_touch("motion", event.pos):
                 pass

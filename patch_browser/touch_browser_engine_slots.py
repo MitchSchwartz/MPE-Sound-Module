@@ -345,12 +345,8 @@ class TouchBrowserEngineSlotsMixin:
         self._open_slot_menu(engine)
         self._ignore_release_of_long_press()
 
-    def _patch_screen_has_slot_menu(self) -> bool:
-        """The Patch screen shows the minus for a Sampler slot that is in use."""
-        return self.active_engine in self._rack_slots.engines and self.active_engine in slots.SAMPLER_ENGINES
-
     def _open_slot_menu(self, engine: str | None = None) -> None:
-        """A long press on a slot, or the visible minus. With the Rack on it
+        """A long press on a slot, or the X on a Rack card. With the Rack on it
         opens the empty confirmation (the only action a slot has; the Sampler's
         on/off stays in Settings); with it off, B's tab keeps release 1's one-row
         menu."""

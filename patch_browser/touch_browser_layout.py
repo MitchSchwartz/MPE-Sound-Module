@@ -60,8 +60,6 @@ from patch_browser.rack_home import (
     RACK_BACK_W,
     MIN_TARGET,
     SCENES_W,
-    SLOT_MENU_BTN_H,
-    SLOT_MENU_BTN_W,
     VIEW_PATCH,
     VIEW_RACK,
 )
@@ -313,22 +311,11 @@ class TouchBrowserLayoutMixin:
             self._layout_rack()
     def _layout_detail_panel(self) -> None:
         """The fader pane's layout, everything that follows `main_rect`: the
-        slot menu's dots, the fader strip, the favourite star, Norm., the
+        the fader strip, the favourite star, Norm., the
         mod-knob switch. The Patch screen calls it with its own `main_rect`; the
         Rack's expanded slot calls it with `main_rect` set to the card's panel."""
         action_row_h = max(NORM_ROW_H, FAVORITES_BTN_SIZE)
         bottom_row_y = self._detail_bottom_row_y()
-        self.slot_menu_btn = Rect(0, 0, 0, 0)
-        if (
-            self.rack_home_on
-            and self.home_view == VIEW_PATCH
-            and self._patch_screen_has_slot_menu()
-            and self.main_rect.w > 0
-        ):
-            # The empty-slot minus beside the slot's title, as on its Rack card.
-            self.slot_menu_btn = Rect(
-                self.main_rect.right - 8 - SLOT_MENU_BTN_W, self.main_rect.y + 8, SLOT_MENU_BTN_W, SLOT_MENU_BTN_H
-            )
         self._layout_mixer_strip()
         self.favorites_btn = Rect(
             self.main_rect.right - FAVORITES_BTN_SIZE - 8,
@@ -599,8 +586,6 @@ class TouchBrowserLayoutMixin:
     def _detail_title_block(self) -> tuple[list[str], list[str], int, int, int]:
         """Patch name/category lines and y positions (name_y, cat_y, header_bottom)."""
         text_w = max(1, self.main_rect.w - DETAIL_TITLE_PAD_X * 2)
-        if self.slot_menu_btn.w > 0:
-            text_w = max(1, text_w - SLOT_MENU_BTN_W)  # the title stops short of the minus
         name_y = self.main_rect.y + DETAIL_TITLE_PAD_TOP
         if not getattr(self, "detail_patch", None):
             header_bottom = self.main_rect.y + DETAIL_HEADER_MIN_H

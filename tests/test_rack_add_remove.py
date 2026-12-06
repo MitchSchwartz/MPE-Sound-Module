@@ -1,5 +1,5 @@
 """The Rack's "+" and emptying a slot: adding a slot, emptying either Sampler slot
-through the minus button and its confirmation, and the card colours."""
+through the X button and its confirmation, and the card colours."""
 
 from __future__ import annotations
 
@@ -191,7 +191,7 @@ class TabsFollowTheRack(_AddRemove):
 
 
 class SlotMenu(_AddRemove):
-    def test_the_minus_button_is_on_each_sampler_card_and_never_on_surge(self):
+    def test_the_unload_button_is_on_each_sampler_card_and_never_on_surge(self):
         b = self.rack(3)
         cards = b.rack_cards
         self.assertEqual(cards["surge"].menu_rect.w, 0, "Surge cannot be removed")
@@ -201,23 +201,30 @@ class SlotMenu(_AddRemove):
             self.assertLessEqual(r.right, cards[engine].expand_rect.x, "left of the expand button")
             self.assertLessEqual(cards[engine].name_rect.right, r.x, "the name block stops short of it")
 
-    def test_the_button_is_drawn_as_a_minus_in_a_circle_outline_not_dots(self):
+    def test_the_button_is_drawn_as_an_x_in_a_circle_outline_not_a_minus(self):
         import pygame
 
         b = self.rack(3)
         r = b.rack_cards["sampler"].menu_rect
         with mock.patch.object(pygame.draw, "line") as line, mock.patch.object(pygame.draw, "circle") as circle:
-            b._draw_minus_button(r)
-        (_surf, _color, center_xy, radius), kw = circle.call_args[0][:4], {}
+            b._draw_unload_button(r)
+        (_surf, _color, center_xy, radius), _kw = circle.call_args[0][:4], {}
         width = circle.call_args[0][4] if len(circle.call_args[0]) > 4 else circle.call_args[1].get("width", 0)
         self.assertEqual(center_xy, (r.centerx, r.centery))
         self.assertGreaterEqual(width, 1, "an outline, not a disc")
         self.assertLess(radius * 2, min(r.w, r.h), "the ring sits inside the hit target")
-        (_surf, _color, start, end, line_w), _kw = line.call_args
-        self.assertEqual((start[1], end[1]), (r.centery, r.centery), "horizontal")
-        self.assertGreaterEqual(end[0] - start[0], 10)
-        self.assertLess(end[0] - start[0], radius * 2, "the minus is inside the ring")
-        self.assertGreaterEqual(line_w, 2)
+        self.assertEqual(line.call_count, 2, "two strokes make the X")
+        slopes = set()
+        for call in line.call_args_list:
+            (_surf, _color, start, end, line_w), _kw = call
+            dx, dy = end[0] - start[0], end[1] - start[1]
+            self.assertEqual(abs(dx), abs(dy), "diagonal")
+            self.assertGreaterEqual(abs(dx), 8)
+            self.assertLess(abs(dx), radius * 2, "the X is inside the ring")
+            self.assertEqual(((start[0] + end[0]) / 2, (start[1] + end[1]) / 2), (r.centerx, r.centery))
+            self.assertGreaterEqual(line_w, 2)
+            slopes.add(dx * dy > 0)
+        self.assertEqual(slopes, {True, False}, "one stroke each way")
 
     def test_the_card_header_icons_have_no_filled_box(self):
         import pygame
@@ -225,7 +232,7 @@ class SlotMenu(_AddRemove):
         b = self.rack(3)
         card = b.rack_cards["sampler"]
         for name, draw, rect in (
-            ("minus", b._draw_minus_button, card.menu_rect),
+            ("minus", b._draw_unload_button, card.menu_rect),
             ("expand", lambda r: b._draw_expand_icon(r, collapse=False), card.expand_rect),
             ("collapse", lambda r: b._draw_expand_icon(r, collapse=True), card.expand_rect),
         ):
@@ -256,8 +263,6 @@ class SlotMenu(_AddRemove):
         b._open_patch_screen("sampler")
         with mock.patch.object(pygame.draw, "rect", side_effect=spy):
             b._draw_main_detail()
-        r = b.slot_menu_btn
-        self.assertNotIn((r.x, r.y, r.w, r.h), boxes, "the Patch screen's minus is bare too")
 
     def test_tapping_the_minus_opens_the_confirmation_for_that_slot(self):
         b = self.rack(3)
@@ -277,24 +282,23 @@ class SlotMenu(_AddRemove):
         self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
         self.assertEqual(b._empty_confirm_engine, "sampler")
 
-    def test_the_patch_screen_has_the_minus_beside_a_sampler_slots_title_and_surge_has_none(self):
+    def test_the_patch_screen_has_no_unload_control_on_any_tab(self):
         b = self.rack(3)
-        b._open_patch_screen("sampler")
-        r = b.slot_menu_btn
-        self.assertGreaterEqual((r.w, r.h), (40, 40))
-        self.assertTrue(b.main_rect.x <= r.x and r.right <= b.main_rect.right)
-        b._draw_minus_button(r)
-        b._handle_browser_tap(center(r))
-        self.assertEqual((b.screen_state, b._empty_confirm_engine), (Screen.EMPTY_CONFIRM, "sampler"))
-        b._close_empty_confirm()
-        b._open_patch_screen("surge")
-        self.assertEqual(b.slot_menu_btn.w, 0)
+        for engine in ("surge", "sampler", "sampler_b"):
+            with self.subTest(engine=engine):
+                b._open_patch_screen(engine)
+                self.assertEqual(getattr(b, "slot_menu_btn", None), None)
+                with mock.patch.object(b, "_draw_unload_button") as draw:
+                    b._draw_main_detail()
+                draw.assert_not_called()
+                b._handle_browser_tap((b.main_rect.right - 28, b.main_rect.y + 28))
+                self.assertEqual(b.screen_state, Screen.BROWSER)
 
     def test_the_patch_screen_has_no_minus_with_the_switch_off(self):
         with mock.patch.dict(os.environ, {rack_home.RACK_HOME_ENV: "0"}):
             b = self.sampler_browser()
             b._set_active_engine("sampler")
-            self.assertEqual(b.slot_menu_btn.w, 0)
+            self.assertEqual(getattr(b, "slot_menu_btn", None), None)
 
     def test_the_confirmation_says_what_emptying_frees(self):
         b = self.rack(3)
@@ -303,7 +307,7 @@ class SlotMenu(_AddRemove):
         self.assertIn(Path(self.big), [Path(c.args[0]) for c in estimate.call_args_list])
         self.assertEqual(b._empty_confirm_memory, "Frees ~123 MB")
 
-    def test_the_minus_tap_never_waits_on_a_font_parse(self):
+    def test_the_x_tap_never_waits_on_a_font_parse(self):
         """The popup opens on the UI thread: an sf3 not parsed yet must not be
         parsed there. Every estimate is asked with wait=False, and an unknown
         size gives a line without a number."""
@@ -378,13 +382,12 @@ class EmptyingASlot(_AddRemove):
     def test_emptying_a_from_its_patch_screen_leaves_its_font_list_up_and_back_goes_to_surge(self):
         b = self.rack(3)
         b._open_patch_screen("sampler")
-        b._handle_browser_tap(center(b.slot_menu_btn))
+        b._open_slot_menu("sampler")  # the long-press on its tab; the Patch screen has no button
         with mock.patch.object(es, "_change_fonts", return_value=True):
             self.confirm_empty(b)
         self.settle(b)
         tab = next(s for s in b._engine_tab_slots if s.engine == "sampler")
         self.assertEqual(tab.title, "Choose preset", "A is not in use: it is the slot being browsed")
-        self.assertEqual(b.slot_menu_btn.w, 0, "nothing to empty")
         b._handle_browser_tap(center(b.rack_back_btn))
         self.assertEqual((b.home_view, b.active_engine), ("rack", "surge"))
         self.assertEqual(tuple(b.rack_cards), ("surge", "sampler_b"))
@@ -455,7 +458,7 @@ class RefillAfterEmpty(_AddRemove):
         b._layout()
         self.assertIn("sampler_b", {c.engine for c in b.rack_channels if c.channel_id == "norm"})
         with mock.patch.object(es, "_change_fonts", return_value=True):
-            b.providers["sampler_b"].unload_slot()  # the minus, Empty
+            b.providers["sampler_b"].unload_slot()  # the X, Empty
             b._refresh_engine_slots(force=True)
             es.set_choice(self.other, preset=es.Preset(0, 1, "Solo Thing"), slot=es.SLOT_B)
             b._refresh_engine_slots(force=True)
@@ -513,7 +516,7 @@ class CardColours(unittest.TestCase):
 
         # The draw call, not just the helper: the fill is the card's, the
         # pygame.draw.rect calls on the card's rect carry no border width.
-        case = SlotMenu("test_the_minus_button_is_on_each_sampler_card_and_never_on_surge")
+        case = SlotMenu("test_the_unload_button_is_on_each_sampler_card_and_never_on_surge")
         case.setUp()
         try:
             b = case.rack(2)
@@ -573,7 +576,7 @@ class CardColours(unittest.TestCase):
     def test_the_open_cards_whole_body_is_drawn_in_its_stronger_fill_on_both_themes(self):
         from patch_browser import ui_theme
 
-        case = SlotMenu("test_the_minus_button_is_on_each_sampler_card_and_never_on_surge")
+        case = SlotMenu("test_the_unload_button_is_on_each_sampler_card_and_never_on_surge")
         case.setUp()
         try:
             for theme in (ui_theme.STANDARD_THEME, ui_theme.OLED_BLACK_THEME):
@@ -612,7 +615,7 @@ class CardColours(unittest.TestCase):
         return calls
 
     def test_no_accent_edge_on_the_active_card_nor_on_the_open_one(self):
-        case = SlotMenu("test_the_minus_button_is_on_each_sampler_card_and_never_on_surge")
+        case = SlotMenu("test_the_unload_button_is_on_each_sampler_card_and_never_on_surge")
         case.setUp()
         try:
             b = case.rack(3)
@@ -633,15 +636,15 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TheFirstTapAfterTheMinusRunsAButton(_AddRemove):
-    """The minus opens the confirmation on finger-up. Nothing is left to ignore, so
+class TheFirstTapAfterTheXRunsAButton(_AddRemove):
+    """The X opens the confirmation on finger-up. Nothing is left to ignore, so
     the first tap on Cancel or Empty runs it. (A long press opens it with the
     finger still down, and ignores that finger's lift.)"""
 
     PATHS = ("pygame", "evdev")
     tap = _RackCase.tap
 
-    def test_one_tap_on_empty_after_the_minus_empties_the_slot(self):
+    def test_one_tap_on_empty_after_the_x_empties_the_slot(self):
         self.give_b_a_preset()
         for path in self.PATHS:
             b = self.rack(3)
@@ -654,7 +657,7 @@ class TheFirstTapAfterTheMinusRunsAButton(_AddRemove):
                 self.assertIsNone(es.load_choice(slot=es.SLOT_B))
             self.give_b_a_preset()
 
-    def test_one_tap_on_cancel_after_the_minus_closes_it_and_empties_nothing(self):
+    def test_one_tap_on_cancel_after_the_x_closes_it_and_empties_nothing(self):
         self.give_b_a_preset()
         for path in self.PATHS:
             b = self.rack(3)
@@ -666,7 +669,7 @@ class TheFirstTapAfterTheMinusRunsAButton(_AddRemove):
                 self.assertEqual(b.screen_state, Screen.BROWSER)
                 self.assertIsNotNone(es.load_choice(slot=es.SLOT_B))
 
-    def test_the_minus_on_the_open_card_is_the_same(self):
+    def test_the_x_on_the_open_card_is_the_same(self):
         self.give_b_a_preset()
         for path in self.PATHS:
             b = self.rack(3)

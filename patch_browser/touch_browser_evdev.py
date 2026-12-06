@@ -159,7 +159,7 @@ class TouchBrowserEvdevMixin:
                 idx = self.nav_list.pointer_up(pos)
                 if idx is not None and self._patch_view_up():
                     self._select_nav_index(idx)
-            elif not was_mixer and self._press_may_tap(pos):
-                self._handle_browser_tap(pos)
+            elif not was_mixer:
+                self._browser_release(pos)
             self._touch_list_capture = False
             self._az_rail_capture = False

@@ -27,10 +27,6 @@ VIEW_PATCH = "patch"
 RACK_BACK_W = 64
 RACK_BACK_GAP = 8
 
-#: The Patch screen's minus (empty the slot), at the top right of the fader pane.
-SLOT_MENU_BTN_W = 44
-SLOT_MENU_BTN_H = 40
-
 
 def rack_home_enabled() -> bool:
     """True unless the operator has set `MPE_RACK_HOME=0`."""
@@ -44,7 +40,6 @@ class RackHomeMixin:
         self.rack_home_on = rack_home_enabled()
         self.home_view = VIEW_RACK if self.rack_home_on else VIEW_PATCH
         self.rack_back_btn = Rect(0, 0, 0, 0)
-        self.slot_menu_btn = Rect(0, 0, 0, 0)
         #: The looper songs pane was opened from the Rack's Looper tab, so
         #: closing it from the tab goes back to the Rack.
         self._looper_from_rack = False
