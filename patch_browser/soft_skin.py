@@ -6,11 +6,16 @@ surfaces (fader slots, value wells) carry the same pair on the inside. All
 shapes are procedural: no image files.
 
 A soft shadow is a blur, and a blur is too slow to run per frame on the Pi. So
-each shadowed shape is rendered once per (size, radius, colours) and kept in
-`CACHE`, a byte-bounded LRU. A frame then costs a few blits per shape. Large
+each shape's shadow is rendered once per (size, radius, style) and kept in
+`CACHE`, a byte-bounded LRU. No fill or accent colour is part of a shadow, so
+a new accent never rebuilds one. What a colour does touch (a small shape
+whole with its fill, a big domed face, a cap's glow, a fader's gradient) is
+quick to build from a cached shadow and lives in `TINTS`, a second, smaller
+LRU: dragging the accent sliders cycles that cache and leaves the shadows
+alone. A steady frame costs a few blits per shape and builds nothing. Large
 shapes keep only the shadow ring (four strips round the edge) and draw their
-fill with one `pygame.draw.rect`, so an alpha blit never covers a card's
-whole area.
+fill with one `pygame.draw.rect` or one opaque face, so an alpha blit never
+covers a card's whole area.
 
 The palette is `ui_theme.INSTRUMENT`; colours that follow the user's accent
 come from `ui_theme.accent_tones`. `ui_theme.SOFT_THEME` (base theme "Soft") selects this look (`Theme.soft`);
@@ -99,7 +104,21 @@ class SurfaceCache:
         self.bytes = 0
 
 
+#: The shadows: blurred, so slow to build, and independent of any fill or
+#: accent colour (a new accent never rebuilds them).
 CACHE = SurfaceCache()
+#: What a fill or accent colours: whole small shapes with their fill, big
+#: domed faces, cap glows, fader gradients. Each is quick to build from a
+#: cached shadow. Kept apart so that dragging the accent sliders (a new colour
+#: every frame) only cycles this cache and never evicts a shadow.
+TINT_CACHE_MAX_BYTES = 1 * MB
+TINTS = SurfaceCache(TINT_CACHE_MAX_BYTES)
+
+
+def clear_caches() -> None:
+    """A new base theme: every cached shape was drawn for the old one."""
+    CACHE.clear()
+    TINTS.clear()
 
 
 # --- building blocks (run once per cache key) ----------------------------------
@@ -323,19 +342,38 @@ def _corner_key(fill: RGB) -> RGB:
 WHOLE_MAX_AREA = 120 * 60
 
 
-def _raised_pieces(w: int, h: int, radius: int, fill: RGB, style: Raise) -> list[tuple[Any, tuple[int, int]]]:
+def _shadow_full(w: int, h: int, radius: int, style: Raise) -> Any:
+    """The shape's shadow pair on a clear layer `style.margin` larger all
+    round, with no fill: the slow part (two blurs), shared by every fill."""
     m = style.margin
     full = _new_alpha(w + m * 2, h + m * 2, style.dark)
     full.blit(_shadow_layer(w, h, radius, style.dark, style.dark_offset, style.dark_blur, m, style.dark_alpha,
                             SHADOW_SIDE), (0, 0))
     full.blit(_shadow_layer(w, h, radius, style.light, style.light_offset, style.light_blur, m, style.light_alpha,
                             LIGHT_SIDE), (0, 0))
-    whole = w * h <= WHOLE_MAX_AREA
-    if whole:
-        pygame.draw.rect(full, (*fill, 255), pygame.Rect(m, m, w, h), border_radius=radius)
-        if style.dome:
-            full.blit(_dome_face(w, h, radius, fill, style.dome), (m, m))
-        return [(_finish(full), (-m, -m))]
+    return full
+
+
+def _cached_shadow(w: int, h: int, radius: int, style: Raise) -> Any:
+    (full, _), = CACHE.get(("shadow", w, h, radius, style), lambda: [(_shadow_full(w, h, radius, style), (0, 0))])
+    return full
+
+
+def _whole_pieces(w: int, h: int, radius: int, fill: RGB, style: Raise) -> list[tuple[Any, tuple[int, int]]]:
+    """A small shape whole: its cached shadow, the fill and the sheen (one blit)."""
+    m = style.margin
+    shadow = _cached_shadow(w, h, radius, style)
+    full = shadow.copy() if hasattr(shadow, "copy") else _shadow_full(w, h, radius, style)
+    pygame.draw.rect(full, (*fill, 255), pygame.Rect(m, m, w, h), border_radius=radius)
+    if style.dome:
+        full.blit(_dome_face(w, h, radius, fill, style.dome), (m, m))
+    return [(_finish(full), (-m, -m))]
+
+
+def _ring_pieces(w: int, h: int, radius: int, style: Raise) -> list[tuple[Any, tuple[int, int]]]:
+    """A big shape's shadow ring: four strips round the edge (no fill)."""
+    m = style.margin
+    full = _shadow_full(w, h, radius, style)  # not kept: only the ring is
     band = m + radius  # the ring: everything the fill rect does not cover
     big_w, big_h = w + m * 2, h + m * 2
     pieces = []
@@ -350,8 +388,6 @@ def _raised_pieces(w: int, h: int, radius: int, fill: RGB, style: Raise) -> list
         piece = _new_alpha(pw, ph)
         piece.blit(full, (-x, -y))
         pieces.append((_finish(piece), (x - m, y - m)))
-    if style.dome:  # the face: domed, opaque, corners keyed out
-        pieces.append((_dome_face(w, h, radius, fill, style.dome, _corner_key(fill)), (0, 0)))
     return pieces
 
 
@@ -416,20 +452,18 @@ def _gradient_pieces(w: int, h: int, top: RGB, bottom: RGB) -> list[tuple[Any, t
     return [(_finish_opaque(surf), (0, 0))]
 
 
-def _cap_pieces(w: int, h: int, bar: RGB) -> list[tuple[Any, tuple[int, int]]]:
-    """A fader cap: raised, with a short lit accent line across its middle and
-    a faint glow round the line."""
-    (base, (dx, dy)), = _raised_pieces(w, h, CAP_RADIUS, INSTRUMENT.cap, CAP_RAISE)
-    surf = base.copy() if hasattr(base, "copy") else base
-    m = -dx
-    bar_rect = pygame.Rect(m + 10, m + (h - 4) // 2, max(2, w - 20), 4)
-    glow_pad = 6
-    glow = _new_alpha(bar_rect.w + glow_pad * 2, bar_rect.h + glow_pad * 2, bar)
-    pygame.draw.rect(glow, (*bar, 150), pygame.Rect(glow_pad, glow_pad, bar_rect.w, bar_rect.h), border_radius=2)
-    glow = _blur(glow, 6)
-    surf.blit(glow, (bar_rect.x - glow_pad, bar_rect.y - glow_pad))
-    pygame.draw.rect(surf, (*bar, 255), bar_rect, border_radius=2)
-    return [(surf, (dx, dy))]
+#: The cap's lit line: inset from the cap's sides, 4 px tall, with a glow
+#: this far round it.
+CAP_BAR_INSET = 10
+CAP_GLOW_PAD = 6
+
+
+def _cap_glow_pieces(bar_w: int, bar_h: int, bar: RGB) -> list[tuple[Any, tuple[int, int]]]:
+    """The faint glow round a cap's line, in the line's colour."""
+    pad = CAP_GLOW_PAD
+    glow = _new_alpha(bar_w + pad * 2, bar_h + pad * 2, bar)
+    pygame.draw.rect(glow, (*bar, 150), pygame.Rect(pad, pad, bar_w, bar_h), border_radius=2)
+    return [(_finish(_blur(glow, 6)), (-pad, -pad))]
 
 
 # --- drawing (every frame: cache lookups and blits) -------------------------
@@ -450,9 +484,17 @@ def draw_raised(target: Any, rect: Any, *, fill: RGB, radius: int = 10, style: R
     if w <= 0 or h <= 0:
         return
     radius = min(radius, w // 2, h // 2)
-    pieces = CACHE.get(("raised", w, h, radius, fill, style), lambda: _raised_pieces(w, h, radius, fill, style))
-    _blit_pieces(target, pieces, x, y)
-    if w * h > WHOLE_MAX_AREA and not style.dome:  # a flat face: one fill
+    fill = tuple(fill)
+    if w * h <= WHOLE_MAX_AREA:
+        pieces = TINTS.get(("raised", w, h, radius, fill, style), lambda: _whole_pieces(w, h, radius, fill, style))
+        _blit_pieces(target, pieces, x, y)
+        return
+    _blit_pieces(target, CACHE.get(("ring", w, h, radius, style), lambda: _ring_pieces(w, h, radius, style)), x, y)
+    if style.dome:  # the face: domed, opaque, corners keyed out
+        face = TINTS.get(("face", w, h, radius, fill, style.dome),
+                         lambda: [(_dome_face(w, h, radius, fill, style.dome, _corner_key(fill)), (0, 0))])
+        _blit_pieces(target, face, x, y)
+    else:  # a flat face: one fill
         pygame.draw.rect(target, fill, pygame.Rect(x, y, w, h), border_radius=radius)
 
 
@@ -507,7 +549,7 @@ def draw_fader_fill(target: Any, track: Any, top_y: int, accent: RGB) -> tuple[i
         return fx, fy, fw, fh
     top, bottom = _fill_ends(tuple(accent), FILL_BRIGHT_END)
     full_h = int(track.h) - FILL_INSET * 2
-    (grad, _), = CACHE.get(("gradient", fw, full_h, top, bottom), lambda: _gradient_pieces(fw, full_h, top, bottom))
+    (grad, _), = TINTS.get(("gradient", fw, full_h, top, bottom), lambda: _gradient_pieces(fw, full_h, top, bottom))
     src_y = full_h - fh
     target.blit(grad, (fx, fy), pygame.Rect(0, src_y, fw, fh))
     return fx, fy, fw, fh
@@ -519,6 +561,15 @@ CAP_RADIUS = 11
 
 
 def draw_fader_cap(target: Any, centre_x: int, top_y: int, accent: RGB, *, w: int = CAP_W, h: int = CAP_H) -> None:
+    """A fader cap: raised, with a short lit line in the accent across its
+    middle and a faint glow round the line. The cap itself is the same for
+    every accent (cached once); the glow is cached per colour and the line is
+    one rect."""
     bar = accent_tones(tuple(accent)).bar
-    pieces = CACHE.get(("cap", w, h, bar), lambda: _cap_pieces(w, h, bar))
-    _blit_pieces(target, pieces, int(centre_x) - w // 2, int(top_y))
+    x, y = int(centre_x) - w // 2, int(top_y)
+    cap = CACHE.get(("cap", w, h), lambda: _whole_pieces(w, h, CAP_RADIUS, INSTRUMENT.cap, CAP_RAISE))
+    _blit_pieces(target, cap, x, y)
+    bar_rect = pygame.Rect(x + CAP_BAR_INSET, y + (h - 4) // 2, max(2, w - CAP_BAR_INSET * 2), 4)
+    glow = TINTS.get(("glow", bar_rect.w, bar_rect.h, bar), lambda: _cap_glow_pieces(bar_rect.w, bar_rect.h, bar))
+    _blit_pieces(target, glow, bar_rect.x, bar_rect.y)
+    pygame.draw.rect(target, bar, bar_rect, border_radius=2)

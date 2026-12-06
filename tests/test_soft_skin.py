@@ -40,6 +40,9 @@ class ShapeCache(unittest.TestCase):
         patcher = mock.patch.object(soft_skin, "CACHE", self.cache)
         patcher.start()
         self.addCleanup(patcher.stop)
+        tints = mock.patch.object(soft_skin, "TINTS", soft_skin.SurfaceCache())
+        tints.start()
+        self.addCleanup(tints.stop)
         self.target = sys.modules["pygame"].Surface((800, 480))
 
     def test_a_second_draw_of_the_same_card_makes_no_new_surface(self):
@@ -484,6 +487,42 @@ class _Renders:
 
     def colours_of(self, prefix):
         return {c for text, c in self.calls if text and prefix.startswith(text.rstrip("…")[:4])}
+
+
+class AccentDragKeepsTheShadows(_FadersCase):
+    """Dragging the accent sliders gives a new accent every frame. The shadows
+    (the slow, blurred part) must not rebuild or be evicted: only the cheap
+    tinted pieces are built, in their own bounded cache."""
+
+    def test_forty_accents_build_no_shadow_and_bound_the_tints(self):
+        _keep_theme_globals(self)
+        b = self.rack()
+        b._apply_theme_preferences(
+            ui_theme.ThemePreferences(ui_theme.THEME_MODE_SOFT, ui_theme.DEFAULT_ACCENT_RGB, ui_theme.ACCENT_STYLE),
+            persist=False)
+        b._layout()
+        soft_skin.clear_caches()
+        b._open_theme_modal()
+
+        def frame():
+            b._draw_browser()  # the Rack under the sheet redraws in the new accent
+            b._draw_theme_main_panel(Rect(100, 20, 600, 440))  # Done: a big accent face
+            b._open_theme_color_palette()
+            b._open_theme_color_picker()
+            b._draw_theme_modal()  # the picker, where the drag happens
+            b._close_theme_color_picker()
+            b._close_theme_color_palette()
+
+        frame()
+        builds, size, entries = soft_skin.CACHE.builds, soft_skin.CACHE.bytes, len(soft_skin.CACHE)
+        tint_builds = soft_skin.TINTS.builds
+        for i in range(40):
+            b._set_theme_accent_rgb((127, (27 + i * 5) % 256, 228))
+            frame()
+        self.assertEqual(soft_skin.CACHE.builds, builds, "a new accent rebuilt a shadow")
+        self.assertEqual((soft_skin.CACHE.bytes, len(soft_skin.CACHE)), (size, entries))
+        self.assertGreater(soft_skin.TINTS.builds, tint_builds)  # the accent's pieces did change
+        self.assertLessEqual(soft_skin.TINTS.bytes, soft_skin.TINT_CACHE_MAX_BYTES)
 
 
 class SoftPatchScreen(_AddRemove):
