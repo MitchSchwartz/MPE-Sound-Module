@@ -113,3 +113,50 @@ class FilterPaneStaysOnThePatchScreen(_RackCase):
         # Back on the Patch screen it may be closed.
         b._show_patch_view()
         self.assertEqual(b._browse_carousel.stop, "home")
+
+
+class KeyboardKeys(_RackCase):
+    """Every on-screen keyboard has keys of at least 40 px, and the modal around
+    it still fits the 480 px screen with its buttons clear of the keys."""
+
+    def tall(self, b):
+        b.font_md, b.font_sm = _TallFont(27), _TallFont(22)
+
+    def check(self, b, kb, buttons):
+        keys = [r for r, _l in kb.keys] + [kb.backspace_rect, kb.space_rect]
+        self.assertGreater(len(keys), 20)
+        for rect in keys:
+            self.assertGreaterEqual(rect.h, 40)
+            self.assertLessEqual(rect.bottom, b.height)
+            for button in buttons:
+                self.assertFalse(overlap(rect, button), (rect, button))
+
+    def test_the_looper_song_name_prompt(self):
+        b = self.make()
+        self.tall(b)
+        b._open_looper_name_prompt()
+        b._draw_looper_name_modal()
+        self.check(b, b._name_entry_keyboard, [b._name_entry_cancel, b._name_entry_ok])
+        self.assertLessEqual(b._name_entry_panel.bottom, b.height)
+
+    def test_the_wifi_password_prompt(self):
+        b = self.make()
+        self.tall(b)
+        b._wifi_selected_ssid = "Studio"
+        b._wifi_password_prompt = True
+        b._draw_wifi_password_modal()
+        self.check(b, b._wifi_keyboard, [b._wifi_password_back_rect, b._wifi_password_connect_rect])
+
+    def test_the_quick_select_name_prompt(self):
+        from patch_browser.context_menu import ContextTarget
+
+        b = self.make()
+        self.tall(b)
+        b._context_target = ContextTarget(kind="qa_folder", category="Quick Access", folder_name="Leads")
+        b._open_name_prompt("qa_new")
+        panel = b._name_prompt_panel
+        self.check(b, b._name_prompt_keyboard, [b._name_prompt_cancel, b._name_prompt_ok])
+        self.assertGreaterEqual(panel.y, 0)
+        self.assertLessEqual(panel.bottom, b.height)
+        for rect, _l in b._name_prompt_keyboard.keys:
+            self.assertTrue(panel.x <= rect.x and rect.right <= panel.right and rect.y >= b._name_prompt_field.bottom)

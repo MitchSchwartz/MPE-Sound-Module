@@ -556,7 +556,7 @@ Hold a folder or patch row in the left nav for ~600ms (cancel if you scroll firs
 | A Sampler card's **×** or a long press on its name block (Rack on) | Empty Sampler A/B? confirmation: Cancel, Empty |
 | A scene tile on the Scenes screen (Rack on) | Overwrite with current; Rename; Delete (asks first) |
 
-Folder and instrument pickers are sub-menus; instruments are listed A–Z, **Other** last. New/rename folder uses the on-screen keyboard (same layout as Wi‑Fi password entry).
+Folder and instrument pickers are sub-menus; instruments are listed A–Z, **Other** last. New/rename folder uses the on-screen keyboard (same layout as Wi‑Fi password entry). Every on-screen keyboard has keys at least 40 px tall.
 
 **Undo after Set instrument.** The toast that confirms it carries an **Undo**
 button for 10 s (`TOAST_ACTION_S`). Undo puts back exactly what the patch had,

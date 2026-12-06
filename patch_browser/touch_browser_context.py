@@ -573,7 +573,7 @@ class TouchBrowserContextMixin:
         self._name_prompt_text = target.folder_name if kind == "qa_rename" else ""
         margin = 16
         panel_w = self.width - margin * 2
-        panel_h = min(360, self.height - margin * 2)
+        panel_h = min(384, self.height - margin * 2)  # fits 40 px keys (touch_keyboard.KEY_H)
         self._name_prompt_panel = Rect(margin, self.height - panel_h - BROWSER_BOTTOM_MARGIN, panel_w, panel_h)
         field_h = 40
         self._name_prompt_field = Rect(
@@ -592,8 +592,6 @@ class TouchBrowserContextMixin:
         self._name_prompt_keyboard = TouchKeyboardLayout(
             kb_panel,
             profile=KeyboardProfile.TEXT,
-            row_h=32,
-            row_gap=4,
             key_gap=3,
         )
         btn_y = self._name_prompt_panel.bottom - 48

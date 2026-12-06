@@ -10,6 +10,8 @@ from patch_browser.geometry import Rect
 LOWER_ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm")
 NUMBER_ROW = "0123456789"
 SYMBOL_ROW = "-_.!@#$%&*"
+#: A key is at least this tall: the minimum touch target.
+KEY_H = 40
 
 
 class KeyboardProfile(Enum):
@@ -61,8 +63,8 @@ class TouchKeyboardLayout:
         panel: Rect,
         *,
         profile: KeyboardProfile = KeyboardProfile.PASSWORD,
-        row_h: int = 36,
-        row_gap: int = 5,
+        row_h: int = KEY_H,
+        row_gap: int = 4,
         key_gap: int = 4,
     ) -> None:
         self.panel = panel
@@ -74,6 +76,12 @@ class TouchKeyboardLayout:
         self.backspace_rect: Rect | None = None
         self.space_rect: Rect | None = None
         self._layout()
+
+    @staticmethod
+    def required_height(profile: "KeyboardProfile", row_h: int = KEY_H, row_gap: int = 4) -> int:
+        """The panel height the rows need at `row_h` (callers size their panel from it)."""
+        rows = 5 if profile == KeyboardProfile.TEXT else 6
+        return rows * row_h + (rows - 1) * row_gap + 6
 
     def _row_count(self) -> int:
         if self.profile == KeyboardProfile.TEXT:
@@ -90,7 +98,7 @@ class TouchKeyboardLayout:
         available = self.panel.h - top_inset - bottom_slack
         max_row_h = int((available - total_gap) / rows)
         if max_row_h < self.row_h:
-            self.row_h = max(24, max_row_h)
+            self.row_h = max(min(KEY_H, self.row_h), max_row_h)  # never under a touch target
 
     def _add_even_row(self, y: int, labels: list[str], inner_x: int, inner_w: int) -> int:
         if not labels:
