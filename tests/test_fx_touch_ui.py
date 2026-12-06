@@ -26,7 +26,7 @@ from patch_browser.fx_policy import (  # noqa: E402
     mod_knob_label,
     mod_knob_labels,
 )
-from patch_browser import fx_host_protocol  # noqa: E402
+from patch_browser import fx_host_protocol, ui_theme  # noqa: E402
 from patch_browser.geometry import Rect  # noqa: E402
 from patch_browser.touch_browser_app import TouchPatchBrowser  # noqa: E402
 from patch_browser.touch_ui_constants import (  # noqa: E402
@@ -199,6 +199,11 @@ class _BrowserCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         browser = TouchPatchBrowser()
+        # These suites pin the Flat skin's drawing; the Soft skin's own tests
+        # (test_soft_skin) set it themselves. Pinned so a developer's saved base
+        # theme, or the Soft default for a fresh prefs file, cannot change them.
+        browser.theme_mode = ui_theme.THEME_MODE_STANDARD
+        browser.theme = ui_theme.STANDARD_THEME
         browser.detail_patch = {
             "name": "A Patch With A Fairly Long Name",
             "category": "Keys",

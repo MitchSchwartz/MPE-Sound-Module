@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from patch_browser import engine_switch
 from patch_browser.geometry import Rect
 from patch_browser.touch_ui_enums import Screen
+from patch_browser.ui_theme import INSTRUMENT
 
 RACK_HOME_ENV = "MPE_RACK_HOME"
 VIEW_RACK = "rack"
@@ -98,7 +99,10 @@ def _lift(rgb: tuple[int, int, int], by: int) -> tuple[int, int, int]:
 def card_fill(bg: tuple[int, int, int]) -> tuple[int, int, int]:
     """The Rack card's fill for this theme's page background: a clear step from
     the page, and still dark enough that the text (and the buttons, one more
-    step up) stand clear of it in every theme."""
+    step up) stand clear of it in every theme. On the soft look's page it is
+    that palette's card: its shadows, not a lift, separate it."""
+    if bg == INSTRUMENT.bg:
+        return INSTRUMENT.card
     return _lift(bg, CARD_LIFT)
 
 
@@ -110,12 +114,16 @@ STRIP_LIFT = 8
 
 def expanded_fill(bg: tuple[int, int, int]) -> tuple[int, int, int]:
     """The open (expanded) card's fill, further from the page than `card_fill`."""
+    if bg == INSTRUMENT.bg:
+        return INSTRUMENT.card_open
     return _lift(bg, EXPANDED_LIFT)
 
 
 def strip_fill(bg: tuple[int, int, int]) -> tuple[int, int, int]:
     """A collapsed strip's fill beside an open card: nearer the page than a
     Rack card's, so it recedes."""
+    if bg == INSTRUMENT.bg:
+        return INSTRUMENT.card_dim
     return _lift(bg, STRIP_LIFT)
 
 

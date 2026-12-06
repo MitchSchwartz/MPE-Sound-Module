@@ -29,6 +29,7 @@ from patch_browser.touch_ui_constants import (
 from patch_browser.patch_scanner import favorites_display_name
 from patch_browser.touch_ui_enums import CalibrateMode
 from patch_browser.ui_text import blit_text_block, text_block_height, wrap_text_lines
+from patch_browser.ui_theme import INSTRUMENT, soft_tone
 
 CALIBRATION_EXECV_FAILURE_REPORT = Path("/tmp/touch-browser-calibration-execv-failure.json")
 
@@ -152,7 +153,10 @@ class TouchBrowserNormalizationMixin:
         compact = rect.w < 180 if compact is None else compact
         toggle = self._toggle_switch_rect(rect, compact=compact)
         row_bg = self.theme.surface if disabled else self.theme.surface
-        pygame.draw.rect(self.screen, row_bg, rect.pygame_rect, border_radius=10)
+        if self.theme.soft:
+            self._draw_button_face(rect, self.theme.surface_alt)
+        else:
+            pygame.draw.rect(self.screen, row_bg, rect.pygame_rect, border_radius=10)
 
         text_color = self.theme.muted if disabled else self.theme.text
         label_font, budget_w = self._toggle_label_budget(rect, compact=compact)
@@ -189,6 +193,10 @@ class TouchBrowserNormalizationMixin:
             track_off = self.theme.surface_alt
             knob_color = self.theme.text
             border_color = self.theme.muted
+        if self.theme.soft:  # the track is a recessed slot, as a fader's
+            track_off = INSTRUMENT.slot
+            if knob_color == self.theme.text:
+                knob_color = soft_tone("icon")
         draw_toggle_switch(
             self.screen,
             toggle,

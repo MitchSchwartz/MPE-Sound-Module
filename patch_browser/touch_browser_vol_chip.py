@@ -18,7 +18,9 @@ import pygame
 from patch_browser.geometry import Rect
 from patch_browser.mixer import MixerChannel
 from patch_browser.mixer_controls import VolumeControl
+from patch_browser import soft_skin
 from patch_browser.touch_browser_engine_slots import ACTIVE_BG, ACTIVE_EDGE, DIM_BG
+from patch_browser.ui_theme import accent_tones, soft_tone
 from patch_browser.touch_ui_constants import (
     CPU_METER_BAR_W,
     FADER_COLUMN_W,
@@ -164,18 +166,27 @@ class TouchBrowserVolChipMixin:
     def _draw_vol_chip(self) -> None:
         chip = self.vol_chip_rect
         open_ = self._vol_popover_up()
-        pygame.draw.rect(self.screen, ACTIVE_BG if open_ else DIM_BG, chip.pygame_rect, border_radius=8)
-        pygame.draw.rect(
-            self.screen,
-            ACTIVE_EDGE if open_ else self.theme.muted,
-            chip.pygame_rect,
-            width=2 if open_ else 1,
-            border_radius=8,
-        )
+        if self.theme.soft:
+            self._draw_tab_face(chip, open_)
+        else:
+            pygame.draw.rect(self.screen, ACTIVE_BG if open_ else DIM_BG, chip.pygame_rect, border_radius=8)
+            pygame.draw.rect(
+                self.screen,
+                ACTIVE_EDGE if open_ else self.theme.muted,
+                chip.pygame_rect,
+                width=2 if open_ else 1,
+                border_radius=8,
+            )
         cy = chip.y + chip.h // 2
         x = chip.x + CHIP_PAD_X
-        draw_speaker(self.screen, self.theme.text, x, cy)
-        value = self.font_sm.render(self._vol_chip_value(), True, self.theme.text)
+        ink = self.theme.text
+        if self.theme.soft:
+            tones = accent_tones(self.theme.accent)
+            draw_speaker(self.screen, soft_tone("icon"), x, cy)
+            ink = tones.text  # the mockup's accent value on the pill
+        else:
+            draw_speaker(self.screen, ink, x, cy)
+        value = self.font_sm.render(self._vol_chip_value(), True, ink)
         self.screen.blit(value, (x + ICON_W + CHIP_GAP, cy - value.get_height() // 2))
         bar = self.peak_meter_rect
         if bar.w > 0:
@@ -185,6 +196,9 @@ class TouchBrowserVolChipMixin:
         if not self._vol_popover_up():
             return
         rect = self.vol_popover_rect
-        pygame.draw.rect(self.screen, self.theme.panel_surface(), rect.pygame_rect, border_radius=10)
-        pygame.draw.rect(self.screen, ACTIVE_EDGE, rect.pygame_rect, width=1, border_radius=10)
+        if self.theme.soft:
+            soft_skin.draw_card(self.screen, rect, fill=self.theme.panel_surface(), radius=14)
+        else:
+            pygame.draw.rect(self.screen, self.theme.panel_surface(), rect.pygame_rect, border_radius=10)
+            pygame.draw.rect(self.screen, ACTIVE_EDGE, rect.pygame_rect, width=1, border_radius=10)
         self._draw_vertical_fader(self.vol_channel)

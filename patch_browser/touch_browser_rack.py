@@ -13,6 +13,7 @@ from __future__ import annotations
 import pygame
 
 from patch_browser import engine_slots as slots
+from patch_browser import soft_skin
 from patch_browser.geometry import Rect
 from patch_browser.mixer import MixerChannel
 from patch_browser.mixer_controls import SlotView
@@ -35,6 +36,7 @@ from patch_browser.rack_home import (
 )
 from patch_browser.touch_ui_constants import FADER_COLUMN_W, FADER_TRACK_H, FADER_TRACK_W, MIXER_LABEL_H
 from patch_browser.ui_text import ellipsize_text
+from patch_browser.ui_theme import INSTRUMENT, accent_tones, card_tint, soft_tone
 
 #: A card's faders, left to right: the control's id, and its fixed label. Vol is
 #: the master (top bar's OUT chip), so it is not here; Tail and Touch stay on
@@ -54,6 +56,12 @@ RACK_PLUG_R = 7
 RACK_CARET_W = 8
 
 RACK_FADERS = (("norm", "Norm"), ("patch_mod", "Mod"), ("effect", "FX"))
+
+#: The soft look's card radius, and the bottom row's chips: as tall as this
+#: inside their (taller) touch targets, padded this much round their content.
+SOFT_CARD_RADIUS = 14
+SOFT_CHIP_H = 30
+SOFT_CHIP_PAD = 10
 
 
 class TouchBrowserRackMixin:
@@ -346,8 +354,28 @@ class TouchBrowserRackMixin:
         if self.rack_expanded_card is not None:
             self._draw_rack_expanded(self.rack_expanded_card, by_engine[self.rack_expanded_card.engine])
 
+    def _draw_rack_panel(self, rect: Rect, fill_for, engine: str | None = None) -> None:
+        """A card's body, `fill_for(page)`: in the soft look a raised card (a
+        slot's card washed with its shade of the accent), else a flat fill."""
+        if self.theme.soft:
+            fill = fill_for(self.theme.bg)
+            tint = card_tint(self.theme.accent, self._slot_shade_index(engine), fill) if engine else None
+            soft_skin.draw_card(self.screen, rect, fill=fill, radius=SOFT_CARD_RADIUS, tint=tint)
+        else:
+            pygame.draw.rect(self.screen, fill_for(self.theme.bg), rect.pygame_rect, border_radius=10)
+
+    def _slot_shade_index(self, engine: str) -> int:
+        """The slot's place for its card shade: Surge 0, Sampler A 1, B 2,
+        whichever are on, so a slot keeps its shade as others come and go."""
+        order = (slots.ENGINE_SURGE, slots.ENGINE_SAMPLER, slots.ENGINE_SAMPLER_B)
+        return order.index(engine) if engine in order else 0
+
+    def _open_slot_card_tint(self, fill: tuple[int, int, int]) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+        """The Patch screen's control card wears its slot's Rack shade."""
+        return card_tint(self.theme.accent, self._slot_shade_index(self.active_engine), fill)
+
     def _draw_rack_strip(self, strip: RackStrip, slot: slots.Slot) -> None:
-        pygame.draw.rect(self.screen, strip_fill(self.theme.bg), strip.rect.pygame_rect, border_radius=10)
+        self._draw_rack_panel(strip.rect, strip_fill, strip.engine)
         x, inner_w = strip.rect.x + CARD_PAD + 2, max(1, strip.rect.w - CARD_PAD * 2 - 4)
         y = strip.rect.y + 8
         self.screen.blit(self.font_xs.render(slot.label, True, self.theme.muted), (x, y))
@@ -359,7 +387,7 @@ class TouchBrowserRackMixin:
                 self._draw_vertical_fader(channel)
 
     def _draw_rack_expanded(self, card: RackExpanded, slot: slots.Slot) -> None:
-        pygame.draw.rect(self.screen, expanded_fill(self.theme.bg), card.rect.pygame_rect, border_radius=10)
+        self._draw_rack_panel(card.rect, expanded_fill, card.engine)
         self._draw_card_header(card.label_rect, card.name_rect, slot)
         self._draw_patch_control(card.patch_rect, card.engine)
         if card.menu_rect.w > 0:
@@ -381,7 +409,8 @@ class TouchBrowserRackMixin:
         self.screen.blit(label, (label_rect.x + 2, y))
         if detail:
             line = ellipsize_text(self.font_xs, detail, max(1, name_rect.w - 2))
-            self.screen.blit(self.font_xs.render(line, True, self.theme.muted), (name_rect.x + 2, y + label.get_height() + CARD_LABEL_GAP))
+            colour = soft_tone("font_line") if self.theme.soft else self.theme.muted
+            self.screen.blit(self.font_xs.render(line, True, colour), (name_rect.x + 2, y + label.get_height() + CARD_LABEL_GAP))
         name = ellipsize_text(self.font_md, slot.title, max(1, name_rect.w - 2))
         surf = self.font_md.render(name, True, self.theme.text)
         self.screen.blit(surf, (name_rect.x + 2, name_rect.centery - surf.get_height() // 2))
@@ -391,7 +420,7 @@ class TouchBrowserRackMixin:
         each end, pointing out to expand and in to collapse. Shapes, not glyphs,
         drawn bare: no filled box (the hit target is `rect`, invisible)."""
         cx, cy, reach, wing = rect.centerx, rect.centery, 8, 6
-        color = self.theme.text
+        color = self._rack_icon_colour()
         pygame.draw.line(self.screen, color, (cx - reach, cy + reach), (cx + reach, cy - reach), 2)
         sign = -1 if collapse else 1
         for tip, direction in (((cx + reach, cy - reach), 1), ((cx - reach, cy + reach), -1)):
@@ -401,8 +430,7 @@ class TouchBrowserRackMixin:
             pygame.draw.line(self.screen, color, tip, (tip[0], tip[1] + sign * direction * wing), 2)
 
     def _draw_rack_card(self, card: RackCard, slot: slots.Slot) -> None:
-        rect = card.rect
-        pygame.draw.rect(self.screen, card_fill(self.theme.bg), rect.pygame_rect, border_radius=10)
+        self._draw_rack_panel(card.rect, card_fill, card.engine)
         ctl = slot.controllers
         self._draw_card_header(card.label_rect, card.name_rect, slot)
 
@@ -454,8 +482,17 @@ class TouchBrowserRackMixin:
         """The controller control: a MIDI plug, the controller names (or "No
         controller") and a caret, all bare on the card. Muted at rest, the
         accent colour while pressed. `rect` (the half-row) is the touch target."""
-        color = self.theme.accent if self._pressed(f"rack:ctl:{engine}") else self.theme.muted
+        pressed = self._pressed(f"rack:ctl:{engine}")
+        color = self.theme.accent if pressed else self.theme.muted
         x, cy = rect.x + 2, rect.centery
+        if self.theme.soft:
+            color = self._soft_chip_colour(pressed)
+            x = rect.x + SOFT_CHIP_PAD
+            content_w = RACK_PLUG_R * 2 + 5 + RACK_CARET_W + 6
+            label_w = self.font_sm.size(ellipsize_text(self.font_sm, text, max(1, rect.right - SOFT_CHIP_PAD - x - content_w)))[0]
+            chip_w = min(rect.w, content_w + label_w + SOFT_CHIP_PAD * 2)
+            self._draw_soft_chip(Rect(rect.x, cy - SOFT_CHIP_H // 2, chip_w, SOFT_CHIP_H), pressed)
+            rect = Rect(rect.x, rect.y, chip_w - SOFT_CHIP_PAD + 2, rect.h)  # the text stops inside the chip
         self._draw_midi_plug(x + RACK_PLUG_R, cy, color)
         x += RACK_PLUG_R * 2 + 5
         caret_w = RACK_CARET_W + 6
@@ -475,20 +512,43 @@ class TouchBrowserRackMixin:
     def _draw_patch_control(self, rect: Rect, engine: str) -> None:
         """"Patch ›" as bare text, kept at the right end of its touch target.
         Muted at rest, the accent colour while pressed."""
-        color = self.theme.accent if self._pressed(f"rack:patch:{engine}") else self.theme.muted
+        pressed = self._pressed(f"rack:patch:{engine}")
+        color = self.theme.accent if pressed else self.theme.muted
+        if self.theme.soft:
+            color = self._soft_chip_colour(pressed)
+            surf = self.font_sm.render("Patch ›", True, color)
+            chip_w = min(rect.w, surf.get_width() + SOFT_CHIP_PAD * 2)
+            chip = Rect(rect.right - chip_w, rect.centery - SOFT_CHIP_H // 2, chip_w, SOFT_CHIP_H)
+            self._draw_soft_chip(chip, pressed)
+            self.screen.blit(surf, (chip.centerx - surf.get_width() // 2, rect.centery - surf.get_height() // 2))
+            return
         surf = self.font_sm.render("Patch ›", True, color)
         self.screen.blit(surf, (rect.right - surf.get_width() - 4, rect.centery - surf.get_height() // 2))
+
+    def _soft_chip_colour(self, pressed: bool) -> tuple[int, int, int]:
+        return accent_tones(self.theme.accent).text if pressed else soft_tone("chip_text")
+
+    def _draw_soft_chip(self, rect: Rect, pressed: bool) -> None:
+        """A bottom-row chip: raised at rest, pressed in under a finger."""
+        if pressed:
+            soft_skin.draw_recessed(self.screen, rect, fill=INSTRUMENT.chip, radius=10, style=soft_skin.WELL_INSET)
+        else:
+            soft_skin.draw_raised(self.screen, rect, fill=INSTRUMENT.chip, radius=10)
 
     def _draw_unload_button(self, rect: Rect) -> None:
         """The empty-slot control: a bare X drawn as two strokes (no glyph to
         depend on a font, no ring, no filled box; Mitch, 2026-12-06). The hit
         target is `rect`, invisible."""
         cx, cy, k = rect.centerx, rect.centery, UNLOAD_X_HALF
-        pygame.draw.line(self.screen, self.theme.text, (cx - k, cy - k), (cx + k, cy + k), 2)
-        pygame.draw.line(self.screen, self.theme.text, (cx - k, cy + k), (cx + k, cy - k), 2)
+        color = self._rack_icon_colour()
+        pygame.draw.line(self.screen, color, (cx - k, cy - k), (cx + k, cy + k), 2)
+        pygame.draw.line(self.screen, color, (cx - k, cy + k), (cx + k, cy - k), 2)
+
+    def _rack_icon_colour(self) -> tuple[int, int, int]:
+        return soft_tone("icon") if self.theme.soft else self.theme.text
 
     def _draw_rack_plus(self, rect: Rect) -> None:
-        pygame.draw.rect(self.screen, card_fill(self.theme.bg), rect.pygame_rect, border_radius=10)
+        self._draw_rack_panel(rect, card_fill)
         plus = self.font_md.render("+", True, self.theme.muted)
         self.screen.blit(plus, (rect.x + (rect.w - plus.get_width()) // 2, rect.centery - plus.get_height()))
         text = PLUS_LABELS.get(self._rack_slots.add, "Add Sampler")
