@@ -148,6 +148,7 @@ class TouchBrowserVolChipMixin:
         elif kind == "motion":
             self._handle_mixer_motion(pos)
         elif kind == "up":
+            self._mixer_press_taken = False
             if self._dragging_mixer_id is not None:
                 self._persist_mixer_drag()
                 self._dragging_mixer_id = None

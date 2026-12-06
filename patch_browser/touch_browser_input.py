@@ -966,7 +966,8 @@ class TouchBrowserInputMixin:
             elif self._rack_view_up():
                 self._handle_mixer_down(event.pos)  # the Rack's own faders
         elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-            was_mixer = self._dragging_mixer_id is not None
+            was_mixer = self._dragging_mixer_id is not None or self._mixer_press_taken
+            self._mixer_press_taken = False
             if was_mixer:
                 if self._mixer_drag_moved:
                     self._mixer_last_tap_id = None

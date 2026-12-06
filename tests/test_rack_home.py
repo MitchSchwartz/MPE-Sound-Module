@@ -710,5 +710,66 @@ class RackTaps(_CardsCase):
             self.assertEqual(b.scenes_btn_rect.w, 0)
 
 
+class OneTapActsOnce(_CardsCase):
+    """A press a fader takes (a drag, the double-tap reset, or nothing on a
+    greyed-out fader) takes its release too: the tap never reaches what lies
+    under the fader as well, on either input path or any view."""
+
+    PATHS = ("pygame", "evdev")
+
+    def strip_fader(self, b, engine="surge"):
+        return [c for c in b.rack_channels if c.engine == engine][0]
+
+    def test_the_reset_double_tap_on_a_strip_fader_does_not_open_that_slot(self):
+        for path in self.PATHS:
+            with self.subTest(path=path):
+                b = self.rack(3)
+                b._expand_slot("sampler")
+                ch = self.strip_fader(b)
+                _RackCase.tap(self, path, b, center(ch.track_rect))  # sets the level
+                self.assertEqual(b.rack_expanded, "sampler")
+                _RackCase.tap(self, path, b, center(ch.track_rect))  # the reset
+                self.assertEqual(b.rack_expanded, "sampler", "the reset gesture opened Surge")
+
+    def test_a_tap_on_a_greyed_out_strip_fader_does_not_open_that_slot(self):
+        for path in self.PATHS:
+            with self.subTest(path=path):
+                b = self.rack(3)
+                b._expand_slot("sampler")
+                ch = self.strip_fader(b)
+                ch.enabled = False
+                _RackCase.tap(self, path, b, center(ch.track_rect))
+                self.assertEqual(b.rack_expanded, "sampler", "a dead fader's tap opened Surge")
+
+    def views(self):
+        """(name, browser) for each view with live faders."""
+        b = self.rack(3)
+        yield "cards", b
+        b = self.rack(3)
+        b._expand_slot("sampler")
+        yield "open card", b
+        b = self.rack(3)
+        b._open_patch_screen("surge")
+        b.left_nav_mode = next(m for m in type(b.left_nav_mode) if m.name != "ALL_PATCHES")
+        yield "patch screen", b
+
+    def test_no_fader_press_on_any_view_also_lands_as_a_tap(self):
+        for path in self.PATHS:
+            for disabled in (False, True):
+                for name, b in self.views():
+                    channels = b._live_mixer_channels()
+                    self.assertTrue(channels, name)
+                    ch = channels[0]
+                    ch.enabled = not disabled
+                    with self.subTest(path=path, view=name, disabled=disabled), \
+                            mock.patch.object(b, "_handle_browser_tap") as tap:
+                        _RackCase.tap(self, path, b, center(ch.track_rect))
+                        _RackCase.tap(self, path, b, center(ch.track_rect))  # a reset when enabled
+                        tap.assert_not_called()
+                        # and a plain tap afterwards still lands: nothing left stuck
+                        _RackCase.tap(self, path, b, (b.width - 2, b.height - 2))
+                        tap.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

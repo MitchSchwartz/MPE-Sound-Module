@@ -243,6 +243,9 @@ class TouchPatchBrowser(
         self._pending_calibrate_mode: CalibrateMode = CalibrateMode.MISSING_ONLY
         self._slider_dragging = False
         self._dragging_mixer_id: tuple[str | None, str] | None = None
+        #: The press now down landed on a fader (see _handle_mixer_down);
+        #: its release must not also act as a tap on what lies under it.
+        self._mixer_press_taken = False
         self._mixer_levels: dict[str, float] = {}
         self._mixer_last_tap_id: tuple[str | None, str] | None = None
         self._mixer_last_tap_time = 0.0

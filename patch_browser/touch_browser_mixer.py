@@ -171,6 +171,9 @@ class TouchBrowserMixerMixin:
         channel = self._mixer_channel_at(pos)
         if channel is None:
             return False
+        # From here the press is the fader's, whatever it does (drag, reset or
+        # nothing on a greyed-out one), and so is its release: one tap acts once.
+        self._mixer_press_taken = True
         if not self._mixer_channel_enabled(channel):
             # Greyed out: the touch is taken (nothing under it reacts) and
             # does nothing, double-tap reset included.
