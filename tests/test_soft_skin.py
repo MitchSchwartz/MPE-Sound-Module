@@ -267,6 +267,17 @@ class AccentTones(unittest.TestCase):
         self.assertGreater(purple[0][2], purple[0][0])  # slot 1 leans blue
         self.assertGreater(purple[2][0], purple[1][0])  # slot 3 leans pink
 
+    def test_an_accent_with_no_hue_still_gives_three_shades_apart(self):
+        # White, greys and black have no hue to turn, so the trio steps lightness.
+        for accent in ((255, 255, 255), (240, 240, 240), (128, 128, 128), (10, 10, 12), (0, 0, 0),
+                       (200, 190, 180)):
+            shades = [ui_theme.slot_accent(accent, i) for i in range(3)]
+            self.assertEqual(shades[1], accent)
+            light = [ui_theme._rgb_to_oklch(c)[0] for c in shades]
+            gaps = [abs(light[i] - light[j]) for i, j in ((0, 1), (1, 2), (0, 2))]
+            self.assertGreater(min(gaps), 0.1, (accent, shades))
+            self.assertLess(light[0], light[2], accent)  # slot 1 is the darker outer slot
+
     def test_slot_shades_keep_their_colour_and_wide_spreads_further(self):
         accent = ui_theme.DEFAULT_ACCENT_RGB
         _l0, chroma0, _h0 = ui_theme._rgb_to_oklch(accent)

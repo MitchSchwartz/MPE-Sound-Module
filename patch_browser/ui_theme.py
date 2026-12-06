@@ -229,6 +229,15 @@ SLOT_ACCENT_SPREAD = "trio"
 #: slot 3 toward pink), at the same OKLCH lightness and
 #: chroma, so the three read as neighbours of one colour.
 SLOT_ACCENT_TRIO_DEG = 25.0
+#: Below this OKLCH chroma an accent has no usable hue (white, greys, black),
+#: so turning it round the wheel changes nothing and the three slots would
+#: match. Those step lightness instead: slot 1 darker, slot 3 lighter, by
+#: SLOT_ACCENT_GREY_STEP (both darker under white, both lighter over black).
+SLOT_ACCENT_MIN_CHROMA = 0.04
+SLOT_ACCENT_GREY_STEP = 0.12
+#: The darkest grey an outer slot takes (OKLCH lightness): darker reads as
+#: black on the panel.
+SLOT_ACCENT_GREY_FLOOR = 0.3
 
 
 def _srgb_to_linear(c: float) -> float:
@@ -282,10 +291,25 @@ def _oklch_to_rgb(big_l: float, chroma: float, hue: float) -> RGB:
     return tuple(max(0, min(255, round(_linear_to_srgb(max(0.0, min(1.0, c))) * 255))) for c in lin)  # type: ignore[return-value]
 
 
+def _grey_trio_lightness(big_l: float, index: int) -> float:
+    """Slot `index`'s OKLCH lightness (0 or 2) for an accent with no usable
+    hue: one step either side of the accent's. Where the scale runs out both
+    go the same way, slot 1 always the darker: two greys under white, two
+    visible greys over black."""
+    step = SLOT_ACCENT_GREY_STEP
+    if big_l + step > 1.0:
+        return big_l - step * (2 if index == 0 else 1)
+    if big_l - step < SLOT_ACCENT_GREY_FLOOR:
+        darker = max(big_l + step, SLOT_ACCENT_GREY_FLOOR)
+        return darker if index == 0 else darker + step
+    return big_l + step * (index - 1)
+
+
 @lru_cache(maxsize=32)
 def slot_accent(accent: RGB, index: int, spread: str | None = None) -> RGB:
     """Slot `index`'s accent (0..2). "trio" (the default): the middle slot is
-    the accent and the outer two one hue step either side; the lightness
+    the accent and the outer two one hue step either side (a lightness step
+    either side for an accent with no usable hue); the lightness
     spreads: slot 0 the accent, each later slot a step lighter in OKLCH. A
     function of the index alone, so a slot keeps its shade in 1-, 2- and
     3-slot layouts, for any accent colour."""
@@ -295,6 +319,8 @@ def slot_accent(accent: RGB, index: int, spread: str | None = None) -> RGB:
         if index == 1:
             return accent  # type: ignore[return-value]
         big_l, chroma, hue = _rgb_to_oklch(accent)
+        if chroma < SLOT_ACCENT_MIN_CHROMA:
+            return _oklch_to_rgb(_grey_trio_lightness(big_l, index), chroma, hue)
         return _oklch_to_rgb(big_l, chroma, (hue + SLOT_ACCENT_TRIO_DEG * (index - 1)) % 360)
     if index == 0:
         return accent  # type: ignore[return-value]
