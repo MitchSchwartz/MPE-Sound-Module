@@ -43,6 +43,15 @@ def _norm(value):
     return type(value).__name__
 
 
+def _dump(frames: dict) -> str:
+    """One draw call per line, so a diff of the golden reads call by call."""
+    parts = []
+    for name, calls in frames.items():
+        body = ",\n".join("  " + json.dumps(call, ensure_ascii=False) for call in calls)
+        parts.append(f"{json.dumps(name)}: [\n{body}\n]")
+    return "{\n" + ",\n".join(parts) + "\n}\n"
+
+
 class _Recorder:
     def __init__(self, case, b):
         self.log: list = []
@@ -106,7 +115,7 @@ class FlatIsUnchanged(_FadersCase):
     def test_flat_frames_draw_exactly_what_the_golden_recorded(self):
         frames = json.loads(json.dumps(self.frames()))  # tuples as lists, as stored
         if os.environ.get("FLAT_GOLDEN_WRITE") == "1":
-            GOLDEN.write_text(json.dumps(frames, indent=0, ensure_ascii=False) + "\n")
+            GOLDEN.write_text(_dump(frames))
             self.skipTest(f"wrote {GOLDEN}")
         golden = json.loads(GOLDEN.read_text())
         self.assertEqual(sorted(frames), sorted(golden))
