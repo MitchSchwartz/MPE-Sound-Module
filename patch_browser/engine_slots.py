@@ -910,6 +910,46 @@ def empty_slot(slot: str = SLOT_B, marker: Path | None = None) -> tuple[bool, st
     return True, None
 
 
+def held_differs(marker: Path | None = None) -> bool:
+    """The fonts the engine holds (the ready marker) are not what the two
+    choices want, each file once. No marker counts as different: what the
+    engine holds is not known."""
+    loaded = marker_offsets(marker)
+    if loaded is None:
+        return True
+    wanted = _wanted_fonts()
+    if any(_loaded_key(path, loaded) is None for path in wanted):
+        return True
+    return any(not any(_same_font(key, w) for w in wanted) for key in loaded)
+
+
+def apply_choices(a: Choice | None, b: Choice | None, *, sampler_off: bool,
+                  marker: Path | None = None) -> tuple[bool, str | None]:
+    """Write both Sampler slots' choices in one go (a Rack scene), A then B: a
+    slot given None is emptied (A's file says `A_EMPTY`, B's is removed). Then
+    one `_change_fonts()`, only when the engine runs and the fonts it holds
+    differ from what the choices want: a scene that changes only presets on
+    loaded fonts is program changes the router sends, with no swap. Returns
+    (fonts_changed, error); with the Sampler off nothing is requested."""
+    try:
+        for slot, choice in ((SLOT_A, a), (SLOT_B, b)):
+            if choice is not None:
+                preset = None if choice.bank is None or choice.program is None else Preset(
+                    choice.bank, choice.program, "")
+                set_choice(Path(choice.font), preset=preset, slot=slot)
+            elif slot == SLOT_A:
+                _write_choice_text(f"{A_EMPTY}\n", SLOT_A)
+            else:
+                choice_file(slot).unlink(missing_ok=True)
+    except OSError:
+        return False, "Could not save the SoundFont choice"
+    if sampler_off or not held_differs(marker):
+        return False, None
+    if not _change_fonts():
+        return False, "Could not restart the sampler"
+    return True, None
+
+
 def _write_choice_text(text: str, slot: str) -> None:
     """Replace a slot's choice file with `text`, atomically."""
     target = choice_file(slot)

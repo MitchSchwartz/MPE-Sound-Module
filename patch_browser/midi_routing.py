@@ -176,6 +176,34 @@ def set_route(
     atomic_write_json(target_path, payload)
 
 
+def set_routes(
+    routes: Mapping[str, object], multi: Mapping[str, bool] | None = None, path: Path | None = None,
+) -> None:
+    """Save several devices' routes and Layer flags in one atomic write (a Rack
+    scene). Each device in `routes` or `multi` takes the given targets and its
+    flag (`multi[key]` true, else single mode); every other device keeps its
+    route and flag. Stored as `set_route` stores them (`_stored`), so Sampler A
+    alone is still written as "sampler"."""
+    multi = multi or {}
+    target_path = path or ROUTING_FILE
+    stored: dict[str, str | list[str]] = {k: _stored(v) for k, v in load_routes(target_path).items()}
+    for key, value in routes.items():
+        targets = normalize_targets(value)
+        if targets is None:
+            raise ValueError(f"unknown MIDI route target {value!r}")
+        stored[key] = _stored(targets)
+    flags = load_multi(target_path)
+    for key in set(routes) | set(multi):
+        if multi.get(key) is True:
+            flags[key] = True
+        else:
+            flags.pop(key, None)
+    payload: dict[str, object] = {"routes": stored}
+    if flags:
+        payload["multi"] = flags
+    atomic_write_json(target_path, payload)
+
+
 # --- what is connected --------------------------------------------------------
 
 @dataclass(frozen=True)
