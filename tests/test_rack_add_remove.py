@@ -201,26 +201,23 @@ class SlotMenu(_AddRemove):
             self.assertLessEqual(r.right, cards[engine].expand_rect.x, "left of the expand button")
             self.assertLessEqual(cards[engine].label_rect.right, r.x, "the small text stops short of it")
 
-    def test_the_button_is_drawn_as_an_x_in_a_circle_outline_not_a_minus(self):
+    def test_the_button_is_a_bare_x_no_circle(self):
+        # Mitch, 2026-12-06: the X without its circle.
         import pygame
 
         b = self.rack(3)
         r = b.rack_cards["sampler"].menu_rect
         with mock.patch.object(pygame.draw, "line") as line, mock.patch.object(pygame.draw, "circle") as circle:
             b._draw_unload_button(r)
-        (_surf, _color, center_xy, radius), _kw = circle.call_args[0][:4], {}
-        width = circle.call_args[0][4] if len(circle.call_args[0]) > 4 else circle.call_args[1].get("width", 0)
-        self.assertEqual(center_xy, (r.centerx, r.centery))
-        self.assertGreaterEqual(width, 1, "an outline, not a disc")
-        self.assertLess(radius * 2, min(r.w, r.h), "the ring sits inside the hit target")
+        circle.assert_not_called()
         self.assertEqual(line.call_count, 2, "two strokes make the X")
         slopes = set()
         for call in line.call_args_list:
             (_surf, _color, start, end, line_w), _kw = call
             dx, dy = end[0] - start[0], end[1] - start[1]
             self.assertEqual(abs(dx), abs(dy), "diagonal")
-            self.assertGreaterEqual(abs(dx), 8)
-            self.assertLess(abs(dx), radius * 2, "the X is inside the ring")
+            self.assertGreaterEqual(abs(dx), 12, "large enough to read without its ring")
+            self.assertLess(abs(dx), min(r.w, r.h), "inside the hit target")
             self.assertEqual(((start[0] + end[0]) / 2, (start[1] + end[1]) / 2), (r.centerx, r.centery))
             self.assertGreaterEqual(line_w, 2)
             slopes.add(dx * dy > 0)

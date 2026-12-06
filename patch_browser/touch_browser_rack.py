@@ -44,7 +44,7 @@ from patch_browser.ui_text import ellipsize_text
 PLUS_LABELS = {slots.ADD_SAMPLER_ON: "Add Sampler", slots.ADD_SAMPLER_A: "Add A", slots.ADD_SAMPLER_B: "Add B"}
 
 #: The radius of the ring around the empty-slot minus.
-UNLOAD_RING_R = 13
+UNLOAD_X_HALF = 7  # half the X's width: 14 px, the size of the expand icon beside it
 #: The controller control's MIDI plug (ring radius) and caret width.
 RACK_PLUG_R = 7
 RACK_CARET_W = 8
@@ -473,11 +473,10 @@ class TouchBrowserRackMixin:
         self.screen.blit(surf, (rect.right - surf.get_width() - 4, rect.centery - surf.get_height() // 2))
 
     def _draw_unload_button(self, rect: Rect) -> None:
-        """The empty-slot control: an X inside a circle outline, both drawn as
-        shapes (no glyph to depend on a font), bare: no filled box. The hit
+        """The empty-slot control: a bare X drawn as two strokes (no glyph to
+        depend on a font, no ring, no filled box; Mitch, 2026-12-06). The hit
         target is `rect`, invisible."""
-        cx, cy, k = rect.centerx, rect.centery, 5
-        pygame.draw.circle(self.screen, self.theme.text, (cx, cy), UNLOAD_RING_R, 2)
+        cx, cy, k = rect.centerx, rect.centery, UNLOAD_X_HALF
         pygame.draw.line(self.screen, self.theme.text, (cx - k, cy - k), (cx + k, cy + k), 2)
         pygame.draw.line(self.screen, self.theme.text, (cx - k, cy + k), (cx + k, cy - k), 2)
 
