@@ -210,13 +210,14 @@ class TouchBrowserFxEffectModalMixin:
                 return channel
         return None
 
-    def _effect_label_rect(self) -> Rect:
+    def _effect_label_rect(self, channel=None) -> Rect:
         """The Effect fader's label, the picker's tap target. Empty when no fader.
+        `channel` is a Rack card's FX fader; none means the Patch pane's.
 
         The strip under the track (value and name lines), the column's width,
         widened to the right when the caret reaches past the column.
         """
-        channel = self._effect_channel()
+        channel = channel or self._effect_channel()
         if channel is None:
             return Rect(0, 0, 0, 0)
         column, track = channel.column_rect, channel.track_rect
@@ -234,10 +235,11 @@ class TouchBrowserFxEffectModalMixin:
         return Rect(x, mid_y - EFFECT_CARET_H // 2, EFFECT_CARET_W, EFFECT_CARET_H)
 
     def _draw_effect_caret(self, channel, color) -> None:
-        """The up caret after the Effect fader's label, in the label's colour.
+        """The up caret after the Effect fader's label, in the label's colour:
+        on the Patch pane's and on a Rack card's (both open the picker).
         Every other fader draws nothing here."""
-        if channel.channel_id != EFFECT_CHANNEL_ID or not self._is_pane_channel(channel):
-            return  # (a Rack fader's FX label is no button, so it has no caret)
+        if channel.channel_id != EFFECT_CHANNEL_ID:
+            return
         caret = self._effect_caret_rect(channel)
         pygame.draw.polygon(
             self.screen,
@@ -251,6 +253,43 @@ class TouchBrowserFxEffectModalMixin:
             return False
         rect = self._effect_label_rect()
         return rect.w > 0 and rect.h > 0 and rect.contains(*pos)
+
+    def _rack_effect_label_at(self, pos: tuple[int, int]) -> str | None:
+        """The slot whose collapsed card has its FX label under `pos`, if any.
+        A card's FX fader exists only where that slot's effect host does."""
+        for channel in getattr(self, "rack_channels", ()):
+            if channel.channel_id != EFFECT_CHANNEL_ID or channel.engine is None:
+                continue
+            rect = self._effect_label_rect(channel)
+            if rect.w > 0 and rect.h > 0 and rect.contains(*pos):
+                return channel.engine
+        return None
+
+    def _rack_effect_label_pointer_down(self, pos: tuple[int, int]) -> bool:
+        """A press on a collapsed card's FX label: remember the slot; the release
+        decides (it must not start a drag, which would set that slot's depth)."""
+        engine = self._rack_effect_label_at(pos)
+        self._effect_label_down_pos = pos if engine else None
+        self._rack_effect_label_engine = engine
+        return engine is not None
+
+    def _rack_effect_label_tapped(self, pos: tuple[int, int]) -> str | None:
+        """The slot whose card FX label this release tapped (it began there and
+        stayed there), else None."""
+        start = getattr(self, "_effect_label_down_pos", None)
+        engine = getattr(self, "_rack_effect_label_engine", None)
+        self._effect_label_down_pos = None
+        self._rack_effect_label_engine = None
+        if start is None or engine is None or self._rack_effect_label_at(pos) != engine:
+            return None
+        return engine if self._pointer_move_distance(start, pos) <= TAP_MOVE_THRESHOLD_PX else None
+
+    def _open_rack_fx_picker(self, engine: str) -> None:
+        """The effect picker for a collapsed card's slot: that slot becomes the
+        active one (the Rack stays up), so the picker, which acts on the active
+        slot, changes that slot's chain alone. Closing returns to the Rack."""
+        self._set_active_engine(engine)
+        self._open_fx_effect_modal()
 
     def _effect_label_pointer_down(self, pos: tuple[int, int]) -> bool:
         """A press on the label: remember it; the release decides. True if taken."""

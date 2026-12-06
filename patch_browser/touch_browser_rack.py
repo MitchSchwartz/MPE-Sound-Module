@@ -210,6 +210,10 @@ class TouchBrowserRackMixin:
         if self.rack_plus_rect.w > 0 and self.rack_plus_rect.contains(*pos):
             self._rack_plus_tap()
             return True
+        tapped_fx = self._rack_effect_label_tapped(pos)
+        if tapped_fx is not None:
+            self._open_rack_fx_picker(tapped_fx)
+            return True
         for engine, card in self.rack_cards.items():
             if card.menu_rect.w > 0 and card.menu_rect.contains(*pos):
                 self._open_slot_menu(engine)

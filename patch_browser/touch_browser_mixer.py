@@ -159,9 +159,11 @@ class TouchBrowserMixerMixin:
     def _handle_mixer_down(self, pos: tuple[int, int]) -> bool:
         if self._rack_view_up() and not self._vol_popover_up():
             self._rack_press_down(pos)  # the bottom row's pressed highlight
+        if self._rack_view_up() and not self._vol_popover_up() and self._rack_effect_label_pointer_down(pos):
+            return False  # a collapsed card's FX label: the release opens the picker
         # The Effect fader's label opens the effect picker on release; it must
         # not start a drag, which would set the depth from below the track (0).
-        # (Not on the Rack's cards: their FX label is no button, and the Patch
+        # (The Rack's cards have their own, above; the Patch
         # screen's hidden one must not take a touch there. The open card's is.)
         if not (self._rack_view_up() and self.rack_expanded_card is None or self._vol_popover_up()) \
                 and self._effect_label_pointer_down(pos):

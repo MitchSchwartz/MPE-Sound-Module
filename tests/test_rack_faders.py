@@ -357,10 +357,67 @@ class EveryControlOnEverySlot(_FadersCase):
         b = self.rack()
         label = b._effect_label_rect()
         self.assertGreater(label.w, 0, "the Patch screen's own fader pane is laid out, hidden")
+        # The hidden pane sits where a card's own FX label may be: a press there
+        # is that card's (it opens that slot's picker), never the pane's.
+        card_label = b._rack_effect_label_at(center(label))
         with mock.patch.object(b, "_open_fx_effect_modal", create=True) as modal:
             self.touch("pygame", b, center(label))
-        modal.assert_not_called()
-        self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
+        self.assertEqual(modal.called, card_label is not None)
+        if card_label is not None:
+            self.assertEqual(b.active_engine, card_label)
+        else:
+            self.assertEqual((b.screen_state, b.home_view), (Screen.BROWSER, "rack"))
+
+    def test_the_fx_label_on_a_collapsed_card_opens_the_picker_for_that_slot_alone(self):
+        for path in ("pygame", "evdev"):
+            for engine in ENGINES:
+                b = self.rack()
+                b._set_active_engine("surge")
+                self.assertIsNone(b.rack_expanded_card)
+                effect = self.channel(b, engine, "effect")
+                depth = self.depths(b)
+                label = b._effect_label_rect(effect)
+                self.assertGreater(label.w, 0)
+                self.assertTrue(effect.column_rect.contains(*center(label)), "the label is inside the card's FX column")
+                with self.subTest(path=path, engine=engine):
+                    self.touch(path, b, center(label))
+                    self.assertEqual(b.screen_state, Screen.FX_EFFECT_MODAL)
+                    self.assertEqual(b.active_engine, engine, "that card's slot is the one the picker acts on")
+                    self.assertIs(b.fx_model, b.providers[engine].fx)
+                    self.assertEqual(self.depths(b), depth, "the press set no depth")
+                    effect_id = b.fx_model.effect_ids[0]
+                    on = {e: self.fx(b, e).is_on(effect_id) for e in ENGINES}
+                    b._toggle_fx_effect(effect_id)
+                    now = {e: self.fx(b, e).is_on(effect_id) for e in ENGINES}
+                    self.assertNotEqual(now[engine], on[engine], "the tapped card's chain changed")
+                    for other in self.others(engine):
+                        if self.fx(b, other).effect_ids == self.fx(b, engine).effect_ids:
+                            self.assertEqual(now[other], on[other], f"{other} untouched")
+                    b._close_fx_effect_modal()
+                    self.assertEqual((b.screen_state, b.home_view, b.rack_expanded), (Screen.BROWSER, "rack", None))
+
+    def test_a_drag_that_starts_on_a_cards_fx_label_does_not_open_the_picker(self):
+        b = self.rack()
+        effect = self.channel(b, "sampler_b", "effect")
+        label = center(b._effect_label_rect(effect))
+        self.touch("pygame", b, label, end=(label[0], label[1] - 60))
+        self.assertEqual(b.screen_state, Screen.BROWSER)
+
+    def test_a_collapsed_cards_fx_label_has_the_caret_that_marks_it_tappable(self):
+        import pygame
+
+        b = self.rack()
+        carets = []
+        with mock.patch.object(pygame.draw, "polygon", side_effect=lambda *a, **k: carets.append(a[2])):
+            b._draw_rack()
+        for engine in ENGINES:
+            rect = b._effect_caret_rect(self.channel(b, engine, "effect"))
+            card = b.rack_cards[engine].rect
+            self.assertTrue(card.x <= rect.x and rect.right <= card.right, f"{engine}'s caret is inside its card")
+            self.assertTrue(
+                any(rect.x <= min(x for x, _y in tri) and max(x for x, _y in tri) <= rect.right for tri in carets),
+                f"{engine}'s FX label draws its caret",
+            )
 
     def test_the_patch_screens_faders_are_not_live_on_the_rack_and_back_again(self):
         b = self.rack()
