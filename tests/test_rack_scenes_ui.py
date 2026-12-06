@@ -189,6 +189,74 @@ class List(_UiCase):
         self.assertIn((str(self.other), False), warmed)
 
 
+class PressRules(_UiCase):
+    def fling(self, b):
+        for i in range(12):
+            self.add(b, rs.RackScene(f"s{i + 1}", f"Scene {i}", self.scene().state, used=i))
+        start = self.tile(b, 4)
+        self.tap(b, start, end=(start[0], start[1] - 120))
+        b._scenes_scroll._momentum_active = True  # still coasting
+        b._scenes_scroll._velocity = -1500.0
+        b._scenes_scroll.tick(0.016)
+
+    def test_a_tap_that_stops_a_fling_only_stops_the_scroll(self):
+        for path in ("pygame", "evdev"):
+            b = self.opened()
+            self.fling(b)
+            with self.subTest(path=path), mock.patch.object(b, "_apply_scene", return_value=True) as apply:
+                self.tap(b, self.tile(b, 5), path=path)
+                apply.assert_not_called()
+                self.assertFalse(b._scenes_scroll.is_interacting(), "the fling stopped")
+                self.assertEqual(b.screen_state, Screen.SCENES)
+                self.tap(b, self.tile(b, 5), path=path)  # the next tap, on a still list, loads
+                apply.assert_called_once()
+
+    def test_a_hold_that_stops_a_fling_opens_no_menu(self):
+        b = self.opened()
+        self.fling(b)
+        b._scenes_pointer("down", self.tile(b, 5))
+        b._scenes_press["started"] -= 1.0
+        with mock.patch.object(b, "_open_context_menu") as menu:
+            b._tick_scenes_screen(0.016)
+        menu.assert_not_called()
+
+    def test_a_hold_names_the_scene_pressed_even_when_save_over_appears_meanwhile(self):
+        b = self.browser()
+        state = self.scene().state
+        self.add(b, rs.RackScene("s1", "Loaded", state, used=2))
+        b.scene_store.current = "s1"
+        self.add(b, rs.RackScene("s2", "Other", state, used=1))
+        b._handle_browser_tap(center(b.scenes_btn_rect))
+        b.scene_modified = False
+        index = next(i for i, (k, sc) in enumerate(b._scene_tiles()) if sc is not None and sc.id == "s1")
+        b._scenes_pointer("down", self.tile(b, index))
+        b.scene_modified = True  # a stamp moved during the hold: "Save over" is listed first now
+        b._scenes_press["started"] -= 1.0
+        with mock.patch.object(b, "_open_context_menu") as menu:
+            b._tick_scenes_screen(0.016)
+        menu.assert_called_once()  # not lost on the "Save over" tile that took its index
+        self.assertEqual(menu.call_args.args[0].category, "s1", "the menu opened for the neighbour")
+
+    def test_a_tap_whose_tile_moved_under_the_finger_presses_nothing(self):
+        b = self.browser()
+        state = self.scene().state
+        self.add(b, rs.RackScene("s1", "Loaded", state, used=2))
+        b.scene_store.current = "s1"
+        self.add(b, rs.RackScene("s2", "Other", state, used=1))
+        b._handle_browser_tap(center(b.scenes_btn_rect))
+        b.scene_modified = False
+        pos = self.tile(b, 1)  # "Loaded", after the save tile
+        b._scenes_pointer("down", pos)
+        b.scene_modified = True  # "Save over" is first: "Loaded" moved one tile on
+        with mock.patch.object(b, "_apply_scene") as apply, \
+                mock.patch.object(b, "_save_current_as_scene") as save, \
+                mock.patch.object(b, "_overwrite_scene") as overwrite:
+            b._scenes_pointer("up", pos)
+        apply.assert_not_called()
+        save.assert_not_called()
+        overwrite.assert_not_called()
+
+
 class SaveWarning(_UiCase):
     def test_a_scene_close_to_the_memory_limit_saves_with_a_warning(self):
         b = self.opened()

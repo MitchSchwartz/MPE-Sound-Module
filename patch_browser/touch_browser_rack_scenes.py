@@ -92,7 +92,9 @@ class TouchBrowserRackScenesMixin:
         #: when its stamp moved.
         self._scene_routes_cache: tuple | None = None
         self._scenes_scroll = ContentScrollArea(Rect(0, 0, 0, 0))
-        #: A finger down on the Scenes screen: where, on which tile (or ✓), when.
+        #: A finger down on the Scenes screen: where, on which tile (by its key,
+        #: `_scene_tile_key`, never its index: the list can shift mid-press) or
+        #: "done" (✓), when.
         self._scenes_press: dict | None = None
         #: The rename prompt: the scene it renames and the text typed so far.
         self._scene_name_target: str | None = None
@@ -396,23 +398,47 @@ class TouchBrowserRackScenesMixin:
         self.home_view = VIEW_RACK
         self._layout()
 
-    def _scene_tile_at(self, pos: tuple[int, int]) -> int | None:
+    @staticmethod
+    def _scene_tile_key(kind: str, scene: rs.RackScene | None) -> str:
+        """A tile's identity: its kind for the two action tiles, `scene:<id>`
+        for a scene. A press holds this, so a tile that moves under the finger
+        (the "Save over" tile appearing, a reorder) is not mistaken for another."""
+        return f"{TILE_SCENE}:{scene.id}" if kind == TILE_SCENE and scene is not None else kind
+
+    def _scene_tile_by_key(self, key: object) -> tuple[str, rs.RackScene | None] | None:
+        """The tile a press's key names, as it is listed now, or None."""
+        if not isinstance(key, str):
+            return None
+        for kind, scene in self._scene_tiles():
+            if self._scene_tile_key(kind, scene) == key:
+                return kind, scene
+        return None
+
+    def _scene_tile_at(self, pos: tuple[int, int]) -> str | None:
+        """The key of the tile under `pos`, or None."""
         viewport = self._scenes_viewport()
         if not viewport.contains(*pos):
             return None
         scroll = self._scenes_scroll.scroll_pixels
-        for index in range(len(self._scene_tiles())):
+        for index, (kind, scene) in enumerate(self._scene_tiles()):
             if scene_tile_rect(index, viewport, scroll).contains(*pos):
-                return index
+                return self._scene_tile_key(kind, scene)
         return None
 
     def _scenes_pointer(self, kind: str, pos: tuple[int, int]) -> None:
         """One press logic for both input paths: a tap acts on finger-up over
-        the tile it went down on; a drag scrolls the list."""
+        the tile it went down on; a drag scrolls the list. A finger that lands
+        while the list still coasts only stops it: no tap, no hold."""
         if kind == "down":
-            target: str | int | None = "done" if scenes_done_rect(self.width).contains(*pos) else self._scene_tile_at(pos)
+            target: str | None
+            if scenes_done_rect(self.width).contains(*pos):
+                target = "done"
+            elif self._scenes_scroll.is_interacting():
+                target = None  # this press stops the fling, and does nothing else
+            else:
+                target = self._scene_tile_at(pos)
             self._scenes_press = {"target": target, "origin": pos, "started": time.time(), "fired": False}
-            if isinstance(target, int) or target is None:
+            if target != "done":
                 self._scenes_scroll.viewport = self._scenes_viewport()
                 self._scenes_scroll.content_height = scenes_content_height(len(self._scene_tiles()))
                 self._scenes_scroll.pointer_down(pos)
@@ -434,7 +460,7 @@ class TouchBrowserRackScenesMixin:
             if scenes_done_rect(self.width).contains(*pos):
                 self._close_scenes_screen()
             return
-        if isinstance(target, int) and self._scene_tile_at(pos) == target:
+        if target is not None and self._scene_tile_at(pos) == target:
             self._scene_tile_tap(target)
 
     def _tick_scenes_screen(self, dt: float) -> bool:
@@ -443,7 +469,7 @@ class TouchBrowserRackScenesMixin:
         if self.screen_state != Screen.SCENES:
             return False
         press = self._scenes_press
-        if press is not None and not press["fired"] and isinstance(press["target"], int):
+        if press is not None and not press["fired"] and press["target"] not in (None, "done"):
             if time.time() - press["started"] >= LONG_PRESS_S:
                 self._scene_long_press(press)
                 return True
@@ -452,14 +478,13 @@ class TouchBrowserRackScenesMixin:
     def _scene_long_press(self, press: dict) -> None:
         """A scene tile held: the shared context menu with its three rows,
         closing back to the Scenes screen. The hold's own lift presses nothing."""
-        tiles = self._scene_tiles()
-        index = press["target"]
-        if not 0 <= index < len(tiles) or tiles[index][0] != TILE_SCENE:
-            return  # the action tiles have no menu
+        tile = self._scene_tile_by_key(press["target"])
+        if tile is None or tile[0] != TILE_SCENE or tile[1] is None:
+            return  # the action tiles have no menu (nor a tile no longer listed)
         press["fired"] = True
         self._scenes_press = None  # the lift goes to the menu, which ignores it
         self._scenes_scroll.pointer_up(press["origin"])
-        scene = tiles[index][1]
+        scene = tile[1]
         self._open_context_menu(ContextTarget(kind="scene", category=scene.id, folder_name=scene.name),
                                 return_screen=Screen.SCENES)
         self._ignore_release_of_long_press()
@@ -559,11 +584,11 @@ class TouchBrowserRackScenesMixin:
         elif key:
             self._scene_name_text += key
 
-    def _scene_tile_tap(self, index: int) -> None:
-        tiles = self._scene_tiles()
-        if not 0 <= index < len(tiles):
+    def _scene_tile_tap(self, key: str) -> None:
+        tile = self._scene_tile_by_key(key)
+        if tile is None:
             return
-        kind, scene = tiles[index]
+        kind, scene = tile
         if kind == TILE_SAVE_NEW:
             self._save_current_as_scene()
         elif kind == TILE_SAVE_OVER and scene is not None:
@@ -776,12 +801,12 @@ class TouchBrowserRackScenesMixin:
         scroll = self._scenes_scroll.scroll_pixels
         clip = self.screen.get_clip()
         self.screen.set_clip(viewport.pygame_rect)
-        pressed_index = press["target"] if press is not None and isinstance(press["target"], int) else None
+        pressed = press["target"] if press is not None else None
         for index, (kind, scene) in enumerate(tiles):
             rect = scene_tile_rect(index, viewport, scroll)
             if rect.bottom < viewport.y or rect.y > viewport.bottom:
                 continue  # only the visible rows are drawn
-            self._draw_scene_tile(rect, kind, scene, index == pressed_index)
+            self._draw_scene_tile(rect, kind, scene, self._scene_tile_key(kind, scene) == pressed)
         if not self.scene_store.scenes:
             first = scene_tile_rect(len(tiles), viewport, scroll)
             hint = self.font_sm.render(EMPTY_HINT, True, theme.muted)
