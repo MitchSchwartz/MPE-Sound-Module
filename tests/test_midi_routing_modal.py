@@ -196,7 +196,7 @@ class ModalTaps(ModalCase):
 
 
 class ModalSlots(ModalCase):
-    """One segment per slot (Surge, Smp A, Smp B), a mode toggle per row."""
+    """One segment per slot (Surge, Smp A, Smp B), a Layer switch at the end of each row."""
 
     def setUp(self):
         super().setUp()
@@ -208,8 +208,21 @@ class ModalSlots(ModalCase):
     def targets(self, browser, key):
         return sorted(t for k, t, _r in browser._midi_routing_segment_rects if k == key)
 
-    def mode_rect(self, browser, key):
-        return next(r for k, r in browser._midi_routing_mode_rects if k == key)
+    def layer_rect(self, browser, key):
+        return next(r for k, r in browser._midi_routing_layer_rects if k == key)
+
+    def touch(self, path, browser, pos):
+        """A real down/up through the event handler, not the modal methods."""
+        import pygame
+
+        if path == "pygame":
+            browser._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": pos, "button": 1}))
+            browser._handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, {"pos": pos, "button": 1}))
+            return
+        browser._evdev_touch_queue.put(("down", pos))
+        browser._drain_evdev_touch_queue()
+        browser._evdev_touch_queue.put(("up", pos))
+        browser._drain_evdev_touch_queue()
 
     def test_each_row_has_surge_smp_a_and_smp_b_when_b_has_a_preset(self):
         self.fill_b()
@@ -226,7 +239,8 @@ class ModalSlots(ModalCase):
         self.assertEqual(self.targets(browser, LUMI_KEY), ["sampler_a", "surge"])
         self.assertIn("Smp B", self.texts(browser), "drawn, but not tappable")
         self.assertIn(routing.SAMPLER_B_EMPTY_NOTE, self.texts(browser))
-        pos = (browser.width // 2, browser.height // 2)
+        a = self.segment(browser, LUMI_KEY, "sampler_a")
+        pos = (a.right + 6 + a.w // 2, a.centery)  # where the empty Smp B is drawn
         self.assertIsNone(browser._midi_routing_modal_hit_at(pos))
 
     def test_with_the_sampler_off_only_surge_is_tappable_and_the_off_note_shows(self):
@@ -236,7 +250,7 @@ class ModalSlots(ModalCase):
         self.assertEqual(self.targets(browser, LUMI_KEY), ["surge"])
         self.assertIn(routing.SAMPLER_OFF_NOTE, self.texts(browser))
 
-    def test_single_mode_is_the_default_and_a_tap_moves_the_controller(self):
+    def test_layer_off_is_the_default_and_a_tap_moves_the_controller(self):
         self.fill_b()
         self.publish(ROW_LUMI)  # on surge
         browser = self.open_modal()
@@ -247,19 +261,96 @@ class ModalSlots(ModalCase):
         self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("sampler_a",)})
         self.assertEqual(routing.load_multi(self.store), {})
 
-    def test_the_mode_toggle_switches_a_row_to_multi_and_persists_it(self):
+    def test_there_is_no_one_mix_control_any_more(self):
         self.fill_b()
         self.publish(ROW_LUMI)
         browser = self.open_modal()
-        self.tap(browser, _center(self.mode_rect(browser, LUMI_KEY)))
+        texts = self.texts(browser)
+        self.assertNotIn("One", texts)
+        self.assertNotIn("Mix", texts)
+        self.assertFalse(hasattr(browser, "_midi_routing_mode_rects"))
+        self.assertIn("Layer", texts)
+
+    def test_the_layer_switch_is_at_the_rows_right_end_and_a_44_px_target(self):
+        self.fill_b()
+        self.publish(ROW_LUMI)
+        browser = self.open_modal()
+        layer = self.layer_rect(browser, LUMI_KEY)
+        segments = [r for _k, _t, r in browser._midi_routing_segment_rects]
+        self.assertGreaterEqual(layer.w, 44)
+        self.assertGreaterEqual(layer.h, 44)
+        self.assertTrue(all(r.right <= layer.x for r in segments), "after the three slot buttons")
+        self.assertLessEqual(layer.right, browser.width)
+        self.assertEqual(browser._midi_routing_modal_hit_at(_center(layer)), f"layer:{LUMI_KEY}")
+
+    def test_the_layer_switch_persists_and_keeps_the_route(self):
+        self.fill_b()
+        self.publish(ROW_LUMI)
+        browser = self.open_modal()
+        self.tap(browser, _center(self.layer_rect(browser, LUMI_KEY)))
         self.assertEqual(routing.load_multi(self.store), {LUMI_KEY: True})
         self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("surge",)}, "the route is kept")
         reopened = self.open_modal()
         self.assertEqual(reopened._midi_routing_multi, {LUMI_KEY: True})
-        self.tap(reopened, _center(self.mode_rect(reopened, LUMI_KEY)))
+        self.tap(reopened, _center(self.layer_rect(reopened, LUMI_KEY)))
         self.assertEqual(routing.load_multi(self.store), {})
 
-    def test_in_multi_mode_taps_tick_and_untick(self):
+    def test_the_first_tap_on_the_switch_works_on_both_input_paths(self):
+        self.fill_b()
+        for path in ("pygame", "evdev"):
+            with self.subTest(path=path):
+                self.store.unlink(missing_ok=True)
+                self.publish(ROW_LUMI)
+                browser = self.open_modal()
+                browser._draw_browser = lambda: None
+                self.touch(path, browser, _center(self.layer_rect(browser, LUMI_KEY)))
+                self.assertEqual(routing.load_multi(self.store), {LUMI_KEY: True})
+
+    def test_layer_off_with_two_ticked_keeps_the_first_in_slot_order(self):
+        self.fill_b()
+        self.publish(dict(ROW_LUMI, target="surge", targets=["sampler_a", "sampler_b"]))
+        routing.set_route(LUMI_KEY, ["sampler_b", "sampler_a"], self.store, multi=True)
+        browser = self.open_modal()
+        self.tap(browser, _center(self.layer_rect(browser, LUMI_KEY)))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("sampler_a",)})
+        self.assertEqual(routing.load_multi(self.store), {})
+        browser._draw_midi_routing_modal()
+        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], ("sampler_a",))
+
+    def test_layer_off_with_surge_and_a_ticked_keeps_surge(self):
+        self.fill_b()
+        self.publish(ROW_LUMI)
+        routing.set_route(LUMI_KEY, ["surge", "sampler_a"], self.store, multi=True)
+        browser = self.open_modal()
+        self.tap(browser, _center(self.layer_rect(browser, LUMI_KEY)))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("surge",)})
+
+    def test_layer_off_does_not_keep_a_slot_that_cannot_play(self):
+        # B is empty: ticked there it is silent, so Surge is the one kept.
+        self.publish(dict(ROW_LUMI, target="surge", targets=["surge", "sampler_b"]))
+        routing.set_route(LUMI_KEY, ["sampler_b", "surge"], self.store, multi=True)
+        browser = self.open_modal()
+        self.tap(browser, _center(self.layer_rect(browser, LUMI_KEY)))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("surge",)})
+
+    def test_checkboxes_are_drawn_only_while_layer_is_on(self):
+        self.fill_b()
+        self.publish(dict(ROW_LUMI, targets=["surge", "sampler_a"]), dict(ROW_KEYS, target="sampler_a"))
+        routing.set_route(LUMI_KEY, ["surge", "sampler_a"], self.store, multi=True)
+        browser = self.open_modal()
+        boxes = []
+        real = browser._draw_midi_routing_segment
+
+        def spy(rect, label, **kw):
+            boxes.append((label, kw.get("checkbox")))
+            return real(rect, label, **kw)
+
+        with mock.patch.object(browser, "_draw_midi_routing_segment", side_effect=spy):
+            browser._draw_midi_routing_modal()
+        self.assertEqual(boxes[:3], [("Surge", True), ("Smp A", True), ("Smp B", False)])
+        self.assertEqual({c for _l, c in boxes[3:]}, {None}, "the Layer-off row has no checkboxes")
+
+    def test_with_layer_on_taps_tick_and_untick(self):
         self.fill_b()
         self.publish(ROW_LUMI)
         routing.set_route(LUMI_KEY, "surge", self.store, multi=True)
@@ -310,7 +401,7 @@ class ModalSlots(ModalCase):
         browser = self.open_modal()
         self.assertEqual(browser._midi_routing_selected[LUMI_KEY], ("surge", "sampler_b"))
 
-    def test_in_single_mode_a_tap_on_a_layered_controller_collapses_it_to_that_slot(self):
+    def test_with_layer_off_a_tap_on_a_layered_controller_collapses_it_to_that_slot(self):
         self.fill_b()
         self.publish(dict(ROW_LUMI, target="surge", targets=["surge", "sampler_b"]))
         browser = self.open_modal()
@@ -322,8 +413,8 @@ class ModalSlots(ModalCase):
         rows = [dict(ROW_LUMI, key=f"Dev {i}:Dev {i} MIDI 1", name=f"Dev {i} MIDI 1") for i in range(4)]
         self.publish(*rows)
         browser = self.open_modal()
-        rects = [r for _k, _t, r in browser._midi_routing_segment_rects] + [r for _k, r in browser._midi_routing_mode_rects]
-        self.assertEqual(len(browser._midi_routing_mode_rects), 4)
+        rects = [r for _k, _t, r in browser._midi_routing_segment_rects] + [r for _k, r in browser._midi_routing_layer_rects]
+        self.assertEqual(len(browser._midi_routing_layer_rects), 4)
         for rect in rects:
             self.assertGreaterEqual(rect.h, 40)
             self.assertGreaterEqual(rect.w, 40)
@@ -332,14 +423,15 @@ class ModalSlots(ModalCase):
         row_rects = [r for _k, _t, r in browser._midi_routing_segment_rects if _t == "surge"]
         self.assertEqual(len({r.y for r in row_rects}), 4)
 
-    def test_the_mode_toggle_sits_left_of_the_name_and_the_segments_right_of_it(self):
+    def test_a_long_device_name_is_ellipsized_not_overlapping_the_slots(self):
         self.fill_b()
-        self.publish(ROW_LUMI)
+        self.publish(dict(ROW_LUMI, name="An Extremely Long Controller Name " * 3))
         browser = self.open_modal()
-        mode = self.mode_rect(browser, LUMI_KEY)
-        segments = [r for _k, _t, r in browser._midi_routing_segment_rects]
-        self.assertTrue(all(mode.right < r.x for r in segments))
-        self.assertEqual(browser._midi_routing_modal_hit_at(_center(mode)), f"mode:{LUMI_KEY}")
+        self.assertEqual(len(browser._midi_routing_segment_rects), 3)
+        segs = [r for _k, _t, r in browser._midi_routing_segment_rects]
+        layer = self.layer_rect(browser, LUMI_KEY)
+        self.assertTrue(all(a.right <= b.x for a, b in zip(segs, segs[1:])))
+        self.assertLessEqual(segs[-1].right, layer.x)
 
 
 class ModalOrigin(ModalCase):

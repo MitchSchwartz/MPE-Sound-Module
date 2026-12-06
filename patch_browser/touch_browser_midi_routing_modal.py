@@ -7,9 +7,11 @@ file change within its reconnect poll and moves only that device. The modal
 does not talk to the daemon and does not decide anything: which target a device
 really takes is `midi_router.sampler_targets`.
 
-Each row has a mode toggle at its left. One (the default): a tap moves the
-controller to that slot. Mix: taps tick and untick slots, and the last one stays
-ticked (`midi_routing.toggled`). The mode is saved per device.
+Each row ends with a Layer switch. Off (the default): a tap moves the
+controller to that slot. On: each slot shows a checkbox and taps tick and untick
+slots, and the last playable one stays ticked (`midi_routing.toggled`). Turning
+Layer off with several ticked keeps the first one that can play, in Surge, Smp A,
+Smp B order. The switch is saved per device (the route's `multi` flag).
 
 With the sampler off on this unit the rows are still shown, Surge only, with
 one line saying why: the choice is not offered rather than hidden. The same
@@ -22,14 +24,15 @@ from __future__ import annotations
 import pygame
 
 from patch_browser import engine_slots, midi_routing
+from patch_browser.draw_primitives import draw_toggle_switch
 from patch_browser.geometry import Rect
 from patch_browser.touch_ui_constants import SETTINGS_ROW_GAP, SETTINGS_ROW_H, TAP_MOVE_THRESHOLD_PX
 from patch_browser.touch_ui_enums import Screen
 
 EMPTY_TEXT = "No MIDI controllers connected"
-HINT_TEXT = "Tap a slot to move a controller. Mix: tap to layer."
+HINT_TEXT = "Tap a slot to move a controller. Layer on: tick several."
 LAST_SLOT_TOAST = "A controller always plays at least one slot"
-MODE_LABELS = {False: "One", True: "Mix"}
+LAYER_LABEL = "Layer"
 KIND_LABELS = {"mpe": "MPE controller", "classic": "Classic keyboard"}
 SEGMENT_LABELS = {
     midi_routing.TARGET_SURGE: "Surge",
@@ -39,10 +42,15 @@ SEGMENT_LABELS = {
 
 ROW_H_MAX = 64
 ROW_H_MIN = 48
-SEGMENT_W = 78
+SEGMENT_W = 92  # room for the checkbox in front of the name
 SEGMENT_H = 40
-MODE_W = 56
-PANEL_W = 640
+SEGMENT_GAP = 6
+LAYER_W = 104  # label + switch: the whole area is the touch target
+LAYER_SWITCH_W = 48
+LAYER_SWITCH_H = 26
+CHECKBOX = 18
+NAME_COL_MIN = 90
+PANEL_W = 720
 
 
 class TouchBrowserMidiRoutingModalMixin:
@@ -51,7 +59,7 @@ class TouchBrowserMidiRoutingModalMixin:
     def _open_midi_routing_modal(self, from_browser: bool = False) -> None:
         self._midi_routing_origin = Screen.BROWSER if from_browser else Screen.SETTINGS
         self._midi_routing_segment_rects: list[tuple[str, str, Rect]] = []
-        self._midi_routing_mode_rects: list[tuple[str, Rect]] = []
+        self._midi_routing_layer_rects: list[tuple[str, Rect]] = []
         self._midi_routing_done_rect = None
         self._midi_routing_pending: dict[str, tuple[str, ...]] = {}
         self._midi_routing_selected: dict[str, tuple[str, ...]] = {}
@@ -120,26 +128,32 @@ class TouchBrowserMidiRoutingModalMixin:
             return
         self._midi_routing_pending[key] = new
 
-    def _toggle_midi_mode(self, key: str) -> None:
-        """One <-> Mix for a row. The targets are kept as they are; the next tap
-        moves (One) or ticks (Mix)."""
-        multi = not self._midi_routing_multi.get(key, False)
+    def _toggle_midi_layer(self, key: str) -> None:
+        """Layer on or off for a row. On keeps the route and lets taps tick
+        slots. Off with several ticked keeps one: the first that can play (else
+        the first ticked), the others are dropped like any rebind, and the router
+        releases what they were holding."""
+        layer = not self._midi_routing_multi.get(key, False)
         targets = self._midi_routing_targets(key)
         if not targets:
             return
+        if not layer and len(targets) > 1:
+            keep = next((t for t in targets if self._midi_routing_enabled(t)), targets[0])
+            targets = (keep,)
         try:
-            midi_routing.set_route(key, targets, multi=multi)
+            midi_routing.set_route(key, targets, multi=layer)
         except (OSError, ValueError):
             self._toast("Could not save MIDI routing", 3.0)
             return
         self._midi_routing_pending[key] = targets
-        if multi:
+        if layer:
             self._midi_routing_multi[key] = True
         else:
             self._midi_routing_multi.pop(key, None)
 
     def _draw_midi_routing_segment(
-        self, rect: Rect, label: str, *, selected: bool, enabled: bool, pressed: bool, outlined: bool = False
+        self, rect: Rect, label: str, *, selected: bool, enabled: bool, pressed: bool, outlined: bool = False,
+        checkbox: bool | None = None,
     ) -> None:
         if not enabled:
             bg, fg = self.theme.surface, self.theme.muted
@@ -153,10 +167,24 @@ class TouchBrowserMidiRoutingModalMixin:
         if outlined and enabled and not selected:
             pygame.draw.rect(self.screen, self.theme.accent, rect.pygame_rect, width=2, border_radius=8)
         surf = self.font_sm.render(label, True, fg)
-        self.screen.blit(
-            surf,
-            (rect.x + (rect.w - surf.get_width()) // 2, rect.y + (rect.h - surf.get_height()) // 2),
-        )
+        if checkbox is None:
+            self.screen.blit(
+                surf,
+                (rect.x + (rect.w - surf.get_width()) // 2, rect.y + (rect.h - surf.get_height()) // 2),
+            )
+            return
+        # Layer on: a box before the name, ticked = filled with a check.
+        gap = 8
+        width = CHECKBOX + gap + surf.get_width()
+        x = rect.x + max(6, (rect.w - width) // 2)
+        box = pygame.Rect(x, rect.y + (rect.h - CHECKBOX) // 2, CHECKBOX, CHECKBOX)
+        if checkbox:
+            pygame.draw.rect(self.screen, fg, box, border_radius=4)
+            check = [(box.x + 4, box.centery), (box.x + 8, box.bottom - 5), (box.right - 4, box.y + 5)]
+            pygame.draw.lines(self.screen, bg, False, check, 2)
+        else:
+            pygame.draw.rect(self.screen, fg, box, width=2, border_radius=4)
+        self.screen.blit(surf, (box.right + gap, rect.y + (rect.h - surf.get_height()) // 2))
 
     def _draw_midi_routing_modal(self) -> None:
         self._refresh_midi_routing_rows()
@@ -199,7 +227,7 @@ class TouchBrowserMidiRoutingModalMixin:
         y += hint_h + 4
 
         self._midi_routing_segment_rects = []
-        self._midi_routing_mode_rects = []
+        self._midi_routing_layer_rects = []
         if not rows:
             self.screen.blit(self.font_md.render(EMPTY_TEXT, True, self.theme.muted), (inner_x, y + 12))
         for index, row in enumerate(shown):
@@ -220,16 +248,16 @@ class TouchBrowserMidiRoutingModalMixin:
         pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=10)
         key = row["key"]
         selected = self._midi_routing_selected[key]
-        multi = bool(self._midi_routing_multi.get(key))
+        layer = bool(self._midi_routing_multi.get(key))
         seg_w = SEGMENT_W
         seg_h = min(SEGMENT_H, rect.h - 8)
         seg_y = rect.y + (rect.h - seg_h) // 2
         targets = midi_routing.TARGETS
-        seg_x = rect.right - 8 - (seg_w * len(targets) + 6 * (len(targets) - 1))
-        mode_rect = Rect(rect.x + 8, seg_y, MODE_W, seg_h)
+        layer_rect = Rect(rect.right - 6 - LAYER_W, rect.y, LAYER_W, rect.h)
+        seg_x = layer_rect.x - 14 - (seg_w * len(targets) + SEGMENT_GAP * (len(targets) - 1))
 
-        text_x = mode_rect.right + 10
-        text_w = seg_x - text_x - 8
+        text_x = rect.x + 14
+        text_w = max(NAME_COL_MIN, seg_x - text_x - 8)
         name = self._fit_midi_routing_text(self.font_md, str(row.get("name", key)), text_w)
         kind = KIND_LABELS.get(str(row.get("kind")), "MIDI controller")
         if not row.get("bound", True):
@@ -241,12 +269,8 @@ class TouchBrowserMidiRoutingModalMixin:
             (text_x, rect.y + 6 + name_surf.get_height() + 1),
         )
 
-        self._midi_routing_mode_rects.append((key, mode_rect))
-        self._draw_midi_routing_segment(
-            mode_rect, MODE_LABELS[multi], selected=multi, enabled=True, pressed=self._pressed(f"mode:{key}"),
-        )
         for index, target in enumerate(targets):
-            seg = Rect(seg_x + index * (seg_w + 6), seg_y, seg_w, seg_h)
+            seg = Rect(seg_x + index * (seg_w + SEGMENT_GAP), seg_y, seg_w, seg_h)
             enabled = self._midi_routing_enabled(target)
             # A control that cannot be used gets NO hit rect, so a tap cannot
             # land on it (the same rule as the audio device menu).
@@ -258,8 +282,22 @@ class TouchBrowserMidiRoutingModalMixin:
                 selected=target in selected,
                 enabled=enabled,
                 pressed=self._pressed(f"route:{key}:{target}"),
-                outlined=multi,
+                checkbox=(target in selected) if layer else None,
             )
+
+        self._midi_routing_layer_rects.append((key, layer_rect))
+        label_surf = self.font_sm.render(LAYER_LABEL, True, self.theme.accent if layer else self.theme.muted)
+        self.screen.blit(label_surf, (layer_rect.x, layer_rect.centery - label_surf.get_height() // 2))
+        switch = Rect(
+            layer_rect.right - LAYER_SWITCH_W, layer_rect.centery - LAYER_SWITCH_H // 2,
+            LAYER_SWITCH_W, LAYER_SWITCH_H,
+        )
+        draw_toggle_switch(
+            self.screen, switch, on=layer,
+            track_on=self.theme.accent, track_off=self.theme.surface,
+            knob_color=self.theme.bg if layer else self.theme.text,
+            border_color=None if layer else self.theme.muted,
+        )
 
     def _fit_midi_routing_text(self, font, text: str, max_w: int) -> str:
         if max_w <= 0 or font.size(text)[0] <= max_w:
@@ -272,9 +310,9 @@ class TouchBrowserMidiRoutingModalMixin:
         done = getattr(self, "_midi_routing_done_rect", None)
         if done is not None and done.contains(*pos):
             return "done"
-        for key, rect in getattr(self, "_midi_routing_mode_rects", []):
+        for key, rect in getattr(self, "_midi_routing_layer_rects", []):
             if rect.contains(*pos):
-                return f"mode:{key}"
+                return f"layer:{key}"
         for key, target, rect in getattr(self, "_midi_routing_segment_rects", []):
             if rect.contains(*pos):
                 return f"route:{key}:{target}"
@@ -295,8 +333,8 @@ class TouchBrowserMidiRoutingModalMixin:
         self._clear_modal_pointer()
         if hit == "done":
             self._close_midi_routing_modal()
-        elif hit.startswith("mode:"):
-            self._toggle_midi_mode(hit.removeprefix("mode:"))
+        elif hit.startswith("layer:"):
+            self._toggle_midi_layer(hit.removeprefix("layer:"))
         elif hit.startswith("route:"):
             # The key itself contains colons (client:port); the target is last.
             key, target = hit[len("route:"):].rsplit(":", 1)
