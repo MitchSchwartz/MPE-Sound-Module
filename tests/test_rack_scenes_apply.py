@@ -20,6 +20,7 @@ from patch_browser import engine_switch  # noqa: E402
 from patch_browser import font_memory as fm  # noqa: E402
 from patch_browser import midi_routing as routing  # noqa: E402
 from patch_browser import rack_scenes as rs  # noqa: E402
+from patch_browser import touch_browser_rack_scenes as trs  # noqa: E402
 from patch_browser.engine_provider import LoadWatch  # noqa: E402
 from tests.sf2_builder import make_sf2  # noqa: E402
 from tests.test_rack_home import _CardsCase  # noqa: E402
@@ -361,3 +362,38 @@ class NoSurgeScene(SceneCase):
         self.assertTrue(b._apply_scene(scene))
         self.assertEqual(b.scene_store.current, "s1")
         self.assertFalse(b.scene_modified, "the dot is on the instant the scene loads")
+
+
+class OddScenesFile(SceneCase):
+    def stored(self, version):
+        return {"version": version, "current": "s1", "next_use": 3, "scenes": [
+            {"id": "s1", "name": "Keep me", "auto_name": True, "used": 2, "surge": None,
+             "sampler": {"on": False}, "routes": {}, "multi": {}}]}
+
+    def test_a_newer_version_file_refuses_every_save_with_a_toast(self):
+        import json
+        path = rs.scenes_path()
+        path.write_text(json.dumps(self.stored(2)))
+        before = path.read_bytes()
+        b = self.browser()
+        b.scene_store = rs.load_store()
+        kept = b.scene_store.get("s1")
+        self.assertIsNone(b._save_current_as_scene())
+        self.assertEqual(b.toast_message, trs.NEWER_FILE)
+        self.assertIsNone(b._overwrite_scene(kept))
+        b._delete_scene("s1")
+        b._open_scene_name_prompt(kept)
+        b._scene_name_text = "Other"
+        b._apply_scene_name_hit("scene:name:save")
+        self.assertEqual(path.read_bytes(), before, "a newer version's file was written over")
+        self.assertEqual([s.name for s in b.scene_store.scenes], ["Keep me"], "nothing changed in memory")
+
+    def test_a_corrupt_file_is_kept_aside_before_the_next_save(self):
+        import json
+        path = rs.scenes_path()
+        torn = json.dumps(self.stored(1))[:-3]
+        path.write_text(torn)
+        b = self.browser()  # the UI reads the store once, at start
+        b._save_current_as_scene()
+        aside = [p for p in path.parent.iterdir() if p.name.startswith(path.name + ".corrupt-")]
+        self.assertEqual([p.read_text() for p in aside], [torn])

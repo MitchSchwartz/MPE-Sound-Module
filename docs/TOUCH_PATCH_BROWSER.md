@@ -73,7 +73,7 @@ Interaction model:
 
 ### Scenes
 
-A scene is a saved Rack: the Surge patch, whether the Sampler is on, Sampler A's and B's font and preset, and the controller routing of every device the scene names. It never saves the looper, master **Vol**, the faders or the effects (those stay per patch). Scenes live in `~/.patch_browser_scenes.json` (override: `MPE_SCENES_FILE`), version 1: `scenes` (each with `id`, `name`, `auto_name`, `used` and the saved state), `current` and `next_use`.
+A scene is a saved Rack: the Surge patch, whether the Sampler is on, Sampler A's and B's font and preset, and the controller routing of every device the scene names. It never saves the looper, master **Vol**, the faders or the effects (those stay per patch). Scenes live in `~/.patch_browser_scenes.json` (override: `MPE_SCENES_FILE`), version 1: `scenes` (each with `id`, `name`, `auto_name`, `used` and the saved state), `current` and `next_use`. Only a missing file starts an empty list. A corrupt file is copied aside to `<file>.corrupt-<timestamp>` before the list starts empty. A file from a newer version is loaded read-only: its scenes are listed and load, and every save, overwrite, rename or delete is refused with **Scenes file is from a newer version**.
 
 **The Scenes screen** (the bar's Scenes button) is a grid of 250×196 tiles, three across, scrolled by dragging; **✓** at the top right closes it.
 

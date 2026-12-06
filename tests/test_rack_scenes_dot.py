@@ -82,12 +82,12 @@ class Dot(_DotCase):
         b, _scene = self.loaded()
         clock = [1000.0]
         reads = []
-        real_route_read, real_scene_read = routing.read_json_dict, rs.read_json_dict
+        real_route_read, real_scene_read = routing.read_json_dict, rs.load_store
         with mock.patch.object(tbes.time, "monotonic", side_effect=lambda: clock[0]), \
                 mock.patch.object(routing, "read_json_dict",
                                   side_effect=lambda p, **k: reads.append(p) or real_route_read(p, **k)), \
-                mock.patch.object(rs, "read_json_dict",
-                                  side_effect=lambda p, **k: reads.append(p) or real_scene_read(p, **k)), \
+                mock.patch.object(rs, "load_store",
+                                  side_effect=lambda p=None: reads.append(p or rs.scenes_path()) or real_scene_read(p)), \
                 mock.patch.object(b, "_refresh_scene_modified", wraps=b._refresh_scene_modified) as compare:
             for _ in range(100):
                 clock[0] += 0.6  # past the throttle every frame: only the stamps gate

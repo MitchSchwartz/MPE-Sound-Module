@@ -58,6 +58,8 @@ from patch_browser.ui_text import ellipsize_text, wrap_text_lines
 
 #: What the refusal of a tap during a load says, before the font's name.
 STILL_LOADING = "Still loading"
+#: A save refused: the scenes file is from a newer version (never written over).
+NEWER_FILE = "Scenes file is from a newer version"
 #: Added to a failed step's toast: the load stopped there.
 NOT_LOADED = "Scene not loaded"
 #: The Scenes screen's words.
@@ -334,9 +336,19 @@ class TouchBrowserRackScenesMixin:
         self._save_scene_store()
         return updated
 
+    def _scene_store_locked(self) -> bool:
+        """The store was loaded read-only (a newer version's file): say so and
+        refuse, before anything in memory changes."""
+        if self.scene_store.read_only:
+            self._toast(NEWER_FILE, 3.0)
+            return True
+        return False
+
     def _save_scene_store(self) -> None:
         try:
             rs.save_store(self.scene_store)
+        except rs.StoreReadOnly:
+            self._toast(NEWER_FILE, 3.0)
         except OSError as exc:
             self._toast(f"Could not save the scenes ({type(exc).__name__})", 3.0)
 
@@ -475,7 +487,7 @@ class TouchBrowserRackScenesMixin:
     def _delete_scene(self, scene_id: str) -> None:
         """Remove a scene. The loaded one takes the button back to "Scenes ▾"."""
         scene = self.scene_store.get(scene_id)
-        if scene is None or not self.scene_store.remove(scene_id):
+        if scene is None or self._scene_store_locked() or not self.scene_store.remove(scene_id):
             return
         if self.scene_store.current is None:
             self.scene_modified = False
@@ -525,7 +537,7 @@ class TouchBrowserRackScenesMixin:
                 self._toast("Name required", 2.0)  # as the looper's prompt
                 return
             scene = self.scene_store.get(self._scene_name_target)
-            if scene is not None:
+            if scene is not None and not self._scene_store_locked():
                 # A renamed scene keeps its name from now on; its place in the list is unchanged.
                 self.scene_store.put(rs.RackScene(scene.id, name, scene.state, False, scene.used))
                 self._save_scene_store()
@@ -564,9 +576,11 @@ class TouchBrowserRackScenesMixin:
         else:
             self._toast(saved, 1.5)
 
-    def _save_current_as_scene(self) -> rs.RackScene:
+    def _save_current_as_scene(self) -> rs.RackScene | None:
         """"+ Save current as scene": what the Rack plays, auto-named, first in
-        the list, and current."""
+        the list, and current. None when the store is read-only."""
+        if self._scene_store_locked():
+            return None
         state = self._capture_scene_state()
         store = self.scene_store
         name = rs.unique_name(rs.auto_name(state), (s.name for s in store.scenes))
@@ -579,11 +593,14 @@ class TouchBrowserRackScenesMixin:
         self._scene_memory_toast(state, f"Saved {name}")
         return scene
 
-    def _overwrite_scene(self, scene: rs.RackScene) -> rs.RackScene:
+    def _overwrite_scene(self, scene: rs.RackScene) -> rs.RackScene | None:
         """"Save over <name>" (and the long-press "Overwrite with current"): the
         scene takes what the Rack plays now, goes to the top and is the loaded
         scene. An auto-named
-        scene is renamed from its new contents; a renamed one keeps its name."""
+        scene is renamed from its new contents; a renamed one keeps its name.
+        None when the store is read-only."""
+        if self._scene_store_locked():
+            return None
         state = self._capture_scene_state()
         store = self.scene_store
         name = scene.name

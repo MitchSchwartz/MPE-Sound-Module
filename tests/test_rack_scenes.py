@@ -55,13 +55,33 @@ class Store(_FileCase):
         self.assertEqual(first["routes"]["Seaboard RISE 2"], ["surge"], "always stored as lists")
         self.assertEqual(raw["scenes"][1]["sampler"], {"on": False}, "the Sampler off keeps no slots")
 
-    def test_a_missing_or_corrupt_file_is_an_empty_store(self):
-        self.assertEqual(rs.load_store(self.path).scenes, [])
-        for text in ("{not json", "[1, 2]", '{"version": 2, "scenes": []}', '{"scenes": 5}', "\xff\xfe"):
+    def test_a_missing_file_is_a_plain_empty_store(self):
+        store = rs.load_store(self.path)
+        self.assertEqual((store.scenes, store.current, store.read_only), ([], None, False))
+        self.assertEqual(list(self.path.parent.iterdir()), [], "nothing set aside")
+
+    def test_a_corrupt_file_is_copied_aside_before_the_store_starts_empty(self):
+        for text in ("{not json", "[1, 2]", '{"scenes": 5}', "\xff\xfe"):
             with self.subTest(text=text):
+                for old in self.path.parent.iterdir():
+                    old.unlink()
                 self.path.write_text(text, encoding="latin-1")
                 store = rs.load_store(self.path)
-                self.assertEqual((store.scenes, store.current), ([], None))
+                self.assertEqual((store.scenes, store.current, store.read_only), ([], None, False))
+                aside = [p for p in self.path.parent.iterdir() if p.name.startswith("scenes.json.corrupt-")]
+                self.assertEqual(len(aside), 1)
+                self.assertEqual(aside[0].read_bytes(), text.encode("latin-1"))
+
+    def test_a_newer_version_is_read_only_and_never_written_over(self):
+        good = rs.scene_to_dict(scene(id="s2", name="Kept", used=4))
+        self.path.write_text(json.dumps({"version": 2, "current": "s2", "scenes": [good]}))
+        before = self.path.read_bytes()
+        store = rs.load_store(self.path)
+        self.assertTrue(store.read_only)
+        self.assertEqual([s.name for s in store.scenes], ["Kept"])
+        with self.assertRaises(rs.StoreReadOnly):
+            rs.save_store(store, self.path)
+        self.assertEqual(self.path.read_bytes(), before)
 
     def test_one_bad_scene_does_not_discard_the_others(self):
         good = rs.scene_to_dict(scene(id="s2", name="Good", used=4))

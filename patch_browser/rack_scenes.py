@@ -33,12 +33,15 @@ Pure: no pygame, no engine, no browser. The browser's side is
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
+import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterable, Mapping
 
-from patch_browser.json_store import atomic_write_json, read_json_dict
+from patch_browser.json_store import atomic_write_json
 from patch_browser.midi_routing import normalize_targets
 
 VERSION = 1
@@ -124,6 +127,9 @@ class SceneStore:
     scenes: list[RackScene] = field(default_factory=list)
     current: str | None = None
     next_use: int = 1
+    #: The file is from a newer version (or could not be read): it is never
+    #: written over, so saving is refused (`StoreReadOnly`).
+    read_only: bool = False
 
     def get(self, scene_id: str | None) -> RackScene | None:
         return next((s for s in self.scenes if s.id == scene_id), None) if scene_id else None
@@ -304,12 +310,49 @@ def scene_to_dict(scene: RackScene) -> dict:
     }
 
 
+class StoreReadOnly(OSError):
+    """`save_store` on a store loaded read-only: the file is never written over."""
+
+
+def _set_aside(path: Path) -> bool:
+    """Copy a corrupt scenes file to `<file>.corrupt-<timestamp>`, so the empty
+    store that replaces it loses nothing. False when the copy failed."""
+    aside = path.with_name(f"{path.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
+    n = 2
+    while aside.exists():
+        aside = aside.with_name(f"{path.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}-{n}")
+        n += 1
+    try:
+        shutil.copyfile(path, aside)
+    except OSError as exc:
+        print(f"Warning: could not set aside the corrupt Rack scenes file {path}: {exc}")
+        return False
+    print(f"Warning: the Rack scenes file {path} was corrupt; kept as {aside}")
+    return True
+
+
 def load_store(path: Path | None = None) -> SceneStore:
-    """The scenes file. A missing, corrupt or unknown-version file is an empty
-    store; one bad scene is skipped, the others kept."""
-    raw = read_json_dict(path or scenes_path(), label="Rack scenes")
-    if raw.get("version", VERSION) != VERSION or not isinstance(raw.get("scenes", []), list):
+    """The scenes file. Only a missing file is a plain empty store. A corrupt
+    one is copied aside first (`<file>.corrupt-<timestamp>`), then the store
+    starts empty. A newer version (or a file that cannot be read) is loaded
+    read-only: its scenes that parse are listed, and saving is refused, so it
+    is never written over. One bad scene is skipped, the others kept."""
+    path = path or scenes_path()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return SceneStore()
+    except ValueError:  # bad JSON, or bytes that are not UTF-8
+        raw = None
+    except OSError as exc:
+        print(f"Warning: could not read Rack scenes {path}: {exc}")
+        return SceneStore(read_only=True)
+    if not isinstance(raw, dict) or not isinstance(raw.get("scenes", []), list):
+        return SceneStore(read_only=not _set_aside(path))
+    version = raw.get("version", VERSION)
+    read_only = version != VERSION
+    if read_only:
+        print(f"Warning: Rack scenes {path} is version {version!r}, not {VERSION}: read-only")
     scenes: list[RackScene] = []
     for item in raw.get("scenes", []):
         try:
@@ -322,11 +365,14 @@ def load_store(path: Path | None = None) -> SceneStore:
     current = current if isinstance(current, str) and any(s.id == current for s in scenes) else None
     next_use = _int_or_none(raw.get("next_use")) or 1
     next_use = max(next_use, 1 + max((s.used for s in scenes), default=0))
-    return SceneStore(scenes, current, next_use)
+    return SceneStore(scenes, current, next_use, read_only)
 
 
 def save_store(store: SceneStore, path: Path | None = None) -> None:
-    """Write the whole store, atomically (temp file + rename)."""
+    """Write the whole store, atomically (temp file + rename). A read-only
+    store raises `StoreReadOnly` and writes nothing."""
+    if store.read_only:
+        raise StoreReadOnly("Scenes file is from a newer version")
     atomic_write_json(path or scenes_path(), {
         "version": VERSION,
         "current": store.current,
