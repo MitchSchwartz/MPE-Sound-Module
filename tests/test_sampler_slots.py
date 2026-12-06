@@ -441,7 +441,9 @@ class PresetChangesAreIndependent(SlotRouter):
         out = self.started()
         self.write_marker((self.font_a, 0))
         self.tick()
-        self.assertEqual(out.sent, [])
+        # B's font left the engine: its notes end (pedal up, notes off) on its
+        # channel only, and nothing else goes to either slot.
+        self.assertEqual(out.sent, [[0xB1, 64, 0], [0xB1, 123, 0]])
         self.assertIsNone(self.daemon._slot_offset(es.SLOT_B))
 
     def test_an_empty_marker_rewrite_is_a_swap_not_a_restart(self):
