@@ -58,6 +58,7 @@ class TouchBrowserEvdevMixin:
         if self._toast_action_touch(kind, pos):
             return
         if kind == "down":
+            self._note_press_origin(pos)
             self._engine_slot_pointer_down(pos)
             self._touch_list_capture = False
             self._touch_browse_capture = False
@@ -158,7 +159,7 @@ class TouchBrowserEvdevMixin:
                 idx = self.nav_list.pointer_up(pos)
                 if idx is not None and self._patch_view_up():
                     self._select_nav_index(idx)
-            elif not was_mixer:
+            elif not was_mixer and self._press_may_tap(pos):
                 self._handle_browser_tap(pos)
             self._touch_list_capture = False
             self._az_rail_capture = False

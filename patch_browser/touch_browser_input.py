@@ -213,6 +213,28 @@ class TouchBrowserInputMixin:
             pygame.FINGERUP,
             pygame.FINGERMOTION,
         )
+    def _note_press_origin(self, pos: tuple[int, int]) -> None:
+        self._tap_press_origin = pos
+
+    def _press_may_tap(self, pos: tuple[int, int]) -> bool:
+        """A button acts only if the press also began on it. A press that began
+        in the navigator list is a scroll or a row tap, never a tap elsewhere,
+        and a press that travelled past a finger's wobble is a drag, not a tap
+        on whatever it was lifted over."""
+        origin = getattr(self, "_tap_press_origin", None)
+        if origin is None:
+            return True
+        if (
+            self._patch_view_up()
+            and not self.left_nav_collapsed
+            and self.nav_list.rect.contains(*origin)
+        ):
+            return False
+        return (
+            abs(pos[0] - origin[0]) <= 2 * TAP_MOVE_THRESHOLD_PX
+            and abs(pos[1] - origin[1]) <= 2 * TAP_MOVE_THRESHOLD_PX
+        )
+
     def _handle_browser_tap(self, pos: tuple[int, int]) -> None:
         if self.vol_chip_rect.w > 0 and self.vol_chip_rect.contains(*pos):
             self._toggle_vol_popover()
@@ -819,6 +841,9 @@ class TouchBrowserInputMixin:
                     {"pos": pos, "rel": (0, 0), "buttons": (1, 0, 0)},
                 )
 
+        if event.type == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 1) == 1:
+            self._note_press_origin(event.pos)
+
         pointer_kind = {
             pygame.MOUSEBUTTONDOWN: "down",
             pygame.MOUSEBUTTONUP: "up",
@@ -1020,7 +1045,7 @@ class TouchBrowserInputMixin:
                 idx = self.nav_list.take_tap_index() if self._patch_view_up() else None
                 if idx is not None and self._patch_view_up():
                     self._select_nav_index(idx)
-                elif not was_mixer:
+                elif not was_mixer and self._press_may_tap(event.pos):
                     self._handle_browser_tap(event.pos)
         elif event.type == pygame.MOUSEMOTION:
             if self._handle_az_rail_touch("motion", event.pos):
