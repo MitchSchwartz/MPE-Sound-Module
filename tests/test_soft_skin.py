@@ -66,6 +66,51 @@ class ShapeCache(unittest.TestCase):
         self.assertLessEqual(soft_skin.CACHE_MAX_BYTES, 4 * soft_skin.MB)
 
 
+def _keep_theme_globals(case):
+    """apply_theme_preferences sets module globals; put them back after."""
+    saved = (ui_theme.ACCENT, ui_theme.TEXT, ui_theme.MUTED, ui_theme.ACCENT_STYLE)
+
+    def restore():
+        ui_theme.ACCENT, ui_theme.TEXT, ui_theme.MUTED, ui_theme.ACCENT_STYLE = saved
+
+    case.addCleanup(restore)
+
+
+class BigFaceCornerKey(unittest.TestCase):
+    """A big domed face is opaque with its corners keyed out. The key must be a
+    colour the face never holds: a fixed magenta key erased half of every big
+    accent button once the accent was (255, 0, 255)."""
+
+    def test_the_key_is_far_from_every_fill_and_never_black(self):
+        lift = max(style.dome for style in (soft_skin.CARD_RAISE, soft_skin.BUTTON_RAISE, soft_skin.CAP_RAISE))
+        for fill in ((255, 0, 255), (250, 0, 250), (0, 0, 0), (255, 255, 255), (127, 128, 129), (128, 0, 0)):
+            key = soft_skin._corner_key(fill)
+            self.assertNotEqual(key, (0, 0, 0))  # black is the corner mask's own key
+            # The face holds fill +- lift in each channel; the key's red is outside it.
+            self.assertGreater(abs(key[0] - fill[0]), lift * 4, fill)
+
+
+class MagentaAccent(_FadersCase):
+    def test_a_magenta_accent_leaves_the_theme_sheets_done_face_whole(self):
+        _keep_theme_globals(self)
+        b = self.rack()
+        b._apply_theme_preferences(
+            ui_theme.ThemePreferences(ui_theme.THEME_MODE_SOFT, (255, 0, 255), ui_theme.ACCENT_STYLE), persist=False)
+        self.assertEqual(b.theme.accent, (255, 0, 255))
+        soft_skin.CACHE.clear()
+        with mock.patch.object(soft_skin, "_dome_face", wraps=soft_skin._dome_face) as face:
+            b._open_theme_modal()
+            b._draw_theme_main_panel(Rect(100, 20, 600, 440))
+        done = b._theme_done_rect
+        self.assertGreater(done.w * done.h, soft_skin.WHOLE_MAX_AREA)  # the keyed path
+        keyed = [c for c in face.call_args_list if c.args[:2] == (done.w, done.h) and c.args[3] == (255, 0, 255)]
+        self.assertTrue(keyed, "Done was not drawn as a big magenta face")
+        for c in keyed:
+            key = c.args[5] if len(c.args) > 5 else c.kwargs.get("key")
+            self.assertIsNotNone(key)
+            self.assertGreater(abs(key[0] - 255), 48, key)  # matches no face pixel
+
+
 class FaderFill(unittest.TestCase):
     def test_the_fill_runs_from_the_cap_to_the_foot(self):
         track = Rect(100, 50, 10, 168)

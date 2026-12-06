@@ -276,8 +276,14 @@ def _dome_face(w: int, h: int, radius: int, fill: RGB, lift: int, key: RGB | Non
     return out
 
 
-#: The colour key for a big face's clear corners (never a palette colour).
-_CORNER_KEY = (255, 0, 255)
+def _corner_key(fill: RGB) -> RGB:
+    """The colour key for a big face's clear corners. It must be a colour the
+    face itself never holds, or those face pixels vanish with the corners: a
+    fixed key such as magenta erased half of a magenta accent's buttons. The
+    face's pixels stay within its dome's lift (at most 12 levels) of `fill` in
+    every channel, so a key whose red sits at the far end from the fill's red
+    can never match. Green 255 keeps the key off black, the mask's own key."""
+    return (0 if fill[0] >= 128 else 255, 255, 0)
 
 #: Shapes up to this area are cached whole, fill included (one blit). Larger
 #: ones keep only the ring and draw a flat face directly (a domed face is
@@ -313,7 +319,7 @@ def _raised_pieces(w: int, h: int, radius: int, fill: RGB, style: Raise) -> list
         piece.blit(full, (-x, -y))
         pieces.append((_finish(piece), (x - m, y - m)))
     if style.dome:  # the face: domed, opaque, corners keyed out
-        pieces.append((_dome_face(w, h, radius, fill, style.dome, _CORNER_KEY), (0, 0)))
+        pieces.append((_dome_face(w, h, radius, fill, style.dome, _corner_key(fill)), (0, 0)))
     return pieces
 
 
