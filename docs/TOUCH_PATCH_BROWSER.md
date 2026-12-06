@@ -71,6 +71,26 @@ Interaction model:
 
 **Emptying a slot** (the bare circled **−** on a Sampler card or beside the slot title on the Patch screen; a long press on the card's name block is a second way in): a popup asks **Empty Sampler A?** with a memory line (**Frees ~N MB**, or **Font stays loaded (used by B)**) and **Cancel** and **Empty** (Empty in the warning colour). Only **Empty** empties. Either Sampler slot can be emptied and the other keeps playing. The Sampler's on/off is in Settings only. An emptied A is recorded in its choice file as `@empty`, and an engine start honours it: B's font becomes the engine's first font; with both slots empty the engine starts on the default font, which no slot plays, and logs `Sampler A and B are empty`. Surge has no minus.
 
+### Scenes
+
+A scene is a saved Rack: the Surge patch, whether the Sampler is on, Sampler A's and B's font and preset, and the controller routing of every device the scene names. It never saves the looper, master **Vol**, the faders or the effects (those stay per patch). Scenes live in `~/.patch_browser_scenes.json` (override: `MPE_SCENES_FILE`), version 1: `scenes` (each with `id`, `name`, `auto_name`, `used` and the saved state), `current` and `next_use`.
+
+**The Scenes screen** (the bar's Scenes button) is a grid of 250×196 tiles, three across, scrolled by dragging; **✓** at the top right closes it.
+
+- The first tile, **+ Save current as scene**, saves the Rack as a new scene, named from its contents (**Kick + Grand + Grand**, made unique with a number), and makes it the loaded scene.
+- While the loaded scene has changed, a **Save over <name>** tile comes first. It overwrites that scene and clears the dot.
+- The scenes follow, most recently used first. A tap loads one and returns to the Rack.
+
+**Loading** checks first and changes nothing if it refuses: a load still in progress (**Still loading X**), or fonts that would not fit in memory (**Not enough memory for X**, or **X is too large for the memory**, judged by `font_memory.fit`). Missing files do not refuse: the slots that have them load, the others keep what they play, and a toast names what is missing. Then it sets Surge (only when the patch differs), writes both Sampler choices and swaps the fonts once, starts or stops the Sampler, and rewrites the routes of the devices the scene names; other devices keep theirs.
+
+**Saving** never refuses. A scene within 300 MB of the memory budget (`font_memory.WARN_MARGIN_BYTES`) saves with **Saved. Close to the memory limit: it may not load later.** With the free memory or a font size not known yet, neither the warning nor a refusal is given.
+
+**The dot** is recomputed only when the slot refresh's stamps change (the choice files, the Sampler's off file, Surge's patch, the routing file), so a quiet frame reads no file. Values are compared normalized: a legacy `sampler` route is Sampler A, a missing choice file is the default font, a preset that fell back plays the font's first.
+
+**A long press on a scene tile** opens **Overwrite with current**, **Rename** and **Delete**, and the menu closes back to the Scenes screen. Rename uses the looper's name keyboard; a renamed scene keeps its name when overwritten (an auto-named one is renamed from its new contents). Delete asks **Delete <name>?** first; deleting the loaded scene sets the button back to **Scenes ▾**. The two action tiles have no menu.
+
+`tests/test_rack_scenes.py`, `tests/test_rack_scenes_apply.py`, `tests/test_rack_scenes_ui.py`, `tests/test_rack_scenes_dot.py`, `tests/test_rack_scenes_menu.py`, `tests/test_scene_writes.py`
+
 **Patch screen.** The top bar starts with **‹ Rack** (back to the Rack, closing the filter or looper pane on the way, so **Patch ›** always opens on the navigator), then the slot tabs, then the Looper tab, audio badge, OUT, CPU and **⋯** as above. The tabs are the slots in use plus the slot being browsed; none reads **Off** or **Empty**, because **+** on the Rack is how a slot comes back. The navigator header keeps Back, Current, All, Collapse and Filter; the Looper icon of release 1 is gone and its space stays empty.
 
 ## Hardware
@@ -530,6 +550,7 @@ Hold a folder or patch row in the left nav for ~600ms (cancel if you scroll firs
 | Quick Access subfolder | New subfolder; Rename / Delete (top-level user folders only) |
 | Sampler B's tab (top bar; with `MPE_RACK_HOME=0` only) | Empty this slot |
 | A Sampler card's **−** or a long press on its name block (Rack on) | Empty Sampler A/B? confirmation: Cancel, Empty |
+| A scene tile on the Scenes screen (Rack on) | Overwrite with current; Rename; Delete (asks first) |
 
 Folder and instrument pickers are sub-menus; instruments are listed A–Z, **Other** last. New/rename folder uses the on-screen keyboard (same layout as Wi‑Fi password entry).
 
