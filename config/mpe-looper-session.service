@@ -21,6 +21,8 @@ WorkingDirectory=@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 Environment=PYTHONUNBUFFERED=1
 # Binds UDP 9953 (shared bench + HUD auto-update). Startup fails loudly if held.
+# Skipped, not failed, while switched off from the touch UI (engine_switch.py).
+ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh looper
 ExecStart=/usr/bin/python3 @MPE_MODULE_REPO@/scripts/looper-session.py
 # Restart=always stays: a session that dies while an APC is plugged in must come
 # back (the 2026-08-17 six-hour outage). The one exception is 69, which

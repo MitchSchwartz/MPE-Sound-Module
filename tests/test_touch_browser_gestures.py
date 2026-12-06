@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 import unittest
 from unittest import mock
@@ -14,6 +15,7 @@ from patch_browser.context_menu import ContextTarget
 from patch_browser.geometry import Rect
 from patch_browser.touch_browser_app import TouchPatchBrowser
 from patch_browser.touch_browser_browse import TouchBrowserBrowseMixin
+from patch_browser.rack_home import RackHomeMixin
 from patch_browser.touch_browser_context import TouchBrowserContextMixin
 from patch_browser.touch_browser_instruments import TouchBrowserInstrumentsMixin
 from patch_browser.touch_browser_normalization import TouchBrowserNormalizationMixin
@@ -26,6 +28,7 @@ from patch_browser.touch_ui_constants import (
     BROWSE_PATCH_W,
     LEFT_NAV_WIDTH,
 )
+from patch_browser.nav_session import NavSessionsMixin
 from patch_browser.touch_ui_enums import LeftNavMode, Screen
 
 
@@ -128,11 +131,17 @@ class _BrowseTrackLayoutTestCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-        return TouchPatchBrowser()
+        browser = TouchPatchBrowser()
+        self.addCleanup(browser.stop_monitors)
+        # These cases are about the Patch screen's layout. The unit's lone slot
+        # is the open card on the Rack, whose pane takes `main_rect` over.
+        browser._show_patch_view()
+        return browser
 
 
-class _NestedBrowseHost(TouchBrowserPatchesMixin):
+class _NestedBrowseHost(NavSessionsMixin, TouchBrowserPatchesMixin):
     def __init__(self) -> None:
+        self._init_nav_sessions()
         self.categories = ["!Quick Access", "Bass"]
         self.browse_folder_index = 0
         self.browse_inner_segments: tuple[str, ...] = ()
@@ -159,7 +168,7 @@ class _NestedBrowseHost(TouchBrowserPatchesMixin):
         self.loader.osc_enabled = True
         self.loader.load_patch.return_value = True
         self.volume_level = 1.0
-        self.scanner = mock.Mock()
+        self.surge_scanner = mock.Mock()
         self._layout_calls = 0
         self._relayout_calls = 0
         self._enter_nav_calls: list[dict] = []
@@ -250,8 +259,9 @@ class _NestedBrowseHost(TouchBrowserPatchesMixin):
         pass
 
 
-class _LongPressHost(TouchBrowserContextMixin):
+class _LongPressHost(RackHomeMixin, TouchBrowserContextMixin):
     def __init__(self) -> None:
+        self._init_rack_home()
         self.left_nav_collapsed = False
         self.screen_state = Screen.BROWSER
         self.left_nav_mode = LeftNavMode.PATCHES
@@ -317,12 +327,13 @@ class _NormHost(TouchBrowserPatchesMixin, TouchBrowserNormalizationMixin):
         self.layout_calls += 1
 
 
-class _PatchHost(TouchBrowserPatchesMixin):
+class _PatchHost(NavSessionsMixin, TouchBrowserPatchesMixin):
     def __init__(self) -> None:
+        self._init_nav_sessions()
         self.loader = mock.Mock()
         self.loader.osc_enabled = True
         self.surge_monitor = mock.Mock()
-        self.scanner = mock.Mock()
+        self.surge_scanner = mock.Mock()
         self.categories: list[str] = []
         self.browse_folder_index = 0
         self.loaded_folder_index = 0
@@ -667,8 +678,10 @@ class TouchBrowserNavTransitionTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
         browser = TouchPatchBrowser()
+        self.addCleanup(browser.stop_monitors)
+        browser._show_patch_view()  # the Patch screen's layout; on the Rack the lone slot's card owns `main_rect`
         browser.categories = categories
-        browser.scanner = scanner
+        browser.surge_scanner = scanner
         browser._layout()
         return browser
 
@@ -895,6 +908,12 @@ class NestedFolderBrowseTests(unittest.TestCase):
 
 
 class LongPressTickTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # The navigator's long press is the Patch screen's: release 1's home.
+        patcher = mock.patch.dict(os.environ, {"MPE_RACK_HOME": "0"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_tick_opens_menu_after_hold_without_scroll(self) -> None:
         host = _LongPressHost()
         host._context_nav_pointer_down((100, 200))

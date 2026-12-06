@@ -15,6 +15,15 @@ JACK_CLIENT="${MPE_SL_JACK_CLIENT:-mpe-looper}"
 
 log() { echo "smoke-16: $*"; }
 
+# This launches its own engine outside systemd, so the unit gate does not
+# cover it. Ask the authority: a looper the owner switched off stays off.
+# shellcheck source=../lib/engine-switch-check.sh
+source "${SCRIPT_DIR}/../lib/engine-switch-check.sh"
+if mpe_engine_switched_off looper; then
+  echo "smoke-16: looper is switched off — run \`mpe looper on\` first" >&2
+  exit 3
+fi
+
 need_cmd() {
   command -v "$1" >/dev/null 2>&1 || {
     echo "smoke-16: missing command: $1" >&2

@@ -1,0 +1,343 @@
+"""The Sampler as an engine provider: its catalog, its session, its stores and
+controls, its Settings switch, and what a tap on a preset does.
+
+Everything the Sampler needs to select a preset is here, not in the browser:
+`activate` saves the choice (restarting the unit only for a font that is not
+the one playing), takes the preset's own setup, and answers with an
+`Activation` the browser shows: a message for a toast, a `LoadWatch` while the
+font loads. Nothing here calls back into the browser.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from patch_browser import engine_slots, engine_switch, font_memory, sampler_controls, sampler_fonts, sampler_fx
+from patch_browser.engine_provider import Activation, LoadWatch, SettingsToggle, ToggleResult
+from patch_browser.json_store import atomic_write_json
+from patch_browser.nav_session import NavSession
+from patch_browser.patch_sidecar_key import sidecar_kwargs_from_patch
+from patch_browser.sampler_fx_policy import SamplerFxPolicy
+from patch_browser.sampler_items import is_sampler_item
+from patch_browser.sampler_stores import SamplerStores
+from patch_browser.all_patches_index import build_flat_patch_list
+from patch_browser.soundfont_catalog import ALL_LABEL, FAVORITES_LABEL, SoundfontCatalog
+from patch_browser.soundfont_presets import Preset
+
+
+
+#: The empty confirmation's memory line while the font's size is not known yet
+#: (an sf3 still being parsed in the background).
+FREES_UNKNOWN = "Frees the font's memory"
+
+class SamplerProvider:
+    """Sampler A. `SamplerBProvider` is this class on B's files; the two share one
+    catalog and one set of per-preset stores, and each has its own navigator
+    session and effects model."""
+
+    engine = engine_switch.ENGINE_SAMPLER
+    #: Which Sampler slot this provider plays (`engine_slots.SLOT_A` / `SLOT_B`).
+    slot_id = engine_slots.SLOT_A
+    has_normalize_toggle = False  # its Norm is a per-preset trim fader, with no calibration to switch off
+
+    def __init__(self, catalog, stores: SamplerStores | None = None) -> None:
+        self.catalog = catalog
+        self.session = NavSession()
+        self.stores = stores or SamplerStores.default()
+        self.fx = SamplerFxPolicy(
+            self.stores,
+            route_path=sampler_fx.fx_route_path(self.slot_id),
+            levels_path=sampler_fx.fx_levels_path(self.slot_id),
+        )
+        self._controls = sampler_controls.controls_for(self)
+        #: The owner's Off switch, from the file the unit's gate reads (correct
+        #: from the first frame after boot or a UI restart).
+        self.off = engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
+        self._off_stamp = engine_switch.off_stamp()
+        #: This unit has a sampler at all (the router's published answer).
+        self.provisioned = False
+        self._sf: engine_slots.EffectiveSoundfont | None = None
+        #: The Vol fader's stage trim in dB: 0 while the DAC is the level stage
+        #: (the router then sends Norm alone), None at mute.
+        self._trim_db: float | None = 0.0
+        self._voice_patch: dict | None = None
+        self._voice_sent: tuple | None = None
+        #: Whether a font fits in memory beside the other slot's (`row_hold`).
+        #: The engine holds fonts only while it runs: with the sampler off the
+        #: marker is stale and MemAvailable already has that memory back.
+        self.memory = font_memory.MemoryGuard(loaded_fonts=self._held_fonts)
+        self._neighbour: tuple | None = None
+
+    @classmethod
+    def build(cls, host) -> "SamplerProvider":
+        return cls(SoundfontCatalog())
+
+    # --- the right panel -------------------------------------------------------
+
+    def mixer_controls(self) -> list:
+        return self._controls
+
+    def send_patch_mod(self, value: float, *, final: bool = True) -> bool:
+        self.fx.set_patch_mod(value, final=final)  # published; the router sends CC 1
+        return True
+
+    def voice_changed(self, patch: dict) -> None:
+        """Norm or Tail of `patch` was edited (or it was just selected): publish
+        what the router sends the engine, Norm and the Vol trim as one CC 7."""
+        self._voice_patch = patch
+        self._publish_voice()
+
+    def volume_changed(self, trim_db: float | None) -> None:
+        self._trim_db = trim_db
+        self._publish_voice()
+
+    def _publish_voice(self) -> None:
+        """Written only when what the engine would be sent changed: a Norm drag
+        is at most ~130 distinct writes, and a repeat is none."""
+        patch = self._voice_patch
+        if patch is None:
+            return
+        kw = sidecar_kwargs_from_patch(patch)
+        cc7 = sampler_fx.volume_cc(self._trim_db, self.stores.norm.get_trim_db(patch["name"], **kw))
+        tail = sampler_fx.tail_timecents(self.stores.hold.get_effective_hold_mult(patch["name"], **kw))
+        state = (cc7, tail)
+        if state == self._voice_sent:
+            return
+        try:
+            atomic_write_json(sampler_fx.voice_path(self.slot_id), {"cc7": cc7, "tail_tc": tail})
+        except OSError as exc:
+            print(f"Warning: could not publish the sampler's level ({exc})")
+            return
+        self._voice_sent = state
+
+    # --- the navigator ---------------------------------------------------------
+
+    def all_category(self) -> str | None:
+        return None  # the A-Z list, as Surge's (Mitch, 2026-12-03)
+
+    def sectioned(self, category: str) -> bool:
+        return True  # every folder, Favourites too, is flat under instrument headers
+
+    def is_favorites_folder(self, category: str) -> bool:
+        return category == FAVORITES_LABEL
+
+    def row_subtitle(self, patch: dict) -> str:
+        return self.catalog.row_subtitle(patch)
+
+    def flat_patch_list(self) -> tuple[list[dict], dict[str, int]]:
+        """Every preset A-Z, each row from its font's folder (so its subtitle
+        names the font), not the "All presets" folder's copies."""
+        return build_flat_patch_list(self.catalog, exclude=(ALL_LABEL,))
+
+    def start_scan(self) -> None:
+        self.catalog.scan_patches_background()
+
+    def _held_fonts(self):
+        return () if self.off else (engine_slots.marker_offsets() or ())
+
+    def _neighbour_font(self) -> Path | None:
+        """The font the other Sampler slot keeps; re-read only when its choice
+        file changed (a list rebuild asks once per row)."""
+        other = engine_slots.SLOT_B if self.slot_id == engine_slots.SLOT_A else engine_slots.SLOT_A
+        stamp = engine_slots.choice_stamp(slot=other)
+        if self._neighbour is None or self._neighbour[0] != stamp:
+            sf = engine_slots.effective_soundfont(slot=other)
+            self._neighbour = (stamp, None if sf is None else sf.path)
+        return self._neighbour[1]
+
+    def row_hold(self, patch: dict) -> str | None:
+        """Why this preset's font cannot be loaded into the slot now, "over
+        memory" or "too large" (`font_memory`); None when it can. The row stays
+        listed, greyed, and ignores taps."""
+        if not is_sampler_item(patch) or not patch.get("path"):
+            return None
+        return self.memory.hold_reason(Path(patch["path"]), self._neighbour_font())
+
+    def current_item(self, sf=None) -> dict | None:
+        """The preset the engine is playing, as its row in the font's folder."""
+        sf = sf or engine_slots.effective_soundfont(slot=self.slot_id)
+        if sf is None or sf.preset is None:
+            return None
+        return self.catalog.item_for(Path(sf.path), sf.preset.bank, sf.preset.program)
+
+    def follow(self, sf) -> None:
+        """The engine's preset changed outside a tap (boot, the choice file):
+        take that preset's own setup, and the selection with it, so Norm and
+        Tail edit the preset that plays."""
+        item = self.current_item(sf) if sf is not None else None
+        if item is None:
+            return
+        if item.get("stable_key") == self.fx.preset_key and (
+            self.session.loaded_patch_info is not None or not self.session.categories
+        ):
+            return  # already this preset's. (Emptied, the slot lost its row but
+            # kept the key: a refill with the same preset must take it again.)
+        self.fx.on_preset_loaded(item)
+        self.voice_changed(item)
+        if self.session.categories:  # before the first sync the session opens on this row itself
+            self.session.mark_loaded(item)
+
+    # --- a tap -----------------------------------------------------------------
+
+    def load_watch(self, font: Path, requested_at: float) -> LoadWatch:
+        marker = engine_slots.ready_path()  # once: the UI asks every frame
+        return LoadWatch(
+            f"Loading {engine_slots.soundfont_display_name(font)}",
+            lambda: engine_slots.font_ready(font, requested_at, marker),
+            engine_slots.LOAD_TIMEOUT_S,
+            "The sampler did not finish loading",
+        )
+
+    def activate(self, patch: dict) -> Activation:
+        """Select a SoundFont preset. The font restarts the unit only when it is
+        not the one playing. The preset's own setup (effects, level) is taken
+        only once the selection took: a failed save leaves the old preset
+        playing at its own level."""
+        if not is_sampler_item(patch):
+            return Activation(False, "Not a sampler preset")  # the backstop, as Surge's
+        preset = Preset(int(patch["bank"]), int(patch["program"]), str(patch["name"]))
+        font = Path(patch["path"])
+        loads_font = not engine_slots.font_running(font, sampler_off=self.off, slot=self.slot_id)
+        if loads_font and self.slot_id == engine_slots.SLOT_B:
+            # The engine would leave B silent for a font it cannot serve as B's:
+            # say so now, not after a restart and a 90 s wait.
+            sf_a = engine_slots.effective_soundfont(slot=engine_slots.SLOT_A)
+            reason = sampler_fonts.b_refusal(None if sf_a is None else Path(sf_a.path), font)
+            if reason:
+                return Activation(False, f"Sampler B cannot use this font: {reason}")
+        requested_at = time.time()
+        applied, error = engine_slots.select_preset(font, preset, sampler_off=self.off, slot=self.slot_id)
+        if error:
+            return Activation(False, error)
+        self.fx.on_preset_loaded(patch)
+        self.voice_changed(patch)
+        self.off = False
+        self.session.mark_loaded(patch)
+        load = self.load_watch(font, requested_at) if applied and loads_font else None
+        return Activation(True, load=load, needs_layout=True)
+
+    # --- the top bar and Settings ------------------------------------------------
+
+    def refresh(self, live) -> None:
+        stamp = engine_switch.off_stamp()
+        if stamp != self._off_stamp:
+            self._off_stamp = stamp
+            self.off = engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
+        self.provisioned = bool(live.sampler_provisioned)
+        self._sf = engine_slots.effective_soundfont(slot=self.slot_id)
+        if self.provisioned:
+            self.follow(self._sf)
+
+    def slot_stamp(self):
+        return (engine_slots.choice_stamp(slot=self.slot_id), engine_switch.off_stamp())
+
+    def effective_font(self):
+        """What the slot plays: the font `refresh` found, or read afresh. None
+        for Sampler B while it has nothing."""
+        return self._sf or engine_slots.effective_soundfont(slot=self.slot_id)
+
+    def slot(self, live, hint: str | None):
+        if not self.provisioned:
+            return None
+        sf = self.effective_font()
+        return engine_slots.sampler_slot(live, sf, self.off, self.slot_id)
+
+    def playing(self):
+        return None  # only a tap on this tab changes what it plays
+
+    def settings_toggle(self) -> SettingsToggle | None:
+        if not self.provisioned:
+            return None
+        return SettingsToggle("Sampler", lambda: not self.off, self._toggle)
+
+    def _start_font(self) -> Path:
+        """The font a restart is waited on: A's, else B's (A was emptied), else
+        the default the engine starts with."""
+        for slot in (engine_slots.SLOT_A, engine_slots.SLOT_B):
+            sf = engine_slots.effective_soundfont(slot=slot)
+            if sf is not None:
+                return sf.path
+        return engine_slots.default_soundfont()
+
+    def unload_slot(self) -> ToggleResult:
+        """"Empty" on the confirmation (or release 1's menu row): forget its preset, so
+        the router stops sending to it, and unload its font if no other slot
+        plays it. The other slot keeps playing."""
+        done, error = engine_slots.empty_slot(self.slot_id)
+        if not done:
+            return ToggleResult(error, failed=True)
+        self.session.clear_loaded()
+        self._sf = None
+        return ToggleResult(f"Sampler {'B' if self.slot_id == engine_slots.SLOT_B else 'A'} emptied")
+
+    def memory_line(self) -> str:
+        """What the empty confirmation says about memory, from the same
+        estimate the list's memory greying uses (`font_memory`): what emptying
+        frees, or that the font stays loaded because the other slot plays it.
+        Empty when there is no font."""
+        mine = self.effective_font()
+        if mine is None:
+            return ""
+        other_slot = engine_slots.SLOT_B if self.slot_id == engine_slots.SLOT_A else engine_slots.SLOT_A
+        other = engine_slots.effective_soundfont(slot=other_slot)
+        if other is not None and engine_slots._same_font(other.path, mine.path):
+            return f"Font stays loaded (used by {'B' if other_slot == engine_slots.SLOT_B else 'A'})"
+        # Never wait: the popup opens on the minus tap, on the UI thread, and an
+        # sf3 not parsed yet would be parsed there. Not known yet, the line
+        # says so without a number (the parse starts now, for the next time).
+        size = font_memory.estimate_bytes(mine.path, wait=False)
+        if size is None:
+            return FREES_UNKNOWN
+        return f"Frees ~{max(1, round(size / (1024 * 1024)))} MB"
+
+    def _toggle(self) -> ToggleResult:
+        """Settings > Sampler. Off stops the unit and keeps it off through a
+        reboot (`engine_slots.stop_sampler`). On restarts it onto the saved font,
+        with the loader toast; tapping a preset while off does the same."""
+        if self.off:
+            requested_at = time.time()
+            if not engine_slots.restart_sampler():
+                return ToggleResult("Could not start the sampler", failed=True)
+            self.off = False
+            return ToggleResult(load=self.load_watch(self._start_font(), requested_at))
+        if not engine_slots.stop_sampler():
+            return ToggleResult("Could not stop the sampler", failed=True)
+        self.off = True
+        return ToggleResult("Sampler off", cancel_load=True)
+
+
+class SamplerBProvider(SamplerProvider):
+    """Sampler B: the Sampler on B's files. The catalog and the per-preset stores
+    are A's (one library, one set of per-preset settings, favourites shared);
+    the navigator session, the effects model and the choice are B's own. The
+    Sampler's one on/off switch stays A's Settings row."""
+
+    engine = engine_slots.ENGINE_SAMPLER_B
+    slot_id = engine_slots.SLOT_B
+
+    def __init__(self, primary: SamplerProvider) -> None:
+        self.primary = primary
+        super().__init__(primary.catalog, primary.stores)
+
+    @classmethod
+    def build(cls, host) -> "SamplerBProvider":
+        return cls(host.providers[engine_switch.ENGINE_SAMPLER])
+
+    @property
+    def catalog(self):
+        return self.primary.catalog
+
+    @catalog.setter
+    def catalog(self, value) -> None:
+        self.primary.catalog = value
+
+    def start_scan(self) -> None:
+        """A's scan is the one scan of the shared catalog."""
+
+    def settings_toggle(self) -> SettingsToggle | None:
+        return None
+
+    def empty_slot(self) -> ToggleResult:
+        """Long-press on B's tab (Rack off), "Empty this slot"."""
+        return self.unload_slot()

@@ -43,9 +43,10 @@ class TouchKeyboardLayoutTests(unittest.TestCase):
         self.assertEqual(kb.hit((cx, cy)), " ")
 
     def test_scales_row_height_to_fit_panel(self) -> None:
-        panel = Rect(0, 0, 320, 160)
-        kb = TouchKeyboardLayout(panel, profile=KeyboardProfile.TEXT, row_h=36)
-        self.assertLessEqual(kb.row_h, 36)
+        panel = Rect(0, 0, 320, 230)
+        kb = TouchKeyboardLayout(panel, profile=KeyboardProfile.TEXT, row_h=52)
+        self.assertLess(kb.row_h, 52)
+        self.assertGreaterEqual(kb.row_h, 40)
         bottom = max(
             (r.bottom for r, _ in kb.keys),
             default=0,
@@ -53,6 +54,10 @@ class TouchKeyboardLayoutTests(unittest.TestCase):
         if kb.backspace_rect:
             bottom = max(bottom, kb.backspace_rect.bottom)
         self.assertLessEqual(bottom, panel.bottom + 2)
+
+    def test_a_key_is_never_under_a_touch_target_even_in_a_small_panel(self) -> None:
+        kb = TouchKeyboardLayout(Rect(0, 0, 320, 120), profile=KeyboardProfile.TEXT)
+        self.assertGreaterEqual(kb.row_h, 40)
 
     def test_backspace_label_wider_for_big_key(self) -> None:
         wide = Rect(0, 0, 120, 36)

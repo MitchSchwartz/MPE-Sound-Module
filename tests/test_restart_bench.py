@@ -142,3 +142,87 @@ class TestStrayReapReporting(unittest.TestCase):
         r = self._read(self._OK)
         self.assertEqual(r.reap_sooperlooper, "")
         self.assertEqual(r.summary(), "Everything restarted")
+
+
+# --- the sequence skips an engine the owner switched off -----------------------------
+
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+
+REPO = Path(__file__).resolve().parents[1]
+BENCH = REPO / "scripts" / "restart-bench.sh"
+
+
+class OffEngineIsNotAFailure(unittest.TestCase):
+    """The bench restarted mpe-sooperlooper unconditionally. With the looper off the unit's
+    gate skips it, `is-active` says inactive, and the toast named the looper as broken."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.calls = self.dir / "systemctl.calls"
+        for name, body in {
+            "systemctl": f'#!/bin/sh\necho "$@" >> "{self.calls}"\nexit 0\n',
+            "sudo": '#!/bin/sh\nif [ "$1" = -n ]; then shift; fi\nexec "$@"\n',
+            "pgrep": "#!/bin/sh\nexit 1\n",
+        }.items():
+            (self.bin / name).write_text(body)
+            (self.bin / name).chmod(0o755 | stat.S_IXUSR)
+        self.home = self.dir / "appliance-home"
+        self.home.mkdir()
+        self.result = self.dir / "result"
+
+    def run_bench(self, units: str, switch: str | None):
+        if switch is not None:
+            (self.home / ".patch_browser_engines_off").write_text(switch)
+        env = {
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "HOME": str(self.dir / "root-home"),  # a root unit's home, not the appliance user's
+            "MPE_HOME": str(self.home),
+            "MPE_RUN_DIR": str(self.dir),
+            "MPE_RESTART_BENCH_UNITS": units,
+            "MPE_RESTART_BENCH_RESULT": str(self.result),
+            "MPE_RESTART_BENCH_LOCK": str(self.dir / "lock"),
+        }
+        return subprocess.run(["bash", str(BENCH)], env=env, capture_output=True, text=True, timeout=60)
+
+    def test_an_off_looper_is_not_restarted_and_is_not_a_failure(self) -> None:
+        r = self.run_bench("fake-a:active mpe-sooperlooper:engine:looper", "looper=off\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        res = read_result(self.result)
+        assert res is not None
+        self.assertEqual(res.units["mpe-sooperlooper"], "off")
+        self.assertEqual(res.result, "ok")
+        self.assertEqual(res.failed_units, [])
+        self.assertEqual(res.summary(), "Everything restarted")
+        self.assertNotIn("mpe-sooperlooper", self.calls.read_text(), "an off engine must not be restarted")
+        self.assertIn("fake-a.service", self.calls.read_text(), "control: the other units still restart")
+
+    def test_a_looper_that_should_run_is_restarted(self) -> None:
+        r = self.run_bench("fake-a:active mpe-sooperlooper:engine:looper", "looper=on\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        res = read_result(self.result)
+        assert res is not None
+        self.assertEqual(res.units["mpe-sooperlooper"], "ok")
+        self.assertIn("mpe-sooperlooper.service", self.calls.read_text())
+
+    def test_no_owner_choice_means_the_default_off(self) -> None:
+        self.run_bench("mpe-sooperlooper:engine:looper", None)
+        res = read_result(self.result)
+        assert res is not None
+        self.assertEqual(res.units["mpe-sooperlooper"], "off")
+
+    def test_off_is_not_counted_as_failed(self) -> None:
+        res = read_result(self._write_result("unit.mpe-sooperlooper=off\nunit.a=ok\nfinished=2\nresult=ok\nstarted=1\n"))
+        assert res is not None
+        self.assertEqual(res.failed_units, [])
+
+    def _write_result(self, text: str) -> Path:
+        path = self.dir / "r2"
+        path.write_text(text)
+        return path

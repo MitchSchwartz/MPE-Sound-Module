@@ -56,6 +56,13 @@ from patch_browser.touch_browser_terminal import TerminalMixin
 from patch_browser.touch_browser_audio_profile_modal import TouchBrowserAudioProfileModalMixin
 from patch_browser.touch_browser_audio_output_modal import TouchBrowserAudioOutputModalMixin
 from patch_browser.touch_browser_surge_audio_modal import TouchBrowserSurgeAudioModalMixin
+from patch_browser.touch_browser_midi_routing_modal import TouchBrowserMidiRoutingModalMixin
+from patch_browser.touch_browser_engine_slots import TouchBrowserEngineSlotsMixin
+from patch_browser.rack_home import RackHomeMixin
+from patch_browser.touch_browser_rack import TouchBrowserRackMixin
+from patch_browser.touch_browser_rack_scenes import TouchBrowserRackScenesMixin
+from patch_browser.touch_browser_slot_confirm import TouchBrowserSlotConfirmMixin
+from patch_browser.touch_browser_vol_chip import TouchBrowserVolChipMixin
 from patch_browser.touch_browser_midi_sync_modal import TouchBrowserMidiSyncModalMixin
 from patch_browser.touch_browser_wifi_modal import TouchBrowserWifiModalMixin
 from patch_browser.touch_ui_constants import TAP_MOVE_THRESHOLD_PX
@@ -70,10 +77,17 @@ from patch_browser.dsi_splash import (
     signal_browser_ready,
 )
 from patch_browser.touch_press import TouchPressState
+from patch_browser.nav_session import NavSessionsMixin
 from patch_browser.ui_theme import DEFAULT_ACCENT_RGB, THEME_VIEW_COLORS, THEME_VIEW_MAIN, reload_theme_from_prefs, theme_for_mode
 
 
 class TouchPatchBrowser(
+    NavSessionsMixin,
+    RackHomeMixin,
+    TouchBrowserRackMixin,
+    TouchBrowserRackScenesMixin,
+    TouchBrowserSlotConfirmMixin,
+    TouchBrowserVolChipMixin,
     TerminalMixin,
     TouchBrowserEvdevMixin,
     TouchBrowserPrefsMixin,
@@ -84,6 +98,8 @@ class TouchPatchBrowser(
     TouchBrowserAudioOutputModalMixin,
     TouchBrowserSurgeAudioModalMixin,
     TouchBrowserMidiSyncModalMixin,
+    TouchBrowserMidiRoutingModalMixin,
+    TouchBrowserEngineSlotsMixin,
     TouchBrowserWifiModalMixin,
     TouchBrowserLayoutMixin,
     TouchBrowserBrowseMixin,
@@ -124,6 +140,12 @@ class TouchPatchBrowser(
                     pygame.quit()
                 raise SystemExit(1) from exc
             pygame.display.set_caption("Pi-Surge-MPE Touch Browser")
+        self._init_nav_sessions()
+        self._init_rack_home()
+        self._init_rack()
+        self._init_rack_scenes()
+        self._init_slot_confirm()
+        self._init_vol_chip()
         self.width, self.height = self.screen.get_size()
         self._screen_recorder = ScreenRecorder.from_env()
         self._recorder_reload_requested = False
@@ -151,12 +173,12 @@ class TouchPatchBrowser(
         self.backlight = BacklightController()
         self.backlight.restore_saved()
 
-        self.scanner = PatchScanner(SURGE_PATCH_DIRS)
+        self.surge_scanner = PatchScanner(SURGE_PATCH_DIRS)
         # One policy object, shared with the loader so every patch load
         # resolves it (fx_policy.py).
         self.fx_policy = FxPolicy()
         self.loader = PatchLoader(fx_policy=self.fx_policy, stage_sender=UdpStageSender())
-        self.scanner.bind_sidecar_loader(self.loader)
+        self.surge_scanner.bind_sidecar_loader(self.loader)
         self.surge_monitor = SurgeMonitor()
         self.cpu_monitor = SurgeCpuMonitor(self.surge_monitor)
         self.cpu_monitor.start()
@@ -220,9 +242,12 @@ class TouchPatchBrowser(
         self.power_action: str | None = None
         self._pending_calibrate_mode: CalibrateMode = CalibrateMode.MISSING_ONLY
         self._slider_dragging = False
-        self._dragging_mixer_id: str | None = None
+        self._dragging_mixer_id: tuple[str | None, str] | None = None
+        #: The press now down landed on a fader (see _handle_mixer_down);
+        #: its release must not also act as a tap on what lies under it.
+        self._mixer_press_taken = False
         self._mixer_levels: dict[str, float] = {}
-        self._mixer_last_tap_id: str | None = None
+        self._mixer_last_tap_id: tuple[str | None, str] | None = None
         self._mixer_last_tap_time = 0.0
         self._mixer_drag_origin: tuple[int, int] | None = None
         self._mixer_drag_moved = False
@@ -297,6 +322,7 @@ class TouchPatchBrowser(
         self._az_rail_active_letter: str | None = None
         self._az_rail_active_until = 0.0
 
+        self._init_engine_slots()
         self._layout()
         self._bootstrap_patches()
         self._start_background_scan()
@@ -520,6 +546,43 @@ class TouchPatchBrowser(
     def _signal_stop_screen_record(self, _signum: int, _frame: object) -> None:
         self._recorder_stop_requested = True
 
+    def _nav_gesture_in_progress(self) -> bool:
+        """A finger is on the navigator, or on a rail or strip beside it. The
+        Rack has none of them, so a scan result is never held back there."""
+        return bool(
+            self._patch_view_up()
+            and not self.left_nav_collapsed
+            and (
+                self.nav_list.is_interacting()
+                or getattr(self, "_az_rail_capture", False)
+                or getattr(self, "_jump_strip_capture", False)
+            )
+        )
+
+    def _tick_nav_frame(self, dt: float) -> bool:
+        """One frame of the navigator: its scroll, and the row long press.
+        True while it is busy. Nothing runs on the Rack."""
+        if not (self._patch_view_up() and not self.left_nav_collapsed):
+            return False
+        busy = bool(self.nav_list.tick(dt))
+        busy |= bool(self.nav_list.is_interacting())
+        self._tick_long_press()
+        return busy
+
+    def stop_monitors(self) -> None:
+        """Stop every background poller this browser started.
+
+        ``run`` calls it on the way out. Tests that build a browser call it in
+        cleanup: each unstopped browser leaves two polling threads behind, and
+        a full suite builds hundreds, which is how the process reached ~2000
+        threads and ~27 GB of virtual size, enough for ``pty.fork`` to fail
+        with ENOMEM on a small CI runner.
+        """
+        for name in ("cpu_monitor", "peak_monitor", "looper_monitor", "engine_monitor"):
+            monitor = getattr(self, name, None)
+            if monitor is not None:
+                monitor.stop()
+
     def run(self) -> None:
         signal.signal(signal.SIGUSR1, self._signal_start_screen_record)
         signal.signal(signal.SIGUSR2, self._signal_stop_screen_record)
@@ -541,15 +604,7 @@ class TouchPatchBrowser(
                 self._complete_boot_splash()
                 clock.tick(60)
                 continue
-            if self._scan_dirty and not (
-                self.screen_state == Screen.BROWSER
-                and not self.left_nav_collapsed
-                and (
-                    self.nav_list.is_interacting()
-                    or getattr(self, "_az_rail_capture", False)
-                    or getattr(self, "_jump_strip_capture", False)
-                )
-            ):
+            if self._scan_dirty and not self._nav_gesture_in_progress():
                 self._scan_dirty = False
                 self._apply_scan_results()
             self._retry_pending_load()
@@ -558,8 +613,10 @@ class TouchPatchBrowser(
             self._poll_surge_audio_switch()
             self._poll_device_volume()
             self.loader.keep_stage_alive()
-            self.fx_policy.poll_levels()
+            for provider in self.providers.values():
+                provider.fx.poll_levels()
             self._poll_engine_recovery_toast()
+            self._poll_engine_load()
             self._poll_restart_bench_result()
             terminal_dirty = self._poll_terminal()
             self._tick_loader_toast()
@@ -605,10 +662,9 @@ class TouchPatchBrowser(
                 if scroll is not None:
                     scroll.tick_edge_hints(dt)
                     busy |= bool(scroll.tick(dt))
-            if self.screen_state == Screen.BROWSER and not self.left_nav_collapsed:
-                busy |= bool(self.nav_list.tick(dt))
-                busy |= bool(self.nav_list.is_interacting())
-                self._tick_long_press()
+            busy |= self._tick_nav_frame(dt)
+            busy |= self._tick_scenes_screen(dt)
+            self._tick_engine_slot_press()
             self._draw()
             clock.tick(self._frame_rate_for(busy))
 
@@ -620,10 +676,10 @@ class TouchPatchBrowser(
             self._evdev_bridge.stop()
         if self._screen_recorder is not None:
             self._screen_recorder.close()
-        self.cpu_monitor.stop()
-        self.peak_monitor.stop()
+        self.stop_monitors()
         # A change made in the last STORE_WRITE_DELAY_S is still pending.
-        self.fx_policy.flush_store()
+        for provider in self.providers.values():
+            provider.fx.flush_store()
         pygame.quit()
 
 

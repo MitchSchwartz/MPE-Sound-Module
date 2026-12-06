@@ -23,6 +23,8 @@ Environment=PYTHONUNBUFFERED=1
 # units bypass PAM, so /etc/security/limits.d/audio.conf does not apply here.
 LimitRTPRIO=95
 LimitMEMLOCK=infinity
+# Skipped, not failed, while switched off from the touch UI (engine_switch.py).
+ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh looper
 ExecStart=@MPE_MODULE_REPO@/scripts/sooperlooper/run-sooperlooper.sh
 # Grid sync + record/playback wiring, after the client is actually on the bus.
 ExecStartPost=@MPE_MODULE_REPO@/scripts/sooperlooper/wire-sooperlooper-graph.sh

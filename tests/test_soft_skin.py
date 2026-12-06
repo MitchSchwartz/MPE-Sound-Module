@@ -1,0 +1,294 @@
+"""The Soft base theme ("modern instrument"): its shape cache, its faders, and
+that it changes only the drawing. Flat and Black keep the old drawing code."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.fake_pygame import install_fake_pygame
+
+install_fake_pygame()
+
+from patch_browser import soft_skin, ui_theme  # noqa: E402
+from patch_browser.geometry import Rect  # noqa: E402
+from tests.test_rack_faders import _FadersCase  # noqa: E402
+
+
+class _CountingSurfaces:
+    """Counts every pygame.Surface the skin makes."""
+
+    def __init__(self):
+        self.made = 0
+        self._real = sys.modules["pygame"].Surface
+
+    def __call__(self, *args, **kwargs):
+        self.made += 1
+        return self._real(*args, **kwargs)
+
+
+class ShapeCache(unittest.TestCase):
+    def setUp(self):
+        self.cache = soft_skin.SurfaceCache(max_bytes=200_000)
+        patcher = mock.patch.object(soft_skin, "CACHE", self.cache)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.target = sys.modules["pygame"].Surface((800, 480))
+
+    def test_a_second_draw_of_the_same_card_makes_no_new_surface(self):
+        self.cache.max_bytes = soft_skin.CACHE_MAX_BYTES
+        counter = _CountingSurfaces()
+        with mock.patch.object(soft_skin.pygame, "Surface", counter):
+            def frame(dx):
+                soft_skin.draw_card(self.target, Rect(10 + dx, 10, 250, 380))
+                soft_skin.draw_raised(self.target, Rect(20 + dx, 400, 90, 30), fill=(38, 39, 43))
+                soft_skin.draw_fader_cap(self.target, 60 + dx, 200, (127, 27, 228))
+                soft_skin.draw_recessed(self.target, Rect(55 + dx, 100, 10, 168), fill=(22, 23, 26))
+            frame(0)
+            first = counter.made
+            frame(0)
+            frame(290)  # moved: the same shapes
+        self.assertGreater(first, 0)
+        self.assertEqual(counter.made, first)
+        self.assertGreaterEqual(self.cache.hits, 4)
+
+    def test_the_cache_stays_under_its_byte_ceiling(self):
+        for w in range(60, 260, 10):
+            soft_skin.draw_card(self.target, Rect(0, 0, w, 300))
+            self.assertLessEqual(self.cache.bytes, self.cache.max_bytes)
+        self.assertLess(len(self.cache), 20)  # the oldest shapes were dropped
+
+    def test_the_app_ceiling_is_a_few_megabytes(self):
+        self.assertLessEqual(soft_skin.CACHE_MAX_BYTES, 4 * soft_skin.MB)
+
+
+class FaderFill(unittest.TestCase):
+    def test_the_fill_runs_from_the_cap_to_the_foot(self):
+        track = Rect(100, 50, 10, 168)
+        heights = [soft_skin.fader_fill_rect(track, y)[3] for y in (220, 200, 150, 100, 50, 0)]
+        self.assertEqual(heights[0], 0)  # cap at the foot: no fill
+        self.assertEqual(heights, sorted(heights))  # higher cap, taller fill
+        self.assertEqual(heights[-1], 168 - soft_skin.FILL_INSET * 2)  # clamped to the slot
+        x, y, w, h = soft_skin.fader_fill_rect(track, 120)
+        self.assertEqual((x, w, y + h), (102, 6, 50 + 168 - soft_skin.FILL_INSET))
+
+
+class AccentTones(unittest.TestCase):
+    def test_the_brand_purple_lands_near_the_reference_look(self):
+        tones = ui_theme.accent_tones(ui_theme.DEFAULT_ACCENT_RGB)
+        for got, want in ((tones.fill_top, (0x8A, 0x3C, 0xF0)), (tones.fill_bottom, (0x4B, 0x18, 0x90)),
+                          (tones.text, (0xB9, 0x8C, 0xFF)), (tones.lcd_text, (0xD9, 0xC4, 0xFF))):
+            self.assertTrue(all(abs(a - b) <= 20 for a, b in zip(got, want)), (got, want))
+
+    def test_slot_one_is_the_accent_and_each_later_slot_its_own_shade(self):
+        for accent in (ui_theme.DEFAULT_ACCENT_RGB, (78, 205, 196)):
+            for spread in ui_theme.SLOT_ACCENT_SPREADS:
+                shades = [ui_theme.slot_accent(accent, i, spread) for i in range(3)]
+                self.assertEqual(shades[0], accent)
+                self.assertEqual(len(set(shades)), 3, (accent, spread))
+                light = [ui_theme._rgb_to_oklch(c)[0] for c in shades]
+                self.assertEqual(light, sorted(light))  # each later slot a step lighter
+        self.assertEqual(ui_theme.slot_accent((1, 2, 3), 7), ui_theme.slot_accent((1, 2, 3), 2))
+
+    def test_the_trio_centres_the_accent_with_one_hue_step_either_side(self):
+        # Mitch 2026-12-06: lightness steps were too close to tell apart on the
+        # panel; the default puts the accent in the middle, neighbours in hue.
+        self.assertEqual(ui_theme.SLOT_ACCENT_SPREAD, "trio")
+        for accent in (ui_theme.DEFAULT_ACCENT_RGB, (78, 205, 196), (255, 159, 67)):
+            shades = [ui_theme.slot_accent(accent, i) for i in range(3)]
+            self.assertEqual(shades[1], accent)
+            self.assertEqual(len(set(shades)), 3, accent)
+            l1, c1, h1 = ui_theme._rgb_to_oklch(accent)
+            for i, side in ((0, -1), (2, 1)):
+                l, c, h = ui_theme._rgb_to_oklch(shades[i])
+                self.assertAlmostEqual(l, l1, delta=0.02)
+                dh = ((h - h1 + 180) % 360) - 180
+                self.assertAlmostEqual(dh, side * ui_theme.SLOT_ACCENT_TRIO_DEG, delta=3.0, msg=(accent, i))
+        purple = [ui_theme.slot_accent(ui_theme.DEFAULT_ACCENT_RGB, i) for i in range(3)]
+        self.assertGreater(purple[0][2], purple[0][0])  # slot 1 leans blue
+        self.assertGreater(purple[2][0], purple[1][0])  # slot 3 leans pink
+
+    def test_slot_shades_keep_their_colour_and_wide_spreads_further(self):
+        accent = ui_theme.DEFAULT_ACCENT_RGB
+        _l0, chroma0, _h0 = ui_theme._rgb_to_oklch(accent)
+        for spread in ui_theme.SLOT_ACCENT_SPREADS:
+            for i in (1, 2):
+                # Not greyed out toward white: most of the chroma survives.
+                self.assertGreater(ui_theme._rgb_to_oklch(ui_theme.slot_accent(accent, i, spread))[1], chroma0 * 0.5)
+        gap = {sp: ui_theme._rgb_to_oklch(ui_theme.slot_accent(accent, 2, sp))[0] - _l0
+               for sp in ("medium", "wide")}
+        self.assertGreater(gap["wide"], gap["medium"])
+
+    def test_oklch_round_trip(self):
+        for rgb in ((127, 27, 228), (78, 205, 196), (10, 10, 12), (250, 250, 250)):
+            self.assertEqual(ui_theme._oklch_to_rgb(*ui_theme._rgb_to_oklch(rgb)), rgb)
+
+
+class BaseThemePrefs(unittest.TestCase):
+    def _mode(self, data):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ui.json"
+            if data is not None:
+                path.write_text(json.dumps(data))
+            with mock.patch.object(ui_theme, "UI_STATE_FILE", path):
+                return ui_theme.load_theme_preferences().theme_mode
+
+    def test_a_fresh_prefs_file_is_soft(self):
+        self.assertEqual(self._mode(None), ui_theme.THEME_MODE_SOFT)
+        self.assertEqual(self._mode({}), ui_theme.THEME_MODE_SOFT)
+
+    def test_a_stored_mode_is_kept_and_an_unknown_one_falls_back(self):
+        self.assertEqual(self._mode({"theme_mode": "standard"}), ui_theme.THEME_MODE_STANDARD)
+        self.assertEqual(self._mode({"theme_mode": "oled_black"}), ui_theme.THEME_MODE_OLED_BLACK)
+        self.assertEqual(self._mode({"theme_mode": "soft"}), ui_theme.THEME_MODE_SOFT)
+        self.assertEqual(self._mode({"theme_mode": "neon"}), ui_theme.THEME_MODE_SOFT)
+
+    def test_only_soft_uses_the_soft_skin(self):
+        self.assertTrue(ui_theme.theme_for_mode(ui_theme.THEME_MODE_SOFT).soft)
+        self.assertFalse(ui_theme.theme_for_mode(ui_theme.THEME_MODE_STANDARD).soft)
+        self.assertFalse(ui_theme.theme_for_mode(ui_theme.THEME_MODE_OLED_BLACK).soft)
+        self.assertEqual(ui_theme.STANDARD_THEME.bg, (10, 10, 12))  # Flat is the old panel
+
+    def test_minimal_on_soft_gives_white_text(self):
+        saved = (ui_theme.ACCENT, ui_theme.TEXT, ui_theme.MUTED, ui_theme.ACCENT_STYLE)
+        try:
+            ui_theme.apply_theme_preferences(ui_theme.ThemePreferences(
+                ui_theme.THEME_MODE_SOFT, ui_theme.DEFAULT_ACCENT_RGB, ui_theme.ACCENT_STYLE_MINIMAL))
+            self.assertEqual(ui_theme.SOFT_THEME.text, ui_theme.INSTRUMENT.text)
+            self.assertEqual(ui_theme.soft_tone("icon"), ui_theme.INSTRUMENT.icon)
+            ui_theme.apply_theme_preferences(ui_theme.ThemePreferences(
+                ui_theme.THEME_MODE_SOFT, (200, 100, 50), ui_theme.ACCENT_STYLE_MONOCHROME))
+            self.assertEqual(ui_theme.SOFT_THEME.text, (200, 100, 50))  # Monochrome still tints text
+            self.assertEqual(ui_theme.soft_tone("icon"), (200, 100, 50))
+        finally:
+            ui_theme.ACCENT, ui_theme.TEXT, ui_theme.MUTED, ui_theme.ACCENT_STYLE = saved
+
+
+def _geometry(b):
+    cards = {e: (c.rect, c.name_rect, c.controller_rect, c.patch_rect, c.expand_rect, c.menu_rect, c.fader_rect)
+             for e, c in b.rack_cards.items()}
+    channels = [(ch.engine, ch.channel_id, ch.column_rect, ch.track_rect) for ch in b.rack_channels]
+    return cards, channels, b.status_rect, b.scenes_btn_rect, b.vol_chip_rect, b.cpu_meter_rect
+
+
+class SoftOnTheRack(_FadersCase):
+    def _themed(self, mode):
+        b = self.rack()
+        b.theme_mode = mode
+        b.theme = ui_theme.theme_for_mode(mode)
+        b._layout()
+        return b
+
+    def test_soft_changes_no_rect(self):
+        flat = self._themed(ui_theme.THEME_MODE_STANDARD)
+        flat._draw_browser()
+        soft = self._themed(ui_theme.THEME_MODE_SOFT)
+        soft._draw_browser()
+        self.assertEqual(_geometry(flat), _geometry(soft))
+
+    def test_flat_never_draws_through_the_soft_skin(self):
+        b = self._themed(ui_theme.THEME_MODE_STANDARD)
+        with mock.patch.object(soft_skin, "_blit_pieces") as blits:
+            b._draw_browser()
+        blits.assert_not_called()
+
+    def test_cards_are_neutral_and_each_slots_controls_wear_its_shade(self):
+        b = self._themed(ui_theme.THEME_MODE_SOFT)
+        with mock.patch.object(soft_skin, "draw_card", wraps=soft_skin.draw_card) as cards, \
+                mock.patch.object(soft_skin, "draw_fader_cap", wraps=soft_skin.draw_fader_cap) as caps:
+            b._draw_browser()
+        fills = {c.kwargs.get("fill") for c in cards.call_args_list}
+        self.assertEqual(fills, {ui_theme.INSTRUMENT.card})  # one neutral grey for every card
+        self.assertTrue(all("tint" not in c.kwargs for c in cards.call_args_list))
+        accent = b.theme.accent
+        want = {e: ui_theme.slot_accent(accent, i) for i, e in enumerate(("surge", "sampler", "sampler_b"))}
+        cap_args = [c.args[3] for c in caps.call_args_list]
+        engines = [ch.engine for ch in b.rack_channels if b._mixer_channel_enabled(ch)]
+        got = {}
+        for ch in b.rack_channels:
+            got.setdefault(ch.engine, set()).add(b._channel_accent(ch))
+        for engine, shades in got.items():
+            self.assertEqual(shades, {want[engine]}, engine)
+        self.assertEqual(want["sampler"], accent)  # the middle slot is the accent itself
+        self.assertTrue(set(want[e] for e in engines) <= set(cap_args))
+
+    def test_every_rack_fader_is_filled_capped_and_read_in_a_well_with_no_ticks(self):
+        b = self._themed(ui_theme.THEME_MODE_SOFT)
+        pg = sys.modules["pygame"]
+        with mock.patch.object(soft_skin, "draw_fader_fill", return_value=(0, 0, 0, 0)) as fill, \
+                mock.patch.object(soft_skin, "draw_fader_cap") as cap, \
+                mock.patch.object(soft_skin, "draw_lcd") as lcd, \
+                mock.patch.object(pg.draw, "line") as line:
+            b._draw_browser()
+        n = len(b.rack_channels)
+        self.assertGreater(n, 0)
+        self.assertGreaterEqual(fill.call_count, n - 1)  # a greyed fader has no fill
+        self.assertEqual(cap.call_count, n)
+        self.assertEqual(lcd.call_count, n)
+        tracks = [ch.track_rect for ch in b.rack_channels]
+        self.assertTrue(all(c.args[1] in tracks for c in fill.call_args_list))
+        tick_x = {ch.track_rect.right + 3 for ch in b.rack_channels}
+        ticks = [c for c in line.call_args_list if len(c.args) >= 3 and c.args[2][0] in tick_x]
+        self.assertEqual(ticks, [])
+
+    def test_flat_still_draws_its_ticks(self):  # the negative control for the test above
+        b = self._themed(ui_theme.THEME_MODE_STANDARD)
+        pg = sys.modules["pygame"]
+        with mock.patch.object(pg.draw, "line") as line:
+            b._draw_browser()
+        tick_x = {ch.track_rect.right + 3 for ch in b.rack_channels}
+        self.assertTrue(any(len(c.args) >= 3 and c.args[2][0] in tick_x for c in line.call_args_list))
+
+    def test_a_higher_value_fills_the_fader_higher(self):
+        b = self._themed(ui_theme.THEME_MODE_SOFT)
+        channel = next(ch for ch in b.rack_channels if ch.channel_id == "patch_mod" and ch.engine == "sampler")
+        tops = []
+        for value in (10, 60, 120):
+            with mock.patch.object(type(b), "_mixer_value", return_value=value), \
+                    mock.patch.object(soft_skin, "draw_fader_fill", return_value=(0, 0, 0, 0)) as fill:
+                b._draw_vertical_fader(channel)
+            tops.append(fill.call_args.args[2])
+        self.assertEqual(tops, sorted(tops, reverse=True))  # a smaller y is higher on screen
+
+    def test_switching_base_theme_drops_the_shape_cache(self):
+        b = self._themed(ui_theme.THEME_MODE_SOFT)
+        b._draw_browser()
+        self.assertGreater(len(soft_skin.CACHE), 0)
+        b._apply_theme_preferences(
+            ui_theme.ThemePreferences(ui_theme.THEME_MODE_STANDARD, ui_theme.ACCENT, ui_theme.ACCENT_STYLE),
+            persist=False,
+        )
+        self.assertEqual(len(soft_skin.CACHE), 0)
+        self.assertFalse(b.theme.soft)
+
+
+class BaseThemeRow(_FadersCase):
+    def test_the_row_offers_soft_flat_and_black_and_a_tap_picks_one(self):
+        from patch_browser.touch_browser_draw import THEME_BASE_OPTIONS
+
+        self.assertEqual([label for _, label in THEME_BASE_OPTIONS], ["Soft", "Flat", "Black"])
+        b = self.rack()
+        saved = []
+        with mock.patch("patch_browser.touch_browser_prefs.save_theme_preferences",
+                        side_effect=lambda **kw: saved.append(kw["theme_mode"])):
+            for index, (mode, _label) in enumerate(THEME_BASE_OPTIONS):
+                b._open_theme_modal()
+                b._draw_theme_main_panel(Rect(100, 20, 600, 440))
+                self.assertEqual(len(b._theme_base_option_rects), 3)
+                rect = b._theme_base_option_rects[index]
+                hit = b._theme_modal_hit_at((rect.x + rect.w // 2, rect.y + rect.h // 2))
+                self.assertEqual(hit, f"base:{index}")
+                b._apply_theme_modal_hit(hit)
+                self.assertEqual(b._theme_draft().theme_mode, mode)
+                b._commit_theme_modal()
+                self.assertEqual(saved[-1], mode)
+                self.assertEqual(b.theme.soft, mode == ui_theme.THEME_MODE_SOFT)
+        self.assertEqual(saved[-1], ui_theme.THEME_MODE_OLED_BLACK)
+
+
+if __name__ == "__main__":
+    unittest.main()

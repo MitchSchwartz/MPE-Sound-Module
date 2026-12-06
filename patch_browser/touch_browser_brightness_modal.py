@@ -44,21 +44,25 @@ class TouchBrowserBrightnessModalMixin:
         inner_pad = 24
         cols = 2
         preset_rows = (len(BRIGHTNESS_PRESETS) + 1 + cols - 1) // cols
-        slider_block = 56
+        slider_h = 36
         hint_h = self.font_sm.get_height() + 8
         grid_h = preset_rows * option_h + max(0, preset_rows - 1) * SETTINGS_ROW_GAP
+        # The same steps the drawing below takes, so Done never sits on the grid.
         panel_h = min(
             inner_pad
             + self.font_md.get_height()
-            + 12
+            + 8
             + hint_h
-            + slider_block
+            + 8
+            + self.font_md.get_height()
+            + 10
+            + slider_h
             + 16
             + grid_h
-            + 16
+            + 12
             + SETTINGS_ROW_H
             + inner_pad,
-            self.height - 32,
+            self.height - 16,
         )
         panel = Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
         self._draw_modal_shell(panel, border_radius=16)
@@ -81,7 +85,6 @@ class TouchBrowserBrightnessModalMixin:
         self.screen.blit(value_surf, (inner_x, y))
         y += value_surf.get_height() + 10
 
-        slider_h = 36
         slider_rect = Rect(inner_x, y, inner_w, slider_h)
         self._brightness_modal_slider_rect = slider_rect
         pygame.draw.rect(self.screen, self.theme.surface_alt, slider_rect.pygame_rect, border_radius=10)

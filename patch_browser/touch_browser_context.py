@@ -13,7 +13,6 @@ from patch_browser.context_menu import (
     build_context_actions,
     folder_picker_actions,
     instrument_picker_actions,
-    is_qa_browse,
     qa_folder_display_name,
 )
 from patch_browser.favorites_index import qa_folder_key_for_library, qa_folder_key_from_target_inner
@@ -87,7 +86,7 @@ class TouchBrowserContextMixin:
             if index < 0 or index >= len(self.categories):
                 return None
             category = self.categories[index]
-            if is_qa_browse(category):
+            if self.provider.is_favorites_folder(category):
                 return ContextTarget(kind="qa_folder", category=category, inner_segments=())
             return ContextTarget(kind="library_folder", category=category, inner_segments=())
         if self.left_nav_mode == LeftNavMode.PATCHES:
@@ -100,7 +99,7 @@ class TouchBrowserContextMixin:
             inner = self._browse_inner_segments()
             if entry["kind"] == "folder":
                 name = entry["name"]
-                if is_qa_browse(category):
+                if self.provider.is_favorites_folder(category):
                     return ContextTarget(
                         kind="qa_folder",
                         category=category,
@@ -131,7 +130,7 @@ class TouchBrowserContextMixin:
     def _context_nav_pointer_down(self, pos: tuple[int, int]) -> bool:
         if (
             self.left_nav_collapsed
-            or self.screen_state != Screen.BROWSER
+            or not self._patch_view_up()
             or not self.nav_list.rect.contains(*pos)
         ):
             return False
@@ -168,13 +167,14 @@ class TouchBrowserContextMixin:
 
     def _tick_long_press(self) -> None:
         pending = self._long_press_pending
-        if pending is None or self.screen_state != Screen.BROWSER:
+        if pending is None or not self._patch_view_up():
             return
         if getattr(self.nav_list, "_pointer_scrolled", False):
             self._cancel_long_press()
             return
         if time.time() - pending["started"] >= LONG_PRESS_S:
             self._open_context_menu(pending["target"])
+            self._ignore_release_of_long_press()
             self._cancel_long_press()
 
     def _layout_context_menu(self) -> None:
@@ -190,7 +190,10 @@ class TouchBrowserContextMixin:
         )
         self._context_menu_panel = self._context_action_sheet.panel
 
-    def _open_context_menu(self, target: ContextTarget) -> None:
+    def _open_context_menu(self, target: ContextTarget, return_screen: Screen = Screen.BROWSER) -> None:
+        """`return_screen` is where closing the menu goes: the browser for every
+        caller but the Rack's Scenes screen, which passes `Screen.SCENES`."""
+        self._context_return_screen = return_screen
         self.nav_list.stop_momentum()
         self.nav_list.cancel_active_pointer()
         self._context_target = target
@@ -216,10 +219,24 @@ class TouchBrowserContextMixin:
             return
         self._context_menu_title = self._context_menu_heading(target)
         self._layout_context_menu()
-        self._context_menu_ignore_next_up = True
+        self._context_menu_ignore_next_up = False
         self.screen_state = Screen.CONTEXT_MENU
 
+    def _ignore_release_of_long_press(self) -> None:
+        """A menu opened by a long press opens with the finger still down: its
+        lift must not act on whatever is under it. A menu opened by a tap (the
+        slot's ⋯ button, which fires on lift) has no such lift pending, and
+        arming here would swallow the first real tap."""
+        if self.screen_state == Screen.CONTEXT_MENU:
+            self._context_menu_ignore_next_up = True
+        elif self.screen_state == Screen.EMPTY_CONFIRM:
+            self._empty_confirm_ignore_up = True
+
     def _context_menu_heading(self, target: ContextTarget) -> str:
+        if target.kind == "scene":
+            return target.folder_name or "Scene"
+        if target.kind == "slot":
+            return self._slot_menu_title(target.category)
         if target.kind == "patch" and target.patch:
             return target.patch.get("name", "Patch")
         if target.kind == "library_folder":
@@ -233,7 +250,8 @@ class TouchBrowserContextMixin:
         self._clear_modal_pointer()
         self._context_action_sheet.pressed_action_id = None
         self._context_action_sheet.scroll.reset()
-        self.screen_state = Screen.BROWSER
+        self.screen_state = getattr(self, "_context_return_screen", Screen.BROWSER)
+        self._context_return_screen = Screen.BROWSER
         self._context_target = None
         self._context_menu_view = "main"
         self._context_menu_actions = []
@@ -299,6 +317,12 @@ class TouchBrowserContextMixin:
         target = self._context_target
         if target is None:
             self._close_context_menu()
+            return
+        if target.kind == "slot":
+            self._run_slot_action(action_id, target.category)
+            return
+        if target.kind == "scene":
+            self._run_scene_action(action_id, target.category)
             return
 
         if action_id == "add_all_qa":
@@ -482,16 +506,25 @@ class TouchBrowserContextMixin:
             index.enrich_patch(canonical)
         # A favorite's section and chips come from the patch: rebuild the views.
         self.scanner.invalidate_favorite_cache()
-        path = patch.get("path")
         # A favorites row is a view of the patch: the fresh fields (instrument)
         # come from the patch, where it is listed stays what it was.
         where = ("category", "folder_segments", "inner_segments", "favorite_view")
         for attr in ("detail_patch", "loaded_patch_info"):
             held = getattr(self, attr)
-            if held and held.get("path") == path:
+            # By identity, never by path: a SoundFont's path is shared by all its presets.
+            if held and self._stable_key_of(held) == stable_key:
                 fresh = dict(patch)
                 fresh.update({k: held[k] for k in where if k in held})
                 setattr(self, attr, fresh)
+
+    def _stable_key_of(self, held: dict) -> str | None:
+        """A held patch's key. A boot-restored Surge patch carries only its
+        path, which the scanner resolves to the key."""
+        key = held.get("stable_key")
+        if key:
+            return key
+        found = self.scanner.get_patch_by_path(held["path"]) if held.get("path") else None
+        return (found or {}).get("stable_key")
 
     def _undo_set_instrument(self, undo: InstrumentUndo) -> None:
         """The toast's Undo: the patch's previous instrument (or none), back
@@ -540,7 +573,7 @@ class TouchBrowserContextMixin:
         self._name_prompt_text = target.folder_name if kind == "qa_rename" else ""
         margin = 16
         panel_w = self.width - margin * 2
-        panel_h = min(360, self.height - margin * 2)
+        panel_h = min(384, self.height - margin * 2)  # fits 40 px keys (touch_keyboard.KEY_H)
         self._name_prompt_panel = Rect(margin, self.height - panel_h - BROWSER_BOTTOM_MARGIN, panel_w, panel_h)
         field_h = 40
         self._name_prompt_field = Rect(
@@ -559,8 +592,6 @@ class TouchBrowserContextMixin:
         self._name_prompt_keyboard = TouchKeyboardLayout(
             kb_panel,
             profile=KeyboardProfile.TEXT,
-            row_h=32,
-            row_gap=4,
             key_gap=3,
         )
         btn_y = self._name_prompt_panel.bottom - 48
@@ -727,8 +758,7 @@ class TouchBrowserContextMixin:
                 draw_button=lambda rect, label, **kw: self._draw_button(
                     rect,
                     label.upper() if len(label) == 1 else label,
-                    small=True,
-                    **kw,
+                    **kw,  # draw_touch_keyboard already passes small=True
                 ),
                 pressed_key=pressed_key,
             )

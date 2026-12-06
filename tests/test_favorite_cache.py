@@ -69,7 +69,7 @@ class EveryMutationRebuildsTheViews(unittest.TestCase):
     """The list is built from the index: every index save must be followed by a rebuild."""
 
     def test_every_index_save_is_paired_with_a_rebuild(self) -> None:
-        source = (Path(__file__).resolve().parents[1] / "patch_browser" / "patch_scanner.py").read_text(encoding="utf-8")
+        source = (Path(__file__).resolve().parents[1] / "patch_browser" / "catalog_favorites.py").read_text(encoding="utf-8")
         lines = source.split("\n")
         saves = [i for i, ln in enumerate(lines) if "self.favorites_index.save()" in ln]
         self.assertTrue(saves, "no favorites_index.save() sites found: test is stale")
@@ -79,7 +79,7 @@ class EveryMutationRebuildsTheViews(unittest.TestCase):
                           f"favorites_index.save() at line {idx + 1} does not rebuild the views")
 
     def test_invalidate_rebuilds(self) -> None:
-        source = (Path(__file__).resolve().parents[1] / "patch_browser" / "patch_scanner.py").read_text(encoding="utf-8")
+        source = (Path(__file__).resolve().parents[1] / "patch_browser" / "catalog_favorites.py").read_text(encoding="utf-8")
         body = source.split("def invalidate_favorite_cache")[1].split("    def ")[0]
         self.assertIn("rescan_favorites_category", body)
 

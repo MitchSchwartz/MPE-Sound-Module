@@ -115,35 +115,32 @@ class PatchLoaderHoldTests(unittest.TestCase):
         assert value is not None
         self.assertAlmostEqual(value, 0.3964, places=3)
 
-    def test_load_patch_captures_baseline_and_applies_mult(self) -> None:
+    def test_load_patch_reads_the_baseline_from_the_file_and_applies_mult(self) -> None:
+        from tests.test_hold_baseline_ratchet import fxp_bytes
+
         with tempfile.TemporaryDirectory() as tmp:
             hold_path = Path(tmp) / "hold.json"
             hold = PatchHoldStore(hold_path)
             loader = PatchLoader(hold_store=hold)
             loader.osc_client = FakeOscClient()
             loader.osc_enabled = True
-
-            query_values = {
-                "/param/a/aeg/sustain": 0.5,
-                "/param/a/aeg/decay": 0.25,
-                "/param/a/aeg/release": 0.3,
-                "/param/b/aeg/sustain": 0.4,
-                "/param/b/aeg/decay": 0.2,
-                "/param/b/aeg/release": 0.35,
+            authored = {
+                "a": {"sustain": 0.5, "decay": 0.25, "release": 0.3},
+                "b": {"sustain": 0.4, "decay": 0.2, "release": 0.35},
             }
+            patch = Path(tmp) / "Lead.fxp"
+            patch.write_bytes(fxp_bytes(authored))
 
-            def fake_query(path: str) -> float | None:
-                return query_values.get(path)
-
-            with mock.patch.object(loader, "_query_osc_float", side_effect=fake_query):
+            with mock.patch.object(loader, "_query_osc_float", return_value=0.9):  # Surge's live values: ignored
                 with mock.patch("patch_browser.patch_loader.time.sleep"):
-                    ok = loader.load_patch("/patches/Lead.fxp")
+                    ok = loader.load_patch(str(patch))
 
             self.assertTrue(ok)
-            baseline = hold.get_baseline("Lead")
+            baseline = hold.get_baseline("Lead", patch_path=str(patch))
             self.assertIsNotNone(baseline)
             assert baseline is not None
             self.assertAlmostEqual(baseline["a"]["sustain"], 0.5)
+            self.assertAlmostEqual(baseline["b"]["release"], 0.35)
             hold.set_user_hold_mult("Lead", 2.0)
             loader.refresh_hold("Lead")
             by_path = dict(loader.osc_client.messages)

@@ -22,17 +22,21 @@ def first_sort_letter(name: str) -> str:
     return ch if ch.isalpha() else "#"
 
 
-def build_flat_patch_list(scanner: PatchScanner) -> tuple[list[dict], dict[str, int]]:
+def build_flat_patch_list(
+    scanner: PatchScanner, *, exclude: tuple[str, ...] = ()
+) -> tuple[list[dict], dict[str, int]]:
     """
     Return all patches sorted by name and letter → first row index for scroll jump.
 
     Each patch dict is the scanner entry: name, path, category.
-    Quick Select / favorites folder copies are skipped (canonical row + ♥ only).
+    Quick Select / favorites folder copies are skipped (canonical row + ♥ only),
+    and so is any folder in ``exclude`` that only repeats rows listed elsewhere
+    (the Sampler's "All presets").
     """
     patches: list[dict] = []
     with scanner.scan_lock:
         for category, category_patches in scanner.patches.items():
-            if favorites_folder_matches(category):
+            if favorites_folder_matches(category) or category in exclude:
                 continue
             patches.extend(category_patches)
 

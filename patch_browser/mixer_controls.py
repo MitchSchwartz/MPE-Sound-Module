@@ -29,7 +29,27 @@ from patch_browser.patch_pressure import (
     touch_fader_value,
 )
 from patch_browser.patch_sidecar_key import sidecar_kwargs_from_patch
+from patch_browser.patch_identity import is_surge_patch
 from patch_browser.touch_ui_constants import DEFAULT_VOLUME, VOLUME_MAX, VOLUME_MIN
+
+
+def split_ratio(value: float, bottom: float, top: float) -> float:
+    """Fader position (0..1) for a value on a split scale: `bottom`..0 fills the
+    lower half and 0..`top` the upper half, each linear in the value (dB)."""
+    v = float(value)
+    if v <= 0.0:
+        return 0.5 * max(0.0, 1.0 - v / bottom) if bottom < 0 else 0.5
+    if top <= 0.0:
+        return 0.5
+    return min(1.0, 0.5 + 0.5 * v / top)
+
+
+def split_value(ratio: float, bottom: float, top: float) -> float:
+    """The value at a fader position on the split scale (`split_ratio`'s inverse)."""
+    r = max(0.0, min(1.0, float(ratio)))
+    if r <= 0.5:
+        return bottom * (1.0 - r / 0.5)
+    return max(0.0, top) * (r - 0.5) / 0.5
 
 
 @dataclass(frozen=True)
@@ -59,10 +79,19 @@ class MixerControl(Protocol):
     def persist(self, browser) -> None: ...
 
 
+def _surge_patch(browser) -> dict | None:
+    """Surge's own detail patch: its session's, whichever tab is up, so Surge's
+    background code never follows the active tab (`nav_session`). Nothing that
+    is not a Surge patch comes back, so a SoundFont preset can never reach
+    Surge's sidecar files under an `sf:` key."""
+    patch = browser.surge_session.detail_patch
+    return None if not patch or not is_surge_patch(item=patch) else patch
+
+
 def sync_pressure_live(browser, floor: float | None = None) -> None:
-    if not browser.detail_patch:
+    patch = _surge_patch(browser)
+    if not patch:
         return
-    patch = browser.detail_patch
     kw = sidecar_kwargs_from_patch(patch)
     store = browser.loader.pressure
     eff = (
@@ -129,55 +158,58 @@ class VolumeControl:
 class TailControl:
     spec = MixerControlSpec("tail", "Tail", HOLD_OFFSET_MIN, HOLD_OFFSET_MAX)
 
+    # The three hooks another engine's Tail overrides; the rest is one control.
+    def _patch(self, browser) -> dict | None:
+        return _surge_patch(browser)
+
+    def _store(self, browser):
+        return browser.loader.hold
+
+    def _applied(self, browser, patch: dict) -> None:
+        """The stored multiplier changed: put it on the engine if this patch is playing."""
+        loaded = browser.loaded_patch_info
+        if loaded and browser.loader.osc_enabled and PatchHoldStore.refs_match(loaded, patch):
+            browser.loader.refresh_hold(patch["name"])
+
     def visible(self, browser) -> bool:
-        return bool(browser.detail_patch)
+        return bool(self._patch(browser))
 
     def read(self, browser) -> float:
-        if not browser.detail_patch:
+        patch = self._patch(browser)
+        if not patch:
             return 0.0
-        kw = sidecar_kwargs_from_patch(browser.detail_patch)
-        mult = browser.loader.hold.get_effective_hold_mult(
-            browser.detail_patch["name"], **kw
-        )
+        mult = self._store(browser).get_effective_hold_mult(patch["name"], **sidecar_kwargs_from_patch(patch))
         return hold_mult_to_offset(mult)
 
     def default(self, browser) -> float:
         return 0.0
 
     def write(self, browser, value: float, *, persist: bool) -> None:
-        if not browser.detail_patch:
+        patch = self._patch(browser)
+        if not patch:
             return
-        patch = browser.detail_patch
         kw = sidecar_kwargs_from_patch(patch)
-        name = patch["name"]
-        store = browser.loader.hold
+        store = self._store(browser)
         clamped = hold_offset_to_mult(value)
         if abs(clamped - DEFAULT_HOLD_MULT) < 0.02:
-            store.clear_user_hold_mult(name, persist=persist, **kw)
+            store.clear_user_hold_mult(patch["name"], persist=persist, **kw)
         else:
-            store.set_user_hold_mult(name, clamped, persist=persist, **kw)
-        loaded = browser.loaded_patch_info
-        if loaded and browser.loader.osc_enabled and PatchHoldStore.refs_match(loaded, patch):
-            browser.loader.refresh_hold(name)
+            store.set_user_hold_mult(patch["name"], clamped, persist=persist, **kw)
+        self._applied(browser, patch)
 
     def reset(self, browser) -> None:
-        if not browser.detail_patch:
+        patch = self._patch(browser)
+        if not patch:
             return
-        patch = browser.detail_patch
-        kw = sidecar_kwargs_from_patch(patch)
-        name = patch["name"]
-        store = browser.loader.hold
-        store.clear_user_hold_mult(name, **kw)
-        loaded = browser.loaded_patch_info
-        if loaded and browser.loader.osc_enabled and PatchHoldStore.refs_match(loaded, patch):
-            browser.loader.refresh_hold(name)
+        self._store(browser).clear_user_hold_mult(patch["name"], **sidecar_kwargs_from_patch(patch))
+        self._applied(browser, patch)
         browser._toast("Tail reset to 0", 1.5)
 
     def format(self, value: float) -> str:
         return _format_hold_offset(value)
 
     def persist(self, browser) -> None:
-        browser.loader.hold.save()
+        self._store(browser).save()
 
 
 class NormControl:
@@ -186,20 +218,60 @@ class NormControl:
     spec = MixerControlSpec("norm", "Norm", NORM_GAIN_DB_MIN, NORM_GAIN_DB_MAX)
 
     def visible(self, browser) -> bool:
-        if not browser.detail_patch:
+        if not _surge_patch(browser):
             return False
         store = browser.loader.normalization
         if not store.is_globally_enabled():
             return False
-        kw = sidecar_kwargs_from_patch(browser.detail_patch)
-        return store.is_enabled(browser.detail_patch["name"], **kw)
+        kw = sidecar_kwargs_from_patch(_surge_patch(browser))
+        return store.is_enabled(_surge_patch(browser)["name"], **kw)
+
+    @staticmethod
+    def _authored(browser) -> tuple[float | None, float | None]:
+        """The loader's authored volumes while the detail patch is the one
+        loaded; otherwise unknown."""
+        patch = _surge_patch(browser)
+        loaded = browser.loaded_patch_info
+        if loaded and browser.loader.normalization.refs_match(loaded, patch):
+            return (getattr(browser.loader, "_authored_volume", None),
+                    getattr(browser.loader, "_authored_volume_b", None))
+        return None, None
+
+    def _top(self, browser) -> float:
+        """The highest trim that still acts: where the patch's peak ceiling
+        stops the boost (`norm_fader_top_db`)."""
+        patch = _surge_patch(browser)
+        if not patch:
+            return self.spec.max_value
+        authored, authored_b = self._authored(browser)
+        top = browser.loader.normalization.get_norm_fader_top_db(
+            patch["name"], authored_volume=authored, authored_volume_b=authored_b,
+            **sidecar_kwargs_from_patch(patch),
+        )
+        return float(top) if isinstance(top, (int, float)) else self.spec.max_value
+
+    def to_ratio(self, browser, value: float) -> float:
+        """A fixed scale: 0 dB in the middle, each half linear in dB."""
+        return split_ratio(value, self.spec.min_value, self.spec.max_value)
+
+    def from_ratio(self, browser, ratio: float) -> float:
+        """The handle stops where the boost stops (`_top`)."""
+        return min(split_value(ratio, self.spec.min_value, self.spec.max_value), self._top(browser))
+
+    def limit_ratio(self, browser) -> float | None:
+        """The fader position above which the scale is out of reach (drawn
+        greyed), or None when the whole travel acts."""
+        top = self._top(browser)
+        if top >= self.spec.max_value - 1e-9:
+            return None
+        return split_ratio(top, self.spec.min_value, self.spec.max_value)
 
     @staticmethod
     def _position(browser) -> float:
         """The fader's position in stage dB, unclamped (`norm_fader_db`). The
         authored volumes are the loader's while the detail patch is the one
         loaded; otherwise unknown, which errs quiet."""
-        patch = browser.detail_patch
+        patch = _surge_patch(browser)
         store = browser.loader.normalization
         loaded = browser.loaded_patch_info
         authored = authored_b = None
@@ -213,23 +285,23 @@ class NormControl:
         return float(value) if isinstance(value, (int, float)) else 0.0
 
     def read(self, browser) -> float:
-        if not browser.detail_patch:
+        if not _surge_patch(browser):
             return 0.0
         return max(self.spec.min_value, min(self.spec.max_value, self._position(browser)))
 
     def default(self, browser) -> float:
-        if not browser.detail_patch:
+        if not _surge_patch(browser):
             return 0.0
-        kw = sidecar_kwargs_from_patch(browser.detail_patch)
+        kw = sidecar_kwargs_from_patch(_surge_patch(browser))
         gain = browser.loader.normalization.get_slider_default_gain_db(
-            browser.detail_patch["name"], **kw
+            _surge_patch(browser)["name"], **kw
         )
         return max(self.spec.min_value, min(self.spec.max_value, gain))
 
     def write(self, browser, value: float, *, persist: bool) -> None:
-        if not browser.detail_patch:
+        if not _surge_patch(browser):
             return
-        patch = browser.detail_patch
+        patch = _surge_patch(browser)
         kw = sidecar_kwargs_from_patch(patch)
         name = patch["name"]
         store = browser.loader.normalization
@@ -251,9 +323,9 @@ class NormControl:
             browser.loader.refresh_patch_volume(name)
 
     def reset(self, browser) -> None:
-        if not browser.detail_patch:
+        if not _surge_patch(browser):
             return
-        patch = browser.detail_patch
+        patch = _surge_patch(browser)
         kw = sidecar_kwargs_from_patch(patch)
         name = patch["name"]
         store = browser.loader.normalization
@@ -276,7 +348,7 @@ class NormControl:
         is below the fader's bottom (a cut the stage migration kept exactly,
         `migrate_trim_to_stage`): the fader sits at its bottom and plays quieter
         than that position."""
-        patch = browser.detail_patch
+        patch = _surge_patch(browser)
         loaded = browser.loaded_patch_info
         store = browser.loader.normalization
         if patch and self._position(browser) < self.spec.min_value:
@@ -300,13 +372,13 @@ class TouchControl:
     spec = MixerControlSpec("touch", "Touch", TOUCH_DISPLAY_MIN, TOUCH_DISPLAY_MAX)
 
     def visible(self, browser) -> bool:
-        return bool(browser.detail_patch)
+        return bool(_surge_patch(browser))
 
     def read(self, browser) -> float:
-        if not browser.detail_patch:
+        if not _surge_patch(browser):
             return 0.0
         store = browser.loader.pressure
-        patch = browser.detail_patch
+        patch = _surge_patch(browser)
         kw = sidecar_kwargs_from_patch(patch)
         name = patch["name"]
         baseline = store.get_slider_default_floor(name, **kw)
@@ -314,18 +386,18 @@ class TouchControl:
         return touch_fader_value(baseline, offset)
 
     def default(self, browser) -> float:
-        if not browser.detail_patch:
+        if not _surge_patch(browser):
             return 0.0
         store = browser.loader.pressure
-        kw = sidecar_kwargs_from_patch(browser.detail_patch)
+        kw = sidecar_kwargs_from_patch(_surge_patch(browser))
         return cal_floor_to_touch_anchor(
-            store.get_slider_default_floor(browser.detail_patch["name"], **kw)
+            store.get_slider_default_floor(_surge_patch(browser)["name"], **kw)
         )
 
     def write(self, browser, value: float, *, persist: bool) -> None:
-        if not browser.detail_patch:
+        if not _surge_patch(browser):
             return
-        patch = browser.detail_patch
+        patch = _surge_patch(browser)
         kw = sidecar_kwargs_from_patch(patch)
         name = patch["name"]
         store = browser.loader.pressure
@@ -338,9 +410,9 @@ class TouchControl:
         sync_pressure_live(browser)
 
     def reset(self, browser) -> None:
-        if not browser.detail_patch:
+        if not _surge_patch(browser):
             return
-        patch = browser.detail_patch
+        patch = _surge_patch(browser)
         kw = sidecar_kwargs_from_patch(patch)
         name = patch["name"]
         store = browser.loader.pressure
@@ -376,12 +448,12 @@ class PatchModControl:
         return bool(browser.detail_patch)
 
     def enabled(self, browser) -> bool:
-        return not browser.fx_policy.patch_mod_locked
+        return not browser.fx_model.patch_mod_locked
 
     def read(self, browser) -> float:
         if not self.enabled(browser):
             return 0.0
-        return float(browser.fx_policy.patch_mod)
+        return float(browser.fx_model.patch_mod)
 
     def default(self, browser) -> float:
         return 0.0
@@ -389,8 +461,7 @@ class PatchModControl:
     def write(self, browser, value: float, *, persist: bool) -> None:
         if not self.enabled(browser):
             return
-        # The loader holds the same FxPolicy as browser.fx_policy.
-        browser.loader.send_patch_mod(value, final=persist)
+        browser.provider.send_patch_mod(value, final=persist)
 
     def reset(self, browser) -> None:
         if not self.enabled(browser):
@@ -402,7 +473,7 @@ class PatchModControl:
         return str(int(round(value)))
 
     def persist(self, browser) -> None:
-        browser.fx_policy.finish_patch_mod()
+        browser.fx_model.finish_patch_mod()
 
 
 class EffectControl:
@@ -422,18 +493,18 @@ class EffectControl:
     spec = MixerControlSpec("effect", EFFECT_FADER_LABEL, 0.0, 1.0)
 
     def visible(self, browser) -> bool:
-        return bool(browser.detail_patch) and bool(browser.fx_policy.enabled)
+        return bool(browser.detail_patch) and bool(browser.fx_model.enabled)
 
     def label_for(self, browser) -> str:
         return browser._effect_fader_label()
 
     def enabled(self, browser) -> bool:
-        return not browser.fx_policy.effect_locked
+        return not browser.fx_model.effect_locked
 
     def read(self, browser) -> float:
         if not self.enabled(browser):
             return 0.0
-        return float(browser.fx_policy.depth)
+        return float(browser.fx_model.depth)
 
     def default(self, browser) -> float:
         return 0.0
@@ -441,21 +512,23 @@ class EffectControl:
     def write(self, browser, value: float, *, persist: bool) -> None:
         if not self.enabled(browser):
             return
-        browser.fx_policy.set_depth(value, final=persist)
+        browser.fx_model.set_depth(value, final=persist)
 
     def reset(self, browser) -> None:
         if not self.enabled(browser):
             return
-        browser.fx_policy.set_depth(0.0, final=True)
+        browser.fx_model.set_depth(0.0, final=True)
         browser._toast("Effect off", 1.2)
 
     def format(self, value: float) -> str:
         return f"{round(max(0.0, min(1.0, value)) * 100)}%"
 
     def persist(self, browser) -> None:
-        browser.fx_policy.finish_depth()
+        browser.fx_model.finish_depth()
 
 
+#: Surge's right panel, in column order. The provider hands it out
+#: (`SurgeProvider.mixer_controls`); every engine's provider hands out its own.
 _MIXER_CONTROLS: list[MixerControl] = [
     VolumeControl(),
     TailControl(),
@@ -465,15 +538,68 @@ _MIXER_CONTROLS: list[MixerControl] = [
     EffectControl(),
 ]
 
-
 def mixer_controls_for_browser(browser) -> list[MixerControl]:
-    del browser
-    return _MIXER_CONTROLS
+    return browser.provider.mixer_controls()
+
+
+class SlotView:
+    """The browser as one slot sees it: `provider`, `fx_model`, `detail_patch`,
+    `loaded_patch_info` and `session` are that slot's own, whichever tab is up.
+    Everything else is the browser's.
+
+    A control's `browser` argument is its whole world. A Rack fader runs its
+    control against this view, so it can never read or write the active tab's
+    stores: Norm and the effect depth are saved per preset, and Sampler A and B
+    share those files, so a fader resolved through the wrong tab would corrupt
+    the other slot's saved values for good.
+
+    Read-only: assigning anything raises, so a control that tried to set a
+    browser attribute would fail loudly instead of writing to the view.
+    """
+
+    __slots__ = ("_browser", "_engine")
+
+    def __init__(self, browser, engine: str) -> None:
+        object.__setattr__(self, "_browser", browser)
+        object.__setattr__(self, "_engine", engine)
+
+    @property
+    def engine(self) -> str:
+        return self._engine
+
+    @property
+    def provider(self):
+        return self._browser.providers[self._engine]
+
+    @property
+    def fx_model(self):
+        return self.provider.fx
+
+    @property
+    def session(self):
+        return self._browser.sessions[self._engine]
+
+    @property
+    def detail_patch(self):
+        return self.session.detail_patch
+
+    @property
+    def loaded_patch_info(self):
+        return self.session.loaded_patch_info
+
+    def __getattr__(self, name: str):
+        return getattr(self._browser, name)
+
+    def __setattr__(self, name: str, value) -> None:
+        raise AttributeError(f"SlotView is read-only (tried to set {name!r})")
 
 
 def mixer_control_by_id(browser, channel_id: str) -> MixerControl | None:
-    del browser
-    for control in _MIXER_CONTROLS:
+    """A control of the active tab's list. No browser (a label or spec lookup)
+    means Surge's."""
+    provider = getattr(browser, "provider", None)
+    controls = _MIXER_CONTROLS if provider is None else provider.mixer_controls()
+    for control in controls:
         if control.spec.channel_id == channel_id:
             return control
     return None

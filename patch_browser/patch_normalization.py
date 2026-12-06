@@ -55,7 +55,7 @@ TRIM_LAW_KEY = "trim_law"
 TRIM_LAW_STAGE = CAL_PATH
 
 # Calibration captures whose sample peak reaches this are clipped: re-measured with
-# CAPTURE_PAD_DB applied through Surge's own volume law (`padded_volume`).
+# CAPTURE_PAD_DB off Surge's master volume (`padded_master_volume`).
 CLIP_SAMPLE_PEAK_DBFS = -0.1
 CAPTURE_PAD_DB = 12.0
 
@@ -326,14 +326,37 @@ def stage_db(
     return norm + min(0.0, float(headroom_db)) + min(0.0, float(vol_db))
 
 
+def norm_fader_top_db(entry: dict[str, Any] | None, *, stale: bool = False) -> float:
+    """The highest Norm fader position that still acts, in stage dB: the trim at
+    which gain_db + user_trim_db meets the peak ceiling (a stale entry's boost is
+    dropped, so its norm stops at 0). NORM_TRIM_DB_MAX where nothing holds it: an
+    uncalibrated entry, or no measured peak. Never above NORM_TRIM_DB_MAX."""
+    if not is_calibrated(entry):
+        return NORM_TRIM_DB_MAX
+    gain = float(entry["gain_db"])
+    limit = 0.0 if stale else norm_ceiling_db(entry)
+    if limit is None:
+        return NORM_TRIM_DB_MAX
+    return min(NORM_TRIM_DB_MAX, float(limit) - gain)
+
+
 def norm_at_ceiling(norm_db: float, ceiling_db: float | None) -> bool:
     """True when the ceiling is holding the norm part down (the fader has stopped acting)."""
     return ceiling_db is not None and float(norm_db) > float(ceiling_db) + 1e-9
 
 
-def padded_volume(authored_volume: float, pad_db: float) -> float:
-    """Surge's amp/volume for a cut of `pad_db` below `authored_volume` (cube law)."""
-    return float(authored_volume) * 10.0 ** (-float(pad_db) / 60.0)
+# Surge's master volume (/param/global/volume) spans -48..0 dB, linear in its 0..1
+# value, and is applied after the patch's effects, so a pad there moves the output
+# by exactly the pad. The scene amp/volume sits before the effects: on a patch
+# that saturates it moved the output less than the pad (Cloud Horn, 12 dB in,
+# 7.8 dB out, 2026-10-22), and adding the full pad back read it 4 dB too loud.
+MASTER_VOLUME_RANGE_DB = 48.0
+
+
+def padded_master_volume(authored: float, pad_db: float) -> float | None:
+    """Master volume `pad_db` below `authored`, or None when the range ends first."""
+    value = float(authored) - float(pad_db) / MASTER_VOLUME_RANGE_DB
+    return value if value >= 0.0 else None
 
 
 def plausible_authored_volume(value: float | None) -> float | None:
@@ -778,6 +801,19 @@ class PatchNormalizationStore(SidecarKeyMixin):
             patch_name, patch_path=patch_path, stable_key=stable_key
         )
         return norm_fader_db(entry, authored_volume, authored_volume_b)
+
+    def get_norm_fader_top_db(
+        self,
+        patch_name: str,
+        *,
+        patch_path: str | None = None,
+        stable_key: str | None = None,
+        authored_volume: float | None = None,
+        authored_volume_b: float | None = None,
+    ) -> float:
+        """The Norm fader's top for this patch (`norm_fader_top_db`)."""
+        entry = self.get_entry(patch_name, patch_path=patch_path, stable_key=stable_key)
+        return norm_fader_top_db(entry, stale=is_stale(entry, authored_volume, authored_volume_b))
 
     def get_effective_gain_db(
         self,
