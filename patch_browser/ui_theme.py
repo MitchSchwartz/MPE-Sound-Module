@@ -210,31 +210,32 @@ def accent_tones(accent: RGB) -> AccentTones:
 
 
 
-#: Each Rack slot's card carries a faint vertical wash of the accent, one
-#: lightness step per slot (Mitch, 2026-12-06: "a gradient of the theme color
-#: so that they have slight visual differences"). The top is tinted more than
-#: the foot; slot 1 is lifted, slot 2 sits on the card colour, slot 3 is
-#: dropped. Kept faint so the fader fill stays the brightest purple on a card.
-CARD_TINT_TOP = 0.15
-CARD_TINT_FOOT = 0.05
-CARD_TINT_STEP = 8
-
-
-def _lift_rgb(rgb: RGB, by: int) -> RGB:
-    return tuple(max(0, min(255, c + by)) for c in rgb)  # type: ignore[return-value]
+#: Each Rack slot's controls (fader fill, cap line, value text, pressed
+#: chips) wear their own shade of the accent, so the three cards form a
+#: gradient (Mitch, 2026-12-06). Slot 1 is the accent itself. "lightness":
+#: each later slot a step lighter; "hue": each later slot a small hue step
+#: round the wheel at the same lightness. The card backgrounds stay neutral.
+SLOT_ACCENT_MODE = "lightness"
+SLOT_ACCENT_LIGHT_STEP = 0.18  # of the way to white, per slot
+SLOT_ACCENT_HUE_STEP = 15.0  # degrees, per slot
 
 
 @lru_cache(maxsize=32)
-def card_tint(accent: RGB, index: int, base: RGB | None = None) -> tuple[RGB, RGB]:
-    """(top, foot) of slot `index`'s card wash (0 = the first slot). A
+def slot_accent(accent: RGB, index: int, mode: str | None = None) -> RGB:
+    """Slot `index`'s accent (0 = the first slot, the accent unchanged). A
     function of the index alone, so a slot keeps its shade in 1-, 2- and
-    3-slot layouts."""
-    card = INSTRUMENT.card if base is None else base
-    lift = CARD_TINT_STEP * (1 - max(0, min(2, index)))
-    return (
-        _lift_rgb(mix_rgb(card, accent, CARD_TINT_TOP), lift),
-        _lift_rgb(mix_rgb(card, accent, CARD_TINT_FOOT), lift),
-    )
+    3-slot layouts, for any accent colour."""
+    import colorsys
+
+    index = max(0, min(2, index))
+    accent = tuple(accent)  # type: ignore[assignment]
+    if index == 0:
+        return accent  # type: ignore[return-value]
+    if (mode or SLOT_ACCENT_MODE) == "hue":
+        h, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in accent))
+        r, g, b = colorsys.hls_to_rgb((h + SLOT_ACCENT_HUE_STEP * index / 360.0) % 1.0, l, sat)
+        return (round(r * 255), round(g * 255), round(b * 255))
+    return mix_rgb(accent, WHITE, SLOT_ACCENT_LIGHT_STEP * index)
 
 
 @dataclass(frozen=True)

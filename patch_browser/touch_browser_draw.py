@@ -108,6 +108,8 @@ THEME_BASE_OPTIONS = (
     (THEME_MODE_STANDARD, "Flat"),
     (THEME_MODE_OLED_BLACK, "Black"),
 )
+#: The soft look's button and pill corner radius (rounder than the flat 8).
+SOFT_BUTTON_RADIUS = 14
 #: The soft look's CPU pill reaches this far past the meter into the bar's gaps.
 CPU_PILL_PAD = 4
 
@@ -133,7 +135,7 @@ class TouchBrowserDrawMixin:
     def _semantic_color(self, kind: str) -> tuple[int, int, int]:
         return theme_semantic_color(self.theme, kind)
 
-    def _draw_soft_button_face(self, rect: Rect, fill, *, pressed: bool = False, radius: int = 10) -> None:
+    def _draw_soft_button_face(self, rect: Rect, fill, *, pressed: bool = False, radius: int = 14) -> None:
         """The soft look's button: raised, or pressed in."""
         if pressed:
             soft_skin.draw_recessed(self.screen, rect, fill=fill, radius=radius, style=soft_skin.WELL_INSET)
@@ -144,7 +146,7 @@ class TouchBrowserDrawMixin:
         """A button's face: flat, or in the soft look raised (pressed in while
         `pressed`). Accent and danger faces stay their colour either way."""
         if self.theme.soft:
-            self._draw_soft_button_face(rect, fill, pressed=pressed, radius=max(radius, 10))
+            self._draw_soft_button_face(rect, fill, pressed=pressed, radius=max(radius, SOFT_BUTTON_RADIUS))
         else:
             pygame.draw.rect(self.screen, fill, rect.pygame_rect, border_radius=radius)
 
@@ -163,11 +165,12 @@ class TouchBrowserDrawMixin:
                 width=EDGE_W, border_radius=7,
             )
 
-    def _tab_text_colour(self, active: bool) -> tuple[int, int, int]:
-        """A tab's main text: in the soft look the accent's light tone when
-        active and the pill text at rest; flat, text or muted."""
+    def _tab_text_colour(self, active: bool, accent=None) -> tuple[int, int, int]:
+        """A tab's main text: in the soft look the light tone of `accent` (the
+        base accent by default) when active and the pill text at rest; flat,
+        text or muted."""
         if self.theme.soft:
-            return accent_tones(self.theme.accent).text if active else soft_tone("pill_text")
+            return accent_tones(accent or self.theme.accent).text if active else soft_tone("pill_text")
         return self.theme.text if active else self.theme.muted
 
     def _draw_heart_icon(self, rect: Rect, filled: bool) -> None:
@@ -547,17 +550,18 @@ class TouchBrowserDrawMixin:
         track = channel.track_rect
         soft_skin.draw_recessed(self.screen, track, fill=INSTRUMENT.slot, radius=6)
         cap_mid = handle_y + FADER_HANDLE_H // 2
+        accent = self._channel_accent(channel)  # the slot's own shade
         if enabled:
-            soft_skin.draw_fader_fill(self.screen, track, cap_mid, self.theme.accent)
+            soft_skin.draw_fader_fill(self.screen, track, cap_mid, accent)
         limit_y = self._mixer_limit_y(channel) if enabled else None
         if limit_y is not None:
             for start, end in crosshatch_segments(track.x, track.y, track.w, limit_y - track.y):
                 pygame.draw.line(self.screen, OUT_OF_REACH_HATCH, start, end, 1)
-        bar = self.theme.accent if enabled else soft_tone("font_line")
+        bar = accent if enabled else soft_tone("font_line")
         soft_skin.draw_fader_cap(self.screen, channel.column_rect.centerx, handle_y, bar)
 
         value_label = self._fader_value_label(channel, value)
-        tones = accent_tones(self.theme.accent)
+        tones = accent_tones(accent)
         val_s = self.font_xs.render(value_label, True, tones.lcd_text if enabled else soft_tone("font_line"))
         well_w = min(channel.column_rect.w, val_s.get_width() + 12)
         well_h = val_s.get_height() + 2
@@ -1233,7 +1237,7 @@ class TouchBrowserDrawMixin:
         if self.theme.soft and not self._detail_title_hidden():
             # The slot's own card, washed with its shade as on the Rack.
             fill = self._main_detail_fill()
-            soft_skin.draw_card(self.screen, card, fill=fill, radius=14, tint=self._open_slot_card_tint(fill))
+            soft_skin.draw_card(self.screen, card, fill=fill, radius=14)
         elif self.theme.soft:
             pass  # inside the open Rack card, which is already drawn (and washed)
         else:

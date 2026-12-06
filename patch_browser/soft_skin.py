@@ -41,6 +41,10 @@ __all__ = ["INSTRUMENT", "AccentTones", "SoftPalette", "accent_tones"]
 
 #: The fill is drawn at 85% over the slot (the mockup's opacity).
 FILL_OPACITY = 0.85
+#: Which end of a fader's fill is the bright one: "top" (at the cap, fading
+#: to a deep foot: the mockup) or "foot" (deep at the cap, brightening to the
+#: foot).
+FILL_BRIGHT_END = "top"
 
 
 # --- the cache ---------------------------------------------------------------
@@ -138,17 +142,18 @@ def _blur(surface: Any, radius: int) -> Any:
     if transform is None or radius <= 1:
         return surface
     w, h = surface.get_size()
-    step = max(2, radius // 2)
-    for _ in range(2):
+    step = max(2, radius // 3)
+    for _ in range(3):  # three passes: a long, even falloff with no visible edge
         small = transform.smoothscale(surface, (max(1, w // step), max(1, h // step)))
         surface = transform.smoothscale(small, (w, h))
     return surface
 
 
-def _shadow_layer(w: int, h: int, radius: int, colour: RGB, offset: tuple[int, int], blur: int, margin: int) -> Any:
+def _shadow_layer(w: int, h: int, radius: int, colour: RGB, offset: tuple[int, int], blur: int, margin: int,
+                  alpha: int = 255) -> Any:
     layer = _new_alpha(w + margin * 2, h + margin * 2, colour)
     rect = pygame.Rect(margin + offset[0], margin + offset[1], w, h)
-    pygame.draw.rect(layer, (*colour, 255), rect, border_radius=radius)
+    pygame.draw.rect(layer, (*colour, alpha), rect, border_radius=radius)
     return _blur(layer, blur)
 
 
@@ -162,6 +167,9 @@ class Raise:
     light_blur: int = 6
     dark_offset: tuple[int, int] = (5, 5)
     dark_blur: int = 10
+    light_alpha: int = 255
+    dark_alpha: int = 255
+    dome: int = 0  # the face's sheen: how many levels lighter at the top centre
 
     @property
     def margin(self) -> int:
@@ -174,23 +182,71 @@ class Raise:
         return reach + 2
 
 
-CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-3, -3), 6, (5, 5), 12)
-BUTTON_RAISE = Raise((0x34, 0x35, 0x3A), (0x0A, 0x0A, 0x0C), (-2, -2), 4, (3, 3), 7)
-CAP_RAISE = Raise(INSTRUMENT.cap_light, INSTRUMENT.cap_dark, (-2, -2), 4, (3, 3), 6)
+# The three shadow strengths (Mitch, 2026-12-06), all here:
+#  - card: a flat surface with softly rounded, blended edges (wide, faint,
+#    little offset; no sheen);
+#  - button: pills, chips, modal buttons; softer still, subtle silicone, with
+#    the faintest sheen;
+#  - cap: the controls, firmer and more defined so they stand off the card,
+#    with a light sheen.
+CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-2, -2), 16, (2, 4), 22, 190, 190, 0)
+BUTTON_RAISE = Raise((0x34, 0x35, 0x3A), (0x0A, 0x0A, 0x0C), (-1, -1), 10, (1, 3), 12, 130, 140, 4)
+CAP_RAISE = Raise(INSTRUMENT.cap_light, INSTRUMENT.cap_dark, (-1, -1), 4, (2, 3), 6, 230, 255, 12)
+
+
+def _dome_face(w: int, h: int, radius: int, fill: RGB, lift: int, key: RGB | None = None) -> Any:
+    """A face that reads as slightly domed: lighter toward the top centre,
+    easing out to `fill` at the edges and a touch deeper at the foot. Shaded
+    on a small grid and smoothed up (built once, cached). With `key` the face
+    is opaque and its corners are keyed out (fast to blit); without, it has
+    per-pixel alpha (rounded corners clear)."""
+    transform = getattr(pygame, "transform", None)
+    gw, gh = max(2, w // 8), max(2, h // 8)
+    grid = pygame.Surface((gw, gh))
+    for gy in range(gh):
+        for gx in range(gw):
+            dx = (gx + 0.5) / gw - 0.5
+            dy = (gy + 0.5) / gh - 0.22
+            d = (dx * dx * 1.6 + dy * dy) ** 0.5
+            light = lift * max(0.0, 1.0 - d / 0.75) ** 2 - lift * 0.35 * max(0.0, (gy + 0.5) / gh - 0.6)
+            grid.set_at((gx, gy), tuple(max(0, min(255, round(c + light))) for c in fill)) if hasattr(grid, "set_at") else None
+    face = transform.smoothscale(grid, (w, h)) if transform is not None else pygame.Surface((w, h))
+    if key is not None:
+        mask = pygame.Surface((w, h))
+        mask.fill(key)
+        pygame.draw.rect(mask, (0, 0, 0), pygame.Rect(0, 0, w, h), border_radius=radius)
+        if hasattr(mask, "set_colorkey"):
+            mask.set_colorkey((0, 0, 0))
+            face.blit(mask, (0, 0))
+            face.set_colorkey(key, getattr(pygame, "RLEACCEL", 0))
+        return _finish_opaque(face)
+    out = _new_alpha(w, h, fill)
+    out.blit(face, (0, 0))
+    min_flag = getattr(pygame, "BLEND_RGBA_MIN", None)
+    if min_flag is not None:
+        out.blit(_rounded_mask(w, h, radius), (0, 0), special_flags=min_flag)
+    return out
+
+
+#: The colour key for a big face's clear corners (never a palette colour).
+_CORNER_KEY = (255, 0, 255)
 
 #: Shapes up to this area are cached whole, fill included (one blit). Larger
-#: ones keep only the ring and draw the fill directly.
+#: ones keep only the ring and draw a flat face directly (a domed face is
+#: cached opaque, its corners keyed out).
 WHOLE_MAX_AREA = 120 * 60
 
 
 def _raised_pieces(w: int, h: int, radius: int, fill: RGB, style: Raise) -> list[tuple[Any, tuple[int, int]]]:
     m = style.margin
     full = _new_alpha(w + m * 2, h + m * 2, style.dark)
-    full.blit(_shadow_layer(w, h, radius, style.dark, style.dark_offset, style.dark_blur, m), (0, 0))
-    full.blit(_shadow_layer(w, h, radius, style.light, style.light_offset, style.light_blur, m), (0, 0))
+    full.blit(_shadow_layer(w, h, radius, style.dark, style.dark_offset, style.dark_blur, m, style.dark_alpha), (0, 0))
+    full.blit(_shadow_layer(w, h, radius, style.light, style.light_offset, style.light_blur, m, style.light_alpha), (0, 0))
     whole = w * h <= WHOLE_MAX_AREA
     if whole:
         pygame.draw.rect(full, (*fill, 255), pygame.Rect(m, m, w, h), border_radius=radius)
+        if style.dome:
+            full.blit(_dome_face(w, h, radius, fill, style.dome), (m, m))
         return [(_finish(full), (-m, -m))]
     band = m + radius  # the ring: everything the fill rect does not cover
     big_w, big_h = w + m * 2, h + m * 2
@@ -206,6 +262,8 @@ def _raised_pieces(w: int, h: int, radius: int, fill: RGB, style: Raise) -> list
         piece = _new_alpha(pw, ph)
         piece.blit(full, (-x, -y))
         pieces.append((_finish(piece), (x - m, y - m)))
+    if style.dome:  # the face: domed, opaque, corners keyed out
+        pieces.append((_dome_face(w, h, radius, fill, style.dome, _CORNER_KEY), (0, 0)))
     return pieces
 
 
@@ -216,12 +274,12 @@ def _rounded_mask(w: int, h: int, radius: int) -> Any:
     return mask
 
 
-def _inset_layer(w: int, h: int, radius: int, colour: RGB, offset: tuple[int, int], blur: int) -> Any:
+def _inset_layer(w: int, h: int, radius: int, colour: RGB, offset: tuple[int, int], blur: int, alpha: int = 255) -> Any:
     """An inner shadow: everything outside the shape shifted by `offset`,
     blurred, then cut to the shape."""
     pad = blur + max(abs(offset[0]), abs(offset[1])) + 2
     layer = pygame.Surface((w + pad * 2, h + pad * 2), pygame.SRCALPHA)
-    layer.fill((*colour, 255))
+    layer.fill((*colour, alpha))
     pygame.draw.rect(layer, (*colour, 0), pygame.Rect(pad + offset[0], pad + offset[1], w, h), border_radius=radius)
     layer = _blur(layer, blur)
     out = _new_alpha(w, h)
@@ -240,19 +298,22 @@ class Inset:
     dark_blur: int = 4
     light_offset: tuple[int, int] = (-1, -1)
     light_blur: int = 2
+    dark_alpha: int = 255
+    light_alpha: int = 255
 
 
-SLOT_INSET = Inset(INSTRUMENT.slot_dark, INSTRUMENT.slot_light)
-LCD_INSET = Inset(BLACK, None, (1, 1), 3)
-WELL_INSET = Inset(INSTRUMENT.slot_dark, (0x2E, 0x2F, 0x34), (2, 2), 4, (-1, -1), 2)
+# Soft-edged inner shadows: wide blur, small offset.
+SLOT_INSET = Inset(INSTRUMENT.slot_dark, INSTRUMENT.slot_light, (1, 2), 7, (-1, -1), 4, 230, 160)
+LCD_INSET = Inset(BLACK, None, (1, 1), 5, dark_alpha=220)
+WELL_INSET = Inset(INSTRUMENT.slot_dark, (0x2E, 0x2F, 0x34), (1, 2), 8, (-1, -1), 4, 220, 150)
 
 
 def _recessed_pieces(w: int, h: int, radius: int, fill: RGB, style: Inset) -> list[tuple[Any, tuple[int, int]]]:
     surf = _new_alpha(w, h)
     pygame.draw.rect(surf, (*fill, 255), pygame.Rect(0, 0, w, h), border_radius=radius)
-    surf.blit(_inset_layer(w, h, radius, style.dark, style.dark_offset, style.dark_blur), (0, 0))
+    surf.blit(_inset_layer(w, h, radius, style.dark, style.dark_offset, style.dark_blur, style.dark_alpha), (0, 0))
     if style.light is not None:
-        surf.blit(_inset_layer(w, h, radius, style.light, style.light_offset, style.light_blur), (0, 0))
+        surf.blit(_inset_layer(w, h, radius, style.light, style.light_offset, style.light_blur, style.light_alpha), (0, 0))
     return [(_finish(surf), (0, 0))]
 
 
@@ -267,7 +328,7 @@ def _gradient_pieces(w: int, h: int, top: RGB, bottom: RGB) -> list[tuple[Any, t
 def _cap_pieces(w: int, h: int, bar: RGB) -> list[tuple[Any, tuple[int, int]]]:
     """A fader cap: raised, with a short lit accent line across its middle and
     a faint glow round the line."""
-    (base, (dx, dy)), = _raised_pieces(w, h, 8, INSTRUMENT.cap, CAP_RAISE)
+    (base, (dx, dy)), = _raised_pieces(w, h, CAP_RADIUS, INSTRUMENT.cap, CAP_RAISE)
     surf = base.copy() if hasattr(base, "copy") else base
     m = -dx
     bar_rect = pygame.Rect(m + 10, m + (h - 4) // 2, max(2, w - 20), 4)
@@ -300,49 +361,13 @@ def draw_raised(target: Any, rect: Any, *, fill: RGB, radius: int = 10, style: R
     radius = min(radius, w // 2, h // 2)
     pieces = CACHE.get(("raised", w, h, radius, fill, style), lambda: _raised_pieces(w, h, radius, fill, style))
     _blit_pieces(target, pieces, x, y)
-    if w * h > WHOLE_MAX_AREA:
+    if w * h > WHOLE_MAX_AREA and not style.dome:  # a flat face: one fill
         pygame.draw.rect(target, fill, pygame.Rect(x, y, w, h), border_radius=radius)
 
 
-#: The colour key for a tinted card's clear corners (never a palette colour).
-_CORNER_KEY = (255, 0, 255)
-
-
-def _tinted_fill_pieces(w: int, h: int, radius: int, top: RGB, foot: RGB) -> list[tuple[Any, tuple[int, int]]]:
-    """A card's fill as a vertical gradient, opaque (fast to blit), its
-    rounded corners keyed out."""
-    surf = pygame.Surface((max(1, w), max(1, h)))
-    surf.fill(_CORNER_KEY)
-    span = max(1, h - 1)
-    mask = pygame.Surface((max(1, w), max(1, h)))
-    mask.fill(_CORNER_KEY)
-    pygame.draw.rect(mask, (0, 0, 0), pygame.Rect(0, 0, w, h), border_radius=radius)
-    for row in range(h):
-        pygame.draw.line(surf, _mix(top, foot, row / span), (0, row), (w - 1, row))
-    set_key = getattr(mask, "set_colorkey", None)
-    if set_key is not None:
-        mask.set_colorkey((0, 0, 0))
-        surf.blit(mask, (0, 0))  # paints the key colour outside the rounded rect
-        surf.set_colorkey(_CORNER_KEY, getattr(pygame, "RLEACCEL", 0))
-    return [(_finish_opaque(surf), (0, 0))]
-
-
-def draw_card(target: Any, rect: Any, *, fill: RGB = INSTRUMENT.card, radius: int = 14,
-              tint: tuple[RGB, RGB] | None = None) -> None:
-    """A raised card. `tint` (top, foot) gives it a vertical gradient fill in
-    place of the flat `fill`, baked once per size and kept in the cache."""
-    if tint is None:
-        draw_raised(target, rect, fill=fill, radius=radius, style=CARD_RAISE)
-        return
-    x, y, w, h = _xywh(rect)
-    if w <= 0 or h <= 0:
-        return
-    radius = min(radius, w // 2, h // 2)
-    ring = CACHE.get(("raised", w, h, radius, fill, CARD_RAISE), lambda: _raised_pieces(w, h, radius, fill, CARD_RAISE))
-    _blit_pieces(target, ring, x, y)  # the shadows (and, on a small card, a flat fill the wash covers)
-    top, foot = tint
-    body = CACHE.get(("tint", w, h, radius, top, foot), lambda: _tinted_fill_pieces(w, h, radius, top, foot))
-    _blit_pieces(target, body, x, y)
+def draw_card(target: Any, rect: Any, *, fill: RGB = INSTRUMENT.card, radius: int = 14) -> None:
+    """A raised card: the card shadow pair, then the flat neutral fill."""
+    draw_raised(target, rect, fill=fill, radius=radius, style=CARD_RAISE)
 
 
 def draw_recessed(target: Any, rect: Any, *, fill: RGB, radius: int = 6, style: Inset = SLOT_INSET) -> None:
@@ -374,10 +399,12 @@ def fader_fill_rect(track: Any, top_y: int) -> tuple[int, int, int, int]:
 
 
 @lru_cache(maxsize=16)
-def _fill_ends(accent: RGB) -> tuple[RGB, RGB]:
+def _fill_ends(accent: RGB, bright_end: str = "top") -> tuple[RGB, RGB]:
     """The fill's top and foot colours, at FILL_OPACITY over the slot."""
     tones = accent_tones(accent)
-    return (_mix(INSTRUMENT.slot, tones.fill_top, FILL_OPACITY), _mix(INSTRUMENT.slot, tones.fill_bottom, FILL_OPACITY))
+    bright = _mix(INSTRUMENT.slot, tones.fill_top, FILL_OPACITY)
+    deep = _mix(INSTRUMENT.slot, tones.fill_bottom, FILL_OPACITY)
+    return (bright, deep) if bright_end == "top" else (deep, bright)
 
 
 def draw_fader_fill(target: Any, track: Any, top_y: int, accent: RGB) -> tuple[int, int, int, int]:
@@ -387,7 +414,7 @@ def draw_fader_fill(target: Any, track: Any, top_y: int, accent: RGB) -> tuple[i
     fx, fy, fw, fh = fader_fill_rect(track, top_y)
     if fw <= 0 or fh <= 0:
         return fx, fy, fw, fh
-    top, bottom = _fill_ends(tuple(accent))
+    top, bottom = _fill_ends(tuple(accent), FILL_BRIGHT_END)
     full_h = int(track.h) - FILL_INSET * 2
     (grad, _), = CACHE.get(("gradient", fw, full_h, top, bottom), lambda: _gradient_pieces(fw, full_h, top, bottom))
     src_y = full_h - fh
@@ -397,6 +424,7 @@ def draw_fader_fill(target: Any, track: Any, top_y: int, accent: RGB) -> tuple[i
 
 CAP_W = 40
 CAP_H = 24
+CAP_RADIUS = 11
 
 
 def draw_fader_cap(target: Any, centre_x: int, top_y: int, accent: RGB, *, w: int = CAP_W, h: int = CAP_H) -> None:

@@ -43,10 +43,15 @@ class ShapeCache(unittest.TestCase):
         self.cache.max_bytes = soft_skin.CACHE_MAX_BYTES
         counter = _CountingSurfaces()
         with mock.patch.object(soft_skin.pygame, "Surface", counter):
-            soft_skin.draw_card(self.target, Rect(10, 10, 250, 380), tint=((40, 30, 60), (36, 34, 40)))
+            def frame(dx):
+                soft_skin.draw_card(self.target, Rect(10 + dx, 10, 250, 380))
+                soft_skin.draw_raised(self.target, Rect(20 + dx, 400, 90, 30), fill=(38, 39, 43))
+                soft_skin.draw_fader_cap(self.target, 60 + dx, 200, (127, 27, 228))
+                soft_skin.draw_recessed(self.target, Rect(55 + dx, 100, 10, 168), fill=(22, 23, 26))
+            frame(0)
             first = counter.made
-            soft_skin.draw_card(self.target, Rect(10, 10, 250, 380), tint=((40, 30, 60), (36, 34, 40)))
-            soft_skin.draw_card(self.target, Rect(300, 10, 250, 380), tint=((40, 30, 60), (36, 34, 40)))  # moved: same shape
+            frame(0)
+            frame(290)  # moved: the same shapes
         self.assertGreater(first, 0)
         self.assertEqual(counter.made, first)
         self.assertGreaterEqual(self.cache.hits, 4)
@@ -79,13 +84,15 @@ class AccentTones(unittest.TestCase):
                           (tones.text, (0xB9, 0x8C, 0xFF)), (tones.lcd_text, (0xD9, 0xC4, 0xFF))):
             self.assertTrue(all(abs(a - b) <= 20 for a, b in zip(got, want)), (got, want))
 
-    def test_each_slot_has_its_own_shade_and_stays_darker_than_the_fill(self):
-        shades = [ui_theme.card_tint(ui_theme.DEFAULT_ACCENT_RGB, i) for i in range(3)]
-        tops = [sum(top) for top, _ in shades]
-        self.assertEqual(tops, sorted(tops, reverse=True))  # slot 1 lightest, slot 3 darkest
-        self.assertEqual(len(set(shades)), 3)
-        fill = sum(ui_theme.accent_tones(ui_theme.DEFAULT_ACCENT_RGB).fill_top)
-        self.assertTrue(all(sum(top) < fill / 2 for top, _ in shades))
+    def test_slot_one_is_the_accent_and_each_later_slot_its_own_shade(self):
+        for accent in (ui_theme.DEFAULT_ACCENT_RGB, (78, 205, 196)):
+            for mode in ("lightness", "hue"):
+                shades = [ui_theme.slot_accent(accent, i, mode) for i in range(3)]
+                self.assertEqual(shades[0], accent)
+                self.assertEqual(len(set(shades)), 3, (accent, mode))
+            light = [sum(ui_theme.slot_accent(accent, i, "lightness")) for i in range(3)]
+            self.assertEqual(light, sorted(light))  # each later slot a step lighter
+        self.assertEqual(ui_theme.slot_accent((1, 2, 3), 7), ui_theme.slot_accent((1, 2, 3), 2))
 
 
 class BaseThemePrefs(unittest.TestCase):
@@ -156,13 +163,25 @@ class SoftOnTheRack(_FadersCase):
             b._draw_browser()
         blits.assert_not_called()
 
-    def test_soft_draws_raised_cards_washed_one_shade_per_slot(self):
+    def test_cards_are_neutral_and_each_slots_controls_wear_its_shade(self):
         b = self._themed(ui_theme.THEME_MODE_SOFT)
-        with mock.patch.object(soft_skin, "draw_card", wraps=soft_skin.draw_card) as cards:
+        with mock.patch.object(soft_skin, "draw_card", wraps=soft_skin.draw_card) as cards, \
+                mock.patch.object(soft_skin, "draw_fader_cap", wraps=soft_skin.draw_fader_cap) as caps:
             b._draw_browser()
-        tints = [c.kwargs["tint"] for c in cards.call_args_list if c.kwargs.get("tint")]
-        self.assertEqual(len(tints), len(b.rack_cards))
-        self.assertEqual(len(set(tints)), len(b.rack_cards))
+        fills = {c.kwargs.get("fill") for c in cards.call_args_list}
+        self.assertEqual(fills, {ui_theme.INSTRUMENT.card})  # one neutral grey for every card
+        self.assertTrue(all("tint" not in c.kwargs for c in cards.call_args_list))
+        accent = b.theme.accent
+        want = {e: ui_theme.slot_accent(accent, i) for i, e in enumerate(("surge", "sampler", "sampler_b"))}
+        cap_args = [c.args[3] for c in caps.call_args_list]
+        engines = [ch.engine for ch in b.rack_channels if b._mixer_channel_enabled(ch)]
+        got = {}
+        for ch in b.rack_channels:
+            got.setdefault(ch.engine, set()).add(b._channel_accent(ch))
+        for engine, shades in got.items():
+            self.assertEqual(shades, {want[engine]}, engine)
+        self.assertEqual(want["surge"], accent)  # slot 1 is the accent itself
+        self.assertTrue(set(want[e] for e in engines) <= set(cap_args))
 
     def test_every_rack_fader_is_filled_capped_and_read_in_a_well_with_no_ticks(self):
         b = self._themed(ui_theme.THEME_MODE_SOFT)
