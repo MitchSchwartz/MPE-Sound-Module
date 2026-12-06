@@ -299,8 +299,9 @@ class PlayScreenLayoutTests(_BrowserCase):
             self._measure(browser)
             browser.left_nav_collapsed = collapsed
             browser._layout()
-            rect = browser.mod_wheel_switch_rect
+            rect = browser.mod_wheel_slot_rect  # the width the label is chosen against
             self.assertTrue(_inside(rect, browser.main_rect), rect)
+            self.assertTrue(_inside(browser.mod_wheel_switch_rect, rect), "the row hugs inside its slot")
             for other in [browser.normalize_btn, browser.favorites_btn] + [c.column_rect for c in browser.mixer_channels]:
                 self.assertFalse(_overlaps(rect, other), (rect, other))
             # The same budget `_draw_normalize_toggle` gives its label.
@@ -1894,10 +1895,10 @@ class ModSwitchGoneLayoutTests(_BrowserCase):
                 browser.left_nav_collapsed = collapsed
                 self.policy.uses_mod_wheel = True
                 browser._layout()
-                shown = (browser.normalize_btn, browser.favorites_btn, browser.mod_wheel_switch_rect)
+                shown = (browser.normalize_btn, browser.favorites_btn, browser.mod_wheel_slot_rect)
                 self.policy.uses_mod_wheel = False
                 browser._layout()
-                self.assertEqual((browser.normalize_btn, browser.favorites_btn, browser.mod_wheel_switch_rect), shown)
+                self.assertEqual((browser.normalize_btn, browser.favorites_btn, browser.mod_wheel_slot_rect), shown)
                 self.assertFalse(browser._mod_wheel_switch_shown())
                 # A tap where it was reaches no control: nothing toggles.
                 with mock.patch.object(browser, "_toggle_normalization") as norm, \

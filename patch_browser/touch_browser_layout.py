@@ -36,6 +36,7 @@ from patch_browser.touch_ui_constants import (
     LEFT_NAV_WIDTH,
     MIXER_BOTTOM_GAP,
     MIXER_LABEL_H,
+    MOD_WHEEL_LABEL_GAP,
     MOD_WHEEL_SWITCH_W,
     JUMP_STRIP_GAP,
     JUMP_STRIP_THUMB_MIN_H,
@@ -331,21 +332,34 @@ class TouchBrowserLayoutMixin:
         )
         self._layout_mod_wheel_row(bottom_row_y, action_row_h)
 
-    def _layout_mod_wheel_row(self, bottom_row_y: int, action_row_h: int) -> None:
-        """Mod-knob switch left of Norm. Only with MPE_FX_HOST on."""
+    def _layout_mod_wheel_row(self, bottom_row_y: int | None = None, action_row_h: int | None = None) -> None:
+        """Mod-knob switch left of Norm. Only with MPE_FX_HOST on. The label is
+        chosen against the full-width slot (`mod_wheel_slot_rect`), then the row
+        shrinks to the label and its switch with a normal gap between them, so
+        the touch target (`mod_wheel_switch_rect`) is the label and the switch."""
+        if bottom_row_y is None:
+            bottom_row_y, action_row_h = self._mod_row_args
+        self._mod_row_args = (bottom_row_y, action_row_h)
         policy = getattr(self, "fx_model", None)
         left = self.main_rect.x + DETAIL_TITLE_PAD_X
         right = self.normalize_btn.x - 10
         width = min(MOD_WHEEL_SWITCH_W, right - left)
+        self.mod_wheel_switch_rect = Rect(0, 0, 0, 0)
+        self.mod_wheel_slot_rect = self.mod_wheel_switch_rect
+        self._mod_wheel_label_w = 0
         if policy is None or not policy.enabled or width <= 0:
-            self.mod_wheel_switch_rect = Rect(0, 0, 0, 0)
             return
-        self.mod_wheel_switch_rect = Rect(
-            right - width,
-            bottom_row_y + (action_row_h - NORM_ROW_H) // 2,
-            width,
-            NORM_ROW_H,
-        )
+        slot = Rect(right - width, bottom_row_y + (action_row_h - NORM_ROW_H) // 2, width, NORM_ROW_H)
+        self.mod_wheel_slot_rect = self.mod_wheel_switch_rect = slot
+        compact = slot.w < 180
+        font, budget = self._toggle_label_budget(slot)
+        label_w = min(budget, self._text_px(font, self._mod_knob_switch_label()))
+        toggle = self._toggle_switch_rect(slot, compact=compact)
+        pad_l = 12 if compact else 16
+        pad_r = slot.right - toggle.right
+        row_w = min(slot.w, pad_l + label_w + MOD_WHEEL_LABEL_GAP + toggle.w + pad_r)
+        self._mod_wheel_label_w = label_w
+        self.mod_wheel_switch_rect = Rect(slot.right - row_w, slot.y, row_w, slot.h)
     def _settings_panel_x(self) -> int:
         """Animated X offset — panel slides in from the right edge."""
         hidden_x = self.width

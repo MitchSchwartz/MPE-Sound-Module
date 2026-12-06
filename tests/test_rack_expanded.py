@@ -19,7 +19,9 @@ from tests.test_rack_faders import ENGINES, SURGE_MOD, _FadersCase, center  # no
 GOLDEN_MAIN = (250, 70, 550, 402)
 GOLDEN_FAV = (752, 424, 40, 40)
 GOLDEN_NORM = (614, 424, 128, 40)
-GOLDEN_MOD = (284, 424, 320, 40)
+# Right-aligned where the 320 px row ended (right edge 604); the row now hugs its
+# label and switch, so it is narrower (the fake font's "Patch mod").
+GOLDEN_MOD = (452, 424, 152, 40)
 GOLDEN_FADERS = [
     ("volume", (299, 128, 54, 288), (321, 128, 10, 244)),
     ("tail", (378, 128, 54, 288), (400, 128, 10, 244)),

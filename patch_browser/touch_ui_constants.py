@@ -62,6 +62,8 @@ NORM_CHECKBOX_SIZE = 22
 # the fader the knob drives; this width holds the label (the selection alone) on one
 # line in the 22 px UI font, and the row narrows it if the screen cannot.
 MOD_WHEEL_SWITCH_W = 320
+#: Space between the mod switch's label and its switch.
+MOD_WHEEL_LABEL_GAP = 10
 SETTINGS_TOGGLE_W = 48
 SETTINGS_TOGGLE_H = 28
 SETTINGS_TOGGLE_KNOB_PAD = 3

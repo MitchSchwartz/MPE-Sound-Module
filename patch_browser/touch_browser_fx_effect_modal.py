@@ -343,7 +343,7 @@ class TouchBrowserFxEffectModalMixin:
         """The current selection alone ("Patch mod" or the chain), naming the
         chain only if it fits the switch's label budget (`_toggle_label_budget`,
         what the draw wraps to)."""
-        rect = getattr(self, "mod_wheel_switch_rect", None)
+        rect = getattr(self, "mod_wheel_slot_rect", None)
         if rect is None or rect.w <= 0:
             return self.fx_model.switch_label()
         font, budget = self._toggle_label_budget(rect)

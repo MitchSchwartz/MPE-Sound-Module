@@ -1141,11 +1141,14 @@ class TouchBrowserDrawMixin:
         (`_mod_wheel_switch_shown`): the knob goes to the effect regardless."""
         if not self._mod_wheel_switch_shown():
             return
+        self._layout_mod_wheel_row()  # the label may have changed (effects ticked): the row follows it
         self._draw_normalize_toggle(
             self.mod_wheel_switch_rect,
             self.fx_model.target == MOD_WHEEL_EFFECT,
             has_gain=True,
             label=self._mod_knob_switch_label(),
+            compact=self.mod_wheel_slot_rect.w < 180,
+            label_max_w=max(1, self._mod_wheel_label_w),
         )
     def _draw_browser(self) -> None:
         self.screen.fill(self.theme.bg)
