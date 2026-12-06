@@ -164,6 +164,33 @@ class SoftOnTheRack(_FadersCase):
         self.assertEqual(len(tints), len(b.rack_cards))
         self.assertEqual(len(set(tints)), len(b.rack_cards))
 
+    def test_every_rack_fader_is_filled_capped_and_read_in_a_well_with_no_ticks(self):
+        b = self._themed(ui_theme.THEME_MODE_SOFT)
+        pg = sys.modules["pygame"]
+        with mock.patch.object(soft_skin, "draw_fader_fill", return_value=(0, 0, 0, 0)) as fill, \
+                mock.patch.object(soft_skin, "draw_fader_cap") as cap, \
+                mock.patch.object(soft_skin, "draw_lcd") as lcd, \
+                mock.patch.object(pg.draw, "line") as line:
+            b._draw_browser()
+        n = len(b.rack_channels)
+        self.assertGreater(n, 0)
+        self.assertGreaterEqual(fill.call_count, n - 1)  # a greyed fader has no fill
+        self.assertEqual(cap.call_count, n)
+        self.assertEqual(lcd.call_count, n)
+        tracks = [ch.track_rect for ch in b.rack_channels]
+        self.assertTrue(all(c.args[1] in tracks for c in fill.call_args_list))
+        tick_x = {ch.track_rect.right + 3 for ch in b.rack_channels}
+        ticks = [c for c in line.call_args_list if len(c.args) >= 3 and c.args[2][0] in tick_x]
+        self.assertEqual(ticks, [])
+
+    def test_flat_still_draws_its_ticks(self):  # the negative control for the test above
+        b = self._themed(ui_theme.THEME_MODE_STANDARD)
+        pg = sys.modules["pygame"]
+        with mock.patch.object(pg.draw, "line") as line:
+            b._draw_browser()
+        tick_x = {ch.track_rect.right + 3 for ch in b.rack_channels}
+        self.assertTrue(any(len(c.args) >= 3 and c.args[2][0] in tick_x for c in line.call_args_list))
+
     def test_a_higher_value_fills_the_fader_higher(self):
         b = self._themed(ui_theme.THEME_MODE_SOFT)
         channel = next(ch for ch in b.rack_channels if ch.channel_id == "patch_mod" and ch.engine == "sampler")

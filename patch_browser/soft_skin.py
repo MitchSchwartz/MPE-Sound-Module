@@ -174,8 +174,8 @@ class Raise:
         return reach + 2
 
 
-CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark)
-BUTTON_RAISE = Raise((0x2C, 0x2D, 0x31), (0x0E, 0x0F, 0x10), (-2, -2), 4, (3, 3), 6)
+CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-3, -3), 6, (5, 5), 12)
+BUTTON_RAISE = Raise((0x34, 0x35, 0x3A), (0x0A, 0x0A, 0x0C), (-2, -2), 4, (3, 3), 7)
 CAP_RAISE = Raise(INSTRUMENT.cap_light, INSTRUMENT.cap_dark, (-2, -2), 4, (3, 3), 6)
 
 #: Shapes up to this area are cached whole, fill included (one blit). Larger

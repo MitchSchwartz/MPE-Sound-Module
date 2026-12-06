@@ -159,8 +159,8 @@ INSTRUMENT = SoftPalette(
     card_dim=(0x20, 0x21, 0x24),
     button=(0x2A, 0x2B, 0x2F),
     chip=(0x26, 0x27, 0x2B),
-    shadow_light=(0x2B, 0x2C, 0x30),
-    shadow_dark=(0x0C, 0x0C, 0x0E),
+    shadow_light=(0x33, 0x34, 0x39),  # the mockup's #2b2c30, lifted: the Pi panel is lower-contrast
+    shadow_dark=(0x08, 0x08, 0x0A),
     slot=(0x16, 0x17, 0x1A),
     slot_light=(0x2A, 0x2B, 0x2F),
     slot_dark=(0x0A, 0x0A, 0x0B),
@@ -215,9 +215,9 @@ def accent_tones(accent: RGB) -> AccentTones:
 #: so that they have slight visual differences"). The top is tinted more than
 #: the foot; slot 1 is lifted, slot 2 sits on the card colour, slot 3 is
 #: dropped. Kept faint so the fader fill stays the brightest purple on a card.
-CARD_TINT_TOP = 0.10
-CARD_TINT_FOOT = 0.03
-CARD_TINT_STEP = 7
+CARD_TINT_TOP = 0.15
+CARD_TINT_FOOT = 0.05
+CARD_TINT_STEP = 8
 
 
 def _lift_rgb(rgb: RGB, by: int) -> RGB:
