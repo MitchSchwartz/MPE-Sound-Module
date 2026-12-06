@@ -226,7 +226,22 @@ class TouchBrowserRackScenesMixin:
         """Make the Rack play `scene`, in the order of decision 9. False when it
         was refused (a load in progress, not enough memory: nothing changed) or
         a step failed (the steps after it did not run, and the scene is not
-        current)."""
+        current).
+
+        An open card stays open on its slot: the patch a scene loads makes its
+        engine "what is being played" in the refresh, which moves the active
+        slot and, with it, the open card. A scene is not a pick on a slot."""
+        open_card = getattr(self, "rack_expanded", None)
+        try:
+            return self._apply_scene_steps(scene)
+        finally:
+            if open_card is not None and self.rack_expanded != open_card:
+                if open_card in self._rack_slots.engines:
+                    self._expand_slot(open_card)
+                elif self.rack_expanded is not None:
+                    self._collapse_rack()  # the scene emptied its slot: back to the Rack, not another slot
+
+    def _apply_scene_steps(self, scene: rs.RackScene) -> bool:
         state = scene.state
         busy = self._scene_load_busy()
         if busy:

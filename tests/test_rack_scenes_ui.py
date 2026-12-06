@@ -9,6 +9,7 @@ from tests.fake_pygame import install_fake_pygame
 
 install_fake_pygame()
 
+from patch_browser import engine_slots as es  # noqa: E402
 from patch_browser import font_memory as fm  # noqa: E402
 from patch_browser import rack_home  # noqa: E402
 from patch_browser import rack_scenes as rs  # noqa: E402
@@ -275,3 +276,43 @@ if __name__ == "__main__":
     import unittest
 
     unittest.main()
+
+
+class OpenCard(_UiCase):
+    """Loading a scene is not a pick on a slot: an open card stays on its slot,
+    though the scene's Surge patch makes Surge "what is being played"."""
+
+    def test_loading_a_scene_keeps_the_open_card(self):
+        for card in ("sampler", "sampler_b"):
+            with self.subTest(card=card):
+                b = self.browser()
+                b.surge_scanner.get_patch_by_path.return_value = {"name": "Bass Ocarina", "category": "Bass",
+                                                                 "path": str(self.bass), "stable_key": None}
+                b.providers["surge"].playing = lambda b=b: (b.surge_session.loaded_patch_info or {}).get("path")
+                b._refresh_engine_slots(force=True)
+                b._expand_slot(card)
+                b._refresh_engine_slots(force=True)
+                self.assertEqual(b.rack_expanded, card)
+                # The Sampler as it is (no font load), another Surge patch.
+                scene = self.add(b, self.scene(a=rs.SlotPreset(str(self.big), 0, 0, "Grand"),
+                                               b=rs.SlotPreset(str(self.other), 0, 0, "Grand")))
+                with mock.patch.object(b, "_load_surge_patch",
+                                       side_effect=lambda row, b=b: b.surge_session.mark_loaded(row) or True):
+                    self.assertTrue(b._apply_scene(scene))
+                self.assertEqual(b.rack_expanded, card, "the open card jumped to another slot")
+                self.assertEqual(b.active_engine, card, "the open card's panel is its own slot's")
+
+    def test_a_scene_that_empties_the_open_cards_slot_closes_it_instead_of_opening_another(self):
+        b = self.browser()
+        b.surge_scanner.get_patch_by_path.return_value = {"name": "Bass Ocarina", "category": "Bass",
+                                                         "path": str(self.bass), "stable_key": None}
+        b.providers["surge"].playing = lambda: (b.surge_session.loaded_patch_info or {}).get("path")
+        b._refresh_engine_slots(force=True)
+        b._expand_slot("sampler_b")
+        scene = self.add(b, self.scene(a=rs.SlotPreset(str(self.big), 0, 0, "Grand"), b=None))
+        with mock.patch.object(b, "_load_surge_patch",
+                               side_effect=lambda row: b.surge_session.mark_loaded(row) or True), \
+                mock.patch.object(es, "_change_fonts", return_value=True):
+            self.assertTrue(b._apply_scene(scene))
+        self.assertNotIn("sampler_b", b._rack_slots.engines)
+        self.assertIsNone(b.rack_expanded, "B is gone: the Rack, not Surge's card opened")
