@@ -14,14 +14,19 @@ from __future__ import annotations
 
 import json
 import secrets
+from functools import lru_cache
 from dataclasses import dataclass
 from pathlib import Path
 
 UI_STATE_FILE = Path.home() / ".patch_browser_ui.json"
 
-THEME_MODE_STANDARD = "standard"
-THEME_MODE_OLED_BLACK = "oled_black"
-THEME_MODES = (THEME_MODE_STANDARD, THEME_MODE_OLED_BLACK)
+THEME_MODE_SOFT = "soft"  # "Soft": the modern-instrument look (soft_skin)
+THEME_MODE_STANDARD = "standard"  # "Flat": the flat dark panel
+THEME_MODE_OLED_BLACK = "oled_black"  # "Black": true black, flat
+THEME_MODES = (THEME_MODE_SOFT, THEME_MODE_STANDARD, THEME_MODE_OLED_BLACK)
+#: A prefs file with no (or an unknown) base theme gets this one. A stored
+#: "standard" stays Flat.
+DEFAULT_THEME_MODE = THEME_MODE_SOFT
 
 ACCENT_STYLE_MONOCHROME = "monochrome"
 ACCENT_STYLE_MINIMAL = "minimal"
@@ -117,6 +122,121 @@ def theme_semantic_color(theme: Theme, kind: str) -> tuple[int, int, int]:
     return getattr(theme, kind)
 
 
+# --- the "modern instrument" palette (drawn by soft_skin) ---
+
+RGB = tuple[int, int, int]
+
+
+@dataclass(frozen=True)
+class SoftPalette:
+    bg: RGB
+    card: RGB  # Rack cards, the Patch screen's control card, panels
+    card_open: RGB  # the open (expanded) card: one step up
+    card_dim: RGB  # a collapsed strip beside the open card: one step down
+    button: RGB  # pills and buttons
+    chip: RGB  # the bottom row's chips
+    shadow_light: RGB
+    shadow_dark: RGB
+    slot: RGB  # recessed fader slot
+    slot_light: RGB
+    slot_dark: RGB
+    cap: RGB
+    cap_light: RGB
+    cap_dark: RGB
+    lcd: RGB
+    text: RGB  # names
+    pill_text: RGB
+    label: RGB  # the slot label and other dim text
+    font_line: RGB  # the font or category line under the label
+    icon: RGB
+    chip_text: RGB
+
+
+INSTRUMENT = SoftPalette(
+    bg=(0x1D, 0x1E, 0x21),
+    card=(0x23, 0x24, 0x28),
+    card_open=(0x28, 0x29, 0x2E),
+    card_dim=(0x20, 0x21, 0x24),
+    button=(0x2A, 0x2B, 0x2F),
+    chip=(0x26, 0x27, 0x2B),
+    shadow_light=(0x2B, 0x2C, 0x30),
+    shadow_dark=(0x0C, 0x0C, 0x0E),
+    slot=(0x16, 0x17, 0x1A),
+    slot_light=(0x2A, 0x2B, 0x2F),
+    slot_dark=(0x0A, 0x0A, 0x0B),
+    cap=(0x2E, 0x2F, 0x34),
+    cap_light=(0x34, 0x35, 0x3A),
+    cap_dark=(0x0B, 0x0B, 0x0C),
+    lcd=(0x12, 0x13, 0x16),
+    text=(0xEC, 0xEC, 0xF0),
+    pill_text=(0xE6, 0xE6, 0xEA),
+    label=(0x8D, 0x8E, 0x96),
+    font_line=(0x6F, 0x70, 0x78),
+    icon=(0xA8, 0xA9, 0xB2),
+    chip_text=(0xC3, 0xC4, 0xCC),
+)
+
+
+def mix_rgb(a: RGB, b: RGB, t: float) -> RGB:
+    """`a` moved `t` of the way to `b`."""
+    return tuple(max(0, min(255, round(x + (y - x) * t))) for x, y in zip(a, b))  # type: ignore[return-value]
+
+
+@dataclass(frozen=True)
+class AccentTones:
+    bar: RGB  # the cap's lit line
+    fill_top: RGB  # a fader's fill, at the cap
+    fill_bottom: RGB  # a fader's fill, at the foot
+    text: RGB  # accent text on a pill (the scene's name, a pressed control)
+    lcd_text: RGB  # a value in its well
+
+
+WHITE: RGB = (255, 255, 255)
+BLACK: RGB = (0, 0, 0)
+
+
+@lru_cache(maxsize=16)  # drawn every frame; the accent changes rarely
+def accent_tones(accent: RGB) -> AccentTones:
+    """Tones of the user's accent. On the brand purple (#7f1be4) they land on
+    the reference look: bar and fill top #8a3cf0, fill foot #4b1890, accent
+    text #b98cff, readouts #d9c4ff (each within a few steps)."""
+    return AccentTones(
+        bar=mix_rgb(accent, WHITE, 0.12),
+        fill_top=mix_rgb(accent, WHITE, 0.12),
+        fill_bottom=mix_rgb(accent, BLACK, 0.40),
+        text=mix_rgb(accent, WHITE, 0.47),
+        lcd_text=mix_rgb(accent, WHITE, 0.72),
+    )
+
+
+
+#: Each Rack slot's card carries a faint vertical wash of the accent, one
+#: lightness step per slot (Mitch, 2026-12-06: "a gradient of the theme color
+#: so that they have slight visual differences"). The top is tinted more than
+#: the foot; slot 1 is lifted, slot 2 sits on the card colour, slot 3 is
+#: dropped. Kept faint so the fader fill stays the brightest purple on a card.
+CARD_TINT_TOP = 0.10
+CARD_TINT_FOOT = 0.03
+CARD_TINT_STEP = 7
+
+
+def _lift_rgb(rgb: RGB, by: int) -> RGB:
+    return tuple(max(0, min(255, c + by)) for c in rgb)  # type: ignore[return-value]
+
+
+@lru_cache(maxsize=32)
+def card_tint(accent: RGB, index: int, base: RGB | None = None) -> tuple[RGB, RGB]:
+    """(top, foot) of slot `index`'s card wash (0 = the first slot). A
+    function of the index alone, so a slot keeps its shade in 1-, 2- and
+    3-slot layouts."""
+    card = INSTRUMENT.card if base is None else base
+    lift = CARD_TINT_STEP * (1 - max(0, min(2, index)))
+    return (
+        _lift_rgb(mix_rgb(card, accent, CARD_TINT_TOP), lift),
+        _lift_rgb(mix_rgb(card, accent, CARD_TINT_FOOT), lift),
+    )
+
+
 @dataclass(frozen=True)
 class Theme:
     bg: tuple[int, int, int]
@@ -131,6 +251,14 @@ class Theme:
     backdrop_alpha: int | None = None
     hairline_alpha: int = 0
     elevated_top_highlight: bool = False
+    # The skin the shared draw primitives use: "flat" (pygame.draw fills, the
+    # look before 2026-12-06) or "soft" (soft_skin: raised and recessed
+    # surfaces with cached soft shadows, faders filled to the cap).
+    skin: str = "flat"
+
+    @property
+    def soft(self) -> bool:
+        return self.skin == "soft"
 
     @property
     def text(self) -> tuple[int, int, int]:
@@ -162,6 +290,17 @@ STANDARD_THEME = Theme(
     ok=(90, 200, 140),
 )
 
+# "Soft", the default since 2026-12-06: the modern-instrument palette.
+SOFT_THEME = Theme(
+    bg=INSTRUMENT.bg,
+    surface=INSTRUMENT.card,
+    surface_alt=INSTRUMENT.button,
+    playing=(255, 180, 90),
+    danger=(220, 90, 90),
+    ok=(90, 200, 140),
+    skin="soft",
+)
+
 OLED_BLACK_THEME = Theme(
     bg=(0, 0, 0),
     surface=(6, 6, 8),  # #060608 — 1dp header / nav
@@ -184,7 +323,9 @@ def theme_oled_black() -> Theme:
 def theme_for_mode(mode: str) -> Theme:
     if mode == THEME_MODE_OLED_BLACK:
         return theme_oled_black()
-    return STANDARD_THEME
+    if mode == THEME_MODE_STANDARD:
+        return STANDARD_THEME
+    return SOFT_THEME
 
 
 @dataclass(frozen=True)
@@ -306,13 +447,31 @@ def derive_muted_from_accent(accent: tuple[int, int, int]) -> tuple[int, int, in
 def minimal_text_for_mode(mode: str) -> tuple[int, int, int]:
     if mode == THEME_MODE_OLED_BLACK:
         return MINIMAL_TEXT_OLED
+    if mode == THEME_MODE_SOFT:
+        return INSTRUMENT.text
     return MINIMAL_TEXT_STANDARD
 
 
 def minimal_muted_for_mode(mode: str) -> tuple[int, int, int]:
     if mode == THEME_MODE_OLED_BLACK:
         return MINIMAL_MUTED_OLED
+    if mode == THEME_MODE_SOFT:
+        return INSTRUMENT.label
     return MINIMAL_MUTED_STANDARD
+
+
+#: The soft skin's neutral inks by role, under Minimal accent (the reference
+#: look). Under Monochrome each role takes the accent-tinted text or muted
+#: colour, as the flat skin's text does.
+_SOFT_MONO_ROLE = {"icon": "text", "pill_text": "text", "chip_text": "muted", "font_line": "muted"}
+
+
+def soft_tone(role: str) -> tuple[int, int, int]:
+    """A soft-skin ink (`icon`, `pill_text`, `chip_text`, `font_line`) for the
+    active accent style."""
+    if ACCENT_STYLE == ACCENT_STYLE_MINIMAL:
+        return getattr(INSTRUMENT, role)
+    return TEXT if _SOFT_MONO_ROLE[role] == "text" else MUTED
 
 
 def apply_theme_preferences(prefs: ThemePreferences) -> None:
@@ -338,7 +497,7 @@ def _parse_accent_rgb(raw: object) -> tuple[int, int, int] | None:
         return None
 
 
-def load_theme_preferences(*, default_mode: str = THEME_MODE_STANDARD) -> ThemePreferences:
+def load_theme_preferences(*, default_mode: str = DEFAULT_THEME_MODE) -> ThemePreferences:
     mode = load_theme_mode_from_prefs(default=default_mode)
     accent = DEFAULT_ACCENT_RGB
     style = DEFAULT_ACCENT_STYLE
@@ -357,13 +516,13 @@ def load_theme_preferences(*, default_mode: str = THEME_MODE_STANDARD) -> ThemeP
     return ThemePreferences(theme_mode=mode, accent_rgb=accent, accent_style=style)
 
 
-def reload_theme_from_prefs(*, default_mode: str = THEME_MODE_STANDARD) -> ThemePreferences:
+def reload_theme_from_prefs(*, default_mode: str = DEFAULT_THEME_MODE) -> ThemePreferences:
     prefs = load_theme_preferences(default_mode=default_mode)
     apply_theme_preferences(prefs)
     return prefs
 
 
-def load_theme_mode_from_prefs(*, default: str = THEME_MODE_STANDARD) -> str:
+def load_theme_mode_from_prefs(*, default: str = DEFAULT_THEME_MODE) -> str:
     if UI_STATE_FILE.exists():
         try:
             data = json.loads(UI_STATE_FILE.read_text())
