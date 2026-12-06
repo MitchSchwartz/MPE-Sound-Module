@@ -447,6 +447,11 @@ class SamplerSwell:
         self._key_pressure.clear()
         self._sent.clear()
 
+    def forget_levels(self) -> None:
+        """The engine's expression was reset behind this tracker's back: forget
+        the CC 11 values sent, keep the held notes and their pressure."""
+        self._sent.clear()
+
     def set_drum(self, drum: bool) -> bool:
         """The selected preset became (or stopped being) a drum kit: forget what
         was held (the caller ends the notes on the engine). True when it changed."""

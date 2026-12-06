@@ -1057,12 +1057,21 @@ class PressureRemapDaemon:
         if not self._sampler_connected:
             return
         for state in self._slots.values():
-            if self._clock() < state.settle_until:
+            reassert = self._marker_fonts is None and self._clock() < state.settle_until
+            if reassert:
+                # No ready marker: nothing says when a restarted engine has its
+                # font again, so the preset, expression and effects go out each
+                # poll for the window. With a marker they are not repeated: the
+                # slot's preset waits for its font to be listed (`_slot_offset`)
+                # and goes out once, and the marker's change is what marks it
+                # dirty. Repeating it every poll re-sent bank, program and CC 11
+                # for six seconds and wiped the slot's held-note record, so a
+                # note played meanwhile could not be ended by a retire (C19).
                 state.preset_dirty = state.expression_dirty = True
                 self._slot_fx[state.slot].dirty = True
-            self._apply_slot_preset(state)
+            self._apply_slot_preset(state, reassert=reassert)
 
-    def _apply_slot_preset(self, state: SlotPreset) -> None:
+    def _apply_slot_preset(self, state: SlotPreset, *, reassert: bool = False) -> None:
         if not self._sampler_connected or not state.preset_dirty:
             return
         offset = self._slot_offset(state.slot)
@@ -1076,7 +1085,13 @@ class PressureRemapDaemon:
                 except Exception as exc:
                     self._sampler_outage(f"send failed: {exc!r}")
                     return
-            self._sampler_cfg.swell_for(slot).clear()
+            swell = self._sampler_cfg.swell_for(slot)
+            if reassert:
+                # A repeat in the settle window: the level is forgotten, the
+                # notes still held are not (a retire must still end them).
+                swell.forget_levels()
+            else:
+                swell.clear()
             state.expression_dirty = False
         preset = state.preset
         if preset is not None:

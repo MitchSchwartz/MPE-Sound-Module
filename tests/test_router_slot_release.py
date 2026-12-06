@@ -117,5 +117,47 @@ class AFontChangeEndsOnlyThatSlotsNotes(Base):
             self.assertFalse(mr.ends_sound(raw), raw)
 
 
+class TheSettleWindowDoesNotRepeat(Base):
+    """C19: once a slot's swapped font lands, its preset and CC 11 go out once,
+    not every poll of the settle window, and its held-note record is kept."""
+
+    def swap_b(self):
+        out = self.two_slots()
+        other = make_sf2(Path(self._tmp.name) / "c.sf2", FONT_B)
+        self.pick(es.SLOT_B, 0, 0, font=other)
+        self.daemon._clock = lambda: 100.0
+        self.tick()
+        self.write_marker((self.font_a, 0), (other, 4096))
+        return out
+
+    def test_bs_preset_is_sent_once_after_its_swap_lands(self):
+        out = self.swap_b()
+        t = [100.5]
+        self.daemon._clock = lambda: t[0]
+        out.sent.clear()
+        for _ in range(10):  # one poll per second, inside and past the window
+            self.tick()
+            t[0] += 1.0
+        self.assertEqual([m for m in out.sent if m[0] == 0xC1], [[0xC1, 0]], out.sent)
+        self.assertLessEqual(len([m for m in out.sent if m[:2] == [0xB1, 11]]), 1, out.sent)
+
+    def test_a_note_played_in_the_window_is_still_ended_by_a_retire(self):
+        self.route(KEYS_KEY, ["sampler_a", "sampler_b"])
+        out = self.swap_b()
+        self.daemon._clock = lambda: 100.5
+        self.tick()  # the swap lands; B's preset goes out
+        idx = next(i for i, legs in enumerate(self.daemon._legs) if legs[0].port_name == KEYS)
+        self.daemon._inputs[idx].callback([0x90, 64, 100])
+        self.daemon._drain_queue()
+        self.assertIn([0x91, 64, 100], out.sent)
+        for t in (101.5, 102.5, 103.5):
+            self.daemon._clock = lambda t=t: t
+            self.tick()
+        out.sent.clear()
+        self.route(KEYS_KEY, "sampler_a")  # untick B
+        self.tick()
+        self.assertIn([0x81, 64, 0], out.sent, f"B's note was forgotten in the window: {out.sent}")
+
+
 if __name__ == "__main__":
     unittest.main()
