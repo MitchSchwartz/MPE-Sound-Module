@@ -4,6 +4,7 @@ that it changes only the drawing. Flat and Black keep the old drawing code."""
 from __future__ import annotations
 
 import json
+import math
 import sys
 import tempfile
 import unittest
@@ -171,6 +172,50 @@ class AccentChangeRedraws(unittest.TestCase):
             with self.subTest(size=(rect.w, rect.h)):
                 colours = self._switch(lambda t, f: soft_skin.draw_raised(t, rect, fill=f), (38, 39, 43), (255, 0, 255))
                 self.assertIn((255, 0, 255), colours)
+
+
+class OneLight(unittest.TestCase):
+    """One light for every shape (Mitch's 35 degrees from straight up toward
+    the left), whatever its aspect ratio: the side mask's maths in pixels."""
+
+    SHAPES = ((60, 60), (290, 420), (240, 80), (80, 240), (46, 30))
+
+    def test_the_light_and_its_sides_are_pinned(self):
+        self.assertEqual(soft_skin.LIGHT_FROM_DEG, 35.0)
+        self.assertEqual((soft_skin.LIGHT_SIDE, soft_skin.SHADOW_SIDE), ("tl", "br"))
+        lx, ly = soft_skin._light_dir()
+        self.assertAlmostEqual(math.degrees(math.atan2(lx, ly)), 35.0)  # away from the light: down and right
+
+    def test_every_shape_is_lit_on_its_top_and_left_edges_and_shadowed_on_the_others(self):
+        for w, h in self.SHAPES:
+            r = min(w, h) / 2  # each edge's straight run, end to end (the corners are the hand-over)
+            xs = [w / 2] if w <= h else [r, w / 2, w - r]
+            ys = [h / 2] if h <= w else [r, h / 2, h - r]
+            with self.subTest(shape=(w, h)):
+                for x in xs:  # along the top and bottom edges, 3 px outside
+                    self.assertGreater(soft_skin.side_alpha(x, -3, w, h, "tl"), 0.95)
+                    self.assertLess(soft_skin.side_alpha(x, h + 3, w, h, "tl"), 0.05)
+                for y in ys:  # along the left and right edges
+                    self.assertGreater(soft_skin.side_alpha(-3, y, w, h, "tl"), 0.95)
+                    self.assertLess(soft_skin.side_alpha(w + 3, y, w, h, "tl"), 0.05)
+                    a = soft_skin.side_alpha(-3, y, w, h, "tl")
+                    self.assertAlmostEqual(a + soft_skin.side_alpha(-3, y, w, h, "br"), 1.0)
+
+    def test_the_hand_over_faces_across_the_light_on_every_shape(self):
+        """At the top-right and bottom-left corners the outline turns across the
+        light; the hand-over (alpha 0.5) sits where the outline's normal is
+        perpendicular to the light, at the same angle on every shape."""
+        lx, ly = soft_skin._light_dir()
+        for w, h in self.SHAPES:
+            r, half = min(w, h) / 2, abs(w - h) / 2
+            for corner in (1, -1):  # top right, bottom left
+                spine = (w / 2 + corner * half, h / 2) if w > h else (w / 2, h / 2 - corner * half)
+                for turn, want in ((0, 0.5), (-20, 1.0), (20, 0.0)):
+                    a = math.atan2(-lx, ly) + math.radians(turn) * corner  # normal across the light
+                    nx, ny = math.cos(a) * corner, math.sin(a) * corner
+                    x, y = spine[0] + nx * (r + 4), spine[1] + ny * (r + 4)
+                    with self.subTest(shape=(w, h), corner=corner, turn=turn):
+                        self.assertAlmostEqual(soft_skin.side_alpha(x, y, w, h, "tl"), want, delta=0.02)
 
 
 class FaderFill(unittest.TestCase):

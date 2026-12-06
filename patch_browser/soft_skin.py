@@ -157,30 +157,62 @@ SHADOW_SIDE = "br"
 #: Where the light comes from, in degrees from straight up toward the left
 #: (45 = the top-left corner). Mitch 2026-12-06: 10 degrees nearer the top.
 LIGHT_FROM_DEG = 35.0
-#: How sharply the lit side hands over to the shadowed side across the
-#: shape's diagonal (higher = less overlap at the off-diagonal corners).
+#: How sharply the lit side hands over to the shadowed side (higher = a
+#: narrower hand-over round the corners).
 SIDE_SHARPNESS = 2.4
+#: The side mask is shaded on a grid this many cells along the shape's longer
+#: side (the shorter side in proportion) and smoothed up.
+SIDE_GRID = 32
+
+
+def _light_dir() -> tuple[float, float]:
+    """The unit vector pointing away from the light, in screen pixels (x right,
+    y down): LIGHT_FROM_DEG from straight down toward the right."""
+    a = math.radians(LIGHT_FROM_DEG)
+    return math.sin(a), math.cos(a)
+
+
+def side_alpha(x: float, y: float, w: float, h: float, side: str) -> float:
+    """How much of `side` ("tl", the lit side, or "br") shows at pixel (x, y)
+    of a w x h layer centred on its shape.
+
+    Each point takes the outward normal of the shape's outline nearest it: the
+    direction from the shape's spine (the segment a rounded rectangle is
+    swept along: horizontal for a wide shape, vertical for a tall one, a point
+    for a square). The lit side is where that normal faces the light. So on
+    every shape, tall or wide, the whole top and left edges are lit, the
+    bottom and right ones shadowed, and the hand-over sits on the two corners
+    where the outline turns across the light (LIGHT_FROM_DEG). Measured in
+    real pixels: the shape's aspect ratio does not move the light."""
+    cx, cy = w / 2, h / 2
+    half = abs(w - h) / 2
+    sx = min(max(x, cx - half), cx + half) if w > h else cx
+    sy = min(max(y, cy - half), cy + half) if h > w else cy
+    nx, ny = x - sx, y - sy
+    length = math.hypot(nx, ny)
+    if length < 1e-6:
+        return 0.5
+    lx, ly = _light_dir()
+    facing = (nx * lx + ny * ly) / length  # +1 facing away from the light
+    sign = -1.0 if side == "tl" else 1.0
+    t = max(0.0, min(1.0, 0.5 + sign * facing * SIDE_SHARPNESS))
+    return t * t * (3 - 2 * t)  # smoothstep
 
 
 def _side_mask(w: int, h: int, side: str) -> Any:
-    """White with an alpha ramp: opaque on `side` ("tl" or "br") of the
-    shape's diagonal, clear on the other, a soft hand-over between. Shaded on a
-    small grid and smoothed up (build time only)."""
+    """White with `side_alpha` as its alpha. Shaded on a small grid in the
+    shape's proportions and smoothed up (build time only)."""
     transform = getattr(pygame, "transform", None)
-    gw, gh = 24, 24
+    long_side = max(1, w, h)
+    gw = max(2, round(SIDE_GRID * w / long_side))
+    gh = max(2, round(SIDE_GRID * h / long_side))
     grid = pygame.Surface((gw, gh), getattr(pygame, "SRCALPHA", 0))
     if not hasattr(grid, "set_at") or transform is None:
         return None
-    sign = -1.0 if side == "tl" else 1.0
-    # Distance along the light's direction; scaled so 45 degrees is dx + dy.
-    lx = math.sin(math.radians(LIGHT_FROM_DEG)) * math.sqrt(2)
-    ly = math.cos(math.radians(LIGHT_FROM_DEG)) * math.sqrt(2)
     for gy in range(gh):
         for gx in range(gw):
-            u = lx * ((gx + 0.5) / gw - 0.5) + ly * ((gy + 0.5) / gh - 0.5)
-            t = max(0.0, min(1.0, 0.5 + sign * u * SIDE_SHARPNESS))
-            t = t * t * (3 - 2 * t)  # smoothstep
-            grid.set_at((gx, gy), (255, 255, 255, round(255 * t)))
+            a = side_alpha((gx + 0.5) * w / gw, (gy + 0.5) * h / gh, w, h, side)
+            grid.set_at((gx, gy), (255, 255, 255, round(255 * a)))
     return transform.smoothscale(grid, (w, h))
 
 
