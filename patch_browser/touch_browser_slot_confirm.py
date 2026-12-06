@@ -111,8 +111,8 @@ class TouchBrowserSlotConfirmMixin:
             if down == "outside" and not self._empty_confirm_panel.contains(*pos):
                 self._close_empty_confirm()  # a tap on the backdrop is Cancel
             return
-        if down is not None and down != hit:
-            return  # the finger slid from one button to the other: no tap
+        if down != hit:
+            return  # the finger went down elsewhere (the other button, the panel) and slid here: no tap
         if hit == CANCEL:
             self._close_empty_confirm()
             return

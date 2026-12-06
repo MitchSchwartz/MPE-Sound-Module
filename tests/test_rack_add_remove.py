@@ -622,6 +622,22 @@ class TheFirstTapAfterTheMinusRunsAButton(_AddRemove):
                     self.tap(path, b, center(b._empty_confirm_empty))
                 unload.assert_called_once()
 
+    def test_a_slide_from_the_panel_or_the_backdrop_onto_empty_is_not_a_tap(self):
+        """A tap acts only when the finger went down and up on the same button."""
+        for path in self.PATHS:
+            for start in ("title", "backdrop", "cancel"):
+                b = self.rack(3)
+                self.tap(path, b, center(b.rack_cards["sampler_b"].menu_rect))
+                self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+                panel = b._empty_confirm_panel
+                pos = {"title": (panel.x + 30, panel.y + 24), "backdrop": (2, 2),
+                       "cancel": center(b._empty_confirm_cancel)}[start]
+                with mock.patch.object(b.providers["sampler_b"], "unload_slot", return_value=ToggleResult("emptied")) as unload:
+                    self.tap(path, b, pos, end=center(b._empty_confirm_empty))
+                with self.subTest(path=path, start=start):
+                    unload.assert_not_called()
+                    self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM, "nothing acted: the popup stays")
+
     def test_a_tap_on_the_backdrop_cancels(self):
         b = self.rack(3)
         self.tap("pygame", b, center(b.rack_cards["sampler"].menu_rect))

@@ -233,6 +233,18 @@ class Delete(_MenuCase):
                 self.assertIsNone(b._scenes_button_text(), "back to Scenes ▾")
                 self.assertEqual(b.screen_state, Screen.SCENES)
 
+    def test_a_slide_from_the_title_onto_delete_deletes_nothing(self):
+        for path in ("pygame", "evdev"):
+            b = self.listed(*self.two())
+            self.long_press(b, "s1", path=path)
+            self.tap(b, self.row(b, "scene_delete"), path=path)
+            self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+            panel = b._empty_confirm_panel
+            self.press(b, (panel.x + 40, panel.y + 30), path=path, end=center(b._empty_confirm_empty))
+            with self.subTest(path=path):
+                self.assertIsNotNone(b.scene_store.get("s1"), "a slide onto Delete deleted the scene")
+                self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+
     def test_cancel_keeps_the_scene(self):
         b = self.listed(*self.two())
         self.long_press(b, "s1")
