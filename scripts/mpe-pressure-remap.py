@@ -520,7 +520,14 @@ class PressureRemapDaemon:
         A slot whose font is at the same offset as before is left entirely alone
         (no notes-off, no bank select, no program change, no effects resend). A
         slot whose font moved, arrived, or is not in the marker is sent its preset
-        again for the settle window, and only that slot."""
+        again for the settle window, and only that slot.
+
+        A slot whose font left the engine has its notes ended here, pedal up and
+        notes off on its channel only. This is keyed to the marker, not to the
+        choice file: the swap runs in the background and can finish (choice
+        saved, old font unloaded, new one loaded, marker rewritten) between two
+        polls, and this runs before the choice is read, so the font the router
+        still holds for the slot is the one that was unloaded."""
         before = self._marker_fonts or {}
         self._marker_fonts = fonts
         until = self._clock() + SAMPLER_RESTART_SETTLE_S
@@ -530,6 +537,8 @@ class PressureRemapDaemon:
             now = fonts.get(font) if font is not None else None
             if was == now and (font is None or now is not None):
                 continue
+            if was is not None and now is None:
+                self._slot_notes_off(slot)
             state.preset_dirty = True
             state.expression_dirty = True
             state.settle_until = until
@@ -1033,6 +1042,7 @@ class PressureRemapDaemon:
             if font != state.font:
                 swapping = (state.font is not None and font is not None
                             and self._marker_fonts is not None
+                            and state.font_key in self._marker_fonts
                             and engine_slots.font_key(font) not in self._marker_fonts)
                 if swapping:
                     # The slot's font is being swapped in the running engine:
@@ -1043,7 +1053,9 @@ class PressureRemapDaemon:
                     # the outgoing font with nothing left to end it (C3). A font
                     # already loaded is a program change (its note-offs flow as
                     # ever), and with no marker a font change is a restart, which
-                    # ends every note itself.
+                    # ends every note itself. An old font the marker no longer
+                    # lists was unloaded before this poll: `_marker_swapped`
+                    # ended the slot's notes then, so they are not ended twice.
                     self._slot_notes_off(slot)
                 state.font = font
                 if font is None:

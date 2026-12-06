@@ -117,6 +117,58 @@ class AFontChangeEndsOnlyThatSlotsNotes(Base):
             self.assertFalse(mr.ends_sound(raw), raw)
 
 
+class ASwapBetweenTwoPollsStillEndsTheSlotsNotes(Base):
+    """The router polls the choice files and the ready marker once a second, the
+    marker first. The UI writes the choice and the swap thread unloads the old
+    font, loads the new one and rewrites the marker in the background, so a
+    small font's whole swap can land between two polls. The router then sees
+    the choice and the finished marker in one poll: the new font is already
+    listed, so a check on "the new font is not loaded yet" never fires. The
+    slot's notes must end anyway, because its font left the engine."""
+
+    def held_with_pedal_on_a(self):
+        out = self.two_slots()
+        a_leg, b_leg = self.leg(es.SLOT_A), self.leg(es.SLOT_B)
+        self.daemon._emit_to_sampler(a_leg, [0xB0, 64, 127])
+        self.daemon._emit_to_sampler(a_leg, [0x90, 60, 90])
+        self.daemon._emit_to_sampler(b_leg, [0x90, 64, 90])
+        self.assertIn([0x90, 60, 90], out.sent)
+        out.sent.clear()
+        return out
+
+    def test_a_swap_completed_between_polls_ends_as_notes_and_lifts_its_pedal(self):
+        out = self.held_with_pedal_on_a()
+        other = make_sf2(Path(self._tmp.name) / "c.sf2", FONT_B)
+        self.pick(es.SLOT_A, 0, 0, font=other)  # the UI saves the choice
+        self.write_marker((other, 0), (self.font_b, 4096))  # unload, load, marker: all done
+        self.daemon._clock = lambda: 100.0
+        self.tick()  # the one poll that sees any of it
+        a = on(out.sent, 0)
+        self.assertIn([0xB0, 64, 0], a, f"A's pedal left down across its font swap: {a}")
+        self.assertTrue(ends(out.sent, 0, 60), f"A's held note never ended: {a}")
+        self.assertLess(a.index([0xB0, 64, 0]), a.index([0xC0, 0]), "the release goes before the new preset")
+        self.assertEqual(on(out.sent, 1), [], "B is not touched when only A changes")
+        swell = self.daemon._sampler_cfg.swell_for(es.SLOT_A)
+        self.assertEqual((swell._held, swell._pedal), (set(), set()),
+                         "the router's record agrees with the engine: nothing held on A")
+
+    def test_a_poll_that_sees_only_the_unload_also_ends_them_once(self):
+        out = self.held_with_pedal_on_a()
+        other = make_sf2(Path(self._tmp.name) / "c.sf2", FONT_B)
+        self.pick(es.SLOT_A, 0, 0, font=other)
+        self.write_marker((self.font_b, 4096))  # the old font is gone, the new one loading
+        self.daemon._clock = lambda: 100.0
+        self.tick()
+        self.write_marker((other, 0), (self.font_b, 4096))
+        self.daemon._clock = lambda: 10 ** 9
+        self.tick()
+        a = on(out.sent, 0)
+        self.assertIn([0xB0, 64, 0], a)
+        self.assertTrue(ends(out.sent, 0, 60), a)
+        self.assertEqual(a.count([0xB0, 123, 0]), 1, f"the release goes out once: {a}")
+        self.assertEqual(on(out.sent, 1), [], "B is not touched when only A changes")
+
+
 class TheSettleWindowDoesNotRepeat(Base):
     """C19: once a slot's swapped font lands, its preset and CC 11 go out once,
     not every poll of the settle window, and its held-note record is kept."""
