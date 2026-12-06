@@ -186,8 +186,8 @@ class SaveOver(_DotCase):
         b._load_surge_patch(self.surge_row(self.kick))
         self.settle(b)
         tiles = b._scene_tiles()
-        self.assertEqual(tiles[0], (trs.TILE_SAVE_OVER, b.scene_store.get(scene.id)))
-        self.assertEqual(tiles[1][0], trs.TILE_SAVE_NEW)
+        self.assertEqual(tiles[0][0], trs.TILE_SAVE_NEW, "the save-new tile is always the first")
+        self.assertEqual(tiles[1], (trs.TILE_SAVE_OVER, b.scene_store.get(scene.id)))
 
     def test_save_over_overwrites_clears_the_dot_and_moves_the_scene_to_the_top(self):
         b, scene = self.loaded()
@@ -196,7 +196,7 @@ class SaveOver(_DotCase):
         b._load_surge_patch(self.surge_row(self.kick))
         self.settle(b)
         b._open_scenes_screen()
-        self.tap(b, self.tile(b, 0))
+        self.tap(b, self.tile(b, 1))
         saved = b.scene_store.get(scene.id)
         self.assertEqual(saved.state.surge.path, str(self.kick))
         self.assertFalse(b.scene_modified)
@@ -212,7 +212,7 @@ class SaveOver(_DotCase):
             self.settle(b)
             with self.subTest(auto=auto):
                 b._open_scenes_screen()
-                self.tap(b, self.tile(b, 0))
+                self.tap(b, self.tile(b, 1))
                 self.assertEqual(b.scene_store.get("s1").name, expect)
                 self.assertEqual(b.scene_store.get("s1").auto_name, auto)
 
