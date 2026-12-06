@@ -57,9 +57,14 @@ class MpePathUnchanged(unittest.TestCase):
         for raw in ([0x90, 60, 100], [0xD1, 40], [0xE1, 0, 64], [0xB0, 64, 127]):
             self.assertEqual(len(self.binding.apply(raw, 0.5)), 1, raw)
 
-    def test_mpe_binding_holds_no_state_to_reset(self):
+    def test_mpe_binding_resets_only_the_notes_it_holds(self):
+        """An MPE binding's output is only looked at, never changed; what it saw
+        go out is what a reset ends, note by note (C5: not every channel)."""
         self.binding.apply([0x91, 60, 100], 0.0)
-        self.assertEqual(self.binding.reset(), [])
+        self.binding.apply([0x92, 64, 100], 0.0)
+        self.binding.apply([0x82, 64, 0], 0.0)
+        self.assertEqual(self.binding.reset(), [[0x81, 60, 0]])
+        self.assertEqual(self.binding.reset(), [], "nothing is ended twice")
 
     def test_pressure_floor_still_reaches_the_mpe_path(self):
         """The floor is the remapper's whole reason for existing; a

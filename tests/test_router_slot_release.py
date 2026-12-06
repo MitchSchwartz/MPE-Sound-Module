@@ -159,5 +159,147 @@ class TheSettleWindowDoesNotRepeat(Base):
         self.assertIn([0x81, 64, 0], out.sent, f"B's note was forgotten in the window: {out.sent}")
 
 
+class Layered(Base):
+    def layered(self, routes):
+        self.pick(es.SLOT_A, 0, 0)
+        self.pick(es.SLOT_B, 8, 24)
+        self.write_marker((self.font_a, 0), (self.font_b, 4096))
+        for key, target in routes.items():
+            self.route(key, target)
+        out = self.start()
+        self.settled()
+        self.tick()
+        return out
+
+    def send(self, port, *msgs):
+        idx = next(i for i, legs in enumerate(self.daemon._legs) if legs[0].port_name == port)
+        for raw in msgs:
+            self.daemon._inputs[idx].callback(list(raw))
+        self.daemon._drain_queue()
+
+
+class ARetiredSamplerLegLiftsItsOwnPedal(Layered):
+    """C4: a Sampler leg retired with its pedal down lifts it, keys held or not.
+    C5: never a pedal another controller holds on the slot."""
+
+    def test_pedal_down_and_no_keys_held_still_lifts_the_pedal(self):
+        out = self.layered({KEYS_KEY: ["surge", "sampler_a"]})
+        self.send(KEYS, [0xB0, 64, 127], [0x90, 60, 100], [0x80, 60, 0])
+        out.sent.clear()
+        self.route(KEYS_KEY, "surge")
+        self.tick()
+        self.assertIn([0xB0, 64, 0], out.sent, f"A left in sustain: {out.sent}")
+
+    def test_unticking_b_with_the_pedal_down_lifts_bs_pedal_only(self):
+        out = self.layered({KEYS_KEY: ["sampler_a", "sampler_b"]})
+        self.send(KEYS, [0xB0, 64, 127], [0x90, 60, 100], [0x80, 60, 0])
+        out.sent.clear()
+        self.route(KEYS_KEY, "sampler_a")
+        self.tick()
+        self.assertIn([0xB1, 64, 0], out.sent)
+        self.assertEqual(on(out.sent, 0), [], "A, still played, is not touched")
+
+    def test_a_controller_leaving_a_does_not_lift_anothers_pedal_there(self):
+        out = self.layered({LUMI_KEY: "sampler_a", KEYS_KEY: ["sampler_a", "sampler_b"]})
+        self.send(LUMI, [0xB0, 64, 127], [0x90, 50, 100], [0x80, 50, 0])
+        self.send(KEYS, [0xB0, 64, 127], [0x90, 60, 100])
+        out.sent.clear()
+        self.route(KEYS_KEY, "sampler_b")
+        self.tick()
+        a = on(out.sent, 0)
+        self.assertNotIn([0xB0, 64, 0], a, f"LUMI's pedal on A was lifted: {a}")
+        self.assertNotIn([0xB0, 123, 0], a)
+        self.assertIn([0x80, 60, 0], a, "KEYS' own note ends")
+
+    def test_a_note_held_without_a_pedal_ends_without_lifting_anyones(self):
+        out = self.layered({LUMI_KEY: "sampler_a", KEYS_KEY: ["sampler_a", "sampler_b"]})
+        self.send(LUMI, [0xB0, 64, 127])
+        self.send(KEYS, [0x90, 60, 100])
+        out.sent.clear()
+        self.route(KEYS_KEY, "sampler_b")
+        self.tick()
+        self.assertEqual(on(out.sent, 0), [[0x80, 60, 0]])
+
+
+class ARetiredSamplerLegPutsItsWheelsBack(Layered):
+    """C10: a retired leg's pitch bend (and its own CC 1) are reset on its slot,
+    to another controller's value when one is moved there."""
+
+    def test_unticking_a_mid_bend_recentres_as_channel(self):
+        out = self.layered({KEYS_KEY: ["surge", "sampler_a"]})
+        self.send(KEYS, [0xE0, 0x00, 0x7F])
+        self.assertIn([0xE0, 0x00, 0x7F], out.sent)
+        out.sent.clear()
+        self.route(KEYS_KEY, "surge")
+        self.tick()
+        self.assertIn([0xE0, 0x00, 0x40], out.sent, f"A left bent: {out.sent}")
+
+    def test_a_bend_another_controller_holds_is_what_the_channel_returns_to(self):
+        out = self.layered({LUMI_KEY: "sampler_a", KEYS_KEY: ["sampler_a", "sampler_b"]})
+        self.send(LUMI, [0xE0, 0x00, 0x30])
+        self.send(KEYS, [0xE0, 0x00, 0x7F])
+        out.sent.clear()
+        self.route(KEYS_KEY, "sampler_b")
+        self.tick()
+        self.assertIn([0xE0, 0x00, 0x30], on(out.sent, 0))
+        self.assertNotIn([0xE0, 0x00, 0x40], on(out.sent, 0))
+
+    def test_an_unbent_leg_sends_no_bend(self):
+        out = self.layered({KEYS_KEY: ["surge", "sampler_a"]})
+        self.send(KEYS, [0xE0, 0x00, 0x7F], [0xE0, 0x00, 0x40])
+        out.sent.clear()
+        self.route(KEYS_KEY, "surge")
+        self.tick()
+        self.assertEqual([m for m in out.sent if m[0] & 0xF0 == 0xE0], [])
+
+    def test_the_devices_own_mod_wheel_goes_back_to_zero(self):
+        swell = mr.SamplerSwell()
+        swell.track([0xB0, 1, 90], 0, "keys", track_mod=True)
+        self.assertEqual(swell.release_owner("keys", 0), [[0xB0, 1, 0]])
+
+    def test_the_slots_patch_mod_is_not_the_devices_to_reset(self):
+        swell = mr.SamplerSwell()
+        swell.track([0xB0, 1, 90], 0, "keys", track_mod=False)
+        self.assertEqual(swell.release_owner("keys", 0), [])
+
+
+class ARetiredSurgeLegEndsOnlyItsOwn(Layered):
+    """C5 on Surge: a device leaving Surge ends its own notes (note by note) and
+    its own pedal, never another controller's."""
+
+    def test_an_mpe_device_leaving_surge_does_not_end_anothers_notes(self):
+        self.layered({})
+        self.send(KEYS, [0x90, 48, 100])
+        self.send(LUMI, [0x92, 60, 100])
+        self.surge.clear()
+        self.route(LUMI_KEY, "sampler_a")
+        self.tick()
+        self.assertEqual(self.surge, [[0x82, 60, 0]], "only LUMI's own note, no CC 123")
+
+    def test_its_pedal_comes_up_unless_another_device_holds_it_down(self):
+        self.layered({})
+        pedal = self.daemon._pedal
+        self.assertIsNotNone(pedal)
+        self.send(LUMI, [0xB0, 64, 127])
+        self.send(KEYS, [0xB0, 64, 127])
+        self.route(LUMI_KEY, "sampler_a")
+        self.tick()
+        self.assertIn(0, pedal._pedals, "KEYS still holds the pedal down")
+        self.route(KEYS_KEY, "sampler_b")
+        self.tick()
+        self.assertNotIn(0, pedal._pedals, "KEYS' pedal comes up when it leaves")
+
+    def test_a_note_another_device_let_go_under_the_pedal_is_not_released_early(self):
+        self.layered({})
+        pedal = self.daemon._pedal
+        self.send(KEYS, [0xB0, 64, 127], [0x90, 48, 100], [0x80, 48, 0])
+        held = pedal.pedal_held()
+        self.assertTrue(held)
+        self.send(LUMI, [0x92, 60, 100])
+        self.route(LUMI_KEY, "sampler_a")
+        self.tick()
+        self.assertLessEqual(held, pedal.pedal_held(), "KEYS' pedal-held note rings on")
+
+
 if __name__ == "__main__":
     unittest.main()

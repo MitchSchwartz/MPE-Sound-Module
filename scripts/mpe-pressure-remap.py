@@ -992,9 +992,11 @@ class PressureRemapDaemon:
     def _slot_notes_off(self, slot: str, *, reset_expression: bool = False) -> None:
         """End the notes on one slot's channel only: a preset change on one slot
         must not cut the other's. The slot's swell forgets what it held."""
-        self._sampler_cfg.swell_for(slot).clear()
+        swell = self._sampler_cfg.swell_for(slot)
+        swell.clear()
         if not self._sampler_connected:
             return
+        swell.forget_pedals()  # the messages below lift the pedal on the channel
         channel = self._sampler_cfg.channel_for(slot)
         for msg in sampler_slot_notes_off_messages(channel, reset_expression=reset_expression):
             try:
@@ -1113,15 +1115,13 @@ class PressureRemapDaemon:
             # Only this device's notes: another controller on the sampler keeps
             # what it is holding, and so does its swell.
             if self._sampler_connected:
+                # Pedal up where this device holds it (and nobody else does),
+                # its own note-offs, then its bend and wheel put back: never a
+                # channel-wide CC 123 or a pedal another controller holds
+                # (`SamplerSwell.release_owner`; C4, C5, C10).
                 offs = self._sampler_cfg.swell_for(binding.target).release_owner(
                     binding.port_name, binding.channel
                 )
-                # Pedal up on the slot first when there is anything to end: a
-                # note-off while the pedal is down is held by it, and nothing
-                # would lift it once the leg is gone.
-                if offs:
-                    channel = self._sampler_cfg.channel_for(binding.target)
-                    offs = [[0xB0 | channel, CC_SUSTAIN, 0]] + offs
                 for msg in offs:
                     try:
                         self._sampler_out.send_message(msg)
@@ -1132,16 +1132,23 @@ class PressureRemapDaemon:
                     binding.port_name, binding.channel
                 )
             return
+        # Only this device's notes and pedal, never another controller's (C5).
+        # Its held notes end one by one (the translator's, or for an MPE device
+        # the ones its binding saw go out). Then its pedal comes up on the
+        # channels it holds down that no other Surge controller also holds: a
+        # pedal-up through the pedal filter frees the notes it was holding, and
+        # nothing is released early under another device's pedal. CC 123 on
+        # every channel, and releasing every pedal-held note, used to end the
+        # other controllers' notes too.
         for msg in binding.reset():
             self._send(msg)
-        self._release_pedal_held()
-        if binding.translator is None:
-            # An MPE device's notes are tracked by nobody here (no translator),
-            # so its held voices would ring on in Surge after the move. CC 123
-            # on every channel ends them -- and any other controller's held
-            # Surge notes with them, a cost paid only at a deliberate menu tap.
-            for msg in all_notes_off_messages():
-                self._send_to_surge(msg)
+        others: set[int] = set()
+        for other in self._bindings:
+            if other is not binding and not other.targets_sampler and not other.retired:
+                others |= other.surge_pedals
+        for channel in sorted(binding.surge_pedals - others):
+            self._send([0xB0 | channel, CC_SUSTAIN, 0])
+        binding.surge_pedals.clear()
 
     def _rebind_changed_targets(self) -> None:
         """Move only the devices whose targets changed, and within one, only
