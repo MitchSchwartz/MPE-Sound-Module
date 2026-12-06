@@ -287,7 +287,7 @@ class TouchBrowserEngineSlotsMixin:
 
     def _engine_slot_hit(self, pos: tuple[int, int]) -> str | None:
         if self._rack_view_up():
-            return self._rack_name_hit(pos)  # on the Rack the target is a card's name block
+            return None  # a card's heading is no target: the circled X empties a slot
         for engine, rect in self.engine_slot_rects.items():
             if rect.contains(*pos):
                 return engine
@@ -331,8 +331,8 @@ class TouchBrowserEngineSlotsMixin:
         press = self._engine_slot_press
         if press is None or press["fired"] or press["released"]:
             return
-        if not (self._patch_view_up() or self._rack_view_up()):
-            return
+        if not self._patch_view_up():
+            return  # tabs only: the Rack's cards have the circled X
         if time.time() - press["started"] < LONG_PRESS_S:
             return
         engine = press["engine"]

@@ -292,19 +292,6 @@ class TouchBrowserRackMixin:
         self._rack_return_engine = None
         self._set_active_engine(back if back in self._rack_slots.engines else slots.ENGINE_SURGE)
 
-    def _rack_name_hit(self, pos: tuple[int, int]) -> str | None:
-        """The engine whose name block is under `pos` (the long-press target):
-        a card's, the open card's header, or a strip's."""
-        blocks: dict[str, list[Rect]] = {e: [c.name_rect, c.label_rect] for e, c in self.rack_cards.items()}
-        blocks.update({e: [s.name_rect] for e, s in self.rack_strips.items()})
-        if self.rack_expanded_card is not None:
-            card = self.rack_expanded_card
-            blocks[card.engine] = [card.name_rect, card.label_rect]
-        for engine, rects in blocks.items():
-            if any(r.contains(*pos) for r in rects):
-                return engine
-        return None
-
     def _open_patch_screen(self, engine: str) -> None:
         """That slot's Patch screen: its navigator session and its faders."""
         from patch_browser.rack_home import VIEW_PATCH

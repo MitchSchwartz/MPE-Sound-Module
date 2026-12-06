@@ -274,13 +274,17 @@ class SlotMenu(_AddRemove):
                 self.assertEqual((b._empty_confirm_engine, b._empty_confirm_title), (engine, title))
                 b._draw_empty_confirm()
 
-    def test_a_long_press_on_a_name_block_is_the_second_way_in_and_surge_has_none(self):
+    def test_a_long_press_on_a_cards_header_opens_nothing_the_circled_x_is_the_way(self):
         b = self.rack(3)
-        self.long_press(b, center(b.rack_cards["surge"].name_rect))
-        self.assertEqual(b.screen_state, Screen.BROWSER)
-        self.long_press(b, center(b.rack_cards["sampler"].name_rect))
+        for engine, card in b.rack_cards.items():
+            for rect in (card.name_rect, card.label_rect):
+                with self.subTest(engine=engine, rect=rect):
+                    self.long_press(b, center(rect))
+                    self.assertEqual(b.screen_state, Screen.BROWSER)
+                    self.assertIsNone(b._engine_slot_press, "no press is tracked on the heading")
+        b = self.rack(3)
+        b._handle_browser_tap(center(b.rack_cards["sampler"].menu_rect))
         self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
-        self.assertEqual(b._empty_confirm_engine, "sampler")
 
     def test_the_patch_screen_has_no_unload_control_on_any_tab(self):
         b = self.rack(3)
@@ -727,7 +731,8 @@ class TheFirstTapAfterTheXRunsAButton(_AddRemove):
     def test_a_long_press_ignores_the_lift_of_the_finger_that_opened_it(self):
         self.give_b_a_preset()
         b = self.rack(3)
-        self.long_press(b, center(b.rack_cards["sampler_b"].name_rect))
+        b._open_patch_screen("sampler_b")
+        self.long_press(b, center(b.engine_slot_rects["sampler_b"]))
         self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
         empty = center(b._empty_confirm_empty)
         with mock.patch.object(b.providers["sampler_b"], "unload_slot", return_value=ToggleResult("emptied")) as unload:
@@ -740,7 +745,8 @@ class TheFirstTapAfterTheXRunsAButton(_AddRemove):
 
     def test_the_release_that_opened_a_long_press_popup_does_not_swallow_the_next_cancel(self):
         b = self.rack(3)
-        self.long_press(b, center(b.rack_cards["sampler"].name_rect))
+        b._open_patch_screen("sampler")
+        self.long_press(b, center(b.engine_slot_rects["sampler"]))
         b._empty_confirm_pointer_up(center(b._empty_confirm_cancel))  # the lift
         self.tap("pygame", b, center(b._empty_confirm_cancel))
         self.assertEqual(b.screen_state, Screen.BROWSER)

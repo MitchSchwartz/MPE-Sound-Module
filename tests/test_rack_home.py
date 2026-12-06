@@ -367,7 +367,7 @@ class EachGuardedSite(_RackCase):
 
         self.assertEqual(self.both(check), (False, True))
 
-    def test_a_held_sampler_slot_opens_its_confirmation_on_the_rack_and_the_patch_screen(self):
+    def test_a_held_sampler_slot_opens_its_confirmation_on_the_patch_screen_only(self):
         def check(b):
             b._engine_slot_press = {
                 "engine": "sampler_b", "started": 0.0, "origin": (5, 5), "fired": False, "released": False,
@@ -378,7 +378,7 @@ class EachGuardedSite(_RackCase):
                 b._tick_engine_slot_press()
             return menu.called
 
-        self.assertEqual(self.both(check), (True, True))
+        self.assertEqual(self.both(check), (False, True))
 
     def test_a_finger_on_a_tab_rect_starts_no_tab_press_on_the_rack(self):
         from patch_browser.geometry import Rect
