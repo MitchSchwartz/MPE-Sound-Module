@@ -112,3 +112,24 @@ class OverwriteKeepsAbsent(_AbsentCase):
         again = rs.load_store().get(scene.id)
         self.assertEqual(again.state.routes["LUMI Keys BLOCK"], want_route)
         self.assertTrue(again.state.multi["LUMI Keys BLOCK"])
+
+
+class AbsentNameReadsLikeAConnectedRow(_AbsentCase):
+    """A saved device key is "<client>:<port>"; the row shows the port name, as
+    a connected row's display name does, never the raw key."""
+
+    def test_the_row_and_its_toast_use_the_display_name(self):
+        import dataclasses
+        key = "LUMI Keys BLOCK:LUMI Keys BLOCK MIDI 1"
+        base = self.scene()
+        state = dataclasses.replace(base.state, routes={key: ("sampler_b",)}, multi={})
+        b, _scene = self.loaded(rs.RackScene(base.id, base.name, state, base.auto_name, base.used))
+        self.publish(SEA)
+        b._open_midi_routing_modal(from_browser=True)
+        texts = self.texts(b)
+        self.assertIn("LUMI Keys BLOCK MIDI 1", texts)
+        self.assertNotIn(key, texts)
+        (rect,) = [r for k, r in b._midi_routing_absent_rects if k == key]
+        with mock.patch.object(b, "_toast") as toast:
+            self.tap(b, self.center(rect))
+        self.assertEqual(toast.call_args.args[0], "LUMI Keys BLOCK MIDI 1 is in this scene but not connected")

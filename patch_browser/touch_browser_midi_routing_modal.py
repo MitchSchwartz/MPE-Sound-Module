@@ -338,7 +338,7 @@ class TouchBrowserMidiRoutingModalMixin:
         seg_x = layer_rect.x - 14 - (seg_w * len(targets) + SEGMENT_GAP * (len(targets) - 1))
         text_x = rect.x + 14
         text_w = max(NAME_COL_MIN, seg_x - text_x - 8)
-        name_surf = self.font_md.render(self._fit_midi_routing_text(self.font_md, key, text_w), True, theme.muted)
+        name_surf = self.font_md.render(self._fit_midi_routing_text(self.font_md, midi_routing.device_display_name(key), text_w), True, theme.muted)
         self.screen.blit(name_surf, (text_x, rect.y + 6))
         note = self._fit_midi_routing_text(self.font_sm, ABSENT_NOTE, text_w)
         self.screen.blit(self.font_sm.render(note, True, theme.muted), (text_x, rect.y + 6 + name_surf.get_height() + 1))
@@ -398,7 +398,7 @@ class TouchBrowserMidiRoutingModalMixin:
         if hit == "done":
             self._close_midi_routing_modal()
         elif hit.startswith("absent:"):
-            self._toast(f"{hit.removeprefix('absent:')} is in this scene but not connected", 2.5)
+            self._toast(f"{midi_routing.device_display_name(hit.removeprefix('absent:'))} is in this scene but not connected", 2.5)
         elif hit.startswith("layer:"):
             self._toggle_midi_layer(hit.removeprefix("layer:"))
         elif hit.startswith("route:"):
