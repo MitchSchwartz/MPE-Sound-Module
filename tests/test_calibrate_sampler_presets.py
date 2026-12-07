@@ -50,11 +50,11 @@ def load_tool():
 
 
 VOICES = [
-    Voice(0, 0, "Loud", amp=8000),
-    Voice(0, 1, "Quiet", amp=2000),
-    Voice(0, 2, "HighOnly", amp=8000, keys=(72, 84)),
+    Voice(0, 0, "Loud", amp=30000),
+    Voice(0, 1, "Quiet", amp=7500),
+    Voice(0, 2, "HighOnly", amp=20000, keys=(72, 84)),
     Voice(0, 3, "Mute", amp=0),
-    Voice(128, 0, "Kit", amp=8000, keys=(36, 40)),
+    Voice(128, 0, "Kit", amp=20000, keys=(36, 40)),
 ]
 
 
@@ -177,7 +177,7 @@ class Gesture(Fixture):
         short, long_ = self.dir / "s.wav", self.dir / "l.wav"
         self.r.render_wav(short, 0, 0, 60, 127, 0.5)
         self.r.render_wav(long_, 0, 0, 60, 127, 1.5)
-        tail = slice(2 * round(RATE * 2.0), 2 * round(RATE * 2.5))
+        tail = slice(2 * round(RATE * 1.0), 2 * round(RATE * 1.5))
         self.assertLess(max(abs(x) for x in self.samples(short)[tail]), 0.001)
         self.assertGreater(max(abs(x) for x in self.samples(long_)[tail]), 0.01)
 
@@ -387,7 +387,7 @@ class DrumKitsAndFallback(Fixture):
     def test_a_kit_silent_at_38_falls_back_to_its_own_range(self):
         far = self.dir / "kit"
         far.mkdir()
-        make_audio_sf2(far / "K.sf2", [Voice(128, 0, "Kit2", amp=8000, keys=(50, 60))])
+        make_audio_sf2(far / "K.sf2", [Voice(128, 0, "Kit2", amp=20000, keys=(50, 60))])
         self.run_tool(roots=[("system", far)])
         self.assertEqual(self.rows()["sf:system/K.sf2@128:0"]["note"], 55)
 
@@ -595,8 +595,8 @@ class ImpossibleReadings(Fixture):
         self.assertIn("40 dB", err)
         self.assertNotIn(self.key(0, 0), self.rows())
 
-    def test_a_loud_gain_past_40_db_the_other_way_halts(self):
-        code, _, err = self.run_with_readings([(40.0, 10.0), (40.0, 10.0)])
+    def test_a_cut_past_40_db_halts_too(self):
+        code, _, err = self.run_with_readings([(30.0, 35.0), (30.0, 35.0)])
         self.assertNotEqual(code, 0)
         self.assertIn("40 dB", err)
 
@@ -643,12 +643,10 @@ class Controls(Fixture):
 
     def test_c3_fails_if_a_repeat_reads_differently(self):
         real = self.tool.measure_wav
-        n = {"i": 0}
 
         def fake(path):
             lufs, peak = real(path)
-            n["i"] += 1
-            return (lufs + (0.01 if n["i"] > 6 else 0.0), peak)
+            return (lufs + (0.01 if Path(path).name == "control_c3b.wav" else 0.0), peak)
 
         with mock.patch.object(self.tool, "measure_wav", side_effect=fake):
             results = self.run_controls()
