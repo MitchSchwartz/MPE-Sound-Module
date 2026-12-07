@@ -675,7 +675,7 @@ class TouchBrowserRackScenesMixin:
             return
         from patch_browser.touch_browser_engine_slots import SLOT_PAD_X
 
-        self._draw_tab_face(rect, False)
+        self._draw_tab_face(rect, False, "header:scenes")
         cy = rect.centery
         name = self._scenes_button_text()
         inner = rect.w - SLOT_PAD_X * 2

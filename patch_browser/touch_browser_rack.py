@@ -92,7 +92,7 @@ class TouchBrowserRackMixin:
 
     def _rack_content_rect(self) -> Rect:
         margin = 16
-        top = self.status_rect.bottom + 10
+        top = self._content_top()
         from patch_browser.touch_ui_constants import BROWSER_BOTTOM_MARGIN
 
         return Rect(margin, top, self.width - margin * 2, self.height - BROWSER_BOTTOM_MARGIN - top)

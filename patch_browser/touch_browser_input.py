@@ -241,6 +241,8 @@ class TouchBrowserInputMixin:
         )
 
     def _handle_browser_tap(self, pos: tuple[int, int]) -> None:
+        if str(self._touch_press.active_id).startswith("header:"):
+            self._touch_press.clear()  # the lift ends a header item's pressed look
         if self.vol_chip_rect.w > 0 and self.vol_chip_rect.contains(*pos):
             self._toggle_vol_popover()
             return

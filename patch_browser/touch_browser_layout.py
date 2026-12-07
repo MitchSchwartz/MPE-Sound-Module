@@ -54,6 +54,8 @@ from patch_browser.touch_ui_constants import (
     SETTINGS_TOGGLE_W,
     STATUS_BAR_ITEM_GAP,
     STATUS_SETTINGS_BTN_W,
+    HEADER_ITEM_H,
+    HEADER_ITEM_INSET,
 )
 from patch_browser.audio_profile import header_badge_label
 from patch_browser.rack_home import (
@@ -62,6 +64,7 @@ from patch_browser.rack_home import (
     RACK_BACK_LABEL,
     RACK_BACK_PAD_X,
     MIN_TARGET,
+    RACK_GAP,
     SCENES_W,
     VIEW_PATCH,
     VIEW_RACK,
@@ -73,6 +76,8 @@ from patch_browser.ui_text import text_block_height, wrap_text_lines, wrapped_ro
 
 
 LOOPER_TAB_MIN_W = 76
+#: Soft: the gap from the header's items to the cards is the gap between cards.
+SOFT_HEADER_GAP = RACK_GAP
 #: The routing chip's width on the Patch screen (plug, controller names, caret).
 PATCH_CHIP_W = 150
 
@@ -121,6 +126,14 @@ class TouchBrowserLayoutMixin:
         The Rack and release 1 keep it."""
         return not (self.rack_home_on and self.home_view != VIEW_RACK)
 
+    def _content_top(self) -> int:
+        """Where the content under the header starts. Soft: the header's
+        items are the bar's height less their inset, and the cards sit one card
+        gap below them. Flat: below the bar."""
+        if self.theme.soft:
+            return self.status_rect.y + HEADER_ITEM_INSET + HEADER_ITEM_H + SOFT_HEADER_GAP
+        return self.status_rect.bottom + 10
+
     def _audio_badge_width(self) -> int:
         label_w = self.font_sm.size(header_badge_label())[0]
         return label_w + AUDIO_BADGE_PAD_X * 2
@@ -157,7 +170,7 @@ class TouchBrowserLayoutMixin:
             # "‹ Rack" opens the Patch screen's bar; the slot tabs start after it.
             # One line, so as wide as its text (the tabs need the room) and no wider.
             back_w = max(MIN_TARGET, self.font_sm.size(RACK_BACK_LABEL)[0] + 2 * RACK_BACK_PAD_X)
-            self.rack_back_btn = Rect(self.status_rect.x + 4, self.status_rect.y + 2, back_w, status_h - 4)
+            self.rack_back_btn = Rect(self.status_rect.x + 4, self.status_rect.y + HEADER_ITEM_INSET, back_w, HEADER_ITEM_H)
             self.status_title_x = self.rack_back_btn.right + RACK_BACK_GAP
         self.system_settings_btn = Rect(
             self.status_rect.right - STATUS_SETTINGS_BTN_W,
@@ -186,7 +199,7 @@ class TouchBrowserLayoutMixin:
             # bar is hidden, because the chip is how Vol is reached on the Rack.
             chip_w = self._vol_chip_width()
             right_cursor -= chip_w
-            self.vol_chip_rect = Rect(right_cursor, self.status_rect.y + 2, chip_w, status_h - 4)
+            self.vol_chip_rect = Rect(right_cursor, self.status_rect.y + HEADER_ITEM_INSET, chip_w, HEADER_ITEM_H)
             self.peak_meter_rect = self._vol_chip_bar_rect()
             right_cursor -= STATUS_BAR_ITEM_GAP
         elif self.show_peak_meter:
@@ -205,12 +218,10 @@ class TouchBrowserLayoutMixin:
         if self._audio_badge_shown():
             audio_badge_w = self._audio_badge_width()
             right_cursor -= audio_badge_w
-            self.audio_profile_badge_rect = Rect(
-                right_cursor,
-                self.status_rect.y + 10,
-                audio_badge_w,
-                24,
+            badge_y, badge_h = (
+                (self.status_rect.y + HEADER_ITEM_INSET, HEADER_ITEM_H) if self.theme.soft else (self.status_rect.y + 10, 24)
             )
+            self.audio_profile_badge_rect = Rect(right_cursor, badge_y, audio_badge_w, badge_h)
             right_cursor -= STATUS_BAR_ITEM_GAP
         else:
             self.audio_profile_badge_rect = Rect(right_cursor, self.status_rect.y + 10, 0, 0)
@@ -218,7 +229,7 @@ class TouchBrowserLayoutMixin:
         self.scenes_btn_rect = Rect(0, 0, 0, 0)
         if self.home_view == VIEW_RACK:
             # Release 3's Scenes button: the bar's left edge, as tall as the tabs.
-            self.scenes_btn_rect = Rect(self.status_rect.x + 4, self.status_rect.y + 2, SCENES_W, status_h - 4)
+            self.scenes_btn_rect = Rect(self.status_rect.x + 4, self.status_rect.y + HEADER_ITEM_INSET, SCENES_W, HEADER_ITEM_H)
         if self._looper_tab_on():
             # Elastic: the sweep takes everything between the patch title and
             # the badge to its right. More pixels is strictly better here — the
@@ -254,7 +265,7 @@ class TouchBrowserLayoutMixin:
             )
             if self.rack_home_on:
                 # The HUD is a tab: as tall as the slot tabs, and it takes taps.
-                self.looper_hud_rect = Rect(hud_left, self.status_rect.y + 2, looper_w, status_h - 4)
+                self.looper_hud_rect = Rect(hud_left, self.status_rect.y + HEADER_ITEM_INSET, looper_w, HEADER_ITEM_H)
             right_cursor = hud_left - STATUS_BAR_ITEM_GAP
         else:
             self.looper_hud_rect = Rect(right_cursor, self.status_rect.y + 10, 0, 0)
@@ -271,7 +282,7 @@ class TouchBrowserLayoutMixin:
         # Engine HUD retired: it read "JACK" permanently, which is not news, and
         # it occupied the space left of Analog where the beat counter belongs.
         self.engine_hud_rect = Rect(right_cursor, self.status_rect.y + 10, 0, 0)
-        content_top = self.status_rect.y + self.status_rect.h + gap
+        content_top = self._content_top()
         content_bottom = self.height - BROWSER_BOTTOM_MARGIN
         left_w = self._left_nav_width()
 
@@ -464,8 +475,7 @@ class TouchBrowserLayoutMixin:
         nav_x: int | None = None,
     ) -> None:
         if content_top is None:
-            gap = 10
-            content_top = self.status_rect.y + self.status_rect.h + gap
+            content_top = self._content_top()
             content_bottom = self.height - BROWSER_BOTTOM_MARGIN
         if nav_x is None:
             nav_x = (

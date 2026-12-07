@@ -24,6 +24,8 @@ from patch_browser.engine_provider import LoadWatch, ToggleResult
 from patch_browser.geometry import Rect
 from patch_browser.rack_home import VIEW_RACK
 from patch_browser.touch_ui_constants import (
+    HEADER_ITEM_H,
+    HEADER_ITEM_INSET,
     LONG_PRESS_S,
     LOOPER_HUD_MIN_W,
     LOOPER_HUD_TITLE_GAP,
@@ -221,7 +223,7 @@ class TouchBrowserEngineSlotsMixin:
         widths = slots.slot_widths(right_cursor - x, naturals, reserve=reserve)
         for slot, w in zip(self._engine_tab_slots, widths):
             self.engine_slot_rects[slot.engine] = Rect(
-                x, self.status_rect.y + 2, w, self.status_rect.h - 4
+                x, self.status_rect.y + HEADER_ITEM_INSET, w, HEADER_ITEM_H
             )
             x += w + slots.SLOT_GAP
         return x - slots.SLOT_GAP
