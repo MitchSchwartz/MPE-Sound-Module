@@ -367,6 +367,16 @@ class Raise:
         )
         return reach + 2
 
+    @property
+    def light_reach(self) -> tuple[int, int]:
+        """How far the light layer (top-left edges) shows past the shape's left
+        and top edges: the offset outward plus half the blur, where the blurred
+        edge falls under about 4 of 255 levels (measured on CARD_RAISE, 2026-12-07,
+        against the card's own render). `margin` is the full blur reach, most of
+        it invisible; this is what a neighbour has to leave room for."""
+        return (max(0, -self.light_offset[0]) + self.light_blur // 2,
+                max(0, -self.light_offset[1]) + self.light_blur // 2)
+
 
 # The three shadow strengths (Mitch, 2026-12-06), all here:
 #  - card: a flat surface with softly rounded, blended edges (wide, faint,
