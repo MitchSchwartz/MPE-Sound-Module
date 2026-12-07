@@ -1,4 +1,4 @@
-"""The Sampler's right panel: Surge's Vol, Patch mod and Effect (on the Sampler's
+"""The Sampler's right panel: Surge's Level, Patch mod and Effect (on the Sampler's
 FX model), and its own Tail and Norm on the Sampler's per-preset stores. No
 Touch (the swell comes later).
 
@@ -122,7 +122,7 @@ class SamplerNormControl:
 
 def controls_for(provider) -> list[MixerControl]:
     return [
-        mc.VolumeControl(),
+        mc.LevelControl(),
         SamplerTailControl(provider),
         SamplerNormControl(provider),
         mc.PatchModControl(),

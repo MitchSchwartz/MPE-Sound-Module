@@ -41,6 +41,8 @@ from patch_browser.surge_playback import (
     send_polylimit,
     write_poly_state,
 )
+from patch_browser.engine_switch import ENGINE_SURGE
+from patch_browser.rack_levels import capped
 from patch_browser.surge_poly_governor import governor_active
 from patch_browser.touch_ui_constants import VOLUME_MAX, VOLUME_MIN
 
@@ -144,6 +146,11 @@ class PatchLoader:
         # The loaded patch's normalization: gain + trim, and its ceiling.
         self._norm_db = 0.0
         self._ceiling_db: float | None = None
+        # The Surge slot's Level pin (`rack_levels`): None, the default, is no
+        # pin, so a loader that is not the instrument's never has one. The UI
+        # hands it its live store. A pin stands in for `_norm_db` on the patch
+        # it was set on and on no other; a load of another patch clears it.
+        self.level_pins = None
         self._authored_volume: float | None = None
         self._authored_volume_b: float | None = None
         # Where the stage gain goes. None sends nothing: the default, so a
@@ -165,6 +172,8 @@ class PatchLoader:
         # and can be loud, on any other.
         self._surge_path: str | None = None
         self._surge_confirmed = False
+        # A withheld raise has asked for an early confirmation (`_send_stage`).
+        self._confirm_asked = False
         self._boost_withheld = False
         self._loaded_patch_name: str | None = None
         self._loaded_patch_path: str | None = None
@@ -210,10 +219,74 @@ class PatchLoader:
         self._stage_sent_db = db
         return bool(self._stage_sender(fx_host_protocol.encode_gain(linear)))
 
+    def _loaded_level_pin(self):
+        """The Surge slot's pin when it is for the loaded patch, else None."""
+        pins = self.level_pins
+        if pins is None or self._loaded_patch_path is None:
+            return None
+        pin = pins.get(ENGINE_SURGE)
+        if pin is None or not same_patch_path(pin.patch, self._loaded_patch_path):
+            return None
+        return pin
+
+    def level_limit_db(self) -> float:
+        """The highest pin that acts, in the norm part's dB: the patch's peak
+        ceiling; with none measured (an uncalibrated patch, a stale entry whose
+        boost was dropped, normalization off) the pin's fixed limit, or before a
+        pin has one, what it would be fixed at: Norm's level or as authored,
+        whichever is louder (`rack_levels`). A pin never re-adds a boost Norm
+        itself would not give, and once set it does not move with Norm."""
+        if self._ceiling_db is not None:
+            return float(self._ceiling_db)
+        pin = self._loaded_level_pin()
+        if pin is not None and pin.limit_db is not None:
+            return float(pin.limit_db)
+        return max(float(self._norm_db), 0.0)
+
+    def level_pin_db(self) -> float | None:
+        """The Level pin in force on the loaded patch, held to `level_limit_db`;
+        None when Level follows Norm (no pin, or a pin for another patch). The
+        first time a pin plays with no ceiling, its limit is fixed here."""
+        pin = self._loaded_level_pin()
+        if pin is None:
+            return None
+        if self._ceiling_db is None and pin.limit_db is None:
+            pin = self.level_pins.fix_limit(ENGINE_SURGE, pin, max(float(self._norm_db), 0.0))
+        return capped(pin.db, self._ceiling_db, pin.limit_db)
+
+    @property
+    def norm_total_db(self) -> float:
+        """Norm's level for the loaded patch (calibration plus trim), what an
+        unpinned Level follows."""
+        return float(self._norm_db)
+
+    def _level_pair(self) -> tuple[float, float | None]:
+        """The loaded patch's (norm_db, ceiling_db) for the stage: its Norm, or
+        its Level pin in Norm's place. Every guard below (the cut before a
+        load, the held raise, the quiet cap until Surge confirms) sees the pin
+        as it sees Norm: a pin is a boost like any other."""
+        pin = self.level_pin_db()
+        return (self._norm_db if pin is None else pin), self._ceiling_db
+
+    def refresh_stage(self) -> bool:
+        """Send the stage again after the Level pin moved."""
+        return self._send_stage()
+
+    def _clear_level_pin_unless(self, patch_path: str) -> None:
+        """A patch swap clears the pin: a level set for one patch does not
+        transfer to another. Reloading the same patch keeps it."""
+        pins = self.level_pins
+        if pins is None:
+            return
+        pin = pins.get(ENGINE_SURGE)
+        if pin is not None and not same_patch_path(pin.patch, patch_path):
+            pins.put(ENGINE_SURGE, None)
+
     def _effective_norm(self) -> tuple[float, float | None]:
-        """The (norm_db, ceiling_db) the stage is playing: the loaded patch's, or
-        while its load is unconfirmed, the quieter of it and the outgoing patch's."""
-        pair = (self._norm_db, self._ceiling_db)
+        """The (norm_db, ceiling_db) the stage is playing: the loaded patch's
+        (its Level pin when pinned), or while its load is unconfirmed, the
+        quieter of it and the outgoing patch's."""
+        pair = self._level_pair()
         if self._pending_raise is not None:
             held = self._pending_raise[2]
             if self._stage_db_for(*held) < self._stage_db_for(*pair):
@@ -227,11 +300,21 @@ class PatchLoader:
 
     def _send_stage(self) -> bool:
         """Send the stage: in full while Surge last confirmed the loaded patch,
-        otherwise without its boost (`_quiet_cap_db`); a cut always goes out."""
+        otherwise without its boost (`_quiet_cap_db`); a cut always goes out.
+
+        A boost withheld for want of a confirmation asks for one at the UI
+        loop's next `keep_stage_alive`, once per raise, rather than waiting up
+        to a second: the question costs one datagram and at most
+        KEEPALIVE_CONFIRM_TIMEOUT_S, never here, and never once per frame of a
+        drag."""
         full = self.stage_db
         if self._surge_confirmed:
             return self._send_stage_db(full)
-        return self._send_stage_db(min(full, self._quiet_cap_db()))
+        quiet = self._quiet_cap_db()
+        if full > quiet and not self._confirm_asked:
+            self._confirm_asked = True
+            self._stage_next_keepalive = 0.0
+        return self._send_stage_db(min(full, quiet))
 
     def _set_norm(self, patch_name: str, apply_normalization: bool) -> None:
         if apply_normalization:
@@ -265,9 +348,18 @@ class PatchLoader:
         if now < self._stage_next_keepalive:
             return
         self._stage_next_keepalive = now + STAGE_KEEPALIVE_S
+        flush = getattr(self.level_pins, "flush", None)
+        if callable(flush):
+            flush()  # a Level limit fixed since the last save (`rack_levels`)
         if self._stage_sent_db is None:
             return
         if self._pending_raise is None and self.stage_db <= self._quiet_cap_db():
+            # Nothing asked of Surge, so nothing confirmed: a later raise (a
+            # Level or Norm move, a scene on the same patch) must not ride on
+            # a confirmation taken before Surge could have restarted onto
+            # another patch. It goes out quiet until the next question.
+            self._surge_confirmed = False
+            self._confirm_asked = False
             self._send_stage()
             return
         reported = None
@@ -280,6 +372,7 @@ class PatchLoader:
             if self._loaded_patch_name is not None:
                 self._settle_patch_level(self._loaded_patch_name, apply_normalization)
         self._surge_confirmed = confirmed
+        self._confirm_asked = not confirmed  # asked; the next question is the next tick's
         withheld = not confirmed and self.stage_db > self._quiet_cap_db()
         if withheld and not self._boost_withheld:
             print(f"Stage boost withheld: Surge reports {reported!r}, "
@@ -630,6 +723,7 @@ class PatchLoader:
             else:
                 # A browse never fails on a slow answer; only the raise waits.
                 confirmed = self._confirm_patch_loaded(path_no_ext, BROWSE_CONFIRM_TIMEOUT_S)
+            self._clear_level_pin_unless(str(patch_path))
             self._loaded_patch_path = str(patch_path)
             self._loaded_stable_key = stable_key
             print(f"Loaded patch: {Path(patch_path).name}")
@@ -637,6 +731,7 @@ class PatchLoader:
             self._loaded_patch_name = patch_name
             self._surge_path = path_no_ext
             self._surge_confirmed = confirmed
+            self._confirm_asked = False
             self._apply_playback_policy(patch_name)
             if confirmed:
                 self._pending_raise = None

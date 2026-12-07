@@ -10,11 +10,13 @@ font loads. Nothing here calls back into the browser.
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 
 from patch_browser import (
-    engine_slots, engine_switch, font_memory, sampler_calibration, sampler_controls, sampler_fonts, sampler_fx,
+    engine_slots, engine_switch, font_memory, rack_levels, sampler_calibration, sampler_controls, sampler_fonts,
+    sampler_fx,
 )
 from patch_browser.engine_provider import Activation, LoadWatch, SettingsToggle, ToggleResult
 from patch_browser.json_store import atomic_write_json
@@ -29,12 +31,19 @@ from patch_browser.soundfont_presets import Preset, is_breath_preset
 
 
 
+#: How long a pin a scene set for the preset it is bringing in holds the slot's
+#: Level still (greyed) while the slot has not yet followed that preset. The
+#: choice file is written before the pin, so the next refresh normally ends it;
+#: this only bounds a follow that never comes (the preset missing from the list).
+LEVEL_FOLLOW_WINDOW_S = 5.0
+
+
 def _preset_key(patch: dict) -> str | None:
     """`<font key>@<bank>:<program>`: the key the router builds from the choice
     file, so it can tell a voice file for the slot's preset from a stale one."""
     try:
-        return f"{engine_slots.font_key(patch['path'])}@{int(patch['bank'])}:{int(patch['program'])}"
-    except (KeyError, TypeError, ValueError):
+        return rack_levels.sampler_patch_id(patch["path"], patch["bank"], patch["program"])
+    except (KeyError, TypeError):
         return None
 
 
@@ -60,8 +69,12 @@ class SamplerProvider:
     has_normalize_toggle = False  # its Norm is a per-preset trim fader, with no calibration to switch off
 
     def __init__(self, catalog, stores: SamplerStores | None = None,
-                 calibration: sampler_calibration.SamplerCalibration | None = None) -> None:
+                 calibration: sampler_calibration.SamplerCalibration | None = None,
+                 level_pins: rack_levels.LevelPins | None = None) -> None:
         self.catalog = catalog
+        #: The live Level pins (`rack_levels`), the browser's; in memory only
+        #: for a provider built outside the UI.
+        self.level_pins = level_pins if level_pins is not None else rack_levels.LevelPins()
         self.session = NavSession()
         self.stores = stores or SamplerStores.default()
         #: The measured loudness file (`sampler_calibration`); one per Sampler
@@ -97,6 +110,15 @@ class SamplerProvider:
         self._level_inputs: tuple | None = None
         self._voice_patch: dict | None = None
         self._voice_sent: tuple | None = None
+        #: The slot was emptied since its last preset (no Level fader then).
+        self._emptied = False
+        #: (patch id, since) of a pin a scene set for the preset it is bringing
+        #: in, until the slot follows it (`LEVEL_FOLLOW_WINDOW_S`).
+        self._level_awaiting: tuple[str, float] | None = None
+        #: Level's numbers (base, pin, headroom) and what they were worked out
+        #: from: a fader draws every frame, the calibration lookups are not free.
+        self._level_epoch = 0
+        self._level_memo: tuple[tuple, tuple] | None = None
         #: Whether a font fits in memory beside the other slot's (`row_hold`).
         #: The engine holds fonts only while it runs: with the sampler off the
         #: marker is stale and MemAvailable already has that memory back.
@@ -105,7 +127,7 @@ class SamplerProvider:
 
     @classmethod
     def build(cls, host) -> "SamplerProvider":
-        provider = cls(SoundfontCatalog())
+        provider = cls(SoundfontCatalog(), level_pins=getattr(host, "level_pins", None))
         provider.normalization_enabled = lambda: bool(host.loader.normalization.is_globally_enabled())
         return provider
 
@@ -122,11 +144,14 @@ class SamplerProvider:
         """Norm or Tail of `patch` was edited (or it was just selected): publish
         what the router sends the engine, Norm and the Vol trim as one CC 7."""
         self._voice_patch = patch
+        self._emptied = False
+        self._level_awaiting = None  # the slot follows a preset now: a scene's pin for it applies
         self._publish_voice()
 
     def volume_changed(self, trim_db: float | None, *, headroom_db: float = 0.0) -> None:
         self._trim_db = trim_db
         self._headroom_db = headroom_db
+        self._level_epoch += 1
         self._publish_voice()
 
     # --- the calibrated level ---------------------------------------------------
@@ -174,6 +199,7 @@ class SamplerProvider:
     def _publish_voice(self) -> None:
         """Written only when what the engine would be sent changed: a Norm drag
         is at most ~130 distinct writes, and a repeat is none."""
+        self._level_epoch += 1  # whatever moved the voice may have moved Level's numbers
         patch = self._voice_patch
         if patch is None:
             return
@@ -181,6 +207,12 @@ class SamplerProvider:
         gain, ceiling, g = self._calibration_of(patch)
         self._level_inputs = self._current_level_inputs()
         trim = self.stores.norm.get_trim_db(patch["name"], **kw)  # an old by-ear trim migrates here, once (D6)
+        pin = self._pinned_level(gain + trim, ceiling)
+        if pin is not None:
+            # The Level pin stands in for the preset's calibrated level plus
+            # trim, already under its ceiling or limit; CC 7's own top still
+            # holds it.
+            gain, trim = pin, 0.0
         cc7 = sampler_calibration.sampler_level_cc(
             gain_db=gain, trim_db=trim, ceiling_db=ceiling, headroom_db=self._headroom_db,
             vol_db=self._trim_db, engine_gain=g)
@@ -201,6 +233,132 @@ class SamplerProvider:
             print(f"Warning: could not publish the sampler's level ({exc})")
             return
         self._voice_sent = state
+
+    # --- the Level fader (`rack_levels`) ---------------------------------------
+
+    def level_patch_id(self) -> str | None:
+        """The preset the slot plays: the one whose level is published."""
+        if self._voice_patch is None or self._emptied:
+            return None
+        return _preset_key(self._voice_patch)
+
+    @staticmethod
+    def _gain_shift_db() -> float:
+        """dB the running engine sits above the reference render. A Sampler pin
+        is stored at the reference gain, so the same pin is the same loudness
+        whatever gain the engine was started with: a raised engine gain lowers
+        the CC 7 it is sent, as it lowers Norm's calibrated level."""
+        g = sampler_calibration.engine_gain()
+        if not (g > 0 and math.isfinite(g)):
+            return 0.0
+        return sampler_calibration.gain_shift_db(g)
+
+    def _pin_record(self) -> rack_levels.LevelPin | None:
+        pin, patch_id = self.level_pins.get(self.engine), self.level_patch_id()
+        if pin is None or patch_id is None or not rack_levels.same_patch(pin.patch, patch_id):
+            return None
+        return pin
+
+    def _pinned_level(self, base_db: float, ceiling_db: float | None) -> float | None:
+        """The pin at the engine's gain as it plays, or None while Level follows
+        Norm. Under the peak ceiling when there is one; with none (unmeasured,
+        normalization off) under the pin's limit, fixed the first time it plays
+        so at the louder of Norm's level then and as authored (`rack_levels`)."""
+        pin = self._pin_record()
+        if pin is None:
+            return None
+        shift = self._gain_shift_db()
+        if ceiling_db is None and pin.limit_db is None:
+            pin = self.level_pins.fix_limit(self.engine, pin, max(float(base_db), 0.0) + shift)
+        limit = None if pin.limit_db is None else pin.limit_db - shift
+        return rack_levels.capped(pin.db - shift, ceiling_db, limit)
+
+    def _awaiting_scene_pin(self) -> bool:
+        """A scene's pin waits for the preset it is bringing in: until the slot
+        follows it, Level is still, so no move here can overwrite that pin."""
+        if self._level_awaiting is None:
+            return False
+        if time.monotonic() - self._level_awaiting[1] > LEVEL_FOLLOW_WINDOW_S:
+            self._level_awaiting = None
+            return False
+        pin = self.level_pins.get(self.engine)
+        if pin is None or not rack_levels.same_patch(pin.patch, self._level_awaiting[0]):
+            self._level_awaiting = None  # the pin went (a tap, another scene)
+            return False
+        return True
+
+    def _level_view(self) -> tuple[float | None, float | None, float]:
+        """(Norm's level, the pin as it plays, how far above Norm Level reaches),
+        worked out once per change of what they depend on, not per frame."""
+        key = (self._level_epoch, self.level_pins.stamp(), self._emptied, self._level_awaiting,
+               id(self._voice_patch))
+        if self._level_memo is not None and self._level_memo[0] == key:
+            return self._level_memo[1]
+        patch = self._voice_patch
+        if patch is None or self.level_patch_id() is None:
+            view = (None, None, rack_levels.LEVEL_MAX_DB)
+        else:
+            gain, ceiling, _g = self._calibration_of(patch)
+            trim = self.stores.norm.get_trim_db(patch["name"], **sidecar_kwargs_from_patch(patch))
+            base = gain + trim
+            pin = self._pinned_level(base, ceiling)
+            # Norm's top stop (the ceiling, or where CC 7 runs out), above Norm;
+            # with no ceiling, no higher than the pin's limit either.
+            top = sampler_calibration.norm_fader_top_db(
+                gain_db=gain, ceiling_db=ceiling, headroom_db=self._headroom_db, vol_db=self._trim_db) - trim
+            if ceiling is None:
+                record = self._pin_record()
+                limit = (record.limit_db - self._gain_shift_db() if record is not None and record.limit_db is not None
+                         else max(base, 0.0))
+                top = min(top, limit - base)
+            view = (base, pin, max(0.0, min(rack_levels.LEVEL_MAX_DB, top)))
+        # Keyed after the work: fixing a pin's limit moves the pins' stamp.
+        key = key[:1] + (self.level_pins.stamp(),) + key[2:]
+        self._level_memo = (key, view)
+        return view
+
+    def level_base_db(self) -> float | None:
+        if self._awaiting_scene_pin():
+            return None
+        return self._level_view()[0]
+
+    def level_pin(self) -> float | None:
+        return self._level_view()[1]
+
+    def level_headroom_db(self) -> float:
+        """Norm's top stop, where CC 7 runs out (`norm_fader_top_db`), above
+        Norm, and with no ceiling the pin's limit."""
+        return self._level_view()[2]
+
+    def set_level_pin(self, patch_id: str | None, db: float | None, *, persist: bool = False) -> None:
+        """Pin (or unpin) the preset with `patch_id` at `db` as stored (at the
+        reference gain: what a scene holds). Published only while it is the
+        preset the slot plays: a pin for the preset a scene is bringing in
+        waits until the slot follows it, and Level stays still until then."""
+        if patch_id is None:
+            return
+        self.level_pins.pin(self.engine, db, patch_id, persist=persist)
+        playing = self.level_patch_id()
+        self._level_awaiting = (
+            None if playing is not None and rack_levels.same_patch(playing, patch_id) else (patch_id, time.monotonic()))
+        self._publish_voice()
+
+    def pin_level(self, db: float | None, *, persist: bool = True) -> None:
+        """A Level move (`db` at the engine's gain, as Level shows it) or a
+        double-tap (None) on the preset the slot plays."""
+        if self._awaiting_scene_pin():
+            return
+        self.set_level_pin(self.level_patch_id(), None if db is None else float(db) + self._gain_shift_db(),
+                           persist=persist)
+
+    def save_levels(self) -> None:
+        self.level_pins.save()
+
+    def _drop_level_pin_unless(self, patch: dict | None) -> None:
+        """A preset swap clears the slot's pin; the same preset keeps it."""
+        pin = self.level_pins.get(self.engine)
+        if pin is not None and (patch is None or not rack_levels.same_patch(pin.patch, _preset_key(patch))):
+            self.level_pins.put(self.engine, None)
 
     # --- the navigator ---------------------------------------------------------
 
@@ -256,14 +414,24 @@ class SamplerProvider:
         """The engine's preset changed outside a tap (boot, the choice file):
         take that preset's own setup, and the selection with it, so Norm and
         Tail edit the preset that plays."""
-        item = self.current_item(sf) if sf is not None else None
+        if sf is None:
+            # Emptied outside a tap (a scene, the choice file): as `empty_slot`
+            # leaves it, so Level greys and cannot pin the preset that went.
+            if not self._emptied and self._voice_patch is not None:
+                self.session.clear_loaded()
+                self._emptied = True
+                self._level_awaiting = None
+            return
+        item = self.current_item(sf)
         if item is None:
             return
         if item.get("stable_key") == self.fx.preset_key and (
             self.session.loaded_patch_info is not None or not self.session.categories
         ):
+            self._emptied = False  # it plays this preset, whose voice is published
             return  # already this preset's. (Emptied, the slot lost its row but
             # kept the key: a refill with the same preset must take it again.)
+        self._drop_level_pin_unless(item)
         self.fx.on_preset_loaded(item)
         self.voice_changed(item)
         if self.session.categories:  # before the first sync the session opens on this row itself
@@ -301,6 +469,7 @@ class SamplerProvider:
         applied, error = engine_slots.select_preset(font, preset, sampler_off=self.off, slot=self.slot_id)
         if error:
             return Activation(False, error)
+        self._drop_level_pin_unless(patch)
         self.fx.on_preset_loaded(patch)
         self.voice_changed(patch)
         self.off = False
@@ -316,6 +485,7 @@ class SamplerProvider:
         Called every stat interval by the UI, not only when a slot stamp moved."""
         if self._voice_patch is not None and self._current_level_inputs() != self._level_inputs:
             self._publish_voice()
+        self.level_pins.flush()  # a Level limit fixed since the last save (`rack_levels`)
 
     def refresh(self, live) -> None:
         self.refresh_level()
@@ -368,6 +538,8 @@ class SamplerProvider:
             return ToggleResult(error, failed=True)
         self.session.clear_loaded()
         self._sf = None
+        self._drop_level_pin_unless(None)
+        self._emptied = True  # nothing plays here: no Level until a preset comes
         return ToggleResult(f"Sampler {'B' if self.slot_id == engine_slots.SLOT_B else 'A'} emptied")
 
     def memory_line(self) -> str:
@@ -417,7 +589,7 @@ class SamplerBProvider(SamplerProvider):
 
     def __init__(self, primary: SamplerProvider) -> None:
         self.primary = primary
-        super().__init__(primary.catalog, primary.stores, primary.calibration)
+        super().__init__(primary.catalog, primary.stores, primary.calibration, level_pins=primary.level_pins)
         self.normalization_enabled = lambda: primary.normalization_enabled()
 
     @classmethod

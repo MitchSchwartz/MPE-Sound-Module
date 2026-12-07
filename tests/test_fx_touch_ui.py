@@ -118,7 +118,9 @@ class _BrowserCase(unittest.TestCase):
         self.root = Path(self._dir.name)
         self.prefs = self.root / "ui.json"
         # The Rack scenes store: never the real home.
-        scenes_patch = mock.patch.dict(os.environ, {"MPE_SCENES_FILE": str(self.root / "scenes.json")})
+        scenes_patch = mock.patch.dict(os.environ, {"MPE_SCENES_FILE": str(self.root / "scenes.json"),
+                                                    # each slot's Level pins: this test's own
+                                                    "MPE_RACK_LEVELS_FILE": str(self.root / "rack-levels.json")})
         scenes_patch.start()
         self.addCleanup(scenes_patch.stop)
         for target in ("patch_browser.ui_prefs.UI_STATE_FILE",):
@@ -141,16 +143,9 @@ class _BrowserCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def _make_browser(self, *, fx_enabled: bool) -> TouchPatchBrowser:
-        scanner = mock.Mock()
-        scanner.load_last_patch.return_value = None
-        scanner.get_categories.return_value = []
-        scanner.get_subfolders.return_value = []
-        scanner.get_patches_in_folder.return_value = []
-        scanner.scan_complete.is_set.return_value = True
-        scanner.wait_for_scan.return_value = True
-        scanner.patches = {}
-
+    def _make_loader(self):
+        """The browser's PatchLoader: a mock with real numbers for the faders.
+        A case that needs the real stage overrides this."""
         loader = mock.Mock()
         loader.osc_enabled = False
         loader.normalization.is_globally_enabled.return_value = True
@@ -164,6 +159,19 @@ class _BrowserCase(unittest.TestCase):
         loader.hold.get_effective_hold_mult.return_value = 1.0
         loader.pressure.get_slider_default_floor.return_value = 0.0
         loader.pressure.get_user_touch_offset.return_value = 0.0
+        return loader
+
+    def _make_browser(self, *, fx_enabled: bool) -> TouchPatchBrowser:
+        scanner = mock.Mock()
+        scanner.load_last_patch.return_value = None
+        scanner.get_categories.return_value = []
+        scanner.get_subfolders.return_value = []
+        scanner.get_patches_in_folder.return_value = []
+        scanner.scan_complete.is_set.return_value = True
+        scanner.wait_for_scan.return_value = True
+        scanner.patches = {}
+
+        loader = self._make_loader()
 
         surge_monitor = mock.Mock()
         surge_monitor.get_status_summary.return_value = {"status": "Running", "details": "ok", "can_restart": False}
@@ -240,7 +248,7 @@ class PlayScreenLayoutTests(_BrowserCase):
     def test_six_faders_and_the_switch_fit_without_overlap(self) -> None:
         browser = self._make_browser(fx_enabled=True)
         ids = [c.channel_id for c in browser.mixer_channels]
-        self.assertEqual(ids, ["volume", "tail", "touch", "norm", "patch_mod", "effect"])
+        self.assertEqual(ids, ["level", "tail", "touch", "norm", "patch_mod", "effect"])
         screen = Rect(0, 0, SCREEN_W, SCREEN_H)
         main = browser.main_rect
         self.assertTrue(_inside(main, screen), main)

@@ -105,6 +105,9 @@ from patch_browser.ui_theme import (
 #: grey, so it reads as "not available" without outshining the panel.
 OUT_OF_REACH_HATCH = (46, 46, 52)
 OUT_OF_REACH_HATCH_STEP = 6
+#: The pinned mark after a fader's value: its radius and its gap from the value.
+PIN_MARK_R = 3
+PIN_MARK_GAP = 4
 #: The Theme sheet's "Base theme" row, left to right: (theme_mode, label).
 THEME_BASE_OPTIONS = (
     (THEME_MODE_SOFT, "Soft"),
@@ -590,6 +593,8 @@ class TouchBrowserDrawMixin:
         val_s = self.font_sm.render(value_label, True, self.theme.muted)
         val_x = channel.column_rect.x + (channel.column_rect.w - val_s.get_width()) // 2
         self.screen.blit(val_s, (val_x, channel.track_rect.bottom + FADER_VALUE_DY))
+        self._draw_pin_mark(channel, val_x + val_s.get_width() + PIN_MARK_GAP,
+                            channel.track_rect.bottom + FADER_VALUE_DY + val_s.get_height() // 2, self.theme.accent)
 
         # The Effect fader's label opens the picker even while the fader is
         # greyed out (no effect ticked), so it keeps the live colour.
@@ -600,6 +605,15 @@ class TouchBrowserDrawMixin:
         label_y = channel.track_rect.bottom + FADER_NAME_DY
         self.screen.blit(label_s, (label_x, label_y))
         self._draw_effect_caret(channel, label_color)
+    def _draw_pin_mark(self, channel: MixerChannel, x: int, cy: int, color) -> None:
+        """A small dot after the value while the control says it is pinned (a
+        slot's Level moved off Norm, `LevelControl.pinned`). Nothing otherwise."""
+        control = self._channel_control(channel)
+        pinned = getattr(control, "pinned", None)
+        if pinned is None or not pinned(self._channel_target(channel)):
+            return
+        pygame.draw.circle(self.screen, color, (x + PIN_MARK_R, cy), PIN_MARK_R)
+
     def _fader_value_label(self, channel: MixerChannel, value: float) -> str:
         control = self._channel_control(channel)
         if control is None:
@@ -634,6 +648,7 @@ class TouchBrowserDrawMixin:
         well = Rect(channel.column_rect.centerx - well_w // 2, track.bottom + FADER_VALUE_DY - 1, well_w, well_h)
         soft_skin.draw_lcd(self.screen, well)
         self.screen.blit(val_s, (well.centerx - val_s.get_width() // 2, well.y + 1))
+        self._draw_pin_mark(channel, well.right + PIN_MARK_GAP, well.centery, accent)
 
         label_live = enabled or channel.channel_id == EFFECT_CHANNEL_ID
         label_color = soft_tone("icon") if label_live else soft_tone("font_line")

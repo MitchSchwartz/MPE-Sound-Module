@@ -1,4 +1,4 @@
-"""The Rack's live faders: Norm, Mod and FX on each slot's card, run against that
+"""The Rack's live faders: Level, Mod and FX on each slot's card, run against that
 slot and never the active tab.
 
 Norm and the effect depth are saved per preset, and Sampler A and B share those
@@ -18,7 +18,7 @@ from tests.fake_pygame import install_fake_pygame
 install_fake_pygame()
 
 from patch_browser import engine_slots as es  # noqa: E402
-from patch_browser import fx_host_protocol, rack_home  # noqa: E402
+from patch_browser import fx_host_protocol, rack_home, rack_levels  # noqa: E402
 from patch_browser.mixer_controls import SlotView, mixer_control_by_id  # noqa: E402
 from patch_browser.soundfont_catalog import SoundfontCatalog  # noqa: E402
 from patch_browser.patch_sidecar_key import sidecar_kwargs_from_patch  # noqa: E402
@@ -51,6 +51,7 @@ class _FadersCase(ProviderCase):
         presets, so the shared stores can tell the slots apart), every effect on."""
         es.set_choice(self.big, slot=es.SLOT_B)
         self.publish(ROW_LUMI)
+        rack_levels.levels_path().unlink(missing_ok=True)  # every Rack starts with each slot on Norm
         b = self._make_browser(fx_enabled=True)
         catalog = SoundfontCatalog(
             roots=lambda: [("system", self.fonts)],
@@ -74,6 +75,7 @@ class _FadersCase(ProviderCase):
             p = b.providers[engine]
             p.session.detail_patch = items[name]
             p.fx.on_preset_loaded(items[name])
+            p.voice_changed(items[name])  # what a tap does: the slot plays it
             p.fx.set_depth(0.5, final=True)
             p.fx.set_patch_mod(40, final=True)
             # The stores are files that outlive one rack() call in a test.
@@ -174,12 +176,12 @@ class SlotViewTests(_FadersCase):
 
 
 class RackChannels(_FadersCase):
-    def test_each_card_shows_norm_mod_and_fx_with_fixed_labels(self):
+    def test_each_card_shows_level_mod_and_fx_with_fixed_labels(self):
         b = self.rack()
         for engine in ENGINES:
             got = [(c.channel_id, c.label) for c in b.rack_channels if c.engine == engine]
             with self.subTest(engine=engine):
-                self.assertEqual(got, [("norm", "Norm"), ("patch_mod", "Mod"), ("effect", "FX")])
+                self.assertEqual(got, [("level", "Level"), ("patch_mod", "Mod"), ("effect", "FX")])
 
     def test_fx_is_absent_without_the_fx_host_and_a_cards_columns_stay_inside_it(self):
         b = self.rack()
@@ -192,7 +194,7 @@ class RackChannels(_FadersCase):
         self.policy.enabled = False  # MPE_FX_HOST off: Surge has no effect host
         b._layout()
         ids = [c.channel_id for c in b.rack_channels if c.engine == "surge"]
-        self.assertEqual(ids, ["norm", "patch_mod"])
+        self.assertEqual(ids, ["level", "patch_mod"])
 
     def test_the_value_each_fader_shows_is_its_own_slots(self):
         b = self.rack()
@@ -227,16 +229,16 @@ class RackChannels(_FadersCase):
     def test_a_patch_that_hides_a_fader_relayouts_the_rack(self):
         b = self.rack()
         before = len(b.rack_channels)
-        b.loader.normalization.is_enabled.return_value = False  # Surge's Norm off for this patch
+        b.surge_session.detail_patch = b.surge_session.loaded_patch_info = None  # Surge plays nothing
         b._draw_browser()
-        self.assertEqual(len(b.rack_channels), before - 1)
-        self.assertFalse([c for c in b.rack_channels if c.engine == "surge" and c.channel_id == "norm"])
+        self.assertEqual(len(b.rack_channels), before - 3)
+        self.assertFalse([c for c in b.rack_channels if c.engine == "surge"], "no Level, Mod or FX with no patch")
 
 
 class EveryControlOnEverySlot(_FadersCase):
     PATHS = ("pygame", "evdev")
 
-    def test_norm_writes_its_own_slot_with_a_different_tab_up(self):
+    def test_level_pins_its_own_slot_with_a_different_tab_up(self):
         for path in self.PATHS:
             for engine in ENGINES:
                 for active in self.others(engine):
@@ -244,16 +246,11 @@ class EveryControlOnEverySlot(_FadersCase):
                     b.active_engine = active
                     before = self.norms(b)
                     with self.subTest(path=path, engine=engine, active=active):
-                        self.drag(path, b, self.channel(b, engine, "norm"), 0.5, 0.2)
-                        after = self.norms(b)
-                        if engine == "surge":
-                            self.assertGreater(after["surge_writes"], before["surge_writes"])
-                            self.assertEqual((after["sampler"], after["sampler_b"]), (before["sampler"], before["sampler_b"]))
-                        else:
-                            self.assertEqual(after["surge_writes"], before["surge_writes"], "Surge's Norm store untouched")
-                            self.assertNotEqual(after[engine], before[engine])
-                            other = "sampler_b" if engine == "sampler" else "sampler"
-                            self.assertEqual(after[other], before[other], "the other sampler slot's preset untouched")
+                        self.drag(path, b, self.channel(b, engine, "level"), 0.5, 0.2)
+                        self.assertIsNotNone(b.level_pins.get(engine), "the dragged slot is pinned")
+                        for other in self.others(engine):
+                            self.assertIsNone(b.level_pins.get(other), f"{other} still follows Norm")
+                        self.assertEqual(self.norms(b), before, "Level never writes a Norm store")
 
     def test_mod_sends_to_its_own_slot_with_a_different_tab_up(self):
         for path in self.PATHS:
@@ -301,19 +298,17 @@ class EveryControlOnEverySlot(_FadersCase):
             for p in saves.values():
                 p.stop()
 
-    def test_the_norm_store_is_saved_on_release_on_its_own_slot_only(self):
-        b = self.rack()
-        b.active_engine = "sampler"
-        with mock.patch.object(b.providers["sampler"].stores.norm, "save") as sampler_save:
-            self.drag("pygame", b, self.channel(b, "surge", "norm"), 0.5, 0.2)
-        sampler_save.assert_not_called()
-        b.loader.normalization.save.assert_called()
-        b.loader.normalization.save.reset_mock()
-        b.active_engine = "surge"
-        with mock.patch.object(b.providers["sampler"].stores.norm, "save") as sampler_save:
-            self.drag("pygame", b, self.channel(b, "sampler_b", "norm"), 0.5, 0.2)
-        sampler_save.assert_called_once()
-        b.loader.normalization.save.assert_not_called()
+    def test_the_level_pins_are_saved_on_release_and_no_norm_store_is(self):
+        for engine in ENGINES:
+            b = self.rack()
+            b.active_engine = next(iter(self.others(engine)))
+            with self.subTest(engine=engine), \
+                    mock.patch.object(b.level_pins, "save", wraps=b.level_pins.save) as pins_save, \
+                    mock.patch.object(b.providers["sampler"].stores.norm, "save") as sampler_save:
+                self.drag("pygame", b, self.channel(b, engine, "level"), 0.5, 0.2)
+                self.assertEqual(pins_save.call_count, 1, "once, at the release")
+                sampler_save.assert_not_called()
+                b.loader.normalization.save.assert_not_called()
 
     def test_a_double_tap_on_one_slots_fx_resets_that_slot_only(self):
         for engine in ENGINES:
@@ -337,21 +332,21 @@ class EveryControlOnEverySlot(_FadersCase):
         self.assertNotEqual(self.depths(b)["surge"], 0.0)
         self.assertNotEqual(self.depths(b)["sampler"], 0.0)
 
-    def test_a_double_tap_on_norm_and_mod_resets_that_slot_only(self):
+    def test_a_double_tap_on_level_and_mod_resets_that_slot_only(self):
         b = self.rack()
         b.active_engine = "surge"
         ch = self.channel(b, "sampler_b", "patch_mod")
         self.touch("pygame", b, center(ch.track_rect))
         self.touch("pygame", b, center(ch.track_rect))
         self.assertEqual(self.mods(b), {"surge": SURGE_MOD, "sampler": 40, "sampler_b": 0})
-        stores = b.providers["sampler"].stores.norm
-        for engine, db in (("sampler_b", 3.0), ("sampler", 2.0)):
-            patch = b.sessions[engine].detail_patch
-            stores.set_trim_db(patch["name"], db, persist=False, **sidecar_kwargs_from_patch(patch))
-        n = self.channel(b, "sampler_b", "norm")
+        # Below Norm: an unmeasured preset's pin never boosts past as authored.
+        for engine, db in (("sampler_b", -3.0), ("sampler", -2.0)):
+            b.providers[engine].pin_level(db, persist=False)
+        n = self.channel(b, "sampler_b", "level")
         self.touch("pygame", b, center(n.track_rect))
         self.touch("pygame", b, center(n.track_rect))
-        self.assertEqual((self.trim(b, "sampler_b"), self.trim(b, "sampler")), (0.0, 2.0))
+        self.assertIsNone(b.providers["sampler_b"].level_pin(), "double-tap: B follows Norm again")
+        self.assertEqual(b.providers["sampler"].level_pin(), -2.0, "A keeps its pin")
 
     def test_a_press_on_the_rack_never_acts_on_the_hidden_patch_screens_fx_label(self):
         b = self.rack()

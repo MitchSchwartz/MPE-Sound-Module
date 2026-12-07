@@ -16,3 +16,5 @@ for _env, _name in (
     ("MPE_SAMPLER_PRESET_NORM_FILE", "sampler-preset-norm.json"),
 ):
     os.environ.setdefault(_env, os.path.join(_STATE, _name))
+# Each slot's live Level pin (`patch_browser.rack_levels`): never the real home.
+os.environ.setdefault("MPE_RACK_LEVELS_FILE", os.path.join(_STATE, "rack-levels.json"))

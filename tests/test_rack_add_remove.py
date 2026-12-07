@@ -503,7 +503,7 @@ class RefillAfterEmpty(_AddRemove):
         for engine in ("sampler", "sampler_b"):
             b._sync_session_catalog(engine)  # what the finished scan does
         b._layout()
-        self.assertIn("sampler_b", {c.engine for c in b.rack_channels if c.channel_id == "norm"})
+        self.assertIn("sampler_b", {c.engine for c in b.rack_channels if c.channel_id == "level"})
         with mock.patch.object(es, "_change_fonts", return_value=True):
             b.providers["sampler_b"].unload_slot()  # the X, Empty
             b._refresh_engine_slots(force=True)
@@ -512,7 +512,7 @@ class RefillAfterEmpty(_AddRemove):
         b._layout()
         self.assertIsNotNone(b.sessions["sampler_b"].loaded_patch_info)
         self.assertEqual(b.sessions["sampler_b"].detail_patch["name"], "Solo Thing")
-        self.assertIn("sampler_b", {c.engine for c in b.rack_channels if c.channel_id == "norm"})
+        self.assertIn("sampler_b", {c.engine for c in b.rack_channels if c.channel_id == "level"})
 
 
 class CardColours(unittest.TestCase):
