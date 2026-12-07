@@ -237,12 +237,62 @@ class PresetChange(Constants):
         b.apply([0x92, 60, 90], 0.0)
         b.apply([0xD2, 50], 0.0)
         self.assertIs(cfg.swell.set_breath(True), True)
-        self.assertEqual(cfg.swell.breath_on_select(0), [cc2(0, pressure_value(50))])
+        self.assertEqual(cfg.swell.breath_on_select(0), [[0xD0, 0], cc2(0, pressure_value(50))])
 
-    def test_into_a_breath_preset_with_nothing_held_sends_nothing(self):
+    def test_into_a_breath_preset_with_nothing_held_zeroes_engine_pressure_only(self):
         cfg, _ = rig(MPE, breath=False)
         cfg.swell.set_breath(True)
-        self.assertEqual(cfg.swell.breath_on_select(0), [])
+        self.assertEqual(cfg.swell.breath_on_select(0), [[0xD0, 0]])
+
+    def test_entry_zeroes_the_engines_channel_pressure_so_the_default_modulator_does_not_stick(self):
+        cfg, b = rig(MPE, breath=False)
+        sw = cfg.swell
+        b.apply([0x92, 60, 90], 0.0)
+        self.assertEqual(b.apply([0xD2, 100], 0.0), [[0xD0, 100]])  # raw on a normal preset
+        sw.set_breath(True)
+        self.assertEqual(sw.breath_on_select(0), [[0xD0, 0], cc2(0, pressure_value(100))])
+        self.assertEqual(b.apply([0xD2, 0], 0.0), [cc2(0, FLOOR)])  # consumed from here on
+        b.apply([0x82, 60, 0], 0.0)
+        self.assertEqual(b.apply([0x93, 64, 90], 0.0), [[0x90, 64, 90]],
+                         "no pressure message per note (CC 2 already at the floor)")
+
+    def test_entry_sends_no_pressure_when_the_kill_switch_is_off(self):
+        cfg, _ = rig(MPE, breath=False)
+        with mock.patch.object(mr, "BREATH_ENABLED", False):
+            self.assertFalse(cfg.swell.set_breath(True))
+            self.assertEqual(cfg.swell.breath_on_select(0), [])
+
+    def test_cc121_with_a_classic_note_held_puts_its_level_back(self):
+        _, b = rig(CLASSIC)
+        b.apply([0x90, 60, 90], 0.0)
+        self.assertEqual(b.apply([0xB0, 121, 0], 0.0), [[0xB0, 121, 0], cc2(0, FIXED)])
+
+    def test_cc121_with_an_mpe_note_held_puts_its_pressure_level_back(self):
+        _, b = rig(MPE)
+        b.apply([0x92, 60, 90], 0.0)
+        b.apply([0xD2, 100], 0.0)
+        self.assertEqual(b.apply([0xB0, 121, 0], 0.0), [[0xB0, 121, 0], cc2(0, pressure_value(100))])
+
+    def test_cc121_with_nothing_held_sends_only_itself(self):
+        _, b = rig(MPE)
+        self.assertEqual(b.apply([0xB0, 121, 0], 0.0), [[0xB0, 121, 0]])
+
+    def test_cc121_off_a_breath_preset_is_untouched(self):
+        _, b = rig(CLASSIC, breath=False)
+        b.apply([0x90, 60, 90], 0.0)
+        self.assertEqual(b.apply([0xB0, 121, 0], 0.0), [[0xB0, 121, 0]])
+
+    def test_a_pedal_left_down_by_an_unplugged_device_does_not_consume_pressure_for_good(self):
+        cfg, b = rig(MPE)
+        sw = cfg.swell
+        b.apply([0xB2, 64, 127], 0.0)
+        sw.clear()          # _close_inputs: _sampler_all_notes_off
+        sw.forget_owners()  # then the owners
+        other = mr.bind_source("Keys", MPE, sampler=cfg, target=mr.TARGET_SAMPLER_A)
+        other.port_name = "Keys"
+        sw.set_breath(False)
+        other.apply([0x92, 60, 90], 0.0)
+        self.assertEqual(other.apply([0xD2, 100], 0.0), [[0xD0, 100]])
 
     def test_set_breath_reports_whether_it_changed(self):
         cfg, _ = rig(MPE, breath=False)
@@ -408,7 +458,7 @@ class TheGate(GateRig):
         self.out.sent.clear()
         self.tick()
         self.assertTrue(self.swell.breath)
-        self.assertEqual(self.on(0), [*self.preset(0, 24, 0), cc2(0, FIXED)])
+        self.assertEqual(self.on(0), [*self.preset(0, 24, 0), [0xD0, 0], cc2(0, FIXED)])
 
     def test_choice_file_first_breath_engages_at_the_voice_read(self):
         self.hold()

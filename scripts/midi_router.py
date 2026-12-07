@@ -520,6 +520,10 @@ class SamplerSwell:
         again from its kind's default mode."""
         self._kind.clear()
         self._switched.clear()
+        # A device unplugged with its pedal down never sends the pedal-up: its
+        # entry would keep a drain (and pressure consumed) going for good.
+        self._pedal.clear()
+        self._drain_pedal = False
 
     # --- breath ------------------------------------------------------------------
 
@@ -555,12 +559,14 @@ class SamplerSwell:
         return False
 
     def breath_on_select(self, channel: int) -> list[list[int]]:
-        """CC 2 for a slot that has just become a breath preset with notes held:
-        right after its program change, at the level those notes have now. With
-        nothing held, nothing: the next note primes it."""
+        """What a slot that has just become a breath preset sends, right after
+        its program change: channel pressure 0 (the engine may hold a raw value
+        from the previous preset, and its default pressure-to-vibrato modulator
+        would stick on every note), then CC 2 at the level held notes have now.
+        With nothing held, no CC 2: the next note primes it."""
         if not self.breath or self.drum:
             return []
-        return self._breath_for(channel, channel)
+        return [[0xD0 | channel, 0], *self._breath_for(channel, channel)]
 
     def _in_pressure_mode(self, owner: str) -> bool:
         return self._kind.get(owner) == KIND_MPE or owner in self._switched
@@ -691,6 +697,9 @@ class SamplerSwell:
             # Passed to the engine as it is: a CC 2 sets the engine's value, a
             # CC 121 zeroes it. Either way the repeat filter's record is stale.
             self._sent_breath.pop(out, None)
+            if self.breath and not self.drum and raw[1] == CC_RESET_ALL_CONTROLLERS:
+                # The reset zeroed CC 2 under notes still held: put their level back.
+                return [], self._breath_for(out, forced)
             return [], []
         if status == 0x80 or (status == 0x90 and len(raw) >= 3):
             self._held.discard((owner, source, raw[1]))
