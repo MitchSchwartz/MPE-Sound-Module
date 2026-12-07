@@ -233,6 +233,71 @@ class TheMigrationThroughTheUi(CalibratedCase):
         self.assertNotIn("trim_db_legacy", json.loads((self.root / "sampler-preset-norm.json").read_text())[PROG_2])
 
 
+class TheNormFaderTop(CalibratedCase):
+    """D4: the top is the lower of the peak ceiling and CC 7's, recomputed on
+    every Vol move and mode switch, and the fader says when it has stopped acting."""
+
+    def control(self, b):
+        return b.providers["sampler"].mixer_controls()[2]
+
+    def top(self, b):
+        c = self.control(b)
+        return c.from_ratio(b, 1.0)
+
+    def test_device_mode_the_peak_ceiling_is_the_lower_top(self):
+        b = self.on_sampler()
+        self.device(b)
+        b._apply_volume(0.2, persist=False)
+        self.assertAlmostEqual(self.top(b), 8.76 - GAIN_AT_1, places=2)  # 6.1; CC 7 alone would allow 10.49
+
+    def test_trim_mode_at_vol_0_the_cc7_ceiling_is_the_lower_top(self):
+        b = self.on_sampler()
+        self.device(b, on=False)
+        b._apply_volume(VOLUME_MAX, persist=False)
+        self.assertAlmostEqual(self.top(b), 40 * math.log10(1.27) - GAIN_AT_1, places=2)
+
+    def test_the_top_follows_vol(self):
+        b = self.on_sampler()
+        self.device(b, on=False)
+        b._apply_volume(VOLUME_MAX, persist=False)
+        before = self.top(b)
+        b._apply_volume(0.3, persist=False)
+        trim = pn.volume_fader_trim_to_db(b.volume_level, fader_min=VOLUME_MIN, fader_max=VOLUME_MAX)
+        self.assertAlmostEqual(self.top(b) - before, min(0.0, trim) * -1, places=2)
+
+    def test_the_top_follows_the_mode_switch(self):
+        b = self.on_sampler()
+        self.device(b, on=False)
+        b._apply_volume(VOLUME_MAX, persist=False)
+        trim_top = self.top(b)
+        self.device(b, on=True)
+        b._apply_volume(VOLUME_MAX, persist=False)
+        self.assertGreater(self.top(b), trim_top)
+
+    def test_an_unmeasured_preset_tops_at_cc7s_ceiling(self):
+        b = self.on_sampler()
+        self.select(b, "Prog 2")
+        self.device(b, on=False)
+        b._apply_volume(VOLUME_MAX, persist=False)
+        self.assertAlmostEqual(self.top(b), 40 * math.log10(1.27), places=2)
+
+    def test_the_fader_travel_is_surges_30_both_ways(self):
+        b = self.on_sampler()
+        spec = self.control(b).spec
+        self.assertEqual((spec.min_value, spec.max_value), (-30.0, 30.0))
+
+    def test_the_limit_is_drawn_and_the_label_says_max_when_the_level_is_held(self):
+        b = self.on_sampler()
+        self.device(b)
+        b._apply_volume(0.2, persist=False)
+        c = self.control(b)
+        self.assertIsNotNone(c.limit_ratio(b))
+        b._set_mixer_value(self.channel(b, "norm"), +10.0, persist=True)  # past the 6.1 dB top
+        self.assertEqual(c.format_for(b, 6.1), "max")
+        b._set_mixer_value(self.channel(b, "norm"), 0.0, persist=True)
+        self.assertEqual(c.format_for(b, 0.0), "+0.0")
+
+
 class TheVolLoopSpeaksTheProtocol(CalibratedCase):
     """A11: every provider is told the trim and the headroom, by keyword."""
 
