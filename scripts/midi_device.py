@@ -191,7 +191,10 @@ ROUTER_PORT_EXCLUSIONS = (
 # pass through when MPE_MIDI_CLOCK_THROUGH is on) -- and only hidden from the
 # MIDI routing menu. Moving one into ROUTER_PORT_EXCLUSIONS is a behaviour
 # change to the live router and needs its own evidence.
-NOT_ROUTABLE_PORTS = ("mpe-looper",)
+# Also a keyboard's EDITOR port (VI61's "VI61 EDITOR In"): the vendor's
+# settings software talks SysEx on it, and no one plays notes through it, so a
+# second VI61 row in the menu is noise.
+NOT_ROUTABLE_PORTS = ("mpe-looper", " editor")
 
 
 def is_routable_controller(port_name: str, extra=()) -> bool:
