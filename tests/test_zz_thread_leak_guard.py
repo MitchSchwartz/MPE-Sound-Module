@@ -47,6 +47,21 @@ class BrowserCleansUpItsThreads(_BrowserCase):
             self.assertEqual(after[name], before[name], f"{name} thread left running")
 
 
+class SmokeModuleCleansUpItsThreads(unittest.TestCase):
+    """The smoke tests build their own browsers, outside ``_BrowserCase``."""
+
+    def test_the_smoke_module_leaves_no_monitor_threads(self) -> None:
+        before = _names()
+        suite = unittest.defaultTestLoader.loadTestsFromName("tests.test_touch_browser_smoke")
+        result = unittest.TestResult()
+        suite.run(result)
+        self.assertGreater(result.testsRun, 0)
+        self.assertTrue(result.wasSuccessful(), result.errors + result.failures)
+        after = _names()
+        for name in ("EngineStateMonitor", "LooperClockMonitor"):
+            self.assertEqual(after[name], before[name], f"{name} thread left running")
+
+
 class WholeSuiteDoesNotLeakThreads(unittest.TestCase):
     """Runs last by file name, so it sees what every earlier module left."""
 
