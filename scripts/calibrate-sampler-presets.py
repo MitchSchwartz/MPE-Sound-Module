@@ -63,7 +63,12 @@ from patch_browser.patch_normalization import (  # noqa: E402
     compute_gain_db_dual_anchor,
 )
 from patch_browser.sampler_items import parse_key, preset_key  # noqa: E402
-from patch_browser.soundfont_presets import DRUM_BANK, read_presets  # noqa: E402
+from patch_browser.soundfont_presets import DRUM_BANK, read_breath_presets, read_presets  # noqa: E402
+
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+#: The CC 2 a keyboard without aftertouch plays an Expr. preset at: the router's
+#: constant, imported, so the calibration and the runtime cannot disagree.
+from midi_router import BREATH_FIXED  # noqa: E402
 
 
 def _surge_meter():
@@ -115,11 +120,11 @@ ANCHORS = {"strike": (127, 1.5), "sustain": (80, 1.7)}
 VELOCITY_LADDER = (127, 100, 80, 64, 40, 20, 1)
 BLOCK = 64  # FluidSynth's internal block, in frames
 FLUSH_FRAMES = 8 * BLOCK
+REPORT_ENGINE_GAIN = 1.0  # the Pi's MPE_SAMPLER_GAIN; the report's louder-than-today list is at this gain
 
 # --- impossible readings ---
 MAX_SUSTAIN_OVER_STRIKE_DB = 6.0
 MAX_ABS_GAIN_DB = 40.0
-REPORT_ENGINE_GAIN = 1.0  # the Pi's MPE_SAMPLER_GAIN; the report's louder-than-today list is at this gain
 
 # --- the controls ---
 CC7_LAW_DB = 7.75  # 40*log10(100/64)
@@ -695,27 +700,29 @@ def _report_louder(out: Path, log) -> None:
         log(f"  {key}  +{rise:.1f} dB  CC 7 {cc}")
 
 
-def calibrate(*, roots, out: Path, sample_rate: int, breath_cc2_for=None, only: str | None = None,
-              force: bool = False, dry_run: bool = False, controls: bool = False,
-              log=print, err=None) -> int:
-    err = err or (lambda msg: print(msg, file=sys.stderr))
-    out = Path(out)
-    fonts = [f for f in find_fonts(roots) if _matches_only(only, f[0])]
-    if not fonts:
-        err("no SoundFont found under the given roots")
-        return EXIT_INSTRUMENT
-    breath_for = breath_cc2_for or (lambda _font_key, _preset: None)
-    try:
-        data = _load_existing(out)
-        version = fluidsynth_version()
-    except InstrumentError as exc:
-        err(f"HALT: {exc}")
-        return EXIT_INSTRUMENT
-    rows = {k: v for k, v in data.items() if k != "_fonts"}
-    fonts_meta = dict(data.get("_fonts") or {})
+def detector_breath_for(fonts, breath_fixed: int):
+    """The CC 2 a preset is measured at: `breath_fixed` for a breath preset
+    (CC 2 spec D1, `read_breath_presets`), None for every other. A font the
+    detector cannot read raises: read_presets read it, so the detector is
+    broken, and a breath preset recorded as normal would be a wrong row."""
+    paths = {key: path for key, path, _root in fonts}
+    cache: dict[str, frozenset] = {}
 
+    def breath_for(font_key: str, preset) -> int | None:
+        if font_key not in cache:
+            found = read_breath_presets(paths[font_key])
+            if found is None:
+                raise InstrumentError(f"the breath detector cannot read {font_key}")
+            cache[font_key] = found
+        return breath_fixed if (preset.bank, preset.program) in cache[font_key] else None
+
+    return breath_for
+
+
+def _plan(fonts, rows, fonts_meta, version, sample_rate: int, force: bool, breath_for) -> list:
+    """Per font: its presets, fingerprint, whether it is stale, and the rows to measure."""
     plan = []
-    for font_key, path, root_dir in fonts:
+    for font_key, path, _root_dir in fonts:
         presets = read_presets(path) or ()
         fingerprint = font_fingerprint(path)
         meta = fonts_meta.get(font_key) or {}
@@ -731,6 +738,33 @@ def calibrate(*, roots, out: Path, sample_rate: int, breath_cc2_for=None, only: 
             if stale_font or not _row_is_current(rows.get(key), breath):
                 todo.append((preset, key, breath))
         plan.append((font_key, path, presets, fingerprint, stale_font, todo))
+    return plan
+
+
+def calibrate(*, roots, out: Path, sample_rate: int, breath_cc2_for=None, breath_fixed: int = BREATH_FIXED,
+              only: str | None = None, force: bool = False, dry_run: bool = False, controls: bool = False,
+              log=print, err=None) -> int:
+    err = err or (lambda msg: print(msg, file=sys.stderr))
+    out = Path(out)
+    fonts = [f for f in find_fonts(roots) if _matches_only(only, f[0])]
+    if not fonts:
+        err("no SoundFont found under the given roots")
+        return EXIT_INSTRUMENT
+    breath_for = breath_cc2_for or detector_breath_for(fonts, breath_fixed)
+    try:
+        data = _load_existing(out)
+        version = fluidsynth_version()
+    except InstrumentError as exc:
+        err(f"HALT: {exc}")
+        return EXIT_INSTRUMENT
+    rows = {k: v for k, v in data.items() if k != "_fonts"}
+    fonts_meta = dict(data.get("_fonts") or {})
+
+    try:
+        plan = _plan(fonts, rows, fonts_meta, version, sample_rate, force, breath_for)
+    except InstrumentError as exc:
+        err(f"HALT: {exc}")
+        return EXIT_INSTRUMENT
 
     total_todo = sum(len(p[5]) for p in plan)
     total = sum(len(p[2]) for p in plan)
@@ -823,14 +857,21 @@ def _label_dir(value: str) -> tuple[str, Path]:
     return label, Path(directory).expanduser()
 
 
+def _cc_value(value: str) -> int:
+    n = int(value)
+    if not 0 <= n <= 127:
+        raise argparse.ArgumentTypeError("expected 0-127")
+    return n
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--root-label", action="append", type=_label_dir, required=True, metavar="LABEL=DIR",
                    help="a SoundFont directory and the label its preset keys carry (repeatable)")
     p.add_argument("--out", type=Path, required=True, help="the calibration JSON to write")
     p.add_argument("--sample-rate", type=int, required=True, help="the appliance's JACK rate, in Hz")
-    p.add_argument("--breath-fixed", type=int, default=None, metavar="N",
-                   help="CC 2 level for expression presets; takes effect once the CC 2 detector exists")
+    p.add_argument("--breath-fixed", type=_cc_value, default=BREATH_FIXED, metavar="N",
+                   help=f"CC 2 for breath (Expr.) presets; default the router's BREATH_FIXED ({BREATH_FIXED})")
     p.add_argument("--only", help="one font: its basename, its path under the root, or label/path")
     p.add_argument("--force", action="store_true", help="measure every preset, not only the missing")
     p.add_argument("--dry-run", action="store_true", help="count and estimate; render nothing")
@@ -840,10 +881,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    if args.breath_fixed is not None:
-        print("note: no expression-preset detector yet; --breath-fixed is recorded for none", file=sys.stderr)
     return calibrate(roots=args.root_label, out=args.out, sample_rate=args.sample_rate, only=args.only,
-                     force=args.force, dry_run=args.dry_run, controls=args.controls)
+                     breath_fixed=args.breath_fixed, force=args.force, dry_run=args.dry_run,
+                     controls=args.controls)
 
 
 if __name__ == "__main__":

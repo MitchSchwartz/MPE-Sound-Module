@@ -839,6 +839,79 @@ class Controls(Fixture):
         controls.assert_not_called()
 
 
+@needs_engine
+class BreathDetector(Fixture):
+    """CC 2 spec D1 wired into the tool: breath presets (per the detector) are
+    measured at the router's BREATH_FIXED and record it in `breath_cc2`; every
+    other preset gets no CC 2 and records null."""
+
+    BREATH = frozenset({(0, 1)})
+
+    def measures(self, *extra, breath=BREATH):
+        real = self.tool.measure_preset
+        seen = []
+
+        def spy(renderer, bank, program, *a, **k):
+            seen.append((bank, program, k.get("breath_cc2")))
+            return real(renderer, bank, program, *a, **k)
+
+        with mock.patch.object(self.tool, "read_breath_presets", return_value=breath), \
+                mock.patch.object(self.tool, "measure_preset", side_effect=spy):
+            code, out, err = self.run_tool(*extra)
+        return code, sorted(seen), err
+
+    def test_the_level_is_the_routers_constant_by_import(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import midi_router
+        self.assertEqual(self.tool.BREATH_FIXED, midi_router.BREATH_FIXED)
+        self.assertEqual(self.tool.build_parser().get_default("breath_fixed"), midi_router.BREATH_FIXED)
+
+    def test_a_breath_preset_is_measured_at_breath_fixed_and_a_normal_one_without_cc2(self):
+        code, seen, err = self.measures()
+        self.assertEqual(code, 0, err)
+        fixed = self.tool.BREATH_FIXED
+        self.assertEqual(seen, [(0, 0, None), (0, 1, fixed), (0, 2, None), (0, 3, None), (128, 0, None)])
+        rows = self.rows()
+        self.assertEqual(rows[self.key(0, 1)]["breath_cc2"], fixed)
+        for bank, program in [(0, 0), (0, 2), (128, 0)]:
+            self.assertIsNone(rows[self.key(bank, program)]["breath_cc2"])
+
+    def test_the_flag_overrides_the_level(self):
+        code, seen, err = self.measures("--breath-fixed", "77")
+        self.assertEqual(code, 0, err)
+        self.assertIn((0, 1, 77), seen)
+        self.assertNotIn("no expression-preset detector", err)
+        self.assertEqual(self.rows()[self.key(0, 1)]["breath_cc2"], 77)
+
+    def test_a_changed_breath_fixed_measures_only_the_breath_rows_again(self):
+        self.measures()
+        code, seen, err = self.measures("--breath-fixed", str(self.tool.BREATH_FIXED - 10))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen, [(0, 1, self.tool.BREATH_FIXED - 10), (0, 3, None)],
+                         "the breath row is stale; the mute preset is unmeasurable and always retried")
+
+    def test_an_unchanged_breath_fixed_measures_nothing_new(self):
+        self.measures()
+        _, seen, _ = self.measures()
+        self.assertEqual(seen, [(0, 3, None)])
+
+    def test_a_font_the_detector_cannot_read_halts(self):
+        """read_presets read it, so a detector that cannot is broken: halt
+        rather than record a breath preset as normal (an in-band failure)."""
+        code, seen, err = self.measures(breath=None)
+        self.assertEqual(code, self.tool.EXIT_INSTRUMENT)
+        self.assertEqual(seen, [])
+        self.assertIn("breath", err)
+
+    def test_an_out_of_range_level_is_refused(self):
+        for bad in ("-1", "128"):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                    self.assertRaises(SystemExit) as raised:
+                self.run_tool("--breath-fixed", bad)
+            self.assertNotEqual(raised.exception.code, 0)
+
+
 class Cli(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
