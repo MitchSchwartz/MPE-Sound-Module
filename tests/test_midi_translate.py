@@ -427,10 +427,6 @@ class RpnNull(unittest.TestCase):
         self.assertEqual(t.bend_semitones, 2.0, "a stray CC6 rewrote the bend range")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class VelocityPressure(unittest.TestCase):
     """MPE_CLASSIC_VELOCITY_PRESSURE: a keyboard without aftertouch (the VI61)
     gives each note pressure equal to its velocity, until it sends its own."""
@@ -483,3 +479,7 @@ class VelocityPressure(unittest.TestCase):
         t.translate([NOTE_OFF, 60, 0])
         t.translate([CHANNEL_PRESSURE, 0])
         self.assertEqual(t.translate([NOTE_ON, 62, 70]), [[CHANNEL_PRESSURE | 1, 0], [NOTE_ON | 1, 62, 70]])
+
+
+if __name__ == "__main__":
+    unittest.main()
