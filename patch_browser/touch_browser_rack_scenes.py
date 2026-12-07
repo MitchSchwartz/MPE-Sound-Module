@@ -42,6 +42,7 @@ from patch_browser.rack_home import (
     SCENES_HEADER_H,
     SCENES_HEADER_Y,
     SCENES_LABEL,
+    SCENES_W,
     SCENES_MARGIN,
     VIEW_RACK,
     card_fill,
@@ -667,9 +668,32 @@ class TouchBrowserRackScenesMixin:
         half = CARET_W // 2
         pygame.draw.polygon(self.screen, color, [(x, cy - 2), (x + CARET_W, cy - 2), (x + half, cy + half - 2)])
 
+    def _scenes_button_parts(self) -> tuple[str, bool]:
+        """What the button holds: its label (the scene's name, or "Scenes") and
+        whether the modified dot shows. The caret is always there."""
+        name = self._scenes_button_text()
+        return (SCENES_LABEL if name is None else name), self._scene_dot_shown()
+
+    @staticmethod
+    def _scenes_button_tail_w(dot: bool) -> int:
+        """Width after the label: the dot (if shown), the caret and their gaps.
+        These are never cut: the label ellipsizes instead."""
+        return (6 + DOT_R * 2 if dot else 0) + 6 + CARET_W
+
+    def _scenes_button_natural_w(self) -> int:
+        """The width the button wants: label, dot, caret and padding, never
+        below the old fixed `SCENES_W`. The layout lets it grow until the Looper
+        tab would drop below its minimum."""
+        from patch_browser.touch_browser_engine_slots import SLOT_PAD_X
+
+        label, dot = self._scenes_button_parts()
+        wanted = self.font_md.size(label)[0] + self._scenes_button_tail_w(dot) + SLOT_PAD_X * 2
+        return max(SCENES_W, wanted)
+
     def _draw_scenes_button(self) -> None:
-        """The Rack bar's top left: "Scenes ▾", or the loaded scene's name (and,
-        once anything changed, a dot after it; the dot is never cut)."""
+        """The Rack bar's top left: the label ("Scenes", or the loaded scene's
+        name), then the modified dot when anything changed, then the caret. The
+        caret and dot are never cut; the name is ellipsized to make room."""
         rect = self.scenes_btn_rect
         if rect.w <= 0:
             return
@@ -677,24 +701,18 @@ class TouchBrowserRackScenesMixin:
 
         self._draw_tab_face(rect, False, "header:scenes")
         cy = rect.centery
-        name = self._scenes_button_text()
+        label, dot = self._scenes_button_parts()
         inner = rect.w - SLOT_PAD_X * 2
         # The soft look's scene name is in the accent's light tone (the mockup's).
         ink = accent_tones(self.theme.accent).text if self.theme.soft else self.theme.text
-        if name is None:
-            label = ellipsize_text(self.font_md, SCENES_LABEL, max(1, inner - CARET_W - 6))
-            surf = self.font_md.render(label, True, ink)
-            self.screen.blit(surf, (rect.x + SLOT_PAD_X, cy - surf.get_height() // 2))
-            self._draw_caret(rect.x + SLOT_PAD_X + surf.get_width() + 6, cy, self.theme.muted)
-            return
-        dot = self._scene_dot_shown()
-        room = inner - (DOT_R * 2 + 8 if dot else 0)
-        label = ellipsize_text(self.font_md, name, max(1, room))
-        surf = self.font_md.render(label, True, ink)
+        text = ellipsize_text(self.font_md, label, max(1, inner - self._scenes_button_tail_w(dot)))
+        surf = self.font_md.render(text, True, ink)
         self.screen.blit(surf, (rect.x + SLOT_PAD_X, cy - surf.get_height() // 2))
+        x = rect.x + SLOT_PAD_X + surf.get_width()
         if dot:
-            pygame.draw.circle(self.screen, self.theme.accent,
-                               (rect.x + SLOT_PAD_X + surf.get_width() + 6 + DOT_R, cy), DOT_R)
+            pygame.draw.circle(self.screen, self.theme.accent, (x + 6 + DOT_R, cy), DOT_R)
+            x += 6 + DOT_R * 2
+        self._draw_caret(x + 6, cy, self.theme.muted)
 
     def _scene_dot_shown(self) -> bool:
         return bool(self.scene_store.current) and self.scene_modified
