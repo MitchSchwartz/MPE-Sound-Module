@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -26,7 +28,8 @@ from patch_browser import ui_theme  # noqa: E402
 from tests.test_rack_faders import _FadersCase  # noqa: E402
 from tests.test_rack_home import center  # noqa: E402
 
-GOLDEN = Path(__file__).resolve().parent / "fixtures" / "flat-draw-golden.json"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+GOLDEN = REPO_ROOT / "tests" / "fixtures" / "flat-draw-golden.json"
 DRAW_CALLS = ("rect", "line", "lines", "circle", "polygon", "arc")
 FONTS = ("font_lg", "font_md", "font_sm", "font_xs")
 
@@ -84,9 +87,89 @@ class _Recorder:
         return out
 
 
+#: Machine state outside the repo: a module-level path under one of these is
+#: moved into the test's empty sandbox, so the frames read nothing the
+#: developer's laptop or a CI runner happens to hold (saved volume, theme and
+#: clock prefs, /run/mpe state, /etc/mpe/mpe.env, installed soundfonts).
+_MACHINE_ROOTS = tuple(dict.fromkeys((
+    "/home/", "/root/", "/run/", "/etc/", "/var/", "/usr/share/", "/tmp/mpe", "/proc/", "/sys/", "/dev/", "/opt/",
+    "/srv/", "/media/", "/mnt/",
+    # the home the modules saw at import, wherever it is (a CI runner's may be anywhere)
+    str(Path.home()).rstrip("/") + "/", os.path.expanduser("~").rstrip("/") + "/",
+)))
+
+
+def _relocate(value, sandbox: Path, keep: tuple[str, ...]):
+    """`value` with every machine path in it moved under `sandbox` (same type);
+    the original object when nothing in it is a machine path."""
+    if isinstance(value, (Path, str)):
+        text = os.fspath(value)
+        if text.startswith(_MACHINE_ROOTS) and not text.startswith(keep):
+            moved = sandbox / text.lstrip("/")
+            return moved if isinstance(value, Path) else str(moved)
+        return value
+    if isinstance(value, (tuple, list)) and value:
+        items = [_relocate(v, sandbox, keep) for v in value]
+        if any(a is not b for a, b in zip(items, value)):
+            return type(value)(items) if not hasattr(value, "_fields") else type(value)(*items)
+    return value
+
+
 class FlatIsUnchanged(_FadersCase):
+    """Hermetic: the environment, and every machine path a browser module
+    reads, are pinned before the browser is built (see `_pin_machine`)."""
+
+    VOLUME_LEVEL = 1.0  # the Vol fader's stored level: the default for a fresh install
+
+    def setUp(self):
+        sandbox = Path(tempfile.mkdtemp(prefix="flat-golden-"))
+        self.addCleanup(shutil.rmtree, sandbox, True)
+        self.sandbox = sandbox
+        # No MPE_* setting leaks in from the shell or a CI runner; the run dir,
+        # appliance home and env file are the empty sandbox.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MPE_")}
+        env.update({
+            "HOME": str(sandbox / "home"),
+            "MPE_HOME": str(sandbox / "home"),
+            "MPE_RUN_DIR": str(sandbox / "run"),
+            "MPE_APPLIANCE_ENV_FILE": str(sandbox / "mpe.env"),
+            "MPE_UAC2_RECOVERY_STATE": str(sandbox / "uac2-recovery.state"),
+            "MPE_ENV_FILE": "",  # audio_profile: no appliance env file
+            "TZ": "UTC",
+        })
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()  # its own temp files (choice, routing, stores) on top
+        self._pin_machine()
+        # The accent globals are read from the prefs file at import: pin them
+        # to the defaults and put the importer's back after.
+        saved = (ui_theme.ACCENT, ui_theme.TEXT, ui_theme.MUTED, ui_theme.ACCENT_STYLE)
+
+        def restore():
+            ui_theme.ACCENT, ui_theme.TEXT, ui_theme.MUTED, ui_theme.ACCENT_STYLE = saved
+
+        self.addCleanup(restore)
+        ui_theme.apply_theme_preferences(ui_theme.ThemePreferences(
+            ui_theme.THEME_MODE_STANDARD, ui_theme.DEFAULT_ACCENT_RGB, ui_theme.DEFAULT_ACCENT_STYLE))
+
+    def _pin_machine(self) -> None:
+        keep = (str(self.root), str(self.sandbox), str(REPO_ROOT))
+        for name, module in list(sys.modules.items()):
+            if not name.startswith("patch_browser") or module is None:
+                continue
+            for attr, value in list(vars(module).items()):
+                if attr.startswith("__") or callable(value) or isinstance(value, type):
+                    continue
+                moved = _relocate(value, self.sandbox, keep)
+                if moved is not value:
+                    patcher = mock.patch.object(module, attr, moved)
+                    patcher.start()
+                    self.addCleanup(patcher.stop)
+
     def frames(self) -> dict:
         b = self.rack()
+        b.volume_level = self.VOLUME_LEVEL
         b.theme_mode = ui_theme.THEME_MODE_STANDARD
         b.theme = ui_theme.theme_for_mode(b.theme_mode)
         b._layout()
