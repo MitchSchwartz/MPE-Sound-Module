@@ -17,6 +17,7 @@ import importlib.util
 import io
 import json
 import math
+import os
 import shutil
 import struct
 import sys
@@ -115,6 +116,18 @@ class RenderSettingsTable(Fixture):
         self.assertEqual(got["synth.midi-bank-select"], "mma")
         self.assertEqual(got["synth.sample-rate"], RATE)
 
+    def test_the_readback_reflects_what_the_tool_sets_not_the_defaults(self):
+        """FluidSynth's own default gain is 0.2, so the readback above cannot
+        tell a gain that was set from one that never was. A non-default probe
+        can: if the tool sets nothing, this reads 0.2."""
+        t = self.tool
+        with mock.patch.dict(t.RENDER_SETTINGS, {"synth.gain": 0.5, "synth.polyphony": 7}):
+            r = t.Renderer(RATE)
+            self.addCleanup(r.close)
+            got = r.settings_readback()
+        self.assertAlmostEqual(got["synth.gain"], 0.5, places=6)
+        self.assertEqual(got["synth.polyphony"], 7)
+
     def test_the_controllers_are_sent_before_the_note(self):
         r = self.tool.Renderer(RATE)
         self.addCleanup(r.close)
@@ -152,24 +165,35 @@ class Gesture(Fixture):
         body = data[data.index(b"data") + 8:]
         return struct.unpack(f"<{len(body) // 4}f", body)
 
-    def test_the_file_is_preroll_plus_the_render_window_in_float(self):
+    def test_the_file_is_surges_capture_window_in_float(self):
+        """P2-2 (ruling 2026-12-06): the window is Surge's anchor capture, read
+        from Surge's script: 2.5 s in all, the note at 0.40 s (ffmpeg's 0.15 s
+        head start plus the 0.25 s pre-roll), so a 1.5 s hold leaves 0.6 s."""
+        surge = self.tool._surge
+        self.assertEqual(surge.ANCHOR_GESTURE_SECONDS, 2.5)
         wav = self.dir / "a.wav"
         self.r.render_wav(wav, 0, 0, 60, 127, 1.5)
         frames = len(self.samples(wav)) // 2
-        self.assertEqual(frames, round(RATE * (0.25 + 2.5)))
+        self.assertEqual(frames, round(RATE * surge.ANCHOR_GESTURE_SECONDS))
+        self.assertEqual(frames, round(RATE * 2.5))
+        self.assertEqual(self.tool.LEAD_S, 0.15 + 0.25)
 
     def test_the_preroll_is_silent_and_the_note_follows_it(self):
         wav = self.dir / "a.wav"
         self.r.render_wav(wav, 0, 0, 60, 127, 1.5)
         s = self.samples(wav)
-        pre = round(RATE * 0.25)
+        pre = round(RATE * 0.40)
         self.assertEqual(max(abs(x) for x in s[: 2 * pre]), 0.0)
         self.assertGreater(max(abs(x) for x in s[2 * pre: 2 * (pre + 4800)]), 0.01)
 
     def test_the_anchors_are_vel127_hold_1_5_and_vel80_hold_1_7(self):
         self.assertEqual(self.tool.ANCHORS["strike"], (127, 1.5))
         self.assertEqual(self.tool.ANCHORS["sustain"], (80, 1.7))
-        self.assertEqual((self.tool.PRE_ROLL_S, self.tool.RENDER_S), (0.25, 2.5))
+        self.assertEqual(self.tool.LEAD_S, self._surge_lead())
+
+    def _surge_lead(self):
+        surge = self.tool._surge
+        return surge.CAPTURE_START_DELAY_SECONDS + surge.ANCHOR_PRE_ROLL_SECONDS
 
     def test_a_note_is_released_at_its_hold_time(self):
         """The fixture sample loops, so only the note-off ends the sound. A short
@@ -297,7 +321,9 @@ class Rows(Fixture):
         self.assertEqual(code, 0, err)
         data = self.rows()
         row = data[self.key(0, 0)]
-        self.assertEqual(set(row), {"cal_path", "gain_db", "lufs_unity", "true_peak_unity_dbtp", "note", "breath_cc2"})
+        self.assertEqual(set(row), {"cal_path", "gain_db", "lufs_unity", "true_peak_unity_dbtp", "note", "breath_cc2",
+                           "velocity"})
+        self.assertEqual(row["velocity"], {"strike": 127, "sustain": 80})
         self.assertEqual(row["cal_path"], "fluid-cc7-v1")
         self.assertEqual(set(row["lufs_unity"]), {"strike", "sustain"})
         self.assertEqual(set(row["true_peak_unity_dbtp"]), {"strike", "sustain"})
@@ -385,6 +411,47 @@ class Rows(Fixture):
         self.run_tool()
         self.assertEqual([p.name for p in self.dir.glob("cal.json*")], ["cal.json"])
 
+    def test_the_target_is_replaced_by_rename_never_written_in_place(self):
+        """At the instant of the rename the old target is untouched and the new
+        file is already whole, valid JSON: a reader sees one or the other."""
+        self.out.write_text('{"old": true}\n')
+        seen = {}
+        real = os.replace
+
+        def spy(src, dst):
+            seen["target_before"] = Path(dst).read_text()
+            seen["new_parsed"] = json.loads(Path(src).read_text())
+            return real(src, dst)
+
+        with mock.patch.object(self.tool.os, "replace", side_effect=spy):
+            self.tool._write_atomic(self.out, {"new": 1})
+        self.assertEqual(seen["target_before"], '{"old": true}\n')
+        self.assertEqual(seen["new_parsed"], {"new": 1})
+        self.assertEqual(json.loads(self.out.read_text()), {"new": 1})
+
+    def test_a_write_that_dies_midway_leaves_the_old_file_and_no_litter(self):
+        self.out.write_text('{"old": true}\n')
+
+        def dies(data, f, **kw):
+            f.write('{"half": ')
+            raise OSError("disk full")
+
+        with mock.patch.object(self.tool.json, "dump", side_effect=dies):
+            with self.assertRaises(OSError):
+                self.tool._write_atomic(self.out, {"new": 1})
+        self.assertEqual(self.out.read_text(), '{"old": true}\n')
+        self.assertEqual([p.name for p in self.dir.glob("cal.json*")], ["cal.json"])
+
+    def test_the_file_is_readable_by_others_whatever_the_umask(self):
+        old = os.umask(0o077)
+        try:
+            self.tool._write_atomic(self.out, {"a": 1})
+        finally:
+            os.umask(old)
+        self.assertEqual(self.out.stat().st_mode & 0o777, 0o644)
+        self.tool._write_atomic(self.out, {"a": 2})  # replacing keeps it 0644
+        self.assertEqual(self.out.stat().st_mode & 0o777, 0o644)
+
 
 @needs_engine
 class DrumKitsAndFallback(Fixture):
@@ -425,6 +492,41 @@ class DrumKitsAndFallback(Fixture):
         self.assertGreater(row["true_peak_unity_dbtp"]["strike"], -45.0)
         self.assertLess(row["true_peak_unity_dbtp"]["sustain"], -45.0)
         self.assertEqual(row["note"], 60)
+
+    def _one_font(self, name, *voices):
+        d = self.dir / name
+        d.mkdir()
+        make_audio_sf2(d / "V.sf2", list(voices))
+        self.run_tool(roots=[("system", d)])
+        return self.rows()
+
+    def test_a_preset_with_no_zone_at_velocity_80_is_measured_at_one_it_covers(self):
+        """P2-2/P2-1: HardOnly sounds only at velocity 100-127. Its sustain
+        anchor at 80 is silent; the preset is not. Measured at note 60 (not the
+        fallback), the velocity used is recorded."""
+        rows = self._one_font("hard", Voice(0, 0, "Normal"),
+                              Voice(0, 1, "HardOnly", vel=(100, 127)))
+        row = rows["sf:system/V.sf2@0:1"]
+        self.assertNotIn("unmeasurable", row)
+        self.assertEqual(row["note"], 60)
+        self.assertEqual(row["velocity"]["strike"], 127)
+        self.assertGreaterEqual(row["velocity"]["sustain"], 100)
+        self.assertTrue(math.isfinite(row["gain_db"]))
+        self.assertEqual(rows["sf:system/V.sf2@0:0"]["velocity"], {"strike": 127, "sustain": 80})
+
+    def test_a_preset_with_no_zone_at_velocity_127_is_measured_at_one_it_covers(self):
+        rows = self._one_font("soft", Voice(0, 0, "SoftOnly", vel=(1, 90)))
+        row = rows["sf:system/V.sf2@0:0"]
+        self.assertNotIn("unmeasurable", row)
+        self.assertEqual(row["note"], 60)
+        self.assertLessEqual(row["velocity"]["strike"], 90)
+        self.assertTrue(math.isfinite(row["gain_db"]))
+
+    def test_a_preset_silent_at_every_velocity_is_still_unmeasurable_never_a_number(self):
+        rows = self._one_font("mute", Voice(0, 0, "Mute", amp=0))
+        row = rows["sf:system/V.sf2@0:0"]
+        self.assertIs(row["unmeasurable"], True)
+        self.assertNotIn("gain_db", row)
 
     def test_unmeasurable_presets_do_not_fail_the_run_and_the_report_lists_them(self):
         code, out, _ = self.run_tool()

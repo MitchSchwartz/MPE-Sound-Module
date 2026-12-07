@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 GEN_KEY_RANGE = 43
+GEN_VEL_RANGE = 44
 GEN_INSTRUMENT = 41
 GEN_SAMPLE_MODES = 54
 GEN_SAMPLE_ID = 53
@@ -29,13 +30,14 @@ PAD = 46  # SF2 wants 46 zero points after every sample
 @dataclass(frozen=True)
 class Voice:
     """One preset. `amp` is the sample's peak in int16 units (0 = silent
-    sample); `keys` is the zone's key range, None for the whole keyboard."""
+    sample); `keys` and `vel` are the zone's key and velocity ranges, None for all."""
 
     bank: int
     program: int
     name: str
     amp: int = 8000
     keys: tuple[int, int] | None = None
+    vel: tuple[int, int] | None = None
 
 
 def _chunk(tag: bytes, body: bytes) -> bytes:
@@ -76,6 +78,8 @@ def make_audio_sf2(path: Path, voices: list[Voice]) -> Path:
         ibag += struct.pack("<HH", len(igen) // 4, 0)
         if voice.keys:
             igen += _gen(GEN_KEY_RANGE, *voice.keys)
+        if voice.vel:
+            igen += _gen(GEN_VEL_RANGE, *voice.vel)
         igen += _gen(GEN_SAMPLE_MODES, 1)
         igen += _gen(GEN_SAMPLE_ID, i)
     phdr += struct.pack("<20sHHHIII", b"EOP", 0, 0, len(voices), 0, 0, 0)

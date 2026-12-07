@@ -15,6 +15,11 @@ Run it on a dev machine, never on the appliance:
         --root-label library=PATH/assets/soundfonts \\
         --out PATH/assets/soundfonts/sampler-calibration.json --sample-rate 48000
 
+The render window is Surge's anchor capture (2.5 s, note at 0.40 s), read from
+Surge's script, so the two tools' readings are comparable. A preset with no zone
+at an anchor's velocity is measured at the first velocity that sounds; the row
+records the velocity used per anchor.
+
 `--root-label LABEL=DIR` names the directories the catalog scans, with the
 label its preset keys carry (`sf:<label>/<font relpath>@<bank>:<program>`), so
 the key is the same on this machine and on the appliance when the layout
@@ -96,10 +101,18 @@ RENDER_CCS = {7: 100, 11: 127, 91: 0, 93: 0}
 # --- the gesture: Surge's, adapted only where FluidSynth forces it ---
 MELODIC_NOTE = 60
 DRUM_NOTE = 38  # the GM snare: note 60 on a kit is a bongo
-PRE_ROLL_S = 0.25
-RENDER_S = 2.5
+#: The render window is Surge's anchor capture, read from Surge's script so the
+#: two tools cannot drift: the note lands LEAD_S into the file (ffmpeg's head
+#: start plus the pre-roll) and the file is WINDOW_S long, so a 1.5 s hold
+#: leaves the same tail. Ruling 2026-12-06: Sampler and Surge readings come
+#: from one window, so they are comparable.
+LEAD_S = _surge.CAPTURE_START_DELAY_SECONDS + _surge.ANCHOR_PRE_ROLL_SECONDS
+WINDOW_S = _surge.ANCHOR_GESTURE_SECONDS
 #: anchor -> (velocity, hold seconds)
 ANCHORS = {"strike": (127, 1.5), "sustain": (80, 1.7)}
+#: Tried, in order, when an anchor's own velocity is outside every zone of the
+#: preset (a velocity-split preset): the first one that sounds is used.
+VELOCITY_LADDER = (127, 100, 80, 64, 40, 20, 1)
 BLOCK = 64  # FluidSynth's internal block, in frames
 FLUSH_FRAMES = 8 * BLOCK
 
@@ -275,8 +288,8 @@ class Renderer:
         if breath_cc2 is not None:
             self.cc(channel, 2, breath_cc2)
         rate = self.sample_rate
-        pre, hold = _blocks(rate * PRE_ROLL_S), _blocks(rate * hold_s)
-        total = round(rate * (PRE_ROLL_S + RENDER_S))
+        pre, hold = _blocks(rate * LEAD_S), _blocks(rate * hold_s)
+        total = round(rate * WINDOW_S)
         rest = _blocks(total - pre - hold)
         buf = (ctypes.c_float * (2 * (pre + hold + rest)))()
         self._write(buf, pre, 0)
@@ -449,16 +462,35 @@ def font_fingerprint(path: Path) -> str:
 # --- measuring a preset ------------------------------------------------------------
 
 def _anchor_readings(renderer: Renderer, bank: int, program: int, note: int, workdir: Path,
-                     breath_cc2: int | None) -> dict[str, tuple[float, float]]:
-    readings = {}
+                     breath_cc2: int | None) -> tuple[dict[str, tuple[float, float]], dict[str, int]]:
+    """Both anchors at `note`: their readings and the velocity each was taken
+    at. An anchor that does not sound at its own velocity is retried down the
+    VELOCITY_LADDER, since a velocity-split preset has no zone there; one that
+    sounds at none keeps its first reading (silent) at its own velocity."""
+    readings: dict[str, tuple[float, float]] = {}
+    used: dict[str, int] = {}
     for name, (velocity, hold_s) in ANCHORS.items():
-        wav = Path(workdir) / f"{bank}_{program}_{name}.wav"
-        try:
-            renderer.render_wav(wav, bank, program, note, velocity, hold_s, breath_cc2=breath_cc2)
-            readings[name] = measure_wav(wav)
-        finally:
-            wav.unlink(missing_ok=True)
-    return readings
+        for v in [velocity] + [x for x in VELOCITY_LADDER if x != velocity]:
+            wav = Path(workdir) / f"{bank}_{program}_{name}.wav"
+            try:
+                renderer.render_wav(wav, bank, program, note, v, hold_s, breath_cc2=breath_cc2)
+                reading = measure_wav(wav)
+            finally:
+                wav.unlink(missing_ok=True)
+            if v == velocity:
+                readings[name], used[name] = reading, velocity
+            if not _anchor_silent(name, reading):
+                readings[name], used[name] = reading, v
+                break
+    return readings, used
+
+
+def _anchor_silent(name: str, reading: tuple[float, float]) -> bool:
+    """A strike is silent under the floor; a sustain only when it is not a
+    number at all. A sustain that is real but under the floor is a quiet
+    preset, not silence: GeneralUser's Breath Noise strikes at -39 dBTP and its
+    softer sustain reads -46."""
+    return is_silent(*reading) if name == "strike" else not all(math.isfinite(x) for x in reading)
 
 
 def _check_possible(key: str, readings: dict[str, tuple[float, float]], gain: float) -> None:
@@ -474,29 +506,24 @@ def _check_possible(key: str, readings: dict[str, tuple[float, float]], gain: fl
 
 
 def _silent(readings: dict[str, tuple[float, float]]) -> bool:
-    """A preset is silent at a note when its strike (the loudest anchor, the one
-    that sets the gain on nearly every preset) is under the floor, or either
-    reading is not a number. A sustain that is real but under the floor is a
-    quiet preset, not silence: GeneralUser's Breath Noise strikes at -39 dBTP
-    and its softer sustain reads -46."""
-    strike, sustain = readings["strike"], readings["sustain"]
-    return is_silent(*strike) or not all(math.isfinite(x) for x in sustain)
+    return any(_anchor_silent(name, r) for name, r in readings.items())
 
 
 def measure_preset(renderer: Renderer, bank: int, program: int, *, workdir: Path,
                    ranges: list[tuple[int, int]] | None = None, breath_cc2: int | None = None,
                    key: str = "") -> dict:
-    """One preset's row. Note 60 (38 on a kit); if that is silent, the middle
-    of the preset's zones; if that is silent too, `unmeasurable`, never a
-    number. Raises ImpossibleReading for a reading that cannot be real."""
+    """One preset's row. Note 60 (38 on a kit); if that is silent at every
+    velocity, the middle of the preset's zones; if that is silent too,
+    `unmeasurable`, never a number. The row records the velocity each anchor
+    was taken at. Raises ImpossibleReading for a reading that cannot be real."""
     key = key or f"{bank}:{program}"
     note = DRUM_NOTE if bank == DRUM_BANK else MELODIC_NOTE
-    readings = _anchor_readings(renderer, bank, program, note, workdir, breath_cc2)
+    readings, used = _anchor_readings(renderer, bank, program, note, workdir, breath_cc2)
     if _silent(readings):
         other = fallback_note(ranges or [])
         if other is not None and other != note:
             note = other
-            readings = _anchor_readings(renderer, bank, program, note, workdir, breath_cc2)
+            readings, used = _anchor_readings(renderer, bank, program, note, workdir, breath_cc2)
         if _silent(readings):
             return {"cal_path": CAL_PATH, "unmeasurable": True, "note": note, "breath_cc2": breath_cc2}
     lufs = {n: round(r[0], 2) for n, r in readings.items()}
@@ -505,7 +532,7 @@ def measure_preset(renderer: Renderer, bank: int, program: int, *, workdir: Path
                                        target_lufs=TARGET_LUFS, safe_peak_dbtp=SAFE_PEAK_DBTP)
     _check_possible(key, {n: (lufs[n], peak[n]) for n in readings}, gain)
     return {"cal_path": CAL_PATH, "gain_db": round(gain, 2), "lufs_unity": lufs,
-            "true_peak_unity_dbtp": peak, "note": note, "breath_cc2": breath_cc2}
+            "true_peak_unity_dbtp": peak, "note": note, "velocity": used, "breath_cc2": breath_cc2}
 
 
 # --- the controls (C1-C3) -----------------------------------------------------------
@@ -623,6 +650,7 @@ def _write_atomic(out: Path, data: dict) -> None:
         with os.fdopen(fd, "w") as f:
             json.dump(data, f, indent=2)
             f.write("\n")
+        os.chmod(tmp, 0o644)  # mkstemp makes 0600; this is data other users read
         os.replace(tmp, out)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
