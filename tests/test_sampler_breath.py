@@ -295,6 +295,46 @@ class Slots(Constants):
         self.assertEqual(on_a.apply([0xD3, 127], 0.0), [[0xD0, 127]])
 
 
+class EngineControllersTheRouterDidNotSend(Constants):
+    """What the engine holds for CC 2 changes behind the repeat filter's back
+    when a device's own controllers pass through."""
+
+    def test_reset_all_controllers_from_the_device_re_primes_the_next_note(self):
+        _cfg, b = rig(CLASSIC)
+        self.assertEqual(b.apply([0x90, 60, 90], 0.0), [[0xB0, 2, mr.BREATH_FIXED], [0x90, 60, 90]])
+        b.apply([0x80, 60, 0], 0.0)
+        self.assertEqual(b.apply([0xB0, 121, 0], 0.0), [[0xB0, 121, 0]])
+        self.assertEqual(b.apply([0x90, 62, 90], 0.0), [[0xB0, 2, mr.BREATH_FIXED], [0x90, 62, 90]])
+
+    def test_own_cc2_on_a_non_breath_preset_re_primes_on_return(self):
+        cfg, b = rig(CLASSIC)
+        sw = cfg.swell_for(mr.TARGET_SAMPLER_A)
+        b.apply([0x90, 60, 90], 0.0)
+        b.apply([0x80, 60, 0], 0.0)
+        sw.set_breath(False)
+        self.assertEqual(b.apply([0xB0, 2, 0], 0.0), [[0xB0, 2, 0]])
+        sw.set_breath(True)
+        self.assertEqual(b.apply([0x90, 62, 90], 0.0), [[0xB0, 2, mr.BREATH_FIXED], [0x90, 62, 90]])
+
+    def test_a_drained_key_pressed_again_ends_the_drain_at_its_note_off(self):
+        cfg, b = rig(MPE)
+        sw = cfg.swell_for(mr.TARGET_SAMPLER_A)
+        b.apply([0x92, 60, 90], 0.0)
+        sw.set_breath(False)
+        b.apply([0x82, 60, 0], 0.0)
+        b.apply([0x92, 60, 90], 0.0)
+        self.assertEqual(b.apply([0xD2, 100], 0.0), [[0xD0, 100]])
+
+    def test_a_vel0_note_off_also_ends_the_drain_for_that_key(self):
+        cfg, b = rig(MPE)
+        sw = cfg.swell_for(mr.TARGET_SAMPLER_A)
+        b.apply([0x92, 60, 90], 0.0)
+        sw.set_breath(False)
+        b.apply([0x92, 60, 0], 0.0)
+        b.apply([0x92, 60, 90], 0.0)
+        self.assertEqual(b.apply([0xD2, 100], 0.0), [[0xD0, 100]])
+
+
 class KillSwitch(Constants):
     def test_with_the_switch_off_the_stream_is_todays(self):
         with mock.patch.object(mr, "BREATH_ENABLED", False):

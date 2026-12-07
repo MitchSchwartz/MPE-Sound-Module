@@ -271,6 +271,7 @@ CC_EXPRESSION = 11
 CC_SUSTAIN = 64
 CC_ALL_NOTES_OFF = 123
 CC_ALL_SOUND_OFF = 120
+CC_RESET_ALL_CONTROLLERS = 121
 CC_MOD_WHEEL = 1
 #: Expression with no pressure on a held note. Pressure raises it to 127, so a
 #: resting finger is quieter rather than silent. One number to tune by ear.
@@ -686,8 +687,14 @@ class SamplerSwell:
             if first_here:
                 return self._expression(out, SWELL_FLOOR), []
             return [], []
+        if status == 0xB0 and len(raw) >= 3 and raw[1] in (CC_BREATH, CC_RESET_ALL_CONTROLLERS):
+            # Passed to the engine as it is: a CC 2 sets the engine's value, a
+            # CC 121 zeroes it. Either way the repeat filter's record is stale.
+            self._sent_breath.pop(out, None)
+            return [], []
         if status == 0x80 or (status == 0x90 and len(raw) >= 3):
             self._held.discard((owner, source, raw[1]))
+            self._drain_notes.discard((owner, source, raw[1]))
             self._key_pressure.pop((owner, source, raw[1]), None)
             if self.drum or not self._held_on(out, forced):
                 return [], []
