@@ -601,7 +601,7 @@ class CarouselDisabledFallbackTests(_BrowseTrackLayoutTestCase):
 class NavListFullHeightTests(_BrowseTrackLayoutTestCase):
     def test_nav_list_top_has_no_chip_offset(self) -> None:
         browser = self._make_browser()
-        content_top = browser.status_rect.y + browser.status_rect.h + 10
+        content_top = browser._content_top()
         nav_header_h = 36
         folder_title_h = 34 if not browser.left_nav_collapsed else 0
         expected_top = content_top + nav_header_h + 4 + folder_title_h

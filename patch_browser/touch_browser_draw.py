@@ -33,6 +33,8 @@ from patch_browser.favorites_sections import HEADER_KIND, section_tag
 from patch_browser.jump_strip import section_cell_bounds, thumb_top
 from patch_browser.touch_browser_engine_slots import ACTIVE_BG, ACTIVE_EDGE, DIM_BG, EDGE_W
 from patch_browser.touch_ui_constants import (
+    HEADER_ITEM_H,
+    HEADER_ITEM_INSET,
     CPU_METER_BAR_W,
     CPU_METER_LABEL_GAP,
     PEAK_METER_ORANGE_RGB,
@@ -111,8 +113,8 @@ THEME_BASE_OPTIONS = (
 )
 #: The soft look's button and pill corner radius (rounder than the flat 8).
 SOFT_BUTTON_RADIUS = 14
-#: The soft look's CPU pill reaches this far past the meter into the bar's gaps.
-CPU_PILL_PAD = 4
+#: The strip's dividers are this tall.
+HEADER_DIVIDER_H = 20
 
 
 def crosshatch_segments(x: int, y: int, w: int, h: int,
@@ -143,6 +145,54 @@ class TouchBrowserDrawMixin:
         else:
             soft_skin.draw_raised(self.screen, rect, fill=fill, radius=radius)
 
+    def _note_header_item(self, rect: Rect) -> None:
+        """Remember a header item's rect (for the strip's dividers)."""
+        items = getattr(self, "_header_items", None)
+        if items is not None and rect.w > 0:
+            items.append(rect)
+
+    def _draw_header_face(self, rect: Rect, pressed: bool = False) -> None:
+        """A tappable header item's face. Quiet header (A): a low-relief pill,
+        pressed in under a finger. Display strip (B): no face of its own, the
+        item presses into the strip."""
+        self._note_header_item(rect)
+        if pressed:
+            fill = INSTRUMENT.slot if soft_skin.HEADER_VARIANT == "B" else INSTRUMENT.button  # B: deeper than the strip
+            soft_skin.draw_recessed(self.screen, rect, fill=fill, radius=SOFT_BUTTON_RADIUS, style=soft_skin.WELL_INSET)
+        elif soft_skin.HEADER_VARIANT != "B":
+            soft_skin.draw_raised(self.screen, rect, fill=INSTRUMENT.button, radius=SOFT_BUTTON_RADIUS,
+                                  style=soft_skin.HEADER_RAISE)
+
+    def _draw_header_strip(self) -> None:
+        """Variant B: one shallow well behind the whole header."""
+        bar = self.status_rect
+        well = Rect(bar.x, bar.y + HEADER_ITEM_INSET, bar.w, HEADER_ITEM_H)
+        soft_skin.draw_recessed(self.screen, well, fill=INSTRUMENT.slot, radius=SOFT_BUTTON_RADIUS,
+                                style=soft_skin.STRIP_INSET)
+
+    def _draw_header_dividers(self) -> None:
+        """Variant B: a thin groove between neighbouring items."""
+        items = sorted(self._header_items, key=lambda r: r.x)
+        bar = self.status_rect
+        cy = bar.y + bar.h // 2
+        for left, right in zip(items, items[1:]):
+            if right.x < left.right:
+                continue
+            x = (left.right + right.x) // 2
+            top, bottom = cy - HEADER_DIVIDER_H // 2, cy + HEADER_DIVIDER_H // 2
+            pygame.draw.line(self.screen, INSTRUMENT.slot_dark, (x, top), (x, bottom))
+            pygame.draw.line(self.screen, soft_skin.STRIP_INSET.light, (x + 1, top), (x + 1, bottom))
+
+    def _header_press_id(self, pos: tuple[int, int]) -> str | None:
+        """Which header item a finger is on (`header:<name>`), for its pressed look."""
+        looper = self.looper_hud_rect if self.rack_home_on and self._looper_tab_on() else Rect(0, 0, 0, 0)
+        scenes = self.scenes_btn_rect if self._rack_view_up() else Rect(0, 0, 0, 0)
+        for name, rect in (("vol", self.vol_chip_rect), ("badge", self.audio_profile_badge_rect),
+                           ("settings", self.system_settings_btn), ("looper", looper), ("scenes", scenes)):
+            if rect.w > 0 and rect.contains(*pos):
+                return f"header:{name}"
+        return None
+
     def _draw_button_face(self, rect: Rect, fill, *, radius: int = 8, pressed: bool = False) -> None:
         """A button's face: flat, or in the soft look raised (pressed in while
         `pressed`). Accent and danger faces stay their colour either way."""
@@ -151,12 +201,13 @@ class TouchBrowserDrawMixin:
         else:
             pygame.draw.rect(self.screen, fill, rect.pygame_rect, border_radius=radius)
 
-    def _draw_tab_face(self, rect: Rect, active: bool) -> None:
+    def _draw_tab_face(self, rect: Rect, active: bool, press_id: str | None = None) -> None:
         """A top-bar tab or pill (slot tabs, Scenes, Looper, the Vol chip).
-        Flat: the dim fill, or the accent fill and edge when active. Soft:
-        raised at rest, pressed in when active."""
+        Flat: the dim fill, or the accent fill and edge when active. Soft: the
+        header's treatment (`_draw_header_face`); pressed in while active or
+        under a finger (`press_id`)."""
         if self.theme.soft:
-            self._draw_soft_button_face(rect, INSTRUMENT.button, pressed=active)
+            self._draw_header_face(rect, active or bool(press_id and self._pressed(press_id)))
             return
         pygame.draw.rect(self.screen, ACTIVE_BG if active else DIM_BG, rect.pygame_rect, border_radius=8)
         if active:
@@ -465,7 +516,10 @@ class TouchBrowserDrawMixin:
         """"‹ Rack" on one line, as wide as its text: a wrapped two-line label
         in a narrow button read as two tiny lines."""
         rect = self.rack_back_btn
-        self._draw_button_face(rect, INSTRUMENT.button if self.theme.soft else self.theme.surface)
+        if self.theme.soft:
+            self._draw_header_face(rect)
+        else:
+            self._draw_button_face(rect, self.theme.surface)
         surf = self.font_sm.render(RACK_BACK_LABEL, True, soft_tone("icon") if self.theme.soft else self.theme.muted)
         self.screen.blit(surf, (rect.centerx - surf.get_width() // 2, rect.centery - surf.get_height() // 2))
 
@@ -653,14 +707,7 @@ class TouchBrowserDrawMixin:
         return self.theme.danger
     def _draw_cpu_meter(self, rect: Rect) -> None:
         snap = self.cpu_monitor.snapshot()
-        if self.theme.soft and rect.w > 0:
-            # A pill behind it, as tall as the badge beside it, reaching a
-            # little into the gaps (the meter's own rect is its content).
-            badge = self.audio_profile_badge_rect
-            pill_h = badge.h if badge.h > rect.h else rect.h + 12
-            self._draw_button_face(
-                Rect(rect.x - CPU_PILL_PAD, rect.centery - pill_h // 2, rect.w + CPU_PILL_PAD * 2, pill_h), INSTRUMENT.button
-            )
+        self._note_header_item(rect)  # plain: not a control, so no face
         label = self.font_sm.render("CPU", True, self.theme.muted)
         label_x = rect.x
         label_y = rect.y + (rect.h - label.get_height()) // 2
@@ -747,7 +794,7 @@ class TouchBrowserDrawMixin:
         if rect.w <= 0:
             return
         open_ = self._looper_pane_open()
-        self._draw_tab_face(rect, open_)
+        self._draw_tab_face(rect, open_, "header:looper")
         glyph = Rect(rect.x + 4, rect.y + (rect.h - 28) // 2, 28, 28)
         if self.theme.soft:
             glyph_colour = accent_tones(self.theme.accent).text if open_ else soft_tone("icon")
@@ -865,7 +912,10 @@ class TouchBrowserDrawMixin:
             text_color = self.theme.accent if usb else self.theme.muted
         if self.theme.soft:
             text_color = accent_tones(self.theme.accent).text if (usb or recovering) else soft_tone("pill_text")
-        self._draw_button_face(rect, fill)
+        if self.theme.soft:
+            self._draw_header_face(rect, self._pressed("header:badge"))
+        else:
+            self._draw_button_face(rect, fill)
         badge = self.font_sm.render(label, True, text_color)
         self.screen.blit(
             badge,
@@ -876,8 +926,11 @@ class TouchBrowserDrawMixin:
         )
 
     def _draw_status_bar(self) -> None:
+        self._header_items = []
         if not self.theme.soft:  # the soft look's pills sit on the page itself
             pygame.draw.rect(self.screen, self.theme.surface, self.status_rect.pygame_rect, border_radius=10)
+        elif soft_skin.HEADER_VARIANT == "B":
+            self._draw_header_strip()
         if self.loaded_patch_info:
             title = self.loaded_patch_info["name"]
             subtitle = self.loaded_patch_info["category"]
@@ -922,6 +975,13 @@ class TouchBrowserDrawMixin:
         )
         self._draw_status_bar_widgets()
 
+    def _draw_overflow_glyph(self, rect: Rect, pressed: bool) -> None:
+        """Soft: the "⋯" alone, no face. The whole `rect` is still its target."""
+        self._note_header_item(rect)
+        colour = accent_tones(self.theme.accent).text if pressed else soft_tone("icon")
+        glyph = self.font_sm.render("⋯", True, colour)
+        self.screen.blit(glyph, (rect.centerx - glyph.get_width() // 2, rect.centery - glyph.get_height() // 2))
+
     def _draw_status_bar_widgets(self) -> None:
         if self.rack_home_on:
             if self._looper_tab_on():
@@ -936,13 +996,18 @@ class TouchBrowserDrawMixin:
             self._draw_peak_meter(self.peak_meter_rect)
         if self.show_cpu_meter:
             self._draw_cpu_meter(self.cpu_meter_rect)
-        self._draw_button(
-            self.system_settings_btn,
-            "⋯",
-            small=True,
-            muted=True,
-            pressed=self._pressed("header:settings"),
-        )
+        if self.theme.soft:
+            self._draw_overflow_glyph(self.system_settings_btn, self._pressed("header:settings"))
+            if soft_skin.HEADER_VARIANT == "B":
+                self._draw_header_dividers()
+        else:
+            self._draw_button(
+                self.system_settings_btn,
+                "⋯",
+                small=True,
+                muted=True,
+                pressed=self._pressed("header:settings"),
+            )
         self._draw_hairline(
             self.status_rect.bottom - 1,
             self.status_rect.x + 12,

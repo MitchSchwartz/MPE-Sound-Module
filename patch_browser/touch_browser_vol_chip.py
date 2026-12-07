@@ -167,7 +167,7 @@ class TouchBrowserVolChipMixin:
         chip = self.vol_chip_rect
         open_ = self._vol_popover_up()
         if self.theme.soft:
-            self._draw_tab_face(chip, open_)
+            self._draw_tab_face(chip, open_, "header:vol")
         else:
             pygame.draw.rect(self.screen, ACTIVE_BG if open_ else DIM_BG, chip.pygame_rect, border_radius=8)
             pygame.draw.rect(

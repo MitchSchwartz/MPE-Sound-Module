@@ -117,6 +117,11 @@ PEAK_METER_YELLOW_RGB = (255, 210, 70)
 PEAK_METER_ORANGE_RGB = (255, 130, 45)
 STATUS_BAR_ITEM_GAP = 12
 STATUS_SETTINGS_BTN_W = 48  # full-height ⋯ tap target (right edge of header)
+#: Every tappable header item (tabs, scenes, badge, Vol) is this tall, centred
+#: on the bar, `HEADER_ITEM_INSET` in from its top and bottom (Soft; Flat's
+#: tabs always were, its badge stays 24).
+HEADER_ITEM_H = 40
+HEADER_ITEM_INSET = 2
 AUDIO_BADGE_PAD_X = 10
 LOOPER_HUD_PAD_X = 6
 LOOPER_HUD_V_PAD = 4

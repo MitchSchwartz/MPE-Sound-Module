@@ -374,7 +374,14 @@ class SoftOnTheRack(_FadersCase):
         flat._draw_browser()
         soft = self._themed(ui_theme.THEME_MODE_SOFT)
         soft._draw_browser()
-        self.assertEqual(_geometry(flat), _geometry(soft))
+        # Soft sets the cards one card gap under the header's items (the header
+        # itself, the bar and the Scenes, Vol and CPU rects, is where Flat has it).
+        f_cards, f_channels, *f_header = _geometry(flat)
+        s_cards, s_channels, *s_header = _geometry(soft)
+        self.assertEqual(f_header, s_header)
+        for engine, f in f_cards.items():
+            self.assertEqual((f[0].x, f[0].w, f[0].bottom), (s_cards[engine][0].x, s_cards[engine][0].w, s_cards[engine][0].bottom))
+        self.assertEqual(len(f_channels), len(s_channels))
 
     def test_flat_never_draws_through_the_soft_skin(self):
         b = self._themed(ui_theme.THEME_MODE_STANDARD)

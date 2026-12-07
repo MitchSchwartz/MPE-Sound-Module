@@ -161,6 +161,9 @@ class TouchBrowserMixerMixin:
             self._rack_press_down(pos)  # the bottom row's pressed highlight
         elif self._patch_view_up() and self.patch_controller_rect.contains(*pos):
             self._rack_press_down(pos)  # the routing chip's
+        header = self._header_press_id(pos)
+        if header is not None:
+            self._touch_press.set(header)  # the header item pressed in, until the lift
         if self._rack_view_up() and not self._vol_popover_up() and self._rack_effect_label_pointer_down(pos):
             return False  # a collapsed card's FX label: the release opens the picker
         # The Effect fader's label opens the effect picker on release; it must

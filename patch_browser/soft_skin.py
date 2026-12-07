@@ -378,7 +378,13 @@ class Raise:
 # Each is lit from the top left (LIGHT_SIDE): the light layer shows only on
 # the top-left edges, the dark only on the bottom-right.
 CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-2, -3), 18, (3, 5), 18, 170, 220, 0)
-BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -2), 16, (2, 3), 16, 100, 125, 4)
+BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -1), 14, (1, 2), 14, 60, 75, 3)
+#: The header's pills: about half of a body button's relief, so they sit on the
+#: page and read as controls without competing with the cards.
+HEADER_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -1), 8, (1, 1), 8, 30, 38, 2)
+#: Which header treatment the Soft theme draws: "A" quiet pills on the page,
+#: "B" one recessed display strip with the items set in it.
+HEADER_VARIANT = "A"
 CAP_RAISE = Raise((0x3C, 0x3D, 0x43), INSTRUMENT.cap_dark, (-1, -1), 3, (1, 3), 5, 230, 255, 12)
 
 
@@ -525,6 +531,8 @@ class Inset:
 SLOT_INSET = Inset(INSTRUMENT.slot_dark, (0x34, 0x35, 0x3A), (2, 3), 4, (-1, -2), 3, 240, 170)
 LCD_INSET = Inset(BLACK, (0x2C, 0x2D, 0x32), (1, 2), 3, (-1, -1), 2, 230, 150)
 WELL_INSET = Inset(INSTRUMENT.slot_dark, (0x34, 0x35, 0x3A), (2, 3), 5, (-1, -2), 3, 230, 160)
+#: Variant B's header strip: a shallow well, shallower than the faders' slots.
+STRIP_INSET = Inset(INSTRUMENT.slot_dark, (0x2C, 0x2D, 0x32), (1, 2), 4, (-1, -1), 3, 150, 100)
 
 
 def _recessed_pieces(w: int, h: int, radius: int, fill: RGB, style: Inset) -> list[tuple[Any, tuple[int, int]]]:
