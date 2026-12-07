@@ -424,6 +424,17 @@ class RoutableDevices(unittest.TestCase):
         self.assertEqual(mr.select_router_ports(
             [LUMI, LOOPER], route_classic=True, is_mpe_port=lambda n: False), [LUMI, LOOPER])
 
+    def test_a_keyboards_editor_port_is_not_listed_but_stays_bound(self):
+        """The VI61's settings port is not an instrument: no menu row, and the
+        router binds it as before."""
+        import midi_device
+        vi61 = "VI61:VI61 In 28:0"
+        editor = "VI61:VI61 EDITOR In 28:1"
+        rows = self.rows([vi61, editor])
+        self.assertEqual([r["name"] for r in rows], ["VI61 In"])
+        self.assertFalse(midi_device.is_router_excluded(editor))
+        self.assertTrue(midi_device.is_routable_controller(vi61))
+
     def test_two_identical_controllers_are_one_row(self):
         rows = self.rows([LUMI, LUMI.replace("32:0", "33:0")])
         self.assertEqual(len(rows), 1)
