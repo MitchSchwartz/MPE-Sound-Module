@@ -137,11 +137,13 @@ class OutOfReachHatch(unittest.TestCase):
 
 
 class SamplerNormScale(unittest.TestCase):
-    def test_zero_in_the_middle_and_plus_four_at_the_top(self) -> None:
-        """-30..+4 on a straight span put 0 dB at 88% of the travel."""
+    def test_zero_in_the_middle_and_surges_30_at_both_ends(self) -> None:
+        """The Sampler's Norm is a trim on top of its calibration: Surge's +/-30
+        travel, 0 (the calibrated level) at the centre."""
         from patch_browser.sampler_controls import SamplerNormControl
         from patch_browser.sampler_stores import NORM_MAX_DB, NORM_MIN_DB
 
+        self.assertEqual((NORM_MIN_DB, NORM_MAX_DB), (-30.0, 30.0))
         control = SamplerNormControl(provider=None)
         self.assertEqual(control.to_ratio(None, 0.0), 0.5)
         self.assertEqual(control.to_ratio(None, NORM_MAX_DB), 1.0)

@@ -130,6 +130,8 @@ class _BrowserCase(unittest.TestCase):
             ("patch_browser.sampler_stores.fx_path", lambda: self.root / "sampler-preset-fx.json"),
             ("patch_browser.sampler_stores.hold_path", lambda: self.root / "sampler-preset-hold.json"),
             ("patch_browser.sampler_stores.norm_path", lambda: self.root / "sampler-preset-norm.json"),
+            ("patch_browser.sampler_calibration.default_path", lambda: self.root / "sampler-calibration.json"),
+            ("patch_browser.sampler_calibration.run_dir", lambda: self.root),
             ("patch_browser.sampler_fx.fx_route_path", lambda slot="sampler_a": self.root / f"sampler-fx-route{_B.get(slot, '')}.json"),
             ("patch_browser.sampler_fx.fx_levels_path", lambda slot="sampler_a": self.root / f"sampler-fx-levels{_B.get(slot, '')}.json"),
             ("patch_browser.sampler_fx.voice_path", lambda slot="sampler_a": self.root / f"sampler-voice{_B.get(slot, '')}.json"),

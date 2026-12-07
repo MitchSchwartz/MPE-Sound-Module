@@ -120,6 +120,7 @@ ANCHORS = {"strike": (127, 1.5), "sustain": (80, 1.7)}
 VELOCITY_LADDER = (127, 100, 80, 64, 40, 20, 1)
 BLOCK = 64  # FluidSynth's internal block, in frames
 FLUSH_FRAMES = 8 * BLOCK
+REPORT_ENGINE_GAIN = 1.0  # the Pi's MPE_SAMPLER_GAIN; the report's louder-than-today list is at this gain
 
 # --- impossible readings ---
 MAX_SUSTAIN_OVER_STRIKE_DB = 6.0
@@ -683,6 +684,22 @@ def _reference_preset(fonts) -> tuple[Path, int, int] | None:
     return None
 
 
+def _report_louder(out: Path, log) -> None:
+    """A9: every preset that plays louder than today in device mode at the Pi's
+    engine gain, with how much, for an ear check. CC 7 caps the rise at 4.15 dB."""
+    import patch_browser.sampler_calibration as sc
+    from patch_browser.device_volume import DEVICE_MODE_SURGE_TRIM_DB
+
+    try:
+        rows = _load_existing(out)
+    except InstrumentError:
+        return
+    louder = sc.louder_than_today(rows, engine_gain=REPORT_ENGINE_GAIN, headroom_db=DEVICE_MODE_SURGE_TRIM_DB)
+    log(f"louder than today in device mode at engine gain {REPORT_ENGINE_GAIN} ({len(louder)}):")
+    for key, rise, cc in louder:
+        log(f"  {key}  +{rise:.1f} dB  CC 7 {cc}")
+
+
 def detector_breath_for(fonts, breath_fixed: int):
     """The CC 2 a preset is measured at: `breath_fixed` for a breath preset
     (CC 2 spec D1, `read_breath_presets`), None for every other. A font the
@@ -829,6 +846,7 @@ def calibrate(*, roots, out: Path, sample_rate: int, breath_cc2_for=None, breath
                 log(f"  {item}")
         if halted:
             log(f"halted on an impossible reading ({len(halted)}): " + ", ".join(halted))
+        _report_louder(out, log)
     return status
 
 

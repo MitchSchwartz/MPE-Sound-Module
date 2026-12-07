@@ -198,6 +198,22 @@ class SoundfontCatalog(CatalogFavoritesMixin):
         with self.scan_lock:
             return self.patches_by_stable_key.get(stable_key)
 
+    def font_for_key(self, stable_key: str) -> Path | None:
+        """The font file a preset's `stable_key` names, on this machine's roots; None
+        when the key is not a sampler key or no root holds that font."""
+        from patch_browser.sampler_items import parse_key
+
+        parsed = parse_key(stable_key)
+        if parsed is None:
+            return None
+        label, relpath, _bank, _program = parsed
+        for root_label, directory in self._roots():
+            if root_label == label:
+                path = Path(directory) / relpath
+                if path.is_file():
+                    return path
+        return None
+
     def item_for(self, font: Path, bank: int, program: int) -> dict | None:
         """A preset's row in its font's folder (None until scanned, or when the
         font is not listed)."""

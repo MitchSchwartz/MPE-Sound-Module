@@ -88,6 +88,12 @@ class SlotFxCase(SlotRouter):
     def on(self, channel):
         return [m for m in self.out.sent if m[0] & 0x0F == channel]
 
+    def put_voice(self, slot, data, bank=0, program=0):
+        """A voice file for the slot's preset: the router sends its level only
+        while that is the preset on the engine."""
+        font = self.font_a if slot == A else self.font_b
+        atomic_write_json(self.files[slot]["voice"], {"preset": f"{es.font_key(font)}@{bank}:{program}", **data})
+
 
 class EffectsPerSlot(SlotFxCase):
     def test_bs_route_is_sent_on_bs_channel_and_not_as(self):
@@ -145,7 +151,7 @@ class EffectsPerSlot(SlotFxCase):
         self.daemon._sampler_outage("engine restarted")
         self.tick()
         self.publish(B, depth=0.5)
-        atomic_write_json(self.files[B]["voice"], {"cc7": 60})
+        self.put_voice(B, {"cc7": 60})
         self.tock()
         self.out.sent.clear()
         self.write_marker((self.font_a, 0), (self.font_b, 4096))
@@ -157,7 +163,7 @@ class EffectsPerSlot(SlotFxCase):
 
 class LevelPerSlot(SlotFxCase):
     def test_bs_level_is_cc7_on_bs_channel_only(self):
-        atomic_write_json(self.files[B]["voice"], {"cc7": 50})
+        self.put_voice(B, {"cc7": 50})
         self.tock()
         self.assertEqual(self.out.sent, [[0xB1, 7, 50]])
         self.out.sent.clear()
@@ -165,12 +171,12 @@ class LevelPerSlot(SlotFxCase):
         self.assertEqual(self.out.sent, [], "unchanged: not sent again")
 
     def test_as_level_does_not_move_b(self):
-        atomic_write_json(self.files[A]["voice"], {"cc7": 70})
+        self.put_voice(A, {"cc7": 70})
         self.tock()
         self.assertEqual(self.out.sent, [[0xB0, 7, 70]])
 
     def test_bs_tail_is_a_soundfont_nrpn_on_bs_channel(self):
-        atomic_write_json(self.files[B]["voice"], {"cc7": 100, "tail_tc": 1200})
+        self.put_voice(B, {"cc7": 100, "tail_tc": 1200})
         self.tock()
         nrpn = [m for m in self.out.sent if m[1] != 7]
         self.assertEqual(nrpn[:6], [[0xB1, 101, 127], [0xB1, 100, 127], [0xB1, 38, 88],
@@ -178,7 +184,7 @@ class LevelPerSlot(SlotFxCase):
         self.assertTrue(all(m[0] == 0xB1 for m in self.out.sent))
 
     def test_a_restarted_engine_is_given_bs_level_and_tail_again(self):
-        atomic_write_json(self.files[B]["voice"], {"cc7": 70, "tail_tc": -600})
+        self.put_voice(B, {"cc7": 70, "tail_tc": -600})
         self.tock()
         self.out.sent.clear()
         self.daemon._sampler_outage("engine restarted")
@@ -188,12 +194,12 @@ class LevelPerSlot(SlotFxCase):
         self.assertEqual([m[2] for m in self.on(1) if m[1] == 98], [36, 38])
 
     def test_a_new_preset_on_b_publishes_its_level_and_it_is_sent(self):
-        atomic_write_json(self.files[B]["voice"], {"cc7": 70})
+        self.put_voice(B, {"cc7": 70})
         self.tock()
         self.pick(B, 8, 24)
         self.tick()
         self.out.sent.clear()
-        atomic_write_json(self.files[B]["voice"], {"cc7": 40})  # the new preset's Norm
+        self.put_voice(B, {"cc7": 40}, 8, 24)  # the new preset's Norm
         self.tock()
         self.assertEqual(self.out.sent, [[0xB1, 7, 40]])
 

@@ -534,6 +534,21 @@ class DrumKitsAndFallback(Fixture):
         self.assertIn("unmeasurable", out)
         self.assertIn("Mute", out)
 
+    def test_a9_the_run_prints_every_preset_that_plays_louder_than_today_with_its_rise(self):
+        from patch_browser import sampler_calibration as sc
+
+        quiet = self.dir / "quiet"
+        quiet.mkdir()
+        make_audio_sf2(quiet / "Q.sf2", [Voice(0, 0, "Whisper", amp=2000), Voice(0, 1, "Loud", amp=30000)])
+        code, out, err = self.run_tool(roots=[("system", quiet)])
+        self.assertEqual(code, 0, err)
+        louder = sc.louder_than_today(self.rows(), engine_gain=1.0, headroom_db=-9.0)
+        self.assertEqual([k for k, _r, _c in louder], ["sf:system/Q.sf2@0:0"], "the fixture has one that does")
+        self.assertIn("louder than today", out)
+        line = next(ln for ln in out.splitlines() if "Q.sf2@0:0" in ln)
+        self.assertIn("CC 7", line)
+        self.assertNotIn("Q.sf2@0:1", "\n".join(ln for ln in out.splitlines() if "louder" in ln or "CC 7" in ln))
+
     def test_a_kit_silent_at_38_falls_back_to_its_own_range(self):
         far = self.dir / "kit"
         far.mkdir()

@@ -273,23 +273,25 @@ def legacy_vol_fader_to_stage(trim: float, *, fader_min: float, fader_max: float
     return volume_fader_db_to_trim(3.0 * db, fader_min=fader_min, fader_max=fader_max)
 
 
-def is_calibrated(entry: dict[str, Any] | None) -> bool:
-    """An entry measured for the stage (CAL_PATH) with a gain. Anything else plays as authored."""
+def is_calibrated(entry: dict[str, Any] | None, *, cal_path: str = CAL_PATH) -> bool:
+    """An entry measured for the stage (CAL_PATH) with a gain. Anything else plays as authored.
+    `cal_path` names the calibration an entry must carry: Surge's by default, the Sampler's
+    (`sampler_calibration.CAL_PATH`) for its own rows."""
     return (
         isinstance(entry, dict)
-        and entry.get("cal_path") == CAL_PATH
+        and entry.get("cal_path") == cal_path
         and isinstance(entry.get("gain_db"), (int, float))
         and math.isfinite(float(entry["gain_db"]))
     )
 
 
-def norm_ceiling_db(entry: dict[str, Any] | None) -> float | None:
+def norm_ceiling_db(entry: dict[str, Any] | None, *, cal_path: str = CAL_PATH) -> float | None:
     """The most gain_db + user_trim_db may be: the gesture's peak at PEAK_CEILING_DBTP.
 
     None when the entry has no measured unity peak (no ceiling known). The
     peak is the louder of the two anchors.
     """
-    if not is_calibrated(entry):
+    if not is_calibrated(entry, cal_path=cal_path):
         return None
     peaks = entry.get("true_peak_unity_dbtp")
     if isinstance(peaks, dict):
@@ -326,15 +328,15 @@ def stage_db(
     return norm + min(0.0, float(headroom_db)) + min(0.0, float(vol_db))
 
 
-def norm_fader_top_db(entry: dict[str, Any] | None, *, stale: bool = False) -> float:
+def norm_fader_top_db(entry: dict[str, Any] | None, *, stale: bool = False, cal_path: str = CAL_PATH) -> float:
     """The highest Norm fader position that still acts, in stage dB: the trim at
     which gain_db + user_trim_db meets the peak ceiling (a stale entry's boost is
     dropped, so its norm stops at 0). NORM_TRIM_DB_MAX where nothing holds it: an
     uncalibrated entry, or no measured peak. Never above NORM_TRIM_DB_MAX."""
-    if not is_calibrated(entry):
+    if not is_calibrated(entry, cal_path=cal_path):
         return NORM_TRIM_DB_MAX
     gain = float(entry["gain_db"])
-    limit = 0.0 if stale else norm_ceiling_db(entry)
+    limit = 0.0 if stale else norm_ceiling_db(entry, cal_path=cal_path)
     if limit is None:
         return NORM_TRIM_DB_MAX
     return min(NORM_TRIM_DB_MAX, float(limit) - gain)

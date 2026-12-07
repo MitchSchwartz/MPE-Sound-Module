@@ -72,6 +72,12 @@ class TouchBrowserEngineSlotsMixin:
         if not force and now - self._engine_slot_checked_at < STAT_INTERVAL_S:
             return
         self._engine_slot_checked_at = now
+        # Before the stamp gate: a font hash landing or a calibration/gain file
+        # change moves no slot stamp, and the published level must still follow.
+        for provider in self.providers.values():
+            level = getattr(provider, "refresh_level", None)
+            if level is not None:
+                level()
         failure = slots.take_failure()
         if failure:
             self._toast(f"Engine switch failed ({failure})", 4.0)

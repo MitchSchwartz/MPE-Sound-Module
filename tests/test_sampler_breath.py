@@ -466,7 +466,7 @@ class TheGate(GateRig):
         self.out.sent.clear()
         self.tick()
         self.assertTrue(self.swell.breath)
-        self.assertEqual(self.on(0), [*self.preset(0, 24, 0), [0xD0, 0], cc2(0, FIXED)])
+        self.assertEqual(self.on(0), [*self.preset(0, 24, 0), [0xB0, 7, 100], [0xD0, 0], cc2(0, FIXED)])
 
     def test_choice_file_first_breath_engages_at_the_voice_read(self):
         self.hold()
@@ -594,9 +594,16 @@ class Validation(GateRig):
         self.write({"cc7": 100, "preset": self.key(0, 0), "breath": True})
         self.assertTrue(self.swell.breath)
 
-    def test_the_level_is_still_sent_whatever_the_breath_fields_say(self):
-        self.write({"cc7": 77, "preset": 5, "breath": "yes"})
+    def test_the_level_is_still_sent_whatever_the_breath_field_says(self):
+        self.write({"cc7": 77, "preset": self.key(0, 0), "breath": "yes"})
         self.assertIn([0xB0, 7, 77], self.out.sent)
+
+    def test_a_file_that_names_no_valid_preset_sends_no_level(self):
+        """The level goes out only for the preset the router has put on the engine
+        (the CC 7 gate): a malformed or absent `preset` never matches."""
+        for data in ({"cc7": 77, "preset": 5, "breath": "yes"}, {"cc7": 78}, {"cc7": 79, "preset": None}):
+            self.write(data)
+            self.assertEqual([m for m in self.out.sent if m[1] == 7], [], data)
 
 
 class VoiceFileStaysJson(unittest.TestCase):
