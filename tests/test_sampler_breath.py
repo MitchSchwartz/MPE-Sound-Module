@@ -349,6 +349,9 @@ class GateRig(SlotFxCase):
                           {"cc7": cc7, "tail_tc": 0, "preset": self.key(bank, program, slot), "breath": breath, **extra})
         self.tock()
 
+    def cc2s(self, slot_channel=0):
+        return [m for m in self.out.sent if m[0] == 0xB0 | slot_channel and m[1] == 2]
+
     def hold(self):
         self.swell.track([0x90, 60, 90], 0, "kb", kind=KIND_CLASSIC)
 
@@ -375,7 +378,7 @@ class TheGate(GateRig):
         self.out.sent.clear()
         self.voice(0, 24)
         self.assertTrue(self.swell.breath)
-        self.assertEqual(self.on(0), [cc2(0, FIXED)])
+        self.assertEqual(self.cc2s(), [cc2(0, FIXED)])
 
     def test_a_stale_voice_file_for_another_preset_never_changes_the_mode(self):
         self.hold()
@@ -391,7 +394,7 @@ class TheGate(GateRig):
         self.hold()
         self.voice(0, 24)  # the slot is on 0:0
         self.assertFalse(self.swell.breath)
-        self.assertEqual(self.on(0), [])
+        self.assertEqual(self.cc2s(), [])
 
     def test_the_same_preset_on_the_other_slot_does_not_match(self):
         self.hold()
@@ -408,19 +411,39 @@ class TheGate(GateRig):
         sent = self.on(0)
         self.assertLess(sent.index([0xC0, 24]), sent.index(cc2(0, FIXED)))
 
+    def test_a_match_with_the_preset_still_waiting_for_its_font_engages_nothing(self):
+        """The router has the preset but has not sent its program change (the engine
+        lacks the font): CC 2 must not go out ahead of it, nor the mode change."""
+        self.write_marker((self.font_a, 0))
+        self.daemon._sampler_outage("engine restarted")
+        self.tick()
+        self.pick(B, 8, 24)
+        self.tick()
+        swell_b = self.daemon._sampler_cfg.swell_for(B)
+        swell_b.track([0x90, 60, 90], 1, "kb", kind=KIND_CLASSIC)
+        self.out.sent.clear()
+        self.voice(8, 24, slot=B)
+        self.assertFalse(swell_b.breath, "the program change has not gone out")
+        self.assertEqual([m for m in self.out.sent if m[1] == 2], [])
+        self.write_marker((self.font_a, 0), (self.font_b, 4096))
+        self.tick()
+        self.assertTrue(swell_b.breath, "engages once the program change has gone out")
+        self.assertIn([0xC1, 24], self.on(1))
+
     def test_nothing_held_means_nothing_is_sent_on_engage(self):
         self.voice(0, 0)
         self.assertTrue(self.swell.breath)
-        self.assertEqual(self.on(0), [])
+        self.assertEqual(self.cc2s(), [])
 
     def test_leaving_a_breath_preset_sends_no_cc2(self):
         self.hold()
         self.voice(0, 0)
         self.out.sent.clear()
         self.pick(A, 0, 24)
+        self.tick()
         self.voice(0, 24, breath=False)
         self.assertFalse(self.swell.breath)
-        self.assertNotIn(2, [m[1] for m in self.on(0) if (m[0] & 0xF0) == 0xB0])
+        self.assertEqual(self.cc2s(), [])
 
     def test_breath_on_a_does_not_touch_b(self):
         self.voice(0, 0)
@@ -463,6 +486,7 @@ class Validation(GateRig):
         for bad in (5, None, ["x"], True):
             self.write({"cc7": 100, "preset": bad, "breath": True})
             self.assertFalse(self.swell.breath, repr(bad))
+            self.assertIsNone(self.daemon._slot_fx[A].voice_preset, "malformed reads as no preset")
 
     def test_a_file_without_the_fields_leaves_breath_off(self):
         self.write({"cc7": 100, "tail_tc": 0})
