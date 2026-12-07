@@ -23,6 +23,30 @@ ticked when the test told it to.
 The engine's OSC port is bound in the host network namespace (`--network
 host`), which is what lets replies reach a listener on 127.0.0.1 without any
 port plumbing. While a test runs, 9951/udp is open on the laptop.
+
+The wire is UDP and the harness treats it that way (2026-12-07, after the
+engine CI job failed 7 times in 52 runs with "loop 0: no answer to get
+state"; all 7 on AWS-hosted runners, none in 89 runs on Azure ones, so
+"only dev fails" was a proxy for which pool the job landed in). Two rules:
+
+* Flow control. `reset()` alone is 245 datagrams sent back to back, and the
+  engine's socket holds about 220 of them (MEASURED: froze the container,
+  sent the burst, the socket queued 212 kB and dropped 25). Whenever
+  SooperLooper's OSC thread loses the CPU for the few milliseconds a burst
+  takes, the tail of the burst is gone -- on the CI runner's kernel silently
+  at the receiver, on newer kernels as EAGAIN at our non-blocking sender.
+  So `send` never has more than `FLOW_WINDOW` datagrams the engine has not
+  provably read: past that it waits for a `/ping` round trip. The engine's
+  OSC thread reads its socket in order, so any answer to request N proves
+  everything up to N was read.
+* Questions are retried, answers are tagged. A `/get` is idempotent, so a
+  lost request or reply is resent within a bounded deadline. Each send
+  carries its own return path (`/r/<seq>`), so a late answer to an earlier
+  question can never be read as the answer to this one.
+
+Neither rule resends a command (`hit`, `set`): those are not idempotent
+(`pause`, `record` and `overdub` toggle), and with the window they are not
+lost in the first place.
 """
 
 from __future__ import annotations
@@ -30,7 +54,9 @@ from __future__ import annotations
 import atexit
 import os
 import shutil
+import socket
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -48,6 +74,16 @@ ENV_FLAG = "MPE_ENGINE_TESTS"
 SKIP_REASON = f"real-engine tests are opt-in: set {ENV_FLAG}=1 with docker available"
 #: One JACK period at the harness's rate and period size (run-engine.sh).
 PERIOD_S = 256 / 48000
+#: Most datagrams in flight that the engine has not provably read: about a
+#: tenth of what its socket holds (~220 at the kernel default rmem).
+FLOW_WINDOW = 24
+#: A request with no answer is resent this often...
+RESEND_S = 0.25
+#: ...for this long, by default, before `get` gives up and returns None.
+GET_TIMEOUT_S = 3.0
+#: How long a flow-control barrier may wait before the engine counts as
+#: having stopped reading OSC.
+BARRIER_TIMEOUT_S = 10.0
 
 
 def enabled() -> bool:
@@ -93,10 +129,17 @@ class Engine:
         self.sent: list[tuple[str, list]] = []
         self.pong: tuple | None = None
         self.listen_port = 0
-        self.client = None
+        self._sock: socket.socket | None = None
         self._server = None
-        self._replies: dict[tuple[int, str], float] = {}
         self._lock = threading.Lock()
+        self._answered = threading.Condition(self._lock)
+        #: Answers by request tag. A tag is the sequence number of the
+        #: datagram that asked, so it also says how far the engine has read.
+        self._answers: dict[int, tuple] = {}
+        self._pending: set[int] = set()  # tags a `_request` is still waiting on
+        self._seq = 0      # datagrams sent
+        self._acked = 0    # highest datagram the engine has provably read
+        self._last_send = 0.0  # monotonic time of the last datagram a caller sent
 
     # --- lifecycle --------------------------------------------------------
     @staticmethod
@@ -109,12 +152,11 @@ class Engine:
 
     def start(self) -> Engine:
         from pythonosc import dispatcher as osc_dispatcher
-        from pythonosc import osc_server, udp_client
+        from pythonosc import osc_server
 
         self.ensure_image()
         disp = osc_dispatcher.Dispatcher()
-        disp.map("/pong", self._on_pong)
-        disp.map("/r", self._on_reply)
+        disp.set_default_handler(self._on_message)
         self._server = osc_server.ThreadingOSCUDPServer(("127.0.0.1", 0), disp)
         self.listen_port = self._server.server_address[1]
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
@@ -125,22 +167,43 @@ class Engine:
              IMAGE],
             check=True, capture_output=True,
         )
-        self.client = udp_client.SimpleUDPClient("127.0.0.1", self.port)
-        deadline = time.monotonic() + 30.0
-        while self.pong is None and time.monotonic() < deadline:
-            self.send("/ping", [self.returl, "/pong"])
-            time.sleep(0.25)
+        # Blocking on purpose. python-osc's client socket is non-blocking, so a
+        # full send buffer raised EAGAIN into the test instead of waiting.
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._sock.settimeout(5.0)
+        threading.Thread(target=self._drain, daemon=True).start()
+        # Ready means the engine answers, not that the container started.
+        self.pong = self._request("/ping", lambda path: [self.returl, path], 30.0)
         if self.pong is None:
             logs = self.logs()
             self.stop()
             raise RuntimeError(f"engine never answered /ping on {self.port}:\n{logs}")
         return self
 
+    def socket_drops(self) -> int | None:
+        """Datagrams the kernel dropped at the engine's OSC socket (it lives in
+        the host network namespace, so /proc/net/udp shows it)."""
+        try:
+            for line in Path("/proc/net/udp").read_text().splitlines()[1:]:
+                f = line.split()
+                if int(f[1].rsplit(":", 1)[1], 16) == self.port:
+                    return int(f[-1])
+        except (OSError, ValueError, IndexError):
+            pass
+        return None
+
     def stop(self) -> None:
+        drops = self.socket_drops()
+        if drops is not None:
+            print(f"engine OSC socket: {drops} datagram(s) dropped by the kernel",
+                  file=sys.stderr)
         subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
         if self._server is not None:
             self._server.shutdown()
             self._server = None
+        if self._sock is not None:
+            self._sock.close()
+            self._sock = None
         if Engine._shared is self:
             Engine._shared = None
 
@@ -157,8 +220,8 @@ class Engine:
         # python-osc takes a scalar or a list; the bench sends both shapes
         # (`"mute_on"` and `["quantize", 1.0]`). Keep the record normalised.
         args = [args] if isinstance(args, (str, int, float)) else list(args)
-        self.sent.append((path, args))
-        self.client.send_message(path, args)
+        self._flow()
+        self._transmit(path, lambda _seq: args)
 
     #: The bench's OSC client spells it this way; production helpers that take
     #: an `osc` argument (`stop_all_loops`, `settle_stop_all`) can be handed
@@ -174,42 +237,134 @@ class Engine:
     def gset(self, ctrl: str, value: float) -> None:
         self.send("/set", [ctrl, float(value)])
 
-    def _on_pong(self, _addr, *args) -> None:
-        self.pong = tuple(args)
+    def _drain(self) -> None:
+        """Between bursts, confirm what the last burst left unconfirmed.
 
-    def _on_reply(self, _addr, *args) -> None:
-        if len(args) >= 3:
+        Without this a long burst (`set_grid_active` is 90 datagrams) leaves up
+        to `FLOW_WINDOW - 1` unconfirmed, and the next short burst crosses the
+        window and gets a /ping round trip in its middle. A burst a test sends
+        must reach the engine as one burst: the Stop All tests are about which
+        JACK period `mute_on`, `trigger` and `pause_on` land in. So the window
+        is emptied here, off the test's thread, once the caller has been quiet
+        for a moment. The ping is fire-and-forget and blocks nothing.
+        """
+        quiet_s, every_s = 0.02, 0.1
+        last_ping = 0.0
+        while self._sock is not None:
+            time.sleep(quiet_s)
+            now = time.monotonic()
             with self._lock:
-                self._replies[(int(args[0]), str(args[1]))] = args[2]
+                behind = self._seq - self._acked
+                quiet = now - self._last_send >= quiet_s
+            if behind and quiet and now - last_ping >= every_s:
+                last_ping = now
+                try:
+                    self._transmit("/ping", lambda seq: [self.returl, f"/a/{seq}"],
+                                   record=False, caller=False)
+                except (OSError, AttributeError):  # closed under us by stop()
+                    return
 
-    def get(self, loop: int, ctrl: str, timeout: float = 1.0):
+    def _transmit(self, path: str, make_args, *, record: bool = True,
+                  caller: bool = True) -> int:
+        """One datagram out; returns its sequence number.
+
+        `make_args(seq)` builds the arguments, so a request can carry the
+        number of the very datagram that asks it.
+        """
+        from pythonosc.osc_message_builder import OscMessageBuilder
+
+        with self._lock:
+            self._seq += 1
+            seq = self._seq
+            args = make_args(seq)
+            builder = OscMessageBuilder(address=path)
+            for arg in args:
+                builder.add_arg(arg)
+            self._sock.sendto(builder.build().dgram, ("127.0.0.1", self.port))
+            if caller:
+                self._last_send = time.monotonic()
+        if record:
+            self.sent.append((path, args))
+        return seq
+
+    def _flow(self) -> None:
+        """Wait until the engine has read all but `FLOW_WINDOW` of what we sent."""
+        with self._lock:
+            behind = self._seq - self._acked
+        if behind < FLOW_WINDOW:
+            return
+        if self._request("/ping", lambda path: [self.returl, path], BARRIER_TIMEOUT_S) is None:
+            raise RuntimeError(
+                f"engine stopped reading OSC: no /pong in {BARRIER_TIMEOUT_S:.0f} s "
+                f"with {behind} datagrams unconfirmed")
+
+    def _on_message(self, addr: str, *args) -> None:
+        # Every request's return path is `/a/<tag>` (see `_request`).
+        try:
+            tag = int(addr.rsplit("/", 1)[1])
+        except (IndexError, ValueError):
+            return
+        with self._answered:
+            if tag in self._pending:  # a straggler for a finished call is dropped
+                self._answers[tag] = tuple(args)
+            # The engine reads its socket in order and answers only after
+            # reading the request, so everything up to `tag` has been read.
+            self._acked = max(self._acked, tag)
+            self._answered.notify_all()
+
+    def _request(self, path: str, make_args, timeout: float, accept=lambda a: True):
+        """Ask an idempotent question, resending until answered or `timeout`.
+
+        `make_args(return_path)` builds the arguments. Every send gets its own
+        return path, and only answers to this call's sends are accepted, so a
+        straggler from an earlier question is ignored. Any of this call's
+        answers is a reading taken after the call began; the first to arrive
+        wins. Returns the answer's arguments, or None.
+        """
+        deadline = time.monotonic() + timeout
+        tags: list[int] = []
+        record = path != "/ping"  # `sent` is what the test said, not flow control
+        try:
+            while True:
+                def build(seq: int) -> list:
+                    self._pending.add(seq)  # under the lock, before the send
+                    tags.append(seq)
+                    return make_args(f"/a/{seq}")
+                self._transmit(path, build, record=record)
+                resend_at = min(deadline, time.monotonic() + RESEND_S)
+                with self._answered:
+                    while True:
+                        for t in tags:
+                            ans = self._answers.get(t)
+                            if ans is not None and accept(ans):
+                                return ans
+                        left = resend_at - time.monotonic()
+                        if left <= 0:
+                            break
+                        self._answered.wait(left)
+                if time.monotonic() >= deadline:
+                    return None
+        finally:
+            with self._lock:
+                for t in tags:
+                    self._pending.discard(t)
+                    self._answers.pop(t, None)
+
+    def get(self, loop: int, ctrl: str, timeout: float = GET_TIMEOUT_S):
         """Ask the engine; return the value or None if it never answered."""
-        key = (loop, ctrl)
-        with self._lock:
-            self._replies.pop(key, None)
-        self.send(f"/sl/{loop}/get", [ctrl, self.returl, "/r"])
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            with self._lock:
-                if key in self._replies:
-                    return self._replies[key]
-            time.sleep(0.005)
-        return None
+        self._flow()
+        ans = self._request(
+            f"/sl/{loop}/get", lambda path: [ctrl, self.returl, path], timeout,
+            accept=lambda a: len(a) >= 3 and int(a[0]) == loop and str(a[1]) == ctrl)
+        return None if ans is None else ans[2]
 
-    def gget(self, ctrl: str, timeout: float = 1.0):
+    def gget(self, ctrl: str, timeout: float = GET_TIMEOUT_S):
         """Global `/get`; the engine answers these with a negative loop index."""
-        with self._lock:
-            for k in [k for k in self._replies if k[1] == ctrl and k[0] < 0]:
-                self._replies.pop(k, None)
-        self.send("/get", [ctrl, self.returl, "/r"])
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            with self._lock:
-                for (idx, name), val in self._replies.items():
-                    if name == ctrl and idx < 0:
-                        return val
-            time.sleep(0.005)
-        return None
+        self._flow()
+        ans = self._request(
+            "/get", lambda path: [ctrl, self.returl, path], timeout,
+            accept=lambda a: len(a) >= 3 and int(a[0]) < 0 and str(a[1]) == ctrl)
+        return None if ans is None else ans[2]
 
     # --- questions a test asks ---------------------------------------------
     def state(self, loop: int) -> int:
