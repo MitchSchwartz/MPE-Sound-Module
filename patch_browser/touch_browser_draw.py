@@ -178,7 +178,7 @@ class TouchBrowserDrawMixin:
         items = sorted(self._header_items, key=lambda r: r.x)
         bar = self.status_rect
         cy = bar.y + bar.h // 2
-        tabs = list(self.engine_slot_rects.values())
+        tabs = self._slot_tab_rects()
         for left, right in zip(items, items[1:]):
             if right.x < left.right:
                 continue

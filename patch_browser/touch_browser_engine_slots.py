@@ -233,6 +233,10 @@ class TouchBrowserEngineSlotsMixin:
     def _engine_slots_visible(self) -> bool:
         return bool(self.engine_slot_rects)
 
+    def _slot_tab_rects(self) -> list[Rect]:
+        """The slot tabs' rects, for drawing between them (no engine named)."""
+        return list(self.engine_slot_rects.values())
+
     def _draw_engine_slots(self) -> None:
         for slot in self._engine_tab_slots:
             rect = self.engine_slot_rects.get(slot.engine)
