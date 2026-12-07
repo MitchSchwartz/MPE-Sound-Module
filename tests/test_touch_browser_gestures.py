@@ -549,6 +549,12 @@ class FilterPaneDragRepackSkipTests(unittest.TestCase):
         self.assertGreater(host._context_patches_calls, calls_before_drag)
 
 
+def _soft_card_room(browser) -> int:
+    """The Soft look leaves the patch card's raise room on its left."""
+    from patch_browser.touch_browser_layout import SOFT_CARD_ROOM_X
+    return SOFT_CARD_ROOM_X if browser.theme.soft else 0
+
+
 class HomeStopDefaultTests(_BrowseTrackLayoutTestCase):
     def test_default_stop_is_home_nav_and_patch_visible(self) -> None:
         browser = self._make_browser()
@@ -556,8 +562,9 @@ class HomeStopDefaultTests(_BrowseTrackLayoutTestCase):
         self.assertEqual(browser._browse_carousel.stop, "home")
         self.assertEqual(browser.left_panel_rect.x, 0)
         self.assertEqual(browser.left_panel_rect.w, LEFT_NAV_WIDTH)
-        self.assertEqual(browser.main_rect.x, LEFT_NAV_WIDTH)
-        self.assertEqual(browser.main_rect.w, BROWSE_PATCH_W)
+        room = _soft_card_room(browser)
+        self.assertEqual(browser.main_rect.x, LEFT_NAV_WIDTH + room)
+        self.assertEqual(browser.main_rect.w, BROWSE_PATCH_W - room)
 
     def test_filter_pane_offscreen_left_at_home(self) -> None:
         browser = self._make_browser()
@@ -574,7 +581,7 @@ class FilterStopTests(_BrowseTrackLayoutTestCase):
         self.assertEqual(browser.browse_filter_rect.x, 0)
         self.assertEqual(browser.browse_filter_rect.w, BROWSE_FILTER_W)
         self.assertEqual(browser.left_panel_rect.x, BROWSE_FILTER_W)
-        self.assertEqual(browser.main_rect.x, BROWSE_FILTER_W + LEFT_NAV_WIDTH)
+        self.assertEqual(browser.main_rect.x, BROWSE_FILTER_W + LEFT_NAV_WIDTH + _soft_card_room(browser))
 
 
 class CarouselDisabledFallbackTests(_BrowseTrackLayoutTestCase):
