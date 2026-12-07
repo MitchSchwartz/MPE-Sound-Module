@@ -77,6 +77,12 @@ from patch_browser.ui_text import text_block_height, wrap_text_lines, wrapped_ro
 LOOPER_TAB_MIN_W = 76
 #: Soft: the gap from the header's items to the cards is the gap between cards.
 SOFT_HEADER_GAP = RACK_GAP
+#: Room the Soft patch card's raise (`soft_skin.CARD_RAISE`, wider than it is
+#: offset) needs on its left and top, so its light falls on empty page instead
+#: of the nav's scrollbar and the patch title. Measured by
+#: tests/test_soft_card_room.py.
+SOFT_CARD_ROOM_X = RACK_GAP + 4
+SOFT_CARD_ROOM_Y = RACK_GAP + 4
 #: The routing chip's width on the Patch screen (plug, controller names, caret).
 PATCH_CHIP_W = 150
 
@@ -325,6 +331,10 @@ class TouchBrowserLayoutMixin:
                 main_x = margin + left_w + gap + rail_w
                 main_w = self.width - margin * 2 - left_w - gap - rail_w
                 self.main_rect = Rect(main_x, content_top, main_w, content_bottom - content_top)
+        if self.theme.soft and self.main_rect.w > 0:
+            # The card's raise spills left of its edge: leave it room (see SOFT_CARD_ROOM_X).
+            self.main_rect = Rect(self.main_rect.x + SOFT_CARD_ROOM_X, self.main_rect.y,
+                                  self.main_rect.w - SOFT_CARD_ROOM_X, self.main_rect.h)
         self._layout_detail_panel()
 
         self._layout_nav_buttons()
@@ -346,6 +356,8 @@ class TouchBrowserLayoutMixin:
         # The control section's card: under the title on the Patch screen; the
         # whole pane in the open Rack card (its header has the name).
         header_h = self._detail_header_height() + (0 if self._detail_title_hidden() else 4)
+        if self.theme.soft and not self._detail_title_hidden():
+            header_h += SOFT_CARD_ROOM_Y
         self.control_card_rect = Rect(
             self.main_rect.x, self.main_rect.y + header_h, self.main_rect.w, self.main_rect.h - header_h
         )
