@@ -496,6 +496,26 @@ class MissingOnly(Fixture):
                                 breath_cc2_for=lambda k, p: None, log=lambda *_: None)
         self.assertEqual(sorted(calls), [(0, 1), (0, 3)], "no longer a breath preset: measured again")
 
+    def test_a_different_sample_rate_or_engine_version_measures_the_font_again(self):
+        """`_fonts` records one rate and one version per font, so rows taken
+        under another are not mixed in: the whole font is measured again."""
+        self.run_tool()
+        code, out, err = self.run_tool("--dry-run")
+        self.assertIn("1 to measure", out)
+        d = self.rows()
+        d["_fonts"]["system/Fix.sf2"]["fluidsynth_version"] = "0.0.1"
+        self.out.write_text(json.dumps(d))
+        _, out, _ = self.run_tool("--dry-run")
+        self.assertIn(f"{len(VOICES)} to measure", out)
+        self.run_tool()
+        self.assertNotEqual(self.rows()["_fonts"]["system/Fix.sf2"]["fluidsynth_version"], "0.0.1")
+        args = ["--root-label", f"system={self.sys_dir}", "--out", str(self.out), "--sample-rate", "44100",
+                "--dry-run"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.tool.main(args)
+        self.assertIn(f"{len(VOICES)} to measure", out.getvalue())
+
     def test_only_limits_the_fonts(self):
         other = self.sys_dir / "Other.sf2"
         make_audio_sf2(other, VOICES[:1])
