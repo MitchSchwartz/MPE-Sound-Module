@@ -178,47 +178,67 @@ class AccentChangeRedraws(unittest.TestCase):
 
 
 class OneLight(unittest.TestCase):
-    """One light for every shape (Mitch's 35 degrees from straight up toward
-    the left), whatever its aspect ratio: the side mask's maths in pixels."""
+    """One light for every shape (Mitch 2026-12-06: from the top left at 45
+    degrees, so the lit and shadowed sides split cleanly on the corners),
+    whatever its aspect ratio or corner radius: the side mask's maths in
+    shape pixels."""
 
-    SHAPES = ((60, 60), (290, 420), (240, 80), (80, 240), (46, 30))
+    #: (w, h, corner radius): square, card, wide and tall buttons, a pill, a
+    #: circle, a cap.
+    SHAPES = ((60, 60, 14), (290, 420, 14), (240, 80, 14), (80, 240, 14), (90, 30, 15), (40, 40, 20), (40, 24, 11))
 
     def test_the_light_and_its_sides_are_pinned(self):
-        self.assertEqual(soft_skin.LIGHT_FROM_DEG, 35.0)
+        self.assertEqual(soft_skin.LIGHT_FROM_DEG, 45.0)
         self.assertEqual((soft_skin.LIGHT_SIDE, soft_skin.SHADOW_SIDE), ("tl", "br"))
         lx, ly = soft_skin._light_dir()
-        self.assertAlmostEqual(math.degrees(math.atan2(lx, ly)), 35.0)  # away from the light: down and right
+        self.assertAlmostEqual(math.degrees(math.atan2(lx, ly)), 45.0)  # away from the light: down and right
 
-    def test_every_shape_is_lit_on_its_top_and_left_edges_and_shadowed_on_the_others(self):
-        for w, h in self.SHAPES:
-            r = min(w, h) / 2  # each edge's straight run, end to end (the corners are the hand-over)
-            xs = [w / 2] if w <= h else [r, w / 2, w - r]
-            ys = [h / 2] if h <= w else [r, h / 2, h - r]
-            with self.subTest(shape=(w, h)):
-                for x in xs:  # along the top and bottom edges, 3 px outside
-                    self.assertGreater(soft_skin.side_alpha(x, -3, w, h, "tl"), 0.95)
-                    self.assertLess(soft_skin.side_alpha(x, h + 3, w, h, "tl"), 0.05)
-                for y in ys:  # along the left and right edges
-                    self.assertGreater(soft_skin.side_alpha(-3, y, w, h, "tl"), 0.95)
-                    self.assertLess(soft_skin.side_alpha(w + 3, y, w, h, "tl"), 0.05)
-                    a = soft_skin.side_alpha(-3, y, w, h, "tl")
-                    self.assertAlmostEqual(a + soft_skin.side_alpha(-3, y, w, h, "br"), 1.0)
+    def test_a_straight_edge_is_wholly_lit_or_wholly_shadowed(self):
+        """Mitch: the light ending in the middle of a straight line makes no
+        sense. Along every straight run, from corner to corner and out through
+        the blur, the side mask does not change."""
+        for w, h, r in self.SHAPES:
+            with self.subTest(shape=(w, h, r)):
+                for out in (1, 6, 20):  # how far outside the edge
+                    xs = [r + (w - 2 * r) * i / 10 for i in range(11)]
+                    ys = [r + (h - 2 * r) * i / 10 for i in range(11)]
+                    for edge, pts, want in (
+                        ("top", [(x, -out) for x in xs], 1.0),
+                        ("left", [(-out, y) for y in ys], 1.0),
+                        ("bottom", [(x, h + out) for x in xs], 0.0),
+                        ("right", [(w + out, y) for y in ys], 0.0),
+                    ):
+                        for x, y in pts:
+                            self.assertAlmostEqual(soft_skin.side_alpha(x, y, w, h, "tl", r), want, places=6,
+                                                   msg=f"{edge} edge at {(x, y)}")
+                            self.assertAlmostEqual(soft_skin.side_alpha(x, y, w, h, "br", r), 1.0 - want, places=6)
 
-    def test_the_hand_over_faces_across_the_light_on_every_shape(self):
-        """At the top-right and bottom-left corners the outline turns across the
-        light; the hand-over (alpha 0.5) sits where the outline's normal is
-        perpendicular to the light, at the same angle on every shape."""
-        lx, ly = soft_skin._light_dir()
-        for w, h in self.SHAPES:
-            r, half = min(w, h) / 2, abs(w - h) / 2
-            for corner in (1, -1):  # top right, bottom left
-                spine = (w / 2 + corner * half, h / 2) if w > h else (w / 2, h / 2 - corner * half)
-                for turn, want in ((0, 0.5), (-20, 1.0), (20, 0.0)):
-                    a = math.atan2(-lx, ly) + math.radians(turn) * corner  # normal across the light
-                    nx, ny = math.cos(a) * corner, math.sin(a) * corner
-                    x, y = spine[0] + nx * (r + 4), spine[1] + ny * (r + 4)
-                    with self.subTest(shape=(w, h), corner=corner, turn=turn):
-                        self.assertAlmostEqual(soft_skin.side_alpha(x, y, w, h, "tl"), want, delta=0.02)
+    def test_the_hand_over_sits_on_the_corner_diagonal(self):
+        """The hand-over (alpha 0.5) is on the 45 degree diagonal out of the
+        top-right and bottom-left corners. It is soft (part-way values a little
+        either side) but ends inside the corner: where the corner arc meets a
+        straight edge the mask is already fully lit or shadowed."""
+        for w, h, r in self.SHAPES:
+            for cx, cy, sx, sy in ((w - r, r, 1, -1), (r, h - r, -1, 1)):  # the arc's centre, its outward diagonal
+                for dist in (r + 2, r + 10):
+                    def at(turn_deg):
+                        a = math.atan2(sy, sx) + math.radians(turn_deg)
+                        return soft_skin.side_alpha(cx + math.cos(a) * dist, cy + math.sin(a) * dist, w, h, "tl", r)
+                    with self.subTest(shape=(w, h, r), corner=(sx, sy), dist=dist):
+                        self.assertAlmostEqual(at(0), 0.5, places=6)
+                        self.assertTrue(0.05 < at(10) < 0.95 and 0.05 < at(-10) < 0.95)  # soft, not a hard line
+                        ends = sorted((at(45), at(-45)))
+                        self.assertEqual(ends, [0.0, 1.0])  # at the arc's ends: one side each, fully
+
+    def test_a_circle_turns_smoothly_all_the_way_round(self):
+        w = h = 40
+        prev = None
+        for deg in range(0, 360, 5):
+            a = math.radians(deg)
+            v = soft_skin.side_alpha(20 + 25 * math.cos(a), 20 + 25 * math.sin(a), w, h, "tl", 20)
+            if prev is not None:
+                self.assertLess(abs(v - prev), 0.2)
+            prev = v
 
 
 class FaderFill(unittest.TestCase):

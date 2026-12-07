@@ -174,14 +174,16 @@ def _blur(surface: Any, radius: int) -> Any:
 LIGHT_SIDE = "tl"
 SHADOW_SIDE = "br"
 #: Where the light comes from, in degrees from straight up toward the left
-#: (45 = the top-left corner). Mitch 2026-12-06: 10 degrees nearer the top.
-LIGHT_FROM_DEG = 35.0
-#: How sharply the lit side hands over to the shadowed side (higher = a
-#: narrower hand-over round the corners).
-SIDE_SHARPNESS = 2.4
-#: The side mask is shaded on a grid this many cells along the shape's longer
-#: side (the shorter side in proportion) and smoothed up.
-SIDE_GRID = 32
+#: (45 = the top-left corner). Mitch 2026-12-06: 45, so the lit and shadowed
+#: sides split cleanly on the top-right and bottom-left corners' diagonals.
+LIGHT_FROM_DEG = 45.0
+#: How sharply the lit side hands over to the shadowed side round a corner
+#: (higher = a harder line). A straight edge faces 45 degrees off the
+#: hand-over, so any value from 1/sqrt(2) up keeps the blend inside the
+#: corner. At 0.75 it spans about 42 degrees either side of the corner's
+#: diagonal: nearly the whole arc, so as soft as it can be without reaching
+#: a straight edge.
+SIDE_SHARPNESS = 0.75
 
 
 def _light_dir() -> tuple[float, float]:
@@ -191,26 +193,28 @@ def _light_dir() -> tuple[float, float]:
     return math.sin(a), math.cos(a)
 
 
-def side_alpha(x: float, y: float, w: float, h: float, side: str) -> float:
-    """How much of `side` ("tl", the lit side, or "br") shows at pixel (x, y)
-    of a w x h layer centred on its shape.
+def side_alpha(x: float, y: float, w: float, h: float, side: str, radius: float | None = None) -> float:
+    """How much of `side` ("tl", the lit side, or "br") shows at pixel (x, y),
+    in the coordinates of a w x h rounded rectangle with corner `radius`
+    (default: fully round ends, min(w, h) / 2).
 
-    Each point takes the outward normal of the shape's outline nearest it: the
-    direction from the shape's spine (the segment a rounded rectangle is
-    swept along: horizontal for a wide shape, vertical for a tall one, a point
-    for a square). The lit side is where that normal faces the light. So on
-    every shape, tall or wide, the whole top and left edges are lit, the
-    bottom and right ones shadowed, and the hand-over sits on the two corners
-    where the outline turns across the light (LIGHT_FROM_DEG). Measured in
-    real pixels: the shape's aspect ratio does not move the light."""
-    cx, cy = w / 2, h / 2
-    half = abs(w - h) / 2
-    sx = min(max(x, cx - half), cx + half) if w > h else cx
-    sy = min(max(y, cy - half), cy + half) if h > w else cy
-    nx, ny = x - sx, y - sy
+    Each point takes the outward normal of the outline nearest it: the
+    direction from the nearest point of the inner rectangle (the shape inset
+    by its radius). A straight edge has one normal along its whole length, so
+    it is wholly lit or wholly shadowed; only the corner arcs turn, and the
+    hand-over sits inside the two corners that turn across the light (on the
+    diagonal at LIGHT_FROM_DEG = 45). A circle's normal is radial. Inside the
+    inner rectangle (under the shape's fill) the nearest edge's normal holds."""
+    r = min(w, h) / 2 if radius is None else max(0.0, min(radius, w / 2, h / 2))
+    x0, x1, y0, y1 = r, w - r, r, h - r
+    nx = x - min(max(x, x0), x1)
+    ny = y - min(max(y, y0), y1)
+    if nx == 0 and ny == 0:  # inside the inner rectangle: the nearest edge
+        gaps = ((x - x0, -1.0, 0.0), (x1 - x, 1.0, 0.0), (y - y0, 0.0, -1.0), (y1 - y, 0.0, 1.0))
+        _, nx, ny = min(gaps)
+        if w == h and r >= w / 2:  # a circle's centre
+            return 0.5
     length = math.hypot(nx, ny)
-    if length < 1e-6:
-        return 0.5
     lx, ly = _light_dir()
     facing = (nx * lx + ny * ly) / length  # +1 facing away from the light
     sign = -1.0 if side == "tl" else 1.0
@@ -218,29 +222,114 @@ def side_alpha(x: float, y: float, w: float, h: float, side: str) -> float:
     return t * t * (3 - 2 * t)  # smoothstep
 
 
-def _side_mask(w: int, h: int, side: str) -> Any:
-    """White with `side_alpha` as its alpha. Shaded on a small grid in the
-    shape's proportions and smoothed up (build time only)."""
-    transform = getattr(pygame, "transform", None)
-    long_side = max(1, w, h)
-    gw = max(2, round(SIDE_GRID * w / long_side))
-    gh = max(2, round(SIDE_GRID * h / long_side))
-    grid = pygame.Surface((gw, gh), getattr(pygame, "SRCALPHA", 0))
-    if not hasattr(grid, "set_at") or transform is None:
+def _mask_boxes(lw: int, lh: int, w: int, h: int, radius: int, origin: tuple[int, int]) -> list[tuple[int, int, int, int, str]]:
+    """The side mask's nine boxes over an lw x lh layer whose shape (w x h,
+    corner `radius`) sits at `origin`: (x0, x1, y0, y1, kind). Kind "band" is
+    a straight edge's run (one normal), "inner" the inner rectangle (under the
+    fill), "corner" a corner box (the arc turns)."""
+    r = max(0, min(radius, w // 2, h // 2))
+    ox, oy = origin
+    xs = (0, max(0, min(lw, ox + r)), max(0, min(lw, ox + w - r)), lw)
+    ys = (0, max(0, min(lh, oy + r)), max(0, min(lh, oy + h - r)), lh)
+    boxes = []
+    for j in range(3):
+        for i in range(3):
+            if xs[i + 1] > xs[i] and ys[j + 1] > ys[j]:
+                kind = "inner" if i == j == 1 else "band" if 1 in (i, j) else "corner"
+                boxes.append((xs[i], xs[i + 1], ys[j], ys[j + 1], kind))
+    return boxes
+
+
+def _corner_turns(x0: int, x1: int, y0: int, y1: int, w: int, h: int, radius: int,
+                  origin: tuple[int, int]) -> bool:
+    """Whether the side mask changes inside a corner box: only the corners
+    that turn across the light hand over (top right and bottom left at 45);
+    in the other two every normal faces one way and the box is one value."""
+    r = max(0, min(radius, w // 2, h // 2))
+    ox, oy = origin
+    left, top = x0 < ox + r, y0 < oy + r
+    cx, sx = (r, -1.0) if left else (w - r, 1.0)  # the arc's centre, and outward
+    cy, sy = (r, -1.0) if top else (h - r, 1.0)
+    seen = set()
+    for k in range(17):  # normals across the quadrant, axis to axis
+        t = math.radians(90 * k / 16)
+        seen.add(round(side_alpha(cx + sx * math.cos(t), cy + sy * math.sin(t), w, h, LIGHT_SIDE, r), 6))
+    return len(seen) > 1
+
+
+def _side_mask(lw: int, lh: int, w: int, h: int, radius: int, origin: tuple[int, int], side: str) -> Any:
+    """White with `side_alpha` as its alpha, over an lw x lh layer whose
+    shape (w x h, corner `radius`) sits at `origin`. Full resolution, and
+    cheap: every straight-edge band, the inner rectangle (under the fill) and
+    each corner that faces one way is one fill; only the two corners that turn
+    across the light are shaded pixel by pixel, once for both sides (the
+    shadowed side's mask is the lit side's inverted). Build time only."""
+    lit = _lit_mask(lw, lh, w, h, radius, origin)
+    if lit is None or side == LIGHT_SIDE:
+        return lit
+    flags = [getattr(pygame, n, None) for n in ("BLEND_RGBA_SUB", "BLEND_RGBA_MAX")]
+    if None in flags:
         return None
-    for gy in range(gh):
-        for gx in range(gw):
-            a = side_alpha((gx + 0.5) * w / gw, (gy + 0.5) * h / gh, w, h, side)
-            grid.set_at((gx, gy), (255, 255, 255, round(255 * a)))
-    return transform.smoothscale(grid, (w, h))
+    mask = pygame.Surface((max(1, lw), max(1, lh)), getattr(pygame, "SRCALPHA", 0))
+    mask.fill((255, 255, 255, 255))
+    mask.blit(lit, (0, 0), special_flags=flags[0])  # alpha 255 - lit (and the white with it)
+    mask.fill((255, 255, 255, 0), special_flags=flags[1])  # the white back, alpha kept
+    return mask
 
 
-def _keep_side(layer: Any, side: str | None) -> Any:
-    """Multiply `layer`'s alpha by the side mask, so it shows on one side only."""
+@lru_cache(maxsize=2)  # a shadow's two layers share one shape
+def _lit_mask(lw: int, lh: int, w: int, h: int, radius: int, origin: tuple[int, int]) -> Any:
+    mask = pygame.Surface((max(1, lw), max(1, lh)), getattr(pygame, "SRCALPHA", 0))
+    if not hasattr(mask, "set_at"):
+        return None
+    r = max(0, min(radius, w // 2, h // 2))
+    ox, oy = origin
+    for x0, x1, y0, y1, kind in _mask_boxes(lw, lh, w, h, r, origin):
+        if kind == "corner" and _corner_turns(x0, x1, y0, y1, w, h, r, origin):
+            for py in range(y0, y1):
+                for px in range(x0, x1):
+                    a = side_alpha(px + 0.5 - ox, py + 0.5 - oy, w, h, LIGHT_SIDE, r)
+                    mask.set_at((px, py), (255, 255, 255, round(255 * a)))
+            continue
+        a = side_alpha((x0 + x1) / 2 - ox, (y0 + y1) / 2 - oy, w, h, LIGHT_SIDE, r)
+        mask.fill((255, 255, 255, round(255 * a)), pygame.Rect(x0, y0, x1 - x0, y1 - y0))
+    return mask
+
+
+def _over_in_turning_corners(full: Any, top: Any, under: Any, w: int, h: int, radius: int,
+                             origin: tuple[int, int]) -> None:
+    """Redo `top` over `under` exactly in the corners where the two sides
+    overlap. A blit between two alpha surfaces weights the lower colour by
+    (1 - top alpha) whatever its own alpha, so where the shadow is nearly
+    clear under the light, the light still turned dark: a hard step where the
+    hand-over began. Elsewhere one layer is fully clear and the blit is exact."""
+    if not (hasattr(full, "set_at") and hasattr(top, "get_at")):
+        return
+    lw, lh = full.get_size()
+    for x0, x1, y0, y1, kind in _mask_boxes(lw, lh, w, h, radius, origin):
+        if kind != "corner" or not _corner_turns(x0, x1, y0, y1, w, h, radius, origin):
+            continue
+        for py in range(y0, y1):
+            for px in range(x0, x1):
+                tr, tg, tb, ta = top.get_at((px, py))
+                ur, ug, ub, ua = under.get_at((px, py))
+                ua = ua * (255 - ta) / 255
+                out = ta + ua
+                if out <= 0:
+                    full.set_at((px, py), (ur, ug, ub, 0))
+                    continue
+                full.set_at((px, py), (round((tr * ta + ur * ua) / out), round((tg * ta + ug * ua) / out),
+                                       round((tb * ta + ub * ua) / out), round(out)))
+
+
+def _keep_side(layer: Any, side: str | None, w: int, h: int, radius: int, origin: tuple[int, int]) -> Any:
+    """Multiply `layer`'s alpha by the side mask, so it shows on one side only.
+    The mask follows the shape as drawn (w x h at `origin`), not the shifted
+    shadow, so the hand-over lands on the shape's own corners."""
     flag = getattr(pygame, "BLEND_RGBA_MULT", None)
     if side is None or flag is None or not hasattr(layer, "get_size"):
         return layer
-    mask = _side_mask(*layer.get_size(), side)
+    mask = _side_mask(*layer.get_size(), w, h, radius, origin, side)
     if mask is not None:
         layer.blit(mask, (0, 0), special_flags=flag)
     return layer
@@ -251,7 +340,7 @@ def _shadow_layer(w: int, h: int, radius: int, colour: RGB, offset: tuple[int, i
     layer = _new_alpha(w + margin * 2, h + margin * 2, colour)
     rect = pygame.Rect(margin + offset[0], margin + offset[1], w, h)
     pygame.draw.rect(layer, (*colour, alpha), rect, border_radius=radius)
-    return _keep_side(_blur(layer, blur), side)
+    return _keep_side(_blur(layer, blur), side, w, h, radius, (margin, margin))
 
 
 @dataclass(frozen=True)
@@ -288,8 +377,8 @@ class Raise:
 #    with a light sheen.
 # Each is lit from the top left (LIGHT_SIDE): the light layer shows only on
 # the top-left edges, the dark only on the bottom-right.
-CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-2, -3), 14, (3, 5), 18, 210, 220, 0)
-BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -2), 12, (2, 3), 16, 120, 125, 4)
+CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-2, -3), 18, (3, 5), 18, 170, 220, 0)
+BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -2), 16, (2, 3), 16, 100, 125, 4)
 CAP_RAISE = Raise((0x3C, 0x3D, 0x43), INSTRUMENT.cap_dark, (-1, -1), 3, (1, 3), 5, 230, 255, 12)
 
 
@@ -347,10 +436,13 @@ def _shadow_full(w: int, h: int, radius: int, style: Raise) -> Any:
     round, with no fill: the slow part (two blurs), shared by every fill."""
     m = style.margin
     full = _new_alpha(w + m * 2, h + m * 2, style.dark)
-    full.blit(_shadow_layer(w, h, radius, style.dark, style.dark_offset, style.dark_blur, m, style.dark_alpha,
-                            SHADOW_SIDE), (0, 0))
-    full.blit(_shadow_layer(w, h, radius, style.light, style.light_offset, style.light_blur, m, style.light_alpha,
-                            LIGHT_SIDE), (0, 0))
+    dark = _shadow_layer(w, h, radius, style.dark, style.dark_offset, style.dark_blur, m, style.dark_alpha,
+                         SHADOW_SIDE)
+    light = _shadow_layer(w, h, radius, style.light, style.light_offset, style.light_blur, m, style.light_alpha,
+                          LIGHT_SIDE)
+    full.blit(dark, (0, 0))
+    full.blit(light, (0, 0))
+    _over_in_turning_corners(full, light, dark, w, h, radius, (m, m))
     return full
 
 
