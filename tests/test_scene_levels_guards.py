@@ -48,7 +48,7 @@ class WildNumbers(unittest.TestCase):
             path.write_text(json.dumps({"version": 1, "pins": {
                 "sampler": {"level_db": 1e5, "patch": "/f/Big.sf2@0:32", "limit_db": 1e9}}}))
             pin = LevelPins(path).get("sampler")
-        self.assertEqual((pin.db, pin.limit_db), (rack_levels.PIN_MAX_DB, rack_levels.PIN_MAX_DB))
+        self.assertEqual((pin.db, pin.limit_db), (rack_levels.PIN_MAX_DB, rack_levels.LEVEL_MAX_DB))
 
     def test_cc7_takes_any_level_without_raising(self):
         self.assertEqual(sc.cc7_for_level_db(1e5), 127)
@@ -345,3 +345,43 @@ class SceneReachesTheStage(_RealStage, _DotCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PinSurvivesAMissingCeiling(_Stage):
+    """A ceiling gone for a while (normalization off, a stale entry) holds the
+    pin down only while it is gone: the pin itself is not rewritten."""
+
+    def test_normalization_off_then_on_brings_the_pin_back(self):
+        load(self.loader, "Lead")  # +4, ceiling +9
+        self.pin(8.0)
+        self.assertEqual(self.sent(), gain(8.0))
+        self.store.set_globally_enabled(False)
+        self.loader.refresh_patch_volume("Lead")
+        self.store.set_globally_enabled(True)
+        self.loader.refresh_patch_volume("Lead")
+        self.assertEqual(self.sent(), gain(8.0))
+
+
+class SamplerPinSurvivesAPendingFingerprint(SamplerNoBoost):
+    def test_the_pin_plays_as_set_once_calibration_is_known(self):
+        b = self.on()
+        p = b.provider
+        cal = [(4.0, 9.0, 0.2)]
+        with mock.patch.object(p, "_calibration_of", side_effect=lambda _p: cal[0]):
+            p.pin_level(8.0)
+            good = self.cc7()
+            cal[0] = (0.0, None, 0.2)  # the font's fingerprint not known yet
+            p._publish_voice()
+            cal[0] = (4.0, 9.0, 0.2)
+            p._publish_voice()
+            self.assertEqual(self.cc7(), good)
+
+
+class FileLimitHeldToNormsTop(unittest.TestCase):
+    def test_a_hand_edited_limit_is_no_higher_than_norms_own_top(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "levels.json"
+            path.write_text(json.dumps({"version": 1, "pins": {"surge": {
+                "level_db": 60, "patch": "/p/Raw.fxp", "limit_db": 60}}}))
+            pin = rack_levels.LevelPins(path).get("surge")
+        self.assertEqual(pin.limit_db, rack_levels.LEVEL_MAX_DB)

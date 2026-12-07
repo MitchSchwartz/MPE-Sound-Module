@@ -168,11 +168,14 @@ class LevelPins:
 
     def fix_limit(self, engine: str, pin: LevelPin, limit_db: float) -> LevelPin:
         """The pin plays without a ceiling for the first time: fix its limit at
-        `limit_db` and hold it under that. Not written here (this can be the
-        first frame of a drag): the next save takes it, or `flush`."""
+        `limit_db`. The pin's own level is kept: `capped` holds it under the
+        limit at play time, so a ceiling that comes back (a font still being
+        fingerprinted, normalization switched back on) plays the pin as set.
+        Not written here (this can be the first frame of a drag): the next save
+        takes it, or `flush`."""
         limit = finite_db(limit_db)
         limit = 0.0 if limit is None else limit
-        fixed = replace(pin, db=min(pin.db, limit), limit_db=limit)
+        fixed = replace(pin, limit_db=limit)
         if self.put(engine, fixed, persist=False):
             self._unsaved = True
         return fixed
@@ -222,5 +225,10 @@ def _read(path: Path) -> dict[str, LevelPin]:
                 continue
             db, patch = finite_db(item.get("level_db")), item.get("patch")
             if db is not None and isinstance(patch, str) and patch:
-                out[engine] = LevelPin(db, patch, finite_db(item.get("limit_db")))
+                limit = finite_db(item.get("limit_db"))
+                # A limit is Norm's level when it was fixed, so it is never above
+                # Norm's own top; a hand-edited file gets no more than that.
+                if limit is not None:
+                    limit = min(limit, LEVEL_MAX_DB)
+                out[engine] = LevelPin(db, patch, limit)
     return out
