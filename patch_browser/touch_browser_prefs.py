@@ -138,7 +138,7 @@ class TouchBrowserPrefsMixin:
         drawn for the old one. Both caches rebuild on the next frame."""
         from patch_browser import soft_skin
 
-        soft_skin.CACHE.clear()
+        soft_skin.clear_caches()
         for name in ("font_lg", "font_md", "font_sm", "font_xs"):
             clear = getattr(getattr(self, name, None), "clear", None)
             if callable(clear):

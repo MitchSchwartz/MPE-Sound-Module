@@ -77,7 +77,9 @@ class TouchBrowserSmokeTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-        return TouchPatchBrowser()
+        browser = TouchPatchBrowser()
+        self.addCleanup(browser.stop_monitors)
+        return browser
 
     def test_handle_event_quit_stops_run_loop(self) -> None:
         browser = self._make_browser()

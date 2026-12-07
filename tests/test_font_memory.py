@@ -375,6 +375,22 @@ class OneFontTwoSpellings(Fixtures):
         # 100 free + 900 held - 400 reserve = 600: the new font does not fit.
         self.assertEqual(self.guard(100, loaded=[held, linked]).hold_reason(new, None), fm.TOO_LARGE)
 
+    def test_a_list_rebuild_resolves_each_spelling_once(self):
+        """`font_key` is a realpath (several lstats, slower on the Pi's card):
+        hold_reason runs for every patch row, so it resolves each spelling once
+        per guard refresh, not twice per row."""
+        font, other = self.font("a.sf2", 100), self.font("b.sf2", 100)
+        now = [0.0]
+        guard = fm.MemoryGuard(available=lambda: 2000 * MB, loaded_fonts=lambda: (), clock=lambda: now[0])
+        with mock.patch.object(fm, "font_key", wraps=fm.font_key) as key:
+            for _ in range(200):
+                guard.hold_reason(font, other)
+            self.assertLessEqual(key.call_count, 2)
+            now[0] += fm.MEMINFO_MAX_AGE_S  # a refresh re-resolves (a link may have moved)
+            guard.hold_reason(font, other)
+            self.assertLessEqual(key.call_count, 4)
+            self.assertGreater(key.call_count, 2)
+
     def test_fit_and_margin_count_one_file_once_whatever_its_spelling(self):
         font = self.font("a.sf2", 600)
         linked = self.link(font, "linked.sf2")

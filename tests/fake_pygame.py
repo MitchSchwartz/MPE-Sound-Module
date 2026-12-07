@@ -66,7 +66,18 @@ def install_fake_pygame(*, minimal: bool = False) -> None:
                 self.x, self.y, self.w, self.h = args[0]
             else:
                 self.x = self.y = self.w = self.h = 0
-            self.centery = self.y + self.h // 2
+
+        @property
+        def centerx(self) -> int:
+            return self.x + self.w // 2
+
+        @property
+        def centery(self) -> int:
+            return self.y + self.h // 2
+
+        @property
+        def center(self) -> tuple[int, int]:
+            return (self.centerx, self.centery)
 
         @property
         def right(self) -> int:
