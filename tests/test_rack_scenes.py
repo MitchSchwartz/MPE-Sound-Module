@@ -51,7 +51,8 @@ class Store(_FileCase):
         self.assertEqual(raw["version"], 1)
         first = raw["scenes"][0]
         self.assertEqual(first["sampler"], {"on": True, "a": {"font": JAZZ.font, "bank": 128, "program": 25,
-                                                               "name": "Jazz Kit"}, "b": None})
+                                                               "name": "Jazz Kit", "level_db": None},
+                                              "b": None})
         self.assertEqual(first["routes"]["Seaboard RISE 2"], ["surge"], "always stored as lists")
         self.assertEqual(raw["scenes"][1]["sampler"], {"on": False}, "the Sampler off keeps no slots")
 

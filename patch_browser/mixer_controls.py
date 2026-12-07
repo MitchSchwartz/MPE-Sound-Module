@@ -1,4 +1,7 @@
-"""Reusable mixer fader bindings — one control per column (Vol / Tail / Touch / Norm / Patch mod / Effect).
+"""Reusable mixer fader bindings — one control per column (Level / Tail / Touch / Norm / Patch mod / Effect).
+
+Vol is the global master: the top bar's chip owns it on every screen, never a
+slot's panel (`mixer_control_by_id` still answers for it).
 
 Fader semantics: docs/TOUCH_PATCH_BROWSER.md §Mixer faders (Tail ≠ Touch ≠ Norm).
 """
@@ -30,6 +33,7 @@ from patch_browser.patch_pressure import (
 )
 from patch_browser.patch_sidecar_key import sidecar_kwargs_from_patch
 from patch_browser.patch_identity import is_surge_patch
+from patch_browser.rack_levels import LEVEL_MAX_DB, LEVEL_MIN_DB
 from patch_browser.touch_ui_constants import DEFAULT_VOLUME, VOLUME_MAX, VOLUME_MIN
 
 
@@ -153,6 +157,92 @@ class VolumeControl:
 
     def persist(self, browser) -> None:
         pass
+
+
+class LevelControl:
+    """A slot's own output level, on top of its patch's Norm (`rack_levels`).
+
+    Untouched it follows Norm and reads +0.0. Moving it pins it: the slot's
+    total gain is stored, so changing Norm or recalibrating afterwards does not
+    move it (the number shown, relative to the current Norm, can change while
+    the sound does not). Double-tap unpins. Travel is Norm's, +/-30 around it,
+    and the handle stops where the slot's boost stops (its peak ceiling, or
+    where the Sampler's CC 7 runs out): the provider says how far that is.
+
+    Engine-agnostic: everything goes through the slot's provider (a Rack card's
+    `SlotView`, or the active tab's on the Patch screen).
+    """
+
+    spec = MixerControlSpec("level", "Level", LEVEL_MIN_DB, LEVEL_MAX_DB)
+
+    def visible(self, browser) -> bool:
+        """Where Vol was: shown with a patch on the panel, greyed while the slot
+        plays nothing (`enabled`)."""
+        return bool(browser.detail_patch) or self.enabled(browser)
+
+    def enabled(self, browser) -> bool:
+        return browser.provider.level_base_db() is not None
+
+    def pinned(self, browser) -> bool:
+        return browser.provider.level_pin() is not None
+
+    def _top(self, browser) -> float:
+        return max(0.0, min(self.spec.max_value, float(browser.provider.level_headroom_db())))
+
+    def to_ratio(self, browser, value: float) -> float:
+        return split_ratio(value, self.spec.min_value, self.spec.max_value)
+
+    def from_ratio(self, browser, ratio: float) -> float:
+        return min(split_value(ratio, self.spec.min_value, self.spec.max_value), self._top(browser))
+
+    def limit_ratio(self, browser) -> float | None:
+        top = self._top(browser)
+        if top >= self.spec.max_value - 1e-9:
+            return None
+        return split_ratio(top, self.spec.min_value, self.spec.max_value)
+
+    def _relative(self, browser) -> float:
+        """The pin above (or below) the current Norm, in dB; 0 when unpinned."""
+        provider = browser.provider
+        pin, base = provider.level_pin(), provider.level_base_db()
+        if pin is None or base is None:
+            return 0.0
+        return float(pin) - float(base)
+
+    def read(self, browser) -> float:
+        return max(self.spec.min_value, min(self.spec.max_value, self._relative(browser)))
+
+    def default(self, browser) -> float:
+        return 0.0
+
+    def write(self, browser, value: float, *, persist: bool) -> None:
+        provider = browser.provider
+        base = provider.level_base_db()
+        if base is None:
+            return
+        rel = max(self.spec.min_value, min(self._top(browser), float(value)))
+        provider.pin_level(float(base) + rel, persist=persist)
+
+    def reset(self, browser) -> None:
+        provider = browser.provider
+        if provider.level_base_db() is None:
+            return
+        provider.pin_level(None)
+        browser._toast("Level follows Norm", 1.5)
+
+    def format(self, value: float) -> str:
+        return f"{value:+.1f}"
+
+    def format_for(self, browser, value: float) -> str:
+        """The pin's real distance from Norm, even past the travel (after a
+        recalibration), so the number never lies about the level."""
+        rel = self._relative(browser)
+        if self.pinned(browser) and not (self.spec.min_value <= rel <= self.spec.max_value):
+            return self.format(rel)
+        return self.format(value)
+
+    def persist(self, browser) -> None:
+        browser.provider.save_levels()
 
 
 class TailControl:
@@ -530,13 +620,17 @@ class EffectControl:
 #: Surge's right panel, in column order. The provider hands it out
 #: (`SurgeProvider.mixer_controls`); every engine's provider hands out its own.
 _MIXER_CONTROLS: list[MixerControl] = [
-    VolumeControl(),
+    LevelControl(),
     TailControl(),
     TouchControl(),
     NormControl(),
     PatchModControl(),
     EffectControl(),
 ]
+
+#: The global master Vol (the top bar's chip), on no slot's panel.
+MASTER_VOLUME = VolumeControl()
+
 
 def mixer_controls_for_browser(browser) -> list[MixerControl]:
     return browser.provider.mixer_controls()
@@ -602,4 +696,6 @@ def mixer_control_by_id(browser, channel_id: str) -> MixerControl | None:
     for control in controls:
         if control.spec.channel_id == channel_id:
             return control
+    if channel_id == MASTER_VOLUME.spec.channel_id:
+        return MASTER_VOLUME  # the top bar's chip: the master, whichever slot is up
     return None

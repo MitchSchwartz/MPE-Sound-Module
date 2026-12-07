@@ -93,6 +93,8 @@ class TouchBrowserEngineSlotsMixin:
             status_subtitle() or None,
             off_stamp,
             tuple(p.slot_stamp() for p in providers),
+            # A Level move changes no slot text, but the scene dot compares it.
+            self.level_pins.stamp() if getattr(self, "level_pins", None) is not None else (),
         )
         if key == self._engine_slot_key and not force:
             return

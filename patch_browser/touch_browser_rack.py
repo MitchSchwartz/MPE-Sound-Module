@@ -1,5 +1,5 @@
 """The Rack: the slots in use, side by side, each a card with its name, its
-live faders (Norm, Mod, FX) and a bottom row with its controllers and "Patch ›",
+live faders (Level, Mod, FX) and a bottom row with its controllers and "Patch ›",
 and an optional "+" column on the right.
 
 Geometry is in `rack_home` (pure, tested); this mixin lays the rects out for
@@ -56,7 +56,9 @@ UNLOAD_X_HALF = 7  # half the X's width: 14 px, the size of the expand icon besi
 RACK_PLUG_R = 7
 RACK_CARET_W = 8
 
-RACK_FADERS = (("norm", "Norm"), ("patch_mod", "Mod"), ("effect", "FX"))
+#: Level is the slot's own (`rack_levels`); Norm, the patch's, is in the
+#: expanded card's panel.
+RACK_FADERS = (("level", "Level"), ("patch_mod", "Mod"), ("effect", "FX"))
 
 #: The soft look's card radius, and the bottom row's chips: as tall as this
 #: inside their (taller) touch targets, padded this much round their content.
@@ -130,7 +132,7 @@ class TouchBrowserRackMixin:
         self._layout_rack_faders()
 
     def _layout_rack_expanded(self, engines: list[str], strip_h: int) -> None:
-        """One slot open: the others are strips with their Norm, the "+" column
+        """One slot open: the others are strips with their Level, the "+" column
         is hidden, and the open card holds today's fader pane, laid out by the
         Patch screen's own `_layout_detail_panel` with `main_rect` set to the card."""
         expanded = self.rack_expanded
@@ -175,9 +177,9 @@ class TouchBrowserRackMixin:
 
     def _rack_fader_defs(self, engine: str, only: tuple[str, ...] | None = None) -> list[tuple[str, str, float, float]]:
         """(id, label, min, max) of each fader this slot shows now: the controls
-        that are visible for ITS patch (a Surge patch with Norm switched off has
-        no Norm fader; FX needs MPE_FX_HOST). `only` limits it to those ids (a
-        strip shows Norm alone)."""
+        that are visible for ITS patch (a slot with nothing loaded has no Level
+        fader; FX needs MPE_FX_HOST). `only` limits it
+        to those ids (a strip shows Level alone)."""
         view = SlotView(self, engine)
         controls = {c.spec.channel_id: c for c in self.providers[engine].mixer_controls()}
         defs = []
@@ -191,14 +193,14 @@ class TouchBrowserRackMixin:
 
     def _rack_fader_areas(self) -> list[tuple[str, Rect, tuple[str, ...] | None]]:
         """Where the Rack's own faders go: each card's area (all three), each
-        strip's (Norm)."""
+        strip's (Level)."""
         areas = [(e, c.fader_rect, None) for e, c in self.rack_cards.items()]
-        areas += [(e, s.fader_rect, ("norm",)) for e, s in self.rack_strips.items()]
+        areas += [(e, s.fader_rect, ("level",)) for e, s in self.rack_strips.items()]
         return areas
 
     def _layout_rack_faders(self) -> None:
         """One MixerChannel per visible fader per card, spread across the card
-        under the name block (and a strip's Norm under its name)."""
+        under the name block (and a strip's Level under its name)."""
         channels: list[MixerChannel] = []
         sig = []
         for engine, area, only in self._rack_fader_areas():
@@ -227,7 +229,7 @@ class TouchBrowserRackMixin:
         self._rack_fader_sig = tuple(sig)
 
     def _rack_faders_changed(self) -> bool:
-        """A patch load can show or hide a fader (Norm, FX) with no relayout."""
+        """A patch load can show or hide a fader (Level, FX) with no relayout."""
         return self._rack_fader_sig != tuple(
             (e, tuple(d[0] for d in self._rack_fader_defs(e, only))) for e, _a, only in self._rack_fader_areas()
         )

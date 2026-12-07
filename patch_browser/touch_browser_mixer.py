@@ -47,7 +47,7 @@ class TouchBrowserMixerMixin:
         # Read at draw time, so a label that follows state never goes stale
         # between layouts.
         if channel_slot(channel) is not None and not self._is_pane_channel(channel):
-            return channel.label  # a Rack card's fader label is fixed: Norm, Mod, FX
+            return channel.label  # a Rack card's fader label is fixed: Level, Mod, FX
         control = self._channel_control(channel)
         return self._mixer_control_label(control, self._channel_target(channel)) if control is not None else channel.label
 
@@ -146,7 +146,7 @@ class TouchBrowserMixerMixin:
             return [self.vol_channel]  # the open Vol popover owns every touch
         if self._rack_view_up():
             # An open card holds the Patch pane's faders (engine None: the active
-            # slot's, which is the open one) as well as the strips' Norm faders.
+            # slot's, which is the open one) as well as the strips' Level faders.
             return [*self.mixer_channels, *self.rack_channels] if self.rack_expanded_card is not None else self.rack_channels
         return self.mixer_channels
 

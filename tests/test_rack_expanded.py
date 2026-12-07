@@ -23,7 +23,8 @@ GOLDEN_NORM = (614, 424, 128, 40)
 # label and switch, so it is narrower (the fake font's "Patch mod").
 GOLDEN_MOD = (452, 424, 152, 40)
 GOLDEN_FADERS = [
-    ("volume", (299, 128, 54, 288), (321, 128, 10, 244)),
+    # The slot's Level where Vol was: the same column (the fader swap only).
+    ("level", (299, 128, 54, 288), (321, 128, 10, 244)),
     ("tail", (378, 128, 54, 288), (400, 128, 10, 244)),
     ("touch", (457, 128, 54, 288), (479, 128, 10, 244)),
     ("norm", (536, 128, 54, 288), (558, 128, 10, 244)),
@@ -62,14 +63,14 @@ class Expanding(_Expanded):
                 self.assertEqual(b.rack_cards, {})
                 self.assertEqual(b.rack_plus_rect.w, 0, "the + column hides while a slot is open")
 
-    def test_the_other_slots_are_138_px_strips_with_their_name_and_norm(self):
+    def test_the_other_slots_are_138_px_strips_with_their_name_and_level(self):
         b = self.open("sampler")
         self.assertEqual(set(b.rack_strips), {"surge", "sampler_b"})
         for engine, strip in b.rack_strips.items():
             self.assertEqual(strip.rect.w, rack_home.STRIP_W)
-            norm = [c for c in b.rack_channels if c.engine == engine]
-            self.assertEqual([c.channel_id for c in norm], ["norm"], "a strip shows Norm alone")
-            self.assertTrue(inside(norm[0].column_rect, strip.rect))
+            level = [c for c in b.rack_channels if c.engine == engine]
+            self.assertEqual([c.channel_id for c in level], ["level"], "a strip shows Level alone")
+            self.assertTrue(inside(level[0].column_rect, strip.rect))
         content = b._rack_content_rect()
         card = b.rack_expanded_card
         self.assertEqual(card.rect.w, content.w - 2 * (rack_home.STRIP_W + rack_home.RACK_GAP))
@@ -81,7 +82,9 @@ class Expanding(_Expanded):
                 shown = self.patch_ids(engine)
                 b = self.open(engine)
                 self.assertEqual([c.channel_id for c in b.mixer_channels], shown)
-                self.assertIn("volume", shown, "master Vol is in the expanded slot")
+                self.assertNotIn("volume", shown, "master Vol is the top bar's chip, not a slot's")
+                self.assertEqual(shown[0], "level", "the slot's Level where Vol was")
+                self.assertIn("norm", shown, "Norm is reachable in the expanded card")
                 card = b.rack_expanded_card
                 for c in b.mixer_channels:
                     self.assertTrue(inside(c.column_rect, card.panel_rect), c.channel_id)
@@ -222,14 +225,12 @@ class PanelControlsRunAgainstTheOpenSlot(_Expanded):
         self.assertNotEqual(after["sampler_b"], before["sampler_b"])
         self.assertEqual((after["surge"], after["sampler"]), (before["surge"], before["sampler"]))
 
-    def test_dragging_a_strips_norm_writes_that_slots_norm_not_the_open_ones(self):
+    def test_dragging_a_strips_level_pins_that_slot_not_the_open_one(self):
         b = self.open("sampler")
-        before = self.norms(b)
-        norm = next(c for c in b.rack_channels if c.engine == "sampler_b")
-        self.drag("pygame", b, norm, 0.2, 0.7)
-        after = self.norms(b)
-        self.assertNotEqual(after["sampler_b"], before["sampler_b"])
-        self.assertEqual(after["sampler"], before["sampler"])
+        level = next(c for c in b.rack_channels if c.engine == "sampler_b")
+        self.drag("pygame", b, level, 0.2, 0.7)
+        self.assertIsNotNone(b.level_pins.get("sampler_b"))
+        self.assertIsNone(b.level_pins.get("sampler"))
 
     def test_the_star_toggles_the_open_slots_favourite(self):
         b = self.open("sampler")
@@ -262,25 +263,26 @@ class PanelControlsRunAgainstTheOpenSlot(_Expanded):
 
 
 class AnOpenCardsFadersStayOnItsSlotMidDrag(_Expanded):
-    def test_a_drag_on_as_norm_survives_the_active_engine_changing_to_b(self):
+    def test_a_drag_on_as_level_survives_the_active_engine_changing_to_b(self):
+        """The open card's Level is bound to its slot: when the card moves to B
+        under the finger, the drag goes on on A's strip (its Level), never B's."""
         import pygame
 
         b = self.open("sampler")
         before = self.norms(b)
-        norm = next(c for c in b.mixer_channels if c.channel_id == "norm")
-        self.assertEqual(norm.engine, "sampler", "the open card's faders are bound to its slot")
-        t = norm.track_rect
-        x = norm.column_rect.centerx
+        level = next(c for c in b.mixer_channels if c.channel_id == "level")
+        self.assertEqual(level.engine, "sampler", "the open card's faders are bound to its slot")
+        t = level.track_rect
+        x = level.column_rect.centerx
         down, mid, end = (t.bottom - int(t.h * f) for f in (0.2, 0.5, 0.8))
         b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (x, down), "button": 1}))
         b._handle_event(pygame.event.Event(pygame.MOUSEMOTION, {"pos": (x, mid), "rel": (0, 0), "buttons": (1, 0, 0)}))
         b._set_active_engine("sampler_b")  # B's playing() changed under the finger
         b._handle_event(pygame.event.Event(pygame.MOUSEMOTION, {"pos": (x, end), "rel": (0, 0), "buttons": (1, 0, 0)}))
         b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, {"pos": (x, end), "button": 1}))
-        after = self.norms(b)
-        self.assertNotEqual(after["sampler"], before["sampler"], "A's Norm saved")
-        self.assertEqual(after["sampler_b"], before["sampler_b"], "B's Norm untouched")
-        self.assertEqual(after["surge_writes"], before["surge_writes"])
+        self.assertIsNotNone(b.providers["sampler"].level_pin(), "A's Level pinned")
+        self.assertIsNone(b.providers["sampler_b"].level_pin(), "B's Level untouched")
+        self.assertEqual(self.norms(b), before, "no Norm store written")
 
     def test_the_open_cards_fx_label_still_names_the_chain_and_keeps_its_caret(self):
         b = self.open("surge")

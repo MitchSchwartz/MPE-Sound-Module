@@ -36,6 +36,17 @@ shape and one line in `engine_registry.py`; nothing else is edited.
     settings_toggle() the Settings row that switches the engine on and off, or
                      None when there is none
 
+A provider whose panel has a Level fader (`mixer_controls.LevelControl`)
+also answers for its slot's Level pin (`rack_levels`):
+
+    level_patch_id()     the id a pin on the slot's patch carries; None with no patch
+    level_base_db()      Norm's level for that patch in dB (what Level follows)
+    level_pin()          the pin in dB, None while Level follows Norm
+    level_headroom_db()  how far above Norm Level reaches (its top stop)
+    pin_level(db)        pin the slot at `db` total (None: follow Norm again)
+    set_level_pin(id, db) a scene load: the pin for the patch with that id
+    save_levels()        write the live pins (the end of a drag)
+
 Optional, asked with getattr: `row_hold(patch)` (a reason a row cannot be
 loaded now, shown greyed in its place; None to load it) and `empty_slot()` (a
 slot that can be emptied from a long-press on its tab).
@@ -51,7 +62,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
-from patch_browser import engine_slots, engine_switch
+from patch_browser import engine_slots, engine_switch, rack_levels
 from patch_browser import mixer_controls as mc
 from patch_browser.all_patches_index import build_flat_patch_list
 from patch_browser.nav_session import NavSession
@@ -172,12 +183,17 @@ class SurgeProvider:
     engine = engine_switch.ENGINE_SURGE
     has_normalize_toggle = True
 
-    def __init__(self, scanner, activate: Callable[[dict], bool], fx=None, send_patch_mod=None) -> None:
+    def __init__(self, scanner, activate: Callable[[dict], bool], fx=None, send_patch_mod=None,
+                 loader=None, level_pins=None) -> None:
         self.catalog = scanner
         self.session = NavSession()
         self._activate = activate
         self._fx = fx
         self._send_patch_mod = send_patch_mod
+        #: The browser's loader and live Level pins, asked lazily: the
+        #: providers are built before the loader is.
+        self._loader = loader
+        self._level_pins = level_pins
 
     @classmethod
     def build(cls, host) -> "SurgeProvider":
@@ -188,6 +204,8 @@ class SurgeProvider:
             lambda patch: host._load_surge_patch(patch),
             fx=lambda: host.fx_policy,
             send_patch_mod=lambda value, final=True: host.loader.send_patch_mod(value, final=final),
+            loader=lambda: getattr(host, "loader", None),
+            level_pins=lambda: getattr(host, "level_pins", None),
         )
 
     @property
@@ -207,6 +225,56 @@ class SurgeProvider:
 
     def volume_changed(self, trim_db: float | None, *, headroom_db: float = 0.0) -> None:
         pass  # Surge's stage gain is set by the loader, which owns its headroom
+
+    # --- the Level fader (`rack_levels`) -----------------------------------------
+    # The pin is applied by the loader, in Norm's place in the stage, behind
+    # the same guards as any boost (`PatchLoader._level_pair`).
+
+    def _get_loader(self):
+        return self._loader() if callable(self._loader) else self._loader
+
+    def _pins(self):
+        return self._level_pins() if callable(self._level_pins) else self._level_pins
+
+    def level_patch_id(self) -> str | None:
+        return rack_levels.surge_patch_id(self._loaded().get("path"))
+
+    def level_base_db(self) -> float | None:
+        if self.level_patch_id() is None:
+            return None
+        value = getattr(self._get_loader(), "norm_total_db", 0.0)
+        return float(value) if isinstance(value, (int, float)) else 0.0
+
+    def level_pin(self) -> float | None:
+        pins, patch_id = self._pins(), self.level_patch_id()
+        pin = pins.get(self.engine) if pins is not None and patch_id is not None else None
+        return pin.db if pin is not None and pin.patch == patch_id else None
+
+    def level_headroom_db(self) -> float:
+        """Up to the loader's limit (the peak ceiling), never past Norm's travel."""
+        base = self.level_base_db()
+        limit = getattr(self._get_loader(), "level_limit_db", None)
+        value = limit() if callable(limit) else None
+        if base is None or not isinstance(value, (int, float)):
+            return rack_levels.LEVEL_MAX_DB
+        return max(0.0, min(rack_levels.LEVEL_MAX_DB, float(value) - base))
+
+    def set_level_pin(self, patch_id: str | None, db: float | None, *, persist: bool = False) -> None:
+        pins = self._pins()
+        if pins is None or patch_id is None:
+            return
+        pins.put(self.engine, None if db is None else rack_levels.LevelPin(float(db), patch_id), persist=persist)
+        refresh = getattr(self._get_loader(), "refresh_stage", None)
+        if callable(refresh):
+            refresh()
+
+    def pin_level(self, db: float | None, *, persist: bool = True) -> None:
+        self.set_level_pin(self.level_patch_id(), db, persist=persist)
+
+    def save_levels(self) -> None:
+        pins = self._pins()
+        if pins is not None:
+            pins.save()
 
     def all_category(self) -> str | None:
         return None  # Surge's All is the A-Z list

@@ -283,7 +283,7 @@ class PatchControlsAreDeadOnTheRack(_RackCase):
         for path in self.PATHS:
             b = self.make()
             b._show_patch_view()
-            col = b.mixer_channels[0].column_rect
+            col = next(c for c in b.mixer_channels if b._mixer_channel_enabled(c)).column_rect
             start = (col.x + col.w // 2, col.y + col.h // 2)
             end = (start[0], col.y + 4)
             with self.subTest(path=path), mock.patch.object(b, "_set_mixer_value") as write, mock.patch.object(

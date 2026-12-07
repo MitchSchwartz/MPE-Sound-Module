@@ -118,7 +118,9 @@ class _BrowserCase(unittest.TestCase):
         self.root = Path(self._dir.name)
         self.prefs = self.root / "ui.json"
         # The Rack scenes store: never the real home.
-        scenes_patch = mock.patch.dict(os.environ, {"MPE_SCENES_FILE": str(self.root / "scenes.json")})
+        scenes_patch = mock.patch.dict(os.environ, {"MPE_SCENES_FILE": str(self.root / "scenes.json"),
+                                                    # each slot's Level pins: this test's own
+                                                    "MPE_RACK_LEVELS_FILE": str(self.root / "rack-levels.json")})
         scenes_patch.start()
         self.addCleanup(scenes_patch.stop)
         for target in ("patch_browser.ui_prefs.UI_STATE_FILE",):
@@ -240,7 +242,7 @@ class PlayScreenLayoutTests(_BrowserCase):
     def test_six_faders_and_the_switch_fit_without_overlap(self) -> None:
         browser = self._make_browser(fx_enabled=True)
         ids = [c.channel_id for c in browser.mixer_channels]
-        self.assertEqual(ids, ["volume", "tail", "touch", "norm", "patch_mod", "effect"])
+        self.assertEqual(ids, ["level", "tail", "touch", "norm", "patch_mod", "effect"])
         screen = Rect(0, 0, SCREEN_W, SCREEN_H)
         main = browser.main_rect
         self.assertTrue(_inside(main, screen), main)

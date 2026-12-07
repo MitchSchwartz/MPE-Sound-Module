@@ -63,7 +63,7 @@ class OneSlot(_AddRemove):
     def test_it_has_every_control_of_the_expanded_card_and_they_fit_the_card(self):
         b = self.rack(1)
         ids = [c.channel_id for c in b.mixer_channels]
-        self.assertIn("volume", ids)
+        self.assertIn("level", ids)
         self.assertIn("tail", ids)
         self.assertIn("touch", ids)
         self.assertIn("norm", ids)

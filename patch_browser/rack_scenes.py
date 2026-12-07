@@ -2,9 +2,9 @@
 
 A scene is what the Rack plays (`SceneState`): Surge's patch, whether the
 Sampler is on and, while it is, Sampler A's and B's preset with its font, and
-the controller routes with each row's Layer flag. It never holds master Vol,
-the looper or fader values: faders are stored per patch already and come back
-with the patch.
+the controller routes with each row's Layer flag, and each slot's Level pin
+(`rack_levels`). It never holds master Vol, the looper or the other fader
+values: those are stored per patch already and come back with the patch.
 
 "Scene" alone already names Surge's scenes A/B and the APC's scene buttons, so
 everything here says `rack_scenes` / `RackScene`.
@@ -14,14 +14,17 @@ the only writer, so nothing polls it. Version 1:
 
     {"version": 1, "current": "s7", "next_use": 12, "scenes": [
         {"id": "s7", "name": "Bass Ocarina + Jazz Kit", "auto_name": true, "used": 11,
-         "surge": {"path": ..., "stable_key": ..., "name": ..., "category": ...},
-         "sampler": {"on": true, "a": {"font": ..., "bank": 128, "program": 25, "name": ...},
+         "surge": {"path": ..., "stable_key": ..., "name": ..., "category": ..., "level_db": -3.5},
+         "sampler": {"on": true, "a": {"font": ..., "bank": 128, "program": 25, "name": ...,
+                                       "level_db": null},
                      "b": null},
          "routes": {"Seaboard RISE 2": ["surge"]},
          "multi": {"Seaboard RISE 2": true}}]}
 
 A slot saved empty is null. A scene saved with the Sampler off has `"on":
-false` and no slots. Routes are stored normalized, always as lists.
+false` and no slots. Routes are stored normalized, always as lists. A slot's
+`level_db` is its Level pin (total dB); absent or null, the slot follows Norm,
+so a scene saved before Level loads with every slot following Norm.
 
 Order is a use counter, not a clock (the Pi's clock can jump at boot before
 NTP): `used` takes `next_use` on save, overwrite and load, and the list sorts by
@@ -43,6 +46,7 @@ from typing import Iterable, Mapping
 
 from patch_browser.json_store import atomic_write_json
 from patch_browser.midi_routing import normalize_targets
+from patch_browser.rack_levels import finite_db, same_level
 
 VERSION = 1
 SCENES_FILE_ENV = "MPE_SCENES_FILE"
@@ -68,6 +72,8 @@ class SlotPreset:
     bank: int | None = None
     program: int | None = None
     name: str = ""
+    #: The slot's Level pin in dB, or None: it follows Norm.
+    level_db: float | None = None
 
     def key(self) -> tuple[str, int | None, int | None]:
         """What `matches` compares: the font as a normalized path, the preset."""
@@ -80,6 +86,8 @@ class SurgePatch:
     stable_key: str | None = None
     name: str = ""
     category: str = ""
+    #: Surge's Level pin in dB, or None: it follows Norm.
+    level_db: float | None = None
 
 
 @dataclass(frozen=True)
@@ -217,19 +225,24 @@ def _same_surge_patch(want: SurgePatch, have: SurgePatch | None) -> bool:
 
 def matches(scene: RackScene, state: SceneState) -> bool:
     """The Rack plays `scene` (decision 6): Surge's patch path; the Sampler on or
-    off; with it on, A's and B's font, bank and program, or empty; the routes and
-    Layer flags of the devices the scene names. Faders, master Vol, the looper,
-    and devices the scene does not name are not compared. A scene saved with
-    no Surge patch asks nothing of Surge (loading it leaves Surge as it is),
-    so whatever Surge plays matches it."""
+    off; with it on, A's and B's font, bank and program, or empty; each of those
+    slots' Level pin (unpinned equals unpinned, two pins within 0.05 dB); the
+    routes and Layer flags of the devices the scene names. The other faders,
+    master Vol, the looper, and devices the scene does not name are not
+    compared. A scene saved with no Surge patch asks nothing of Surge (loading
+    it leaves Surge as it is), so whatever Surge plays matches it."""
     want, have = scene.state, state.saved()
     if want.surge is not None and not _same_surge_patch(want.surge, have.surge):
+        return False
+    if want.surge is not None and not same_level(want.surge.level_db, have.surge.level_db):
         return False
     if want.sampler_on != have.sampler_on:
         return False
     if want.sampler_on:
         for mine, theirs in ((want.a, have.a), (want.b, have.b)):
             if (None if mine is None else mine.key()) != (None if theirs is None else theirs.key()):
+                return False
+            if mine is not None and not same_level(mine.level_db, theirs.level_db):
                 return False
     for key in named_devices(scene):
         if want.routes.get(key) != have.routes.get(key):
@@ -251,13 +264,14 @@ def _slot_from(raw: object) -> SlotPreset | None:
     if not isinstance(raw, dict) or not isinstance(raw.get("font"), str) or not raw["font"]:
         raise ValueError("bad slot")
     return SlotPreset(raw["font"], _int_or_none(raw.get("bank")), _int_or_none(raw.get("program")),
-                      str(raw.get("name") or ""))
+                      str(raw.get("name") or ""), finite_db(raw.get("level_db")))
 
 
 def _slot_to(slot: SlotPreset | None) -> dict | None:
     if slot is None:
         return None
-    return {"font": slot.font, "bank": slot.bank, "program": slot.program, "name": slot.name}
+    return {"font": slot.font, "bank": slot.bank, "program": slot.program, "name": slot.name,
+            "level_db": None if slot.level_db is None else round(slot.level_db, 3)}
 
 
 def _surge_from(raw: object) -> SurgePatch | None:
@@ -267,13 +281,14 @@ def _surge_from(raw: object) -> SurgePatch | None:
         raise ValueError("bad surge patch")
     key = raw.get("stable_key")
     return SurgePatch(raw["path"], key if isinstance(key, str) else None,
-                      str(raw.get("name") or ""), str(raw.get("category") or ""))
+                      str(raw.get("name") or ""), str(raw.get("category") or ""), finite_db(raw.get("level_db")))
 
 
 def _surge_to(patch: SurgePatch | None) -> dict | None:
     if patch is None:
         return None
-    return {"path": patch.path, "stable_key": patch.stable_key, "name": patch.name, "category": patch.category}
+    return {"path": patch.path, "stable_key": patch.stable_key, "name": patch.name, "category": patch.category,
+            "level_db": None if patch.level_db is None else round(patch.level_db, 3)}
 
 
 def scene_from_dict(raw: object) -> RackScene:

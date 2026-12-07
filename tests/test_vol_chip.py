@@ -251,7 +251,7 @@ class ChipTouch(_ChipCase):
         b.screen_state = Screen.BROWSER
         self.assertFalse(b._vol_popover_up())
 
-    def test_the_popover_draws_on_both_views_and_the_patch_screens_own_vol_stays(self):
+    def test_the_popover_draws_on_both_views_and_the_patch_screen_has_level_not_vol(self):
         b = self.make()
         b._open_vol_popover()
         b._draw_browser()
@@ -259,7 +259,11 @@ class ChipTouch(_ChipCase):
         b._open_vol_popover()
         b._draw_status_bar()  # (the fake pygame cannot draw the whole Patch screen)
         b._draw_vol_popover()
-        self.assertIn("volume", [c.channel_id for c in b.mixer_channels])
+        ids = [c.channel_id for c in b.mixer_channels]
+        self.assertNotIn("volume", ids, "the master is the chip's on every screen")
+        self.assertEqual(ids[0], "level", "the slot's Level where Vol was")
+        # The chip's fader still finds the master, whichever slot is up.
+        self.assertIsInstance(b._channel_control(b.vol_channel), VolumeControl)
 
 
 class SwitchOff(_RackCase):

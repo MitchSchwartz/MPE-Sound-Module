@@ -27,8 +27,9 @@ from tests.test_engine_provider import ProviderCase  # noqa: E402
 from tests.test_engine_slots import ROW_LUMI  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
-SURGE_IDS = ["volume", "tail", "touch", "norm", "patch_mod", "effect"]
-SAMPLER_IDS = ["volume", "tail", "norm", "patch_mod", "effect"]
+# The slot's Level where the master Vol was (the master is the top bar's chip).
+SURGE_IDS = ["level", "tail", "touch", "norm", "patch_mod", "effect"]
+SAMPLER_IDS = ["level", "tail", "norm", "patch_mod", "effect"]
 
 
 class Case(ProviderCase):
