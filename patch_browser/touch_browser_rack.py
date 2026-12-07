@@ -339,6 +339,10 @@ class TouchBrowserRackMixin:
         self.home_view = VIEW_PATCH
         self._set_active_engine(engine)
         self._layout()
+        if engine in self._rack_slots.engines:
+            # Open on the folder the playing patch was selected from, not wherever
+            # this tab was last browsed to. An empty slot ("+") keeps its own.
+            self._go_to_loaded_folder()
 
     # --- draw --------------------------------------------------------------------
 

@@ -65,7 +65,6 @@ from patch_browser.rack_home import (
     RACK_BACK_PAD_X,
     MIN_TARGET,
     RACK_GAP,
-    SCENES_W,
     VIEW_PATCH,
     VIEW_RACK,
 )
@@ -229,7 +228,9 @@ class TouchBrowserLayoutMixin:
         self.scenes_btn_rect = Rect(0, 0, 0, 0)
         if self.home_view == VIEW_RACK:
             # Release 3's Scenes button: the bar's left edge, as tall as the tabs.
-            self.scenes_btn_rect = Rect(self.status_rect.x + 4, self.status_rect.y + HEADER_ITEM_INSET, SCENES_W, HEADER_ITEM_H)
+            self.scenes_btn_rect = Rect(self.status_rect.x + 4, self.status_rect.y + HEADER_ITEM_INSET,
+                                          self._scenes_button_natural_w(), HEADER_ITEM_H)
+            self._scenes_btn_laid_w = self.scenes_btn_rect.w
         if self._looper_tab_on():
             # Elastic: the sweep takes everything between the patch title and
             # the badge to its right. More pixels is strictly better here — the

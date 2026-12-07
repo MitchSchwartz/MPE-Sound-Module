@@ -701,24 +701,46 @@ class TouchBrowserPatchesMixin:
             return True
         return False
 
+    def _loaded_folder_location(self) -> tuple[int, tuple[str, ...]] | None:
+        """The folder the playing patch was last selected from: (index, inner
+        segments), or None with no patch or a folder this list does not have.
+
+        The loaded row keeps the folder it was tapped in (`mark_loaded` files it
+        under the row's own category), so a pick from Favorites says Favorites
+        and a pick from a category says that category; a patch that arrived
+        without a tap (boot, a scene, the engine's own choice) is the library
+        row, filed under its category. A Favorites pick whose favourite has
+        since been removed falls back to the patch's own category folder."""
+        info = self.loaded_patch_info
+        if not info:
+            return None
+        category, inner = info.get("category"), self._patch_inner_segments(info)
+        scanner = self.scanner
+        if category == scanner.favorites_label() and not scanner.is_patch_in_favorites(info):
+            source = scanner.get_patch_by_stable_key(info.get("stable_key") or "")
+            if source is not None:
+                category, inner = source.get("category"), self._patch_inner_segments(source)
+        if category not in self.categories:
+            return None
+        return self.categories.index(category), inner
+
     def _go_to_loaded_folder(self) -> None:
-        if not self.loaded_patch_info:
+        location = self._loaded_folder_location()
+        if location is None:
             return
+        idx, inner = location
         from_all = self.left_nav_mode == LeftNavMode.ALL_PATCHES
-        try:
-            idx = self.categories.index(self.loaded_patch_info["category"])
-        except ValueError:
-            return
         self._enter_nav_mode(
             LeftNavMode.PATCHES,
             browse_folder_index=idx,
-            browse_inner_segments=self._patch_inner_segments(self.loaded_patch_info),
+            browse_inner_segments=inner,
             snapshot_all_scroll=from_all,
             scroll_to_selection=not from_all,
             relayout=from_all,
         )
         if from_all:
             self._refresh_lists(scroll_to_selection=True)
+
     def _toggle_nav_collapsed(self) -> None:
         self.left_nav_collapsed = not self.left_nav_collapsed
         self._relayout()

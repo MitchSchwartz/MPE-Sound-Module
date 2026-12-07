@@ -115,6 +115,9 @@ THEME_BASE_OPTIONS = (
 SOFT_BUTTON_RADIUS = 14
 #: The strip's dividers are this tall.
 HEADER_DIVIDER_H = 20
+#: Between two slot tabs it spans the tab's height less this much top and bottom:
+#: a tab holds two lines of text, and a short groove beside them reads as nothing.
+TAB_DIVIDER_INSET = 4
 
 
 def crosshatch_segments(x: int, y: int, w: int, h: int,
@@ -175,11 +178,15 @@ class TouchBrowserDrawMixin:
         items = sorted(self._header_items, key=lambda r: r.x)
         bar = self.status_rect
         cy = bar.y + bar.h // 2
+        tabs = list(self.engine_slot_rects.values())
         for left, right in zip(items, items[1:]):
             if right.x < left.right:
                 continue
             x = (left.right + right.x) // 2
-            top, bottom = cy - HEADER_DIVIDER_H // 2, cy + HEADER_DIVIDER_H // 2
+            height = HEADER_DIVIDER_H
+            if left in tabs and right in tabs:
+                height = max(height, min(left.h, right.h) - TAB_DIVIDER_INSET * 2)
+            top, bottom = cy - height // 2, cy + height // 2
             pygame.draw.line(self.screen, INSTRUMENT.slot_dark, (x, top), (x, bottom))
             pygame.draw.line(self.screen, soft_skin.STRIP_INSET.light, (x + 1, top), (x + 1, bottom))
 
@@ -946,6 +953,8 @@ class TouchBrowserDrawMixin:
 
         self._refresh_engine_slots()
         if self.home_view == VIEW_RACK:
+            if self._scenes_button_natural_w() != getattr(self, "_scenes_btn_laid_w", None):
+                self._layout()  # the scene's name or its dot changed what the button wants
             self._draw_scenes_button()
             self._draw_status_bar_widgets()
             return
