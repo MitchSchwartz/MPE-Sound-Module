@@ -97,7 +97,7 @@ class SceneState:
         """As a scene keeps it: the Sampler off keeps no slots (the Rack shows no
         Sampler slot then, so there is nothing to save for A or B); only true
         Layer flags; routes as tuples in slot order."""
-        routes = {k: t for k, v in self.routes.items() for t in (normalize_targets(v),) if t}
+        routes = {k: t for k, v in self.routes.items() for t in (normalize_targets(v),) if t is not None}
         multi = {k: True for k, v in self.multi.items() if v is True}
         if not self.sampler_on:
             return replace(self, a=None, b=None, routes=routes, multi=multi)
@@ -291,7 +291,8 @@ def scene_from_dict(raw: object) -> RackScene:
     multi_raw = raw.get("multi") or {}
     if not isinstance(routes_raw, dict) or not isinstance(multi_raw, dict):
         raise ValueError("bad routes")
-    routes = {k: t for k, v in routes_raw.items() if isinstance(k, str) for t in (normalize_targets(v),) if t}
+    # An empty route is an unassigned controller and is kept (not "no route").
+    routes = {k: t for k, v in routes_raw.items() if isinstance(k, str) for t in (normalize_targets(v),) if t is not None}
     multi = {k: True for k, v in multi_raw.items() if isinstance(k, str) and v is True}
     state = SceneState(
         surge=_surge_from(raw.get("surge")),

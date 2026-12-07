@@ -9,9 +9,11 @@ really takes is `midi_router.sampler_targets`.
 
 Each row ends with a Layer switch. Off (the default): a tap moves the
 controller to that slot. On: each slot shows a checkbox and taps tick and untick
-slots, and the last playable one stays ticked (`midi_routing.toggled`). Turning
+slots (`midi_routing.toggled`). Unticking the last one leaves the controller
+unassigned: it plays nothing, and the row shows no slot selected. Turning
 Layer off with several ticked keeps the first one that can play, in Surge, A,
-B order. The switch is saved per device (the route's `multi` flag).
+B order; off on an unassigned row leaves it unassigned until a slot is tapped.
+The switch is saved per device (the route's `multi` flag).
 
 With the sampler off on this unit the rows are still shown, Surge only, with
 one line saying why: the choice is not offered rather than hidden. The same
@@ -31,7 +33,6 @@ from patch_browser.touch_ui_enums import Screen
 
 EMPTY_TEXT = "No MIDI controllers connected"
 HINT_TEXT = "Tap a slot to move a controller. Layer on: tick several."
-LAST_SLOT_TOAST = "A controller always plays at least one slot"
 LAYER_LABEL = "Layer"
 ABSENT_NOTE = "In this scene · not connected"
 KIND_LABELS = {"mpe": "MPE controller", "classic": "Classic keyboard"}
@@ -123,12 +124,9 @@ class TouchBrowserMidiRoutingModalMixin:
             return
         current = self._midi_routing_targets(key)
         if self._midi_routing_multi.get(key):
+            # Unticking the last slot, or leaving only slots that cannot play
+            # now, is allowed: a silent controller is a legitimate state.
             new = midi_routing.toggled(current, target)
-            if new is None or not any(self._midi_routing_enabled(t) for t in new):
-                # Nothing left that can play: an empty Sampler B, or a Sampler
-                # that is off, would leave the controller silent.
-                self._toast(LAST_SLOT_TOAST, 2.0)
-                return
         else:
             new = (target,)
             if new == current:
@@ -144,11 +142,10 @@ class TouchBrowserMidiRoutingModalMixin:
         """Layer on or off for a row. On keeps the route and lets taps tick
         slots. Off with several ticked keeps one: the first that can play (else
         the first ticked), the others are dropped like any rebind, and the router
-        releases what they were holding."""
+        releases what they were holding. An unassigned row stays unassigned
+        either way."""
         layer = not self._midi_routing_multi.get(key, False)
         targets = self._midi_routing_targets(key)
-        if not targets:
-            return
         if not layer and len(targets) > 1:
             keep = next((t for t in targets if self._midi_routing_enabled(t)), targets[0])
             targets = (keep,)

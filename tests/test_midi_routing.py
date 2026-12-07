@@ -188,12 +188,12 @@ class RouteModel(StoreCase):
 
     def test_a_bad_list_is_skipped_and_the_good_routes_survive(self):
         self.path.write_text(json.dumps({"routes": {
-            LUMI_KEY: ["surge", "bogus"], KEYS_KEY: [], "x": 3, "ok": ["sampler_b", "sampler_a"],
+            LUMI_KEY: ["surge", "bogus"], "x": 3, "ok": ["sampler_b", "sampler_a"],
         }}))
         self.assertEqual(routing.load_routes(self.path), {"ok": ("sampler_a", "sampler_b")})
 
-    def test_an_empty_or_unknown_route_is_refused_not_stored(self):
-        for bad in ([], ["surge", "fluidsynth"]):
+    def test_an_unknown_route_is_refused_not_stored(self):
+        for bad in (["surge", "fluidsynth"], "fluidsynth", ""):
             with self.assertRaises(ValueError):
                 routing.set_route(LUMI_KEY, bad, self.path)
         self.assertFalse(self.path.exists())
@@ -203,16 +203,10 @@ class RouteModel(StoreCase):
         self.assertEqual(routing.toggled(("sampler_b", "surge"), "sampler_b"), ("surge",))
         self.assertEqual(routing.toggled(("sampler_a",), "surge"), ("surge", "sampler_a"))
 
-    def test_the_last_slot_cannot_be_unticked(self):
-        self.assertIsNone(routing.toggled(("surge",), "surge"))
-        self.assertIsNone(routing.toggled(("sampler_b",), "sampler_b"))
-
-    def test_a_route_with_no_slot_is_never_written_even_after_a_good_one(self):
-        routing.set_route(LUMI_KEY, ["surge", "sampler_a"], self.path, multi=True)
-        before = self.path.read_text()
-        with self.assertRaises(ValueError):
-            routing.set_route(LUMI_KEY, (), self.path)
-        self.assertEqual(self.path.read_text(), before)
+    def test_unticking_the_last_slot_leaves_the_controller_unassigned(self):
+        self.assertEqual(routing.toggled(("surge",), "surge"), ())
+        self.assertEqual(routing.toggled(("sampler_b",), "sampler_b"), ())
+        self.assertEqual(routing.toggled((), "sampler_a"), ("sampler_a",))
 
     def test_the_multi_flag_is_per_device_and_survives_a_route_change(self):
         self.assertEqual(routing.load_multi(self.path), {})

@@ -134,9 +134,10 @@ class SamplerConfig:
 
     def with_routes(self, routes: Mapping[str, object]) -> "SamplerConfig":
         """Saved routes. A plain target string is one target, as a stored
-        single route reads; each is kept as a tuple of targets."""
+        single route reads; each is kept as a tuple of targets, and an empty
+        one (an unassigned controller) as ()."""
         kept = {k: normalize_targets(v) for k, v in routes.items()}
-        return replace(self, routes={k: v for k, v in kept.items() if v})
+        return replace(self, routes={k: v for k, v in kept.items() if v is not None})
 
     def with_wheel(self, wheel) -> "SamplerConfig":
         return replace(self, wheel=wheel)
@@ -220,18 +221,29 @@ def route_targets(
     selection, binding and the menu's rows all ask here, so they cannot
     disagree. In order:
 
-      1. the sampler off: Surge
+      1. no sampler config: Surge
       2. an excluded port: Surge
-      3. a saved route for this device (the touch menu): that route
-      4. the `MPE_SAMPLER_SOURCES` list: a match plays Sampler A (the list has
+      3. an unassigned device (a saved empty route): nothing, the sampler on
+         or off. Off sends sampler routes to Surge because they cannot play;
+         an explicit unassign can always be honoured.
+      4. the sampler off: Surge
+      5. a saved route for this device (the touch menu): that route
+      6. the `MPE_SAMPLER_SOURCES` list: a match plays Sampler A (the list has
          no Sampler B)
-      5. otherwise Surge
+      7. otherwise Surge
+
+    Empty means the port gets no leg at all: the daemon forwards nothing from
+    it, to Surge or to either sampler slot.
     """
-    if sampler is None or not sampler.enabled:
+    if sampler is None:
         return (TARGET_SURGE,)
     if not is_routable_controller(port_name, extra_exclusions):
         return (TARGET_SURGE,)
     saved = sampler.routes.get(device_key(port_name))
+    if saved is not None and not saved:
+        return ()
+    if not sampler.enabled:
+        return (TARGET_SURGE,)
     if saved is not None:
         return tuple(saved)
     lowered = port_name.lower()
@@ -971,7 +983,10 @@ def bind_source(
     """One leg of an input port: the binding for `target`, or for the first
     thing the port plays when none is named (`bind_sources` makes all of them)."""
     if target is None:
-        target = route_targets(port_name, sampler, extra_exclusions)[0]
+        targets = route_targets(port_name, sampler, extra_exclusions)
+        if not targets:
+            raise ValueError(f"{port_name!r} is unassigned: it has no leg to bind (use bind_sources)")
+        target = targets[0]
     if target in SAMPLER_TARGETS:
         binding = SourceBinding(
             port_name=port_name,
@@ -1004,7 +1019,8 @@ def bind_sources(
     extra_exclusions=(),
 ) -> list[SourceBinding]:
     """Every leg of an input port, one binding per target, in slot order. A
-    port that plays one thing has one leg, as it always did."""
+    port that plays one thing has one leg, as it always did; an unassigned one
+    has none."""
     return [
         bind_source(
             port_name, classification, on_promote=on_promote, sampler=sampler,
@@ -1055,8 +1071,10 @@ def routable_devices(
     A controller is any input port the router does not exclude, so the menu and
     the binding share one exclusion list. `bound` maps port name to the open
     binding, or its legs when it has several; a port nobody bound (classic routing off) is still listed, marked
-    `bound: False`, with the target it would take. The kind is the controller's
-    (mpe/classic), never "sampler".
+    `bound: False`, with the target it would take. An open port with no legs
+    (an unassigned controller, `bound` maps it to []) is bound, with no
+    targets and `target` None. The kind is the controller's (mpe/classic),
+    never "sampler".
     """
     rows: list[dict] = []
     seen: set[str] = set()
@@ -1081,9 +1099,9 @@ def routable_devices(
                 "key": key,
                 "name": device_display_name(name),
                 "kind": kind,
-                "target": targets[0],
+                "target": targets[0] if targets else None,
                 "targets": targets,
-                "bound": binding is not None,
+                "bound": found is not None,
             }
         )
     return rows

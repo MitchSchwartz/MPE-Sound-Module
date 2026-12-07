@@ -380,35 +380,70 @@ class ModalSlots(ModalCase):
         self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("sampler_a", "sampler_b")})
         self.assertEqual(routing.load_multi(self.store), {LUMI_KEY: True})
 
-    def test_the_last_slot_cannot_be_unticked(self):
+    def test_with_layer_on_the_last_slot_can_be_unticked(self):
         self.publish(ROW_LUMI)
         routing.set_route(LUMI_KEY, "surge", self.store, multi=True)
         browser = self.open_modal()
-        before = self.store.read_text()
         self.tap(browser, _center(self.segment(browser, LUMI_KEY, "surge")))
-        self.assertEqual(self.store.read_text(), before)
-        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], ("surge",))
-        self.assertIn("at least one", browser.toast_message.lower())
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ()})
+        self.assertEqual(routing.load_multi(self.store), {LUMI_KEY: True})
+        browser._draw_midi_routing_modal()
+        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], ())
+        self.assertEqual(browser.toast_message, "")
 
-    def test_unticking_surge_cannot_leave_only_a_slot_that_cannot_play(self):
-        # Sampler B is empty: ticked there, it plays nothing.
+    def test_unticking_surge_may_leave_only_a_slot_that_cannot_play(self):
+        # Sampler B is empty: ticked there, it plays nothing. Silence is allowed.
         self.publish(dict(ROW_LUMI, target="surge", targets=["surge", "sampler_b"]))
         routing.set_route(LUMI_KEY, ["surge", "sampler_b"], self.store, multi=True)
         browser = self.open_modal()
-        before = self.store.read_text()
         self.tap(browser, _center(self.segment(browser, LUMI_KEY, "surge")))
-        self.assertEqual(self.store.read_text(), before)
-        self.assertIn("at least one", browser.toast_message.lower())
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("sampler_b",)})
 
-    def test_unticking_surge_with_the_sampler_off_is_refused(self):
+    def test_unticking_surge_with_the_sampler_off_is_allowed(self):
         self.publish(dict(ROW_LUMI, target="surge", targets=["surge", "sampler_a"]),
                      sampler_enabled=False)
         routing.set_route(LUMI_KEY, ["surge", "sampler_a"], self.store, multi=True)
         browser = self.open_modal()
-        before = self.store.read_text()
         self.tap(browser, _center(self.segment(browser, LUMI_KEY, "surge")))
-        self.assertEqual(self.store.read_text(), before)
-        self.assertIn("at least one", browser.toast_message.lower())
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("sampler_a",)})
+
+    def test_an_unassigned_row_draws_with_nothing_selected(self):
+        self.publish(dict(ROW_LUMI, target=None, targets=[]))
+        routing.set_route(LUMI_KEY, (), self.store, multi=True)
+        browser = self.open_modal()
+        drawn = []
+        real = browser._draw_midi_routing_segment
+
+        def spy(rect, label, **kw):
+            drawn.append((label, kw.get("selected"), kw.get("checkbox")))
+            return real(rect, label, **kw)
+
+        with mock.patch.object(browser, "_draw_midi_routing_segment", side_effect=spy):
+            browser._draw_midi_routing_modal()
+        self.assertEqual(drawn, [("Surge", False, False), ("A", False, False), ("B", False, False)])
+
+    def test_layer_off_on_an_unassigned_row_keeps_it_unassigned_until_a_tap(self):
+        self.publish(dict(ROW_LUMI, target=None, targets=[]))
+        routing.set_route(LUMI_KEY, (), self.store, multi=True)
+        browser = self.open_modal()
+        self.tap(browser, _center(self.layer_rect(browser, LUMI_KEY)))
+        self.assertEqual(routing.load_multi(self.store), {})
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ()})
+        browser._draw_midi_routing_modal()
+        self.assertEqual(browser._midi_routing_selected[LUMI_KEY], ())
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "sampler_a")))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("sampler_a",)})
+
+    def test_layer_on_from_unassigned_is_allowed(self):
+        self.publish(dict(ROW_LUMI, target=None, targets=[]))
+        routing.set_route(LUMI_KEY, (), self.store)
+        browser = self.open_modal()
+        self.tap(browser, _center(self.layer_rect(browser, LUMI_KEY)))
+        self.assertEqual(routing.load_multi(self.store), {LUMI_KEY: True})
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ()})
+        browser._draw_midi_routing_modal()
+        self.tap(browser, _center(self.segment(browser, LUMI_KEY, "surge")))
+        self.assertEqual(routing.load_routes(self.store), {LUMI_KEY: ("surge",)})
 
     def test_a_live_row_that_plays_two_slots_shows_both_ticked(self):
         self.fill_b()
