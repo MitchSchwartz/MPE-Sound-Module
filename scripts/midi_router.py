@@ -290,13 +290,18 @@ BREATH_ENABLED = os.environ.get("MPE_SAMPLER_BREATH", "1") != "0"
 CC_BREATH = 2
 #: CC 2 for a key touched with no pressure on an MPE device, and the level a
 #: device with no pressure plays at. Pressure raises CC 2 from the floor to 127.
-#: TODO(Pi/T5): both are PLACEHOLDERS, not measurements. They are set by the
-#: offline render (BREATH_FIXED: the CC 2 whose attenuation sits 6 dB under the
-#: CC 2 = 127 level for the median Expr. preset, predicted 80-115; BREATH_FLOOR:
-#: about 20 dB under that). A later change to BREATH_FIXED invalidates the
-#: Expr. rows of the loudness calibration.
-BREATH_FLOOR = 40
-BREATH_FIXED = 100
+#: Measured 2026-12-06 by an offline render of MuseScore General's 92 Expr.
+#: presets (calibration render settings, velocity 127, note 60, integrated
+#: LUFS relative to CC 2 = 127):
+#: - BREATH_FIXED: the median preset sits 6 dB under its CC 2 = 127 level at
+#:   CC 2 = 84 (p10-p90 of the per-preset crossing: 81-86). That leaves 6 dB of
+#:   swell above the fixed level.
+#: - BREATH_FLOOR: the median preset sits 20 dB under its CC 2 = 127 level at
+#:   CC 2 = 32: a touched key with no pressure plays about 20 dB under full.
+#: A change to BREATH_FIXED invalidates the Expr. rows of the loudness
+#: calibration (scripts/calibrate-sampler-presets.py re-measures them).
+BREATH_FLOOR = 32
+BREATH_FIXED = 84
 #: Bank select is MSB (CC 0) and LSB (CC 32). scripts/start-sampler.sh runs the
 #: engine with synth.midi-bank-select=mma, where bank = MSB * 128 + LSB: the only
 #: style that reaches bank 128 (drum kits) on a melodic channel AND returns from

@@ -26,7 +26,7 @@ from patch_browser.json_store import atomic_write_json  # noqa: E402
 from tests.test_sampler import CLASSIC, MPE, PADS  # noqa: E402
 from tests.test_sampler_slot_fx import A, B, SlotFxCase  # noqa: E402
 
-FLOOR, FIXED = 40, 90   # fixed here: the shipped values are measured later and must not move these tests
+FLOOR, FIXED = 40, 90   # fixed here, apart from the shipped values, so a re-measure does not move these tests
 
 
 def cc2(channel, value):
@@ -35,6 +35,14 @@ def cc2(channel, value):
 
 def pressure_value(p):
     return FLOOR + p * (127 - FLOOR) // 127
+
+
+class ShippedValues(unittest.TestCase):
+    def test_the_measured_constants(self):
+        """The values the 2026-12-06 render chose. Changing BREATH_FIXED makes
+        every Expr. calibration row stale, so a change here is deliberate."""
+        self.assertEqual((mr.BREATH_FLOOR, mr.BREATH_FIXED), (32, 84))
+        self.assertLess(mr.BREATH_FLOOR, mr.BREATH_FIXED)
 
 
 class Constants(unittest.TestCase):
