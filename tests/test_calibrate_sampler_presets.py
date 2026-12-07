@@ -188,6 +188,29 @@ class Gesture(Fixture):
         self.r.render_wav(silent, 0, 3, 60, 127, 1.5)
         self.assertEqual(max(abs(x) for x in self.samples(silent)), 0.0)
 
+    def test_repeated_renders_are_byte_identical_and_match_a_fresh_engine(self):
+        """FluidSynth renders in 64-frame blocks and a note starts at a block
+        boundary, so a render that leaves the engine mid-block shifts the next
+        one. Found on the real FluidR3 piano (the repeat read 0.01 LUFS apart,
+        C3): every call must be a whole number of blocks."""
+        made = []
+        for i in range(4):
+            wav = self.dir / f"r{i}.wav"
+            self.r.render_wav(wav, 0, 0, 60, 127, 1.5)
+            made.append(wav.read_bytes())
+        fresh = self.tool.Renderer(RATE)
+        self.addCleanup(fresh.close)
+        fresh.load_font(self.font)
+        fresh.render_wav(self.dir / "f.wav", 0, 0, 60, 127, 1.5)
+        made.append((self.dir / "f.wav").read_bytes())
+        self.assertEqual(len(set(made)), 1)
+
+    def test_a_render_does_not_depend_on_the_preset_rendered_before_it(self):
+        self.r.render_wav(self.dir / "a.wav", 0, 0, 60, 127, 1.5)
+        self.r.render_wav(self.dir / "m.wav", 0, 1, 60, 127, 1.5)
+        self.r.render_wav(self.dir / "b.wav", 0, 0, 60, 127, 1.5)
+        self.assertEqual((self.dir / "a.wav").read_bytes(), (self.dir / "b.wav").read_bytes())
+
     def test_strike_reads_louder_than_sustain(self):
         a, b = self.dir / "a.wav", self.dir / "b.wav"
         self.r.render_wav(a, 0, 0, 60, 127, 1.5)
@@ -337,6 +360,17 @@ class Rows(Fixture):
         self.assertIn(self.key(0, 0), d)
         self.assertIn(self.key(0, 0, label="library"), d)
 
+    def test_a_symlink_to_a_font_is_not_measured_twice(self):
+        """One entry per real file, the first found, as the catalog lists
+        them (`engine_slots.list_soundfonts`): the system directory holds
+        default-GM.sf2 as a link to FluidR3."""
+        (self.sys_dir / "zz-alias.sf2").symlink_to(self.font)
+        self.run_tool()
+        d = self.rows()
+        self.assertNotIn("system/zz-alias.sf2", d["_fonts"])
+        self.assertEqual([k for k in d if k.startswith("sf:system/zz-alias")], [])
+        self.assertIn(self.key(0, 0), d)
+
     def test_the_output_path_is_an_argument(self):
         elsewhere = self.dir / "a" / "b" / "mine.json"
         elsewhere.parent.mkdir(parents=True)
@@ -377,6 +411,20 @@ class DrumKitsAndFallback(Fixture):
         self.assertIs(row["unmeasurable"], True)
         self.assertNotIn("gain_db", row)
         self.assertEqual(row["cal_path"], "fluid-cc7-v1")
+
+    def test_a_real_strike_with_a_sustain_under_the_floor_is_measured(self):
+        """Breath Noise and Howling Winds in GeneralUser: the strike reads about
+        -39 dBTP and the softer sustain anchor falls under the -45 floor. That
+        is a quiet preset (the pilot's +22 dB), not silence."""
+        quiet = self.dir / "quiet"
+        quiet.mkdir()
+        make_audio_sf2(quiet / "Q.sf2", [Voice(0, 0, "Faint", amp=3600)])
+        self.run_tool(roots=[("system", quiet)])
+        row = self.rows()["sf:system/Q.sf2@0:0"]
+        self.assertNotIn("unmeasurable", row)
+        self.assertGreater(row["true_peak_unity_dbtp"]["strike"], -45.0)
+        self.assertLess(row["true_peak_unity_dbtp"]["sustain"], -45.0)
+        self.assertEqual(row["note"], 60)
 
     def test_unmeasurable_presets_do_not_fail_the_run_and_the_report_lists_them(self):
         code, out, _ = self.run_tool()

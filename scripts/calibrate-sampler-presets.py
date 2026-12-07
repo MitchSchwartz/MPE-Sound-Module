@@ -100,7 +100,8 @@ PRE_ROLL_S = 0.25
 RENDER_S = 2.5
 #: anchor -> (velocity, hold seconds)
 ANCHORS = {"strike": (127, 1.5), "sustain": (80, 1.7)}
-FLUSH_FRAMES = 512
+BLOCK = 64  # FluidSynth's internal block, in frames
+FLUSH_FRAMES = 8 * BLOCK
 
 # --- impossible readings ---
 MAX_SUSTAIN_OVER_STRIKE_DB = 6.0
@@ -185,7 +186,9 @@ class Renderer:
                 lib.fluid_settings_setint(s, key, value)
         self._synth = lib.new_fluid_synth(s)
         self._sfid: int | None = None
-        self._dirty = False
+        #: True from the start, so the first render takes the same path as every
+        #: later one (a fresh engine and a reset one differ in a few frames).
+        self._dirty = True
 
     def close(self) -> None:
         if self._synth:
@@ -218,7 +221,25 @@ class Renderer:
         if sfid < 0:
             raise InstrumentError(f"FluidSynth could not load {path}")
         self._sfid = sfid
+        self._warm_up(path)
         return sfid
+
+    def _warm_up(self, path: Path) -> None:
+        """Play and discard one note. A voice that has never sounded starts a
+        few frames differently from one that has (its first attack block), so
+        without this the first render of a font would differ from every later
+        one. After it, every render starts from the same state."""
+        presets = read_presets(path) or ()
+        if not presets:
+            return
+        self._dirty = True
+        self._quiesce()
+        first = presets[0]
+        self._lib.fluid_synth_program_select(self._synth, 0, self._sfid, first.bank, first.program)
+        self._lib.fluid_synth_noteon(self._synth, 0, DRUM_NOTE if first.bank == DRUM_BANK else MELODIC_NOTE, 100)
+        scratch = (ctypes.c_float * (2 * 8 * BLOCK))()
+        self._write(scratch, 8 * BLOCK, 0)
+        self._dirty = True
 
     def cc(self, channel: int, number: int, value: int) -> None:
         self._lib.fluid_synth_cc(self._synth, channel, number, value)
@@ -254,15 +275,24 @@ class Renderer:
         if breath_cc2 is not None:
             self.cc(channel, 2, breath_cc2)
         rate = self.sample_rate
-        pre, hold = round(rate * PRE_ROLL_S), round(rate * hold_s)
+        pre, hold = _blocks(rate * PRE_ROLL_S), _blocks(rate * hold_s)
         total = round(rate * (PRE_ROLL_S + RENDER_S))
-        buf = (ctypes.c_float * (2 * total))()
+        rest = _blocks(total - pre - hold)
+        buf = (ctypes.c_float * (2 * (pre + hold + rest)))()
         self._write(buf, pre, 0)
         self._lib.fluid_synth_noteon(self._synth, channel, note, velocity)
         self._write(buf, hold, pre)
         self._lib.fluid_synth_noteoff(self._synth, channel, note)
-        self._write(buf, total - pre - hold, pre + hold)
+        self._write(buf, rest, pre + hold)
         write_float_wav(dest, buf, total, rate)
+
+
+def _blocks(frames: float) -> int:
+    """Round up to whole 64-frame blocks. FluidSynth renders in blocks and
+    starts a note at a block boundary: a render that stops mid-block shifts the
+    next one, and two renders of one preset then differ (C3). Every write is a
+    whole number of blocks, so every render starts aligned."""
+    return -(-round(frames) // BLOCK) * BLOCK
 
 
 def write_float_wav(dest: Path, interleaved, frames: int, rate: int) -> None:
@@ -443,6 +473,16 @@ def _check_possible(key: str, readings: dict[str, tuple[float, float]], gain: fl
         raise ImpossibleReading(f"{key}: gain {gain:.2f} dB is outside +-{MAX_ABS_GAIN_DB:.0f} dB")
 
 
+def _silent(readings: dict[str, tuple[float, float]]) -> bool:
+    """A preset is silent at a note when its strike (the loudest anchor, the one
+    that sets the gain on nearly every preset) is under the floor, or either
+    reading is not a number. A sustain that is real but under the floor is a
+    quiet preset, not silence: GeneralUser's Breath Noise strikes at -39 dBTP
+    and its softer sustain reads -46."""
+    strike, sustain = readings["strike"], readings["sustain"]
+    return is_silent(*strike) or not all(math.isfinite(x) for x in sustain)
+
+
 def measure_preset(renderer: Renderer, bank: int, program: int, *, workdir: Path,
                    ranges: list[tuple[int, int]] | None = None, breath_cc2: int | None = None,
                    key: str = "") -> dict:
@@ -452,12 +492,12 @@ def measure_preset(renderer: Renderer, bank: int, program: int, *, workdir: Path
     key = key or f"{bank}:{program}"
     note = DRUM_NOTE if bank == DRUM_BANK else MELODIC_NOTE
     readings = _anchor_readings(renderer, bank, program, note, workdir, breath_cc2)
-    if any(is_silent(*r) for r in readings.values()):
+    if _silent(readings):
         other = fallback_note(ranges or [])
         if other is not None and other != note:
             note = other
             readings = _anchor_readings(renderer, bank, program, note, workdir, breath_cc2)
-        if any(is_silent(*r) for r in readings.values()):
+        if _silent(readings):
             return {"cal_path": CAL_PATH, "unmeasurable": True, "note": note, "breath_cc2": breath_cc2}
     lufs = {n: round(r[0], 2) for n, r in readings.items()}
     peak = {n: round(r[1], 2) for n, r in readings.items()}
@@ -548,13 +588,15 @@ def run_controls(renderer: Renderer, font: Path, bank: int, program: int,
 # --- the run ------------------------------------------------------------------------
 
 def find_fonts(roots: list[tuple[str, Path]]) -> list[tuple[str, Path, Path]]:
-    """(font key `label/relpath`, path, root dir), sorted within each root."""
-    found = []
+    """(font key `label/relpath`, path, root dir), sorted within each root; one
+    entry per real file, the first found, as the catalog lists them."""
+    found, seen = [], set()
     for label, directory in roots:
         if not Path(directory).is_dir():
             continue
         for path in sorted(Path(directory).rglob("*")):
-            if path.suffix.lower() in (".sf2", ".sf3") and path.is_file():
+            if path.suffix.lower() in (".sf2", ".sf3") and path.is_file() and path.resolve() not in seen:
+                seen.add(path.resolve())
                 found.append((f"{label}/{path.relative_to(directory).as_posix()}", path, Path(directory)))
     return found
 
