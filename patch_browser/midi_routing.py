@@ -18,7 +18,9 @@ the stable name they are keyed by, and the file the menu reads.
 
 A route is one target or several: Surge, Sampler A, Sampler B. It is stored as
 a string when it is one target (older code reads that) and as a list when it is
-several. The old name "sampler" is Sampler A. Each device also has a `multi`
+several. An empty list is an unassigned controller (Layer on, every slot
+unticked): it plays nothing. That is not the same as no saved route, which
+falls back to the env list and then Surge. The old name "sampler" is Sampler A. Each device also has a `multi`
 flag, the mode its row in the routing sheet is in (a tap moves the controller,
 or a tap ticks and unticks slots).
 
@@ -79,10 +81,11 @@ def device_display_name(port_name: str) -> str:
 
 def normalize_targets(value: object) -> tuple[str, ...] | None:
     """A stored route (string or list) as a tuple of targets in slot order, or
-    None when it is not a route: empty, wrongly shaped, or naming a target that
-    does not exist. "sampler" is Sampler A."""
+    None when it is not a route: wrongly shaped, or naming a target that does
+    not exist. An empty list is a route: the controller is unassigned, and the
+    tuple is empty. "sampler" is Sampler A."""
     items = [value] if isinstance(value, str) else value
-    if not isinstance(items, (list, tuple)) or not items:
+    if not isinstance(items, (list, tuple)):
         return None
     wanted: set[str] = set()
     for item in items:
@@ -94,31 +97,35 @@ def normalize_targets(value: object) -> tuple[str, ...] | None:
     return tuple(t for t in TARGETS if t in wanted)
 
 
-def toggled(targets: tuple[str, ...], target: str) -> tuple[str, ...] | None:
-    """`targets` with `target` ticked or unticked, in slot order; None when that
-    would untick the last one (a controller always plays at least one slot)."""
+def toggled(targets: tuple[str, ...], target: str) -> tuple[str, ...]:
+    """`targets` with `target` ticked or unticked, in slot order. Unticking the
+    last one leaves the controller unassigned: ()."""
     wanted = set(targets) ^ {target}
-    return tuple(t for t in TARGETS if t in wanted) or None
+    return tuple(t for t in TARGETS if t in wanted)
 
 
 def row_targets(row: Mapping[str, object]) -> tuple[str, ...]:
     """The targets a live device row plays: its `targets`, or, for a row that
-    only has the single `target`, that one. Empty when the row names neither."""
+    only has the single `target`, that one. Empty when the row names neither,
+    and for an unassigned controller (`targets` is an empty list)."""
     found = normalize_targets(row.get("targets")) if "targets" in row else None
-    return found or normalize_targets(row.get("target")) or ()
+    if found is not None:
+        return found
+    return normalize_targets(row.get("target")) or ()
 
 
 def load_routes(path: Path | None = None) -> dict[str, tuple[str, ...]]:
     """Saved routes, {device key: targets}. A missing, corrupt or wrongly shaped
     file is no routes at all, so the router falls back to the env list; one bad
-    entry does not discard the good ones."""
+    entry does not discard the good ones. An unassigned device is kept, as ();
+    a device with no entry is not in the result."""
     raw = read_json_dict(path or ROUTING_FILE, label="MIDI routing").get("routes")
     if not isinstance(raw, dict):
         return {}
     routes: dict[str, tuple[str, ...]] = {}
     for key, value in raw.items():
         targets = normalize_targets(value) if isinstance(key, str) else None
-        if targets:
+        if targets is not None:
             routes[key] = targets
     return routes
 
@@ -141,7 +148,7 @@ def store_stamp(path: Path | None = None) -> int | None:
 
 
 def _stored(targets) -> str | list[str]:
-    """One target as a string, several as a list. Sampler A alone keeps the old
+    """One target as a string, several (or none: unassigned) as a list. Sampler A alone keeps the old
     name "sampler": code from before the two slots reads only "surge" and
     "sampler", so a downgrade still finds the route."""
     if len(targets) == 1:
@@ -237,15 +244,17 @@ def write_live_devices(
 
 
 def read_live_devices(path: Path | None = None) -> LiveDevices:
-    """The daemon's current device list; empty when it has published nothing."""
+    """The daemon's current device list; empty when it has published nothing.
+    A row with an empty `targets` list is an unassigned controller and is kept
+    (its `target` is None); a row naming no target at all is dropped."""
     raw = read_json_dict(path or LIVE_DEVICES_FILE, label="MIDI devices")
     rows = raw.get("devices")
     devices = tuple(
-        {**row, "targets": list(targets), "target": targets[0]}
+        {**row, "targets": list(targets), "target": targets[0] if targets else None}
         for row in (rows if isinstance(rows, list) else ())
         if isinstance(row, dict) and isinstance(row.get("key"), str)
         for targets in (row_targets(row),)
-        if targets
+        if targets or row.get("targets") == []
     )
     provisioned = raw.get("sampler_provisioned")
     return LiveDevices(

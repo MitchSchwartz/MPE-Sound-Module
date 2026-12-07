@@ -233,8 +233,10 @@ class PressureRemapDaemon:
         self._inputs: list = []
         #: One list of legs per open input, parallel to `_inputs`: a port that
         #: plays several targets has a binding per target. `_bindings` is the
-        #: same legs flat.
+        #: same legs flat. An unassigned controller's port stays open with no
+        #: legs (its messages go nowhere), so its name is kept here instead.
         self._legs: list[list[SourceBinding]] = []
+        self._port_names: list[str] = []
         self._bindings: list[SourceBinding] = []
         self._queue: queue.SimpleQueue = queue.SimpleQueue()
         self._connected_port_names: tuple[str, ...] = ()
@@ -789,6 +791,7 @@ class PressureRemapDaemon:
                 except Exception:
                     pass
         self._inputs.clear()
+        self._port_names = []
         self._connected_port_names = ()
 
     def _open_inputs(self, probe) -> int:
@@ -799,6 +802,7 @@ class PressureRemapDaemon:
         connected: list[str] = []
         self._bindings = []
         self._legs = []
+        self._port_names = []
         # One place decides which ports are wanted. This used to compute
         # its own selection, and an exclusion added to the other call site
         # silently did not apply here -- the router kept binding a port the
@@ -820,6 +824,7 @@ class PressureRemapDaemon:
             midi_in.set_callback(self._make_callback(legs))
             self._inputs.append(midi_in)
             self._legs.append(legs)
+            self._port_names.append(name)
             self._bindings.extend(legs)
             opened += 1
             connected.append(name)
@@ -830,7 +835,7 @@ class PressureRemapDaemon:
                 if leg.targets_sampler
                 else f"{classification.kind}: {classification.reason}"
                 for leg in legs
-            ]
+            ] or ["unassigned: plays nothing"]
             print(f"  Listening: {name}  [{'; '.join(labels)}]", flush=True)
             for leg in legs:
                 self._reset_surge_zone(leg)
@@ -1230,7 +1235,7 @@ class PressureRemapDaemon:
         device's next message can go anywhere else. The ports stay open: only
         the callback's legs are swapped."""
         for index, old_legs in enumerate(self._legs):
-            port = old_legs[0].port_name
+            port = self._port_names[index]
             wanted = route_targets(port, self._sampler_cfg, EXTRA_EXCLUSIONS)
             if set(wanted) == {leg.target for leg in old_legs}:
                 continue
@@ -1256,7 +1261,7 @@ class PressureRemapDaemon:
             self._legs[index] = new_legs
             self._bindings = [leg for legs in self._legs for leg in legs]
             print(
-                f"  Routed: {port}  → {' + '.join(wanted)}",
+                f"  Routed: {port}  → {' + '.join(wanted) or 'nothing (unassigned)'}",
                 flush=True,
             )
 
@@ -1264,6 +1269,9 @@ class PressureRemapDaemon:
         """Tell the touch menu what is connected and where it goes. Written
         only when it changed, and never allowed to take the router down."""
         bound: dict[str, list[SourceBinding]] = {}
+        for name, legs in zip(self._port_names, self._legs):
+            if not legs:
+                bound[name] = []  # open, unassigned: published with no targets
         for leg in self._bindings:
             bound.setdefault(leg.port_name, []).append(leg)
         rows = routable_devices(
