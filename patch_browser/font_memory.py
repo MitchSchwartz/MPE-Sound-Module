@@ -315,6 +315,10 @@ class MemoryGuard:
         self._free: int | None = None
         self._loaded: list[Path] = []
         self._loaded_keys: set[str] = set()
+        #: `font_key` by spelling, for this refresh: hold_reason runs for every
+        #: patch row and a realpath is several lstats. Cleared with the rest of
+        #: the state, so a link that moved is seen within MEMINFO_MAX_AGE_S.
+        self._keys: dict[str, str] = {}
 
     def _state(self) -> tuple[int | None, list[Path]]:
         """Free memory and the fonts the engine holds, read together at most
@@ -322,17 +326,25 @@ class MemoryGuard:
         now = self._clock()
         if now - self._read_at >= MEMINFO_MAX_AGE_S:
             self._read_at = now
+            self._keys = {}
             self._free = self._available()
             self._loaded = _each_file_once(self._loaded_fonts())
-            self._loaded_keys = {font_key(p) for p in self._loaded}
+            self._loaded_keys = {self._key(p) for p in self._loaded}
         return self._free, self._loaded
+
+    def _key(self, path: str | Path) -> str:
+        spelling = str(path)
+        key = self._keys.get(spelling)
+        if key is None:
+            key = self._keys[spelling] = font_key(path)
+        return key
 
     def hold_reason(self, font: Path, other: Path | None) -> str | None:
         """Why `font` cannot go into a slot whose neighbour keeps `other`
         (None for no font); None when it fits, or when it is already loaded
         (a pick is then instant and needs no memory), or when nothing is known."""
         free, loaded = self._state()
-        key = font_key(font)
+        key = self._key(font)
         if key in self._loaded_keys:
             return None
         wanted = estimate_bytes(font, wait=False)
@@ -340,6 +352,6 @@ class MemoryGuard:
             return None
         held = sum(estimate_bytes(p, wait=False) or 0 for p in loaded)
         beside = 0
-        if other is not None and font_key(other) != key:
+        if other is not None and self._key(other) != key:
             beside = estimate_bytes(other, wait=False) or 0
         return verdict(wanted, beside, budget_bytes(free, held))
