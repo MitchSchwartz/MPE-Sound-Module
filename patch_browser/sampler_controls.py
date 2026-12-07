@@ -41,10 +41,12 @@ class SamplerTailControl(mc.TailControl):
 
 
 class SamplerNormControl:
-    """Norm on a Sampler preset: its trim in dB, same fader, label and double-tap
-    reset as Surge's. No calibration sits under it, so the default is 0 dB (the
-    engine's own level) and the range is `sampler_stores.NORM_MIN_DB..NORM_MAX_DB`:
-    FluidSynth's volume (CC 7) tops out a little above its default."""
+    """Norm on a Sampler preset: its trim in dB on top of the preset's calibration
+    (`sampler_calibration`), same fader, label and double-tap reset as Surge's.
+    The default is 0 dB, the calibrated level, and the travel is Surge's +/-30.
+    The handle stops where the boost stops acting: the lower of the preset's peak
+    ceiling and CC 7's own (127), which depends on the mode and on Vol
+    (`SamplerProvider.norm_fader_top_db`), and the label says "max" there."""
 
     spec = MixerControlSpec("norm", "Norm", NORM_MIN_DB, NORM_MAX_DB)
 
@@ -58,8 +60,31 @@ class SamplerNormControl:
         """0 dB in the middle, as Surge's Norm; each half linear in dB."""
         return split_ratio(value, self.spec.min_value, self.spec.max_value)
 
+    def _top(self, browser) -> float:
+        patch = _preset(self.provider) if self.provider is not None else None
+        if not patch:
+            return self.spec.max_value
+        return min(self.spec.max_value, self.provider.norm_fader_top_db(patch))
+
     def from_ratio(self, browser, ratio: float) -> float:
-        return split_value(ratio, self.spec.min_value, self.spec.max_value)
+        """The handle stops where the boost stops (`_top`)."""
+        return min(split_value(ratio, self.spec.min_value, self.spec.max_value), self._top(browser))
+
+    def limit_ratio(self, browser) -> float | None:
+        """The position above which the scale is out of reach (drawn greyed), or
+        None when the whole travel acts."""
+        top = self._top(browser)
+        if top >= self.spec.max_value - 1e-9:
+            return None
+        return split_ratio(top, self.spec.min_value, self.spec.max_value)
+
+    def format_for(self, browser, value: float) -> str:
+        """"max" while the stored trim is at or past the top, so a fader that has
+        stopped acting does not look broken."""
+        top = self._top(browser)
+        if top < self.spec.max_value - 1e-9 and max(value, self.read(browser)) >= top - 1e-9:
+            return "max"
+        return self.format(value)
 
     def read(self, browser) -> float:
         patch = _preset(self.provider)

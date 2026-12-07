@@ -652,16 +652,20 @@ class TouchBrowserPrefsMixin:
 
     def _tell_providers_the_volume(self) -> None:
         """An engine with no gain stage of its own follows the Vol fader: the
-        trim it stands for in dB. 0 while the DAC is the level stage."""
+        trim it stands for in dB, and the fixed headroom device mode holds Surge's
+        stage at (`DEVICE_MODE_SURGE_TRIM_DB`; 0 in trim mode). 0 trim while the
+        DAC is the level stage."""
+        from patch_browser.device_volume import DEVICE_MODE_SURGE_TRIM_DB
         from patch_browser.patch_normalization import volume_fader_trim_to_db
 
         device = getattr(self, "device_volume", None)
         if device is not None and device.active:
-            trim = 0.0
+            trim, headroom = 0.0, DEVICE_MODE_SURGE_TRIM_DB
         else:
             trim = volume_fader_trim_to_db(self.volume_level, fader_min=VOLUME_MIN, fader_max=VOLUME_MAX)
+            headroom = 0.0
         for provider in getattr(self, "providers", {}).values():
-            provider.volume_changed(trim)
+            provider.volume_changed(trim, headroom_db=headroom)
 
     def _apply_volume(self, level: float, persist: bool = True) -> None:
         self.volume_level = max(VOLUME_MIN, min(VOLUME_MAX, level))

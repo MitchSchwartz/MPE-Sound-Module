@@ -114,6 +114,11 @@ FONT_CFG="$RUN_DIR/sampler-fonts.cfg"
 FONT_MARKER="$RUN_DIR/sampler-fonts.marker"
 ENGINE_LOG="$RUN_DIR/sampler-engine.log"
 rm -f "$FONT_CFG" "$FONT_MARKER" "$ENGINE_LOG"
+# The gain this engine runs at: the touch UI reads it (not the env file, which can
+# change without a restart) to turn a preset's measured loudness into CC 7
+# (patch_browser/sampler_calibration.py). The validated value, written whole.
+printf '%s\n' "$GAIN" > "$RUN_DIR/sampler-gain.tmp" && mv -f "$RUN_DIR/sampler-gain.tmp" "$RUN_DIR/sampler-gain" \
+    || say "could not record the engine gain - the UI assumes 0.2"
 PLAN_ARGS=()
 [ "$A_EMPTY" -eq 1 ] && PLAN_ARGS=(--a-empty)
 PYTHONPATH="$SCRIPT_DIR/.." python3 -m patch_browser.sampler_fonts "$SF2" "$RUN_DIR" "${PLAN_ARGS[@]}" \

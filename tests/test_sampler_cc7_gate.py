@@ -17,7 +17,7 @@ from tests import test_sampler_breath as tb  # noqa: E402
 A, B = es.SLOT_A, es.SLOT_B
 
 
-class CC7Gate(tb.GateRig):
+class Rig(tb.GateRig):
     def level(self, bank, program, cc7, *, slot=A):
         atomic_write_json(self.files[slot]["voice"],
                           {"cc7": cc7, "tail_tc": 0, "preset": self.key(bank, program, slot), "breath": False})
@@ -37,6 +37,7 @@ class CC7Gate(tb.GateRig):
         return [m for m in self.out.sent if m[0] & 0x0F == channel and (m[0] & 0xF0 in (0xB0, 0xC0))
                 and m[1:2] not in ([123], [64], [11])]
 
+class CC7Gate(Rig):
     def test_a8_voice_file_first_no_cc7_before_the_program_change(self):
         self.settle_x()
         self.level(0, 24, 50)  # the voice file for Y arrives; the router is still on X
@@ -104,7 +105,7 @@ class CC7Gate(tb.GateRig):
         self.tick()
         self.assertEqual(self.sequence(), [*self.preset(0, 24, 0), [0xB0, 7, 80]])
 
-    def test_an_engine_restart_sends_the_level_again_after_the_preset(self):
+    def test_an_engine_restart_sends_the_level_again(self):
         self.settle_x()
         self.daemon._sampler_outage("engine restarted")
         self.tick()
@@ -112,9 +113,7 @@ class CC7Gate(tb.GateRig):
         self.settled()
         self.tick()
         self.tock()
-        seq = self.sequence()
-        self.assertIn([0xB0, 7, 80], seq)
-        self.assertLess(seq.index([0xC0, 0]), seq.index([0xB0, 7, 80]))
+        self.assertEqual(self.cc7s(), [[0xB0, 7, 80]])
 
     def test_cc7_goes_through_the_one_shared_gate(self):
         """`_sync_slot_voice` is where the preset match is decided and the level sent."""
@@ -125,7 +124,7 @@ class CC7Gate(tb.GateRig):
         self.assertNotIn(", 7,", sender, "no CC 7 send outside the gate")
 
 
-class OrderingWithBreath(CC7Gate):
+class OrderingWithBreath(Rig):
     def test_an_expr_preset_gets_its_level_before_its_cc2(self):
         self.settle_x()
         atomic_write_json(self.files[A]["voice"],

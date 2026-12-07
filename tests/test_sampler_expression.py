@@ -760,13 +760,20 @@ class SendsAreDepthTimesLevel(unittest.TestCase):
     def test_no_levels_is_every_level_full(self):
         self.assertEqual(fx.sends(0b11, 0.5), (64, 64))
 
-    def test_volume_cc_is_unity_at_a_hundred_and_squared_in_dB(self):
-        self.assertEqual(fx.volume_cc(0.0, 0.0), 100)
-        self.assertEqual(fx.volume_cc(None, 0.0), 0, "mute")
-        self.assertEqual(fx.volume_cc(0.0, -12.04), 50, "halving the CC is -12 dB")
-        self.assertEqual(fx.volume_cc(-6.02, -6.02), 50, "trim and Norm add in dB")
-        self.assertEqual(fx.volume_cc(0.0, 30.0), 127, "clamped")
-        self.assertEqual(fx.volume_cc(-120.0, 0.0), 0)
+    def test_the_level_cc_is_unity_at_a_hundred_and_squared_in_dB(self):
+        from patch_browser import sampler_calibration as sc
+
+        def level(trim, norm):
+            return sc.sampler_level_cc(gain_db=0.0, trim_db=norm, ceiling_db=None, headroom_db=0.0,
+                                       vol_db=trim, engine_gain=1.0)
+
+        self.assertEqual(level(0.0, 0.0), 100)
+        self.assertEqual(level(None, 0.0), 0, "mute")
+        self.assertEqual(level(0.0, -12.04), 50, "halving the CC is -12 dB")
+        self.assertEqual(level(-6.02, -6.02), 50, "trim and Norm add in dB")
+        self.assertEqual(level(0.0, 30.0), 127, "clamped")
+        self.assertEqual(level(-120.0, 0.0), 0)
+        self.assertFalse(hasattr(fx, "volume_cc"), "replaced by sampler_calibration.sampler_level_cc")
 
     def test_tail_timecents_are_1200_per_doubling(self):
         self.assertEqual([fx.tail_timecents(m) for m in (0.25, 0.5, 1.0, 2.0, 4.0)], [-2400, -1200, 0, 1200, 2400])
@@ -815,9 +822,18 @@ class RouterAppliesSamplerFx(DaemonCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         super().setUp()  # builds the daemon, which reads the paths above
+        # The voice file names the preset it describes and the router sends its CC 7 only
+        # while that is the preset on the engine (`_sync_slot_voice`): this slot is on "k".
+        patcher = mock.patch.object(self.daemon, "_slot_preset_key", return_value="k")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.out = self.connect_sampler()
+        self.daemon._slots[es.SLOT_A].preset_dirty = False  # after the connect, which marks it dirty
         self.out.sent.clear()
         self.now = 1000.0
+
+    def publish_voice(self, data):
+        atomic_write_json(self.voice, {"preset": "k", **data})
 
     def connect_sampler(self):
         from tests.test_sampler import SAMPLER_PORT, FakeMidiOut
@@ -944,7 +960,7 @@ class RouterAppliesSamplerFx(DaemonCase):
     def test_the_published_level_is_sent_as_cc7_on_the_sampler_channel(self):
         self.tick()
         self.out.sent.clear()
-        atomic_write_json(self.voice, {"cc7": 50})
+        self.publish_voice({"cc7": 50})
         self.tick()
         self.assertEqual(self.out.sent, [[0xB2, 7, 50]])
         self.out.sent.clear()
@@ -956,18 +972,19 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.assertNotIn(7, [m[1] for m in self.out.sent])
 
     def test_a_restarted_engine_is_given_the_level_again(self):
-        atomic_write_json(self.voice, {"cc7": 70})
+        self.publish_voice({"cc7": 70})
         self.tick()
         self.out.sent.clear()
         self.daemon._sampler_outage("engine restarted")
         self.connect_sampler()
+        self.daemon._slots[es.SLOT_A].preset_dirty = False  # the preset's program change went out again
         self.tick()
         self.assertIn([0xB2, 7, 70], self.out.sent)
 
     def test_the_tail_is_sent_as_a_soundfont_nrpn_on_decay_and_release(self):
         self.tick()
         self.out.sent.clear()
-        atomic_write_json(self.voice, {"cc7": 100, "tail_tc": 1200})  # 2x
+        self.publish_voice({"cc7": 100, "tail_tc": 1200})  # 2x
         self.tick()
         self.assertEqual([m for m in self.out.sent if m[1] != 7][:6], [
             [0xB2, 101, 127], [0xB2, 100, 127], [0xB2, 38, 88], [0xB2, 99, 120], [0xB2, 98, 36], [0xB2, 6, 68]])
@@ -977,7 +994,7 @@ class RouterAppliesSamplerFx(DaemonCase):
         self.assertEqual(self.out.sent, [])
 
     def test_a_restarted_engine_is_given_the_tail_again(self):
-        atomic_write_json(self.voice, {"cc7": 100, "tail_tc": -600})
+        self.publish_voice({"cc7": 100, "tail_tc": -600})
         self.tick()
         self.out.sent.clear()
         self.daemon._sampler_outage("engine restarted")
@@ -987,7 +1004,7 @@ class RouterAppliesSamplerFx(DaemonCase):
 
     def test_a_bad_level_is_ignored(self):
         for bad in ({"cc7": 200}, {"cc7": "x"}, {"cc7": True}, {}):
-            atomic_write_json(self.voice, bad)
+            self.publish_voice(bad)
             self.out.sent.clear()
             self.tick()
             self.assertNotIn(7, [m[1] for m in self.out.sent], bad)

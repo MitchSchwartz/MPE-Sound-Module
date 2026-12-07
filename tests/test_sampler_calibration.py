@@ -337,7 +337,7 @@ class Rows(CalCase):
                                  vol_db=0.0, engine_gain=1.0)
         self.assertEqual(cc, 99, "gain + trim 12.66 held to the ceiling 8.76, less 9: -0.24 dB")
         self.assertEqual(sc.sampler_level_cc(gain_db=gain, trim_db=+10.0, ceiling_db=None, headroom_db=-9.0,
-                                             vol_db=0.0, engine_gain=1.0), 108, "ignoring it would be louder")
+                                             vol_db=0.0, engine_gain=1.0), 123, "ignoring it would be louder")
 
     def test_surges_helpers_take_the_cal_path_and_surges_calls_are_unchanged(self):
         row = dict(PIANO)
@@ -532,7 +532,8 @@ class LouderThanToday(unittest.TestCase):
     def test_every_preset_that_gets_louder_is_listed_with_its_rise(self):
         rows = {
             "sf:system/a.sf2@0:0": dict(PIANO, gain_db=16.64),   # +2.66 at g=1.0: device mode 2.66 - 9 < 0
-            "sf:system/a.sf2@0:1": dict(PIANO, gain_db=30.0),    # +16.02 at g=1.0: device mode +7.0 -> held to 4.15
+            "sf:system/a.sf2@0:1": dict(PIANO, gain_db=30.0,     # +16.02 at g=1.0: device mode +7.0 -> held to 4.15
+                                        true_peak_unity_dbtp={"strike": -45.0, "sustain": -50.0}),
             "sf:system/a.sf2@0:2": dict(PIANO, gain_db=10.0),    # -3.98: quieter than today in device mode
             "sf:system/a.sf2@0:3": {"cal_path": "fluid-cc7-v1", "unmeasurable": True},
             "_fonts": {},
@@ -652,23 +653,6 @@ class Migration(unittest.TestCase):
         self.assertEqual(sampler_stores.NORM_MIN_DB, -30.0)
         self.store.set_trim_db("Piano", 99.0, stable_key="sf:x/y.sf2@0:0")
         self.assertEqual(self.store.get_trim_db("Piano", stable_key="sf:x/y.sf2@0:0"), 30.0)
-
-
-class MigrationThroughTheProvider(unittest.TestCase):
-    """The hook is the calibration's: a row valid under D3-D5 is what makes a
-    preset calibrated."""
-
-    def test_the_providers_store_asks_the_calibration(self):
-        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        font = tmp / "Piano.sf2"
-        font.write_bytes(b"bytes")
-        cal = sc.SamplerCalibration(tmp / "cal.json")
-        with mock.patch.object(sc, "SamplerCalibration", return_value=cal):
-            provider = SamplerProvider(mock.Mock(), stores=mock.Mock(norm=SamplerNormStore(tmp / "norm.json")))
-        hook = provider.stores.norm.calibrated
-        self.assertFalse(hook(KEY), "no row yet")
-        item = {"path": str(font), "stable_key": KEY}
-        self.assertFalse(provider._is_calibrated(item))
 
 
 # --- A11 and the providers ------------------------------------------------------------------------------

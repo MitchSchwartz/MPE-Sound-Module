@@ -993,15 +993,11 @@ class PressureRemapDaemon:
             fx.voice_preset = preset if isinstance(preset, str) else None
             fx.breath = breath if isinstance(breath, bool) else False
             self._sync_slot_voice(fx)
-        channel = self._sampler_cfg.channel_for(fx.slot)
-        def deliver(messages):
-            return self._slot_ready(fx.slot) and self._deliver_to_sampler(messages)
-
-        if fx.voice_cc is not None and fx.voice_cc != fx.voice_sent:
-            if deliver([[0xB0 | channel, 7, fx.voice_cc]]):
-                fx.voice_sent = fx.voice_cc
+        elif fx.voice_cc is not None and fx.voice_cc != fx.voice_sent:
+            self._sync_slot_voice(fx)  # a level still owed (the engine was not ready, or came back)
         if fx.tail_tc is not None and fx.tail_tc != fx.tail_sent:
-            if deliver(sampler_fx.tail_messages(fx.tail_tc, channel)):
+            channel = self._sampler_cfg.channel_for(fx.slot)
+            if self._slot_ready(fx.slot) and self._deliver_to_sampler(sampler_fx.tail_messages(fx.tail_tc, channel)):
                 fx.tail_sent = fx.tail_tc
 
     def _slot_preset_key(self, slot: str) -> str | None:
@@ -1022,11 +1018,18 @@ class PressureRemapDaemon:
         `_refresh_slot_voice` (the voice side changed) and `_apply_slot_preset`
         (after the preset's bank and program messages went out). The one place
         that compares them: breath mode is decided here (and a preset-gated CC 7
-        would be)."""
+        would be): so is the slot's CC 7, the one level the voice file carries. A
+        calibrated level spans about 33 to 127, so a new preset's CC 7 landing
+        while the old preset still sounds would lift held notes by up to ~23 dB
+        for the second the choice file takes to arrive."""
         slot = fx.slot
         state = self._slots[slot]
         if state.preset_dirty or fx.voice_preset is None or fx.voice_preset != self._slot_preset_key(slot):
             return  # the engine is not on that preset yet (or the file is another preset's)
+        if fx.voice_cc is not None and fx.voice_cc != fx.voice_sent:
+            channel = self._sampler_cfg.channel_for(slot)
+            if self._slot_ready(slot) and self._deliver_to_sampler([[0xB0 | channel, 7, fx.voice_cc]]):
+                fx.voice_sent = fx.voice_cc
         swell = self._sampler_cfg.swell_for(slot)
         if swell.set_breath(fx.breath) and fx.breath and self._sampler_connected:
             # Into a breath preset with notes held: they sound the old preset and
@@ -1173,7 +1176,9 @@ class PressureRemapDaemon:
             label = "Sampler" if slot == TARGET_SAMPLER_A else "Sampler B"
             print(f"{label} preset: {preset.bank}:{preset.program} {preset.name}", flush=True)
         state.preset_dirty = False
-        self._sync_slot_voice(self._slot_fx[slot])  # after bank and program: the D6 "into" send follows them
+        # After bank and program: the preset's level (CC 7) and the D6 "into" send follow them.
+        self._slot_fx[slot].voice_sent = None  # a program change is where the level must be right: send it again
+        self._sync_slot_voice(self._slot_fx[slot])
 
     def _release_binding(self, binding: SourceBinding) -> None:
         """End whatever a device is holding on its OLD target, before its next

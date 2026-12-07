@@ -119,6 +119,7 @@ FLUSH_FRAMES = 8 * BLOCK
 # --- impossible readings ---
 MAX_SUSTAIN_OVER_STRIKE_DB = 6.0
 MAX_ABS_GAIN_DB = 40.0
+REPORT_ENGINE_GAIN = 1.0  # the Pi's MPE_SAMPLER_GAIN; the report's louder-than-today list is at this gain
 
 # --- the controls ---
 CC7_LAW_DB = 7.75  # 40*log10(100/64)
@@ -678,6 +679,22 @@ def _reference_preset(fonts) -> tuple[Path, int, int] | None:
     return None
 
 
+def _report_louder(out: Path, log) -> None:
+    """A9: every preset that plays louder than today in device mode at the Pi's
+    engine gain, with how much, for an ear check. CC 7 caps the rise at 4.15 dB."""
+    import patch_browser.sampler_calibration as sc
+    from patch_browser.device_volume import DEVICE_MODE_SURGE_TRIM_DB
+
+    try:
+        rows = _load_existing(out)
+    except InstrumentError:
+        return
+    louder = sc.louder_than_today(rows, engine_gain=REPORT_ENGINE_GAIN, headroom_db=DEVICE_MODE_SURGE_TRIM_DB)
+    log(f"louder than today in device mode at engine gain {REPORT_ENGINE_GAIN} ({len(louder)}):")
+    for key, rise, cc in louder:
+        log(f"  {key}  +{rise:.1f} dB  CC 7 {cc}")
+
+
 def calibrate(*, roots, out: Path, sample_rate: int, breath_cc2_for=None, only: str | None = None,
               force: bool = False, dry_run: bool = False, controls: bool = False,
               log=print, err=None) -> int:
@@ -795,6 +812,7 @@ def calibrate(*, roots, out: Path, sample_rate: int, breath_cc2_for=None, only: 
                 log(f"  {item}")
         if halted:
             log(f"halted on an impossible reading ({len(halted)}): " + ", ".join(halted))
+        _report_louder(out, log)
     return status
 
 

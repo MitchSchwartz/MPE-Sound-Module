@@ -155,7 +155,7 @@ class ThirdProvider:
     def voice_changed(self, patch):
         pass
 
-    def volume_changed(self, trim_db):
+    def volume_changed(self, trim_db, *, headroom_db=0.0):
         pass
 
     def refresh(self, live):

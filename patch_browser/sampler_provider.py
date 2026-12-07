@@ -13,13 +13,15 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from patch_browser import engine_slots, engine_switch, font_memory, sampler_controls, sampler_fonts, sampler_fx
+from patch_browser import (
+    engine_slots, engine_switch, font_memory, sampler_calibration, sampler_controls, sampler_fonts, sampler_fx,
+)
 from patch_browser.engine_provider import Activation, LoadWatch, SettingsToggle, ToggleResult
 from patch_browser.json_store import atomic_write_json
 from patch_browser.nav_session import NavSession
 from patch_browser.patch_sidecar_key import sidecar_kwargs_from_patch
 from patch_browser.sampler_fx_policy import SamplerFxPolicy
-from patch_browser.sampler_items import is_sampler_item
+from patch_browser.sampler_items import is_sampler_item, parse_key
 from patch_browser.sampler_stores import SamplerStores
 from patch_browser.all_patches_index import build_flat_patch_list
 from patch_browser.soundfont_catalog import ALL_LABEL, FAVORITES_LABEL, SoundfontCatalog
@@ -57,10 +59,19 @@ class SamplerProvider:
     slot_id = engine_slots.SLOT_A
     has_normalize_toggle = False  # its Norm is a per-preset trim fader, with no calibration to switch off
 
-    def __init__(self, catalog, stores: SamplerStores | None = None) -> None:
+    def __init__(self, catalog, stores: SamplerStores | None = None,
+                 calibration: sampler_calibration.SamplerCalibration | None = None) -> None:
         self.catalog = catalog
         self.session = NavSession()
         self.stores = stores or SamplerStores.default()
+        #: The measured loudness file (`sampler_calibration`); one per Sampler
+        #: (B shares A's).
+        self.calibration = calibration or sampler_calibration.SamplerCalibration()
+        #: The global "Patch normalization" switch; with it off a preset's
+        #: measured gain reads 0 (its trim and the headroom still apply).
+        self.normalization_enabled = lambda: True
+        self._font_paths: dict[str, Path] = {}
+        self.stores.norm.calibrated = self._key_is_calibrated
         self.fx = SamplerFxPolicy(
             self.stores,
             route_path=sampler_fx.fx_route_path(self.slot_id),
@@ -77,6 +88,12 @@ class SamplerProvider:
         #: The Vol fader's stage trim in dB: 0 while the DAC is the level stage
         #: (the router then sends Norm alone), None at mute.
         self._trim_db: float | None = 0.0
+        #: Device mode's fixed cut, which the Sampler carries like Surge's stage
+        #: does (`DEVICE_MODE_SURGE_TRIM_DB`); 0 in trim mode.
+        self._headroom_db = 0.0
+        #: What the last published level was worked out from besides the preset:
+        #: the calibration file and font hashes, the engine's gain, the switch.
+        self._level_inputs: tuple | None = None
         self._voice_patch: dict | None = None
         self._voice_sent: tuple | None = None
         #: Whether a font fits in memory beside the other slot's (`row_hold`).
@@ -87,7 +104,9 @@ class SamplerProvider:
 
     @classmethod
     def build(cls, host) -> "SamplerProvider":
-        return cls(SoundfontCatalog())
+        provider = cls(SoundfontCatalog())
+        provider.normalization_enabled = lambda: bool(host.loader.normalization.is_globally_enabled())
+        return provider
 
     # --- the right panel -------------------------------------------------------
 
@@ -104,9 +123,52 @@ class SamplerProvider:
         self._voice_patch = patch
         self._publish_voice()
 
-    def volume_changed(self, trim_db: float | None) -> None:
+    def volume_changed(self, trim_db: float | None, *, headroom_db: float = 0.0) -> None:
         self._trim_db = trim_db
+        self._headroom_db = headroom_db
         self._publish_voice()
+
+    # --- the calibrated level ---------------------------------------------------
+
+    def _font_for_key(self, stable_key: str) -> Path | None:
+        path = self._font_paths.get(stable_key)
+        if path is None:  # a font not found is asked again: the scan may not have reached it
+            path = self.catalog.font_for_key(stable_key)
+            if path is not None:
+                self._font_paths[stable_key] = path
+        return path
+
+    def _key_is_calibrated(self, stable_key: str) -> bool:
+        """The Norm store's question (D6): does this preset have a valid calibration now?"""
+        font = self._font_for_key(stable_key)
+        if font is None:
+            return False
+        parsed = parse_key(stable_key)
+        if parsed is None:
+            return False
+        fixed = sampler_calibration.breath_fixed()
+        return self.calibration.is_calibrated(stable_key, font, breath_fixed=fixed)
+
+    def _calibration_of(self, patch: dict) -> tuple[float, float | None, float]:
+        """(gain dB at the engine's gain, peak ceiling or None, the engine's gain)
+        for the preset; 0.0 and None when unmeasured, or with normalization off."""
+        g = sampler_calibration.engine_gain()
+        key = patch.get("stable_key")
+        if not key or not self.normalization_enabled():
+            return 0.0, None, g
+        font = Path(patch["path"])
+        fixed = sampler_calibration.breath_fixed()
+        return (self.calibration.gain_db(key, font, g, breath_fixed=fixed),
+                self.calibration.ceiling_db(key, font, g, breath_fixed=fixed), g)
+
+    def norm_fader_top_db(self, patch: dict) -> float:
+        """The highest Norm trim that still acts for this preset now."""
+        gain, ceiling, _g = self._calibration_of(patch)
+        return sampler_calibration.norm_fader_top_db(
+            gain_db=gain, ceiling_db=ceiling, headroom_db=self._headroom_db, vol_db=self._trim_db)
+
+    def _current_level_inputs(self) -> tuple:
+        return (self.calibration.generation, sampler_calibration.engine_gain(), bool(self.normalization_enabled()))
 
     def _publish_voice(self) -> None:
         """Written only when what the engine would be sent changed: a Norm drag
@@ -115,7 +177,12 @@ class SamplerProvider:
         if patch is None:
             return
         kw = sidecar_kwargs_from_patch(patch)
-        cc7 = sampler_fx.volume_cc(self._trim_db, self.stores.norm.get_trim_db(patch["name"], **kw))
+        gain, ceiling, g = self._calibration_of(patch)
+        self._level_inputs = self._current_level_inputs()
+        trim = self.stores.norm.get_trim_db(patch["name"], **kw)  # an old by-ear trim migrates here, once (D6)
+        cc7 = sampler_calibration.sampler_level_cc(
+            gain_db=gain, trim_db=trim, ceiling_db=ceiling, headroom_db=self._headroom_db,
+            vol_db=self._trim_db, engine_gain=g)
         tail = sampler_fx.tail_timecents(self.stores.hold.get_effective_hold_mult(patch["name"], **kw))
         # Which preset this describes, and whether it takes its level from CC 2.
         # The router applies a voice file only to the preset it names, and the
@@ -243,6 +310,8 @@ class SamplerProvider:
     # --- the top bar and Settings ------------------------------------------------
 
     def refresh(self, live) -> None:
+        if self._voice_patch is not None and self._current_level_inputs() != self._level_inputs:
+            self._publish_voice()  # a font hash landed, the file or the engine's gain changed
         stamp = engine_switch.off_stamp()
         if stamp != self._off_stamp:
             self._off_stamp = stamp
@@ -341,7 +410,8 @@ class SamplerBProvider(SamplerProvider):
 
     def __init__(self, primary: SamplerProvider) -> None:
         self.primary = primary
-        super().__init__(primary.catalog, primary.stores)
+        super().__init__(primary.catalog, primary.stores, primary.calibration)
+        self.normalization_enabled = lambda: primary.normalization_enabled()
 
     @classmethod
     def build(cls, host) -> "SamplerBProvider":

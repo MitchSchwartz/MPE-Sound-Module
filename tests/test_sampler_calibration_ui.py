@@ -61,9 +61,9 @@ class CalibratedCase(Case):
         import os
         os.utime(self.cal_file, ns=(ns, ns))
 
-    def on_sampler(self, *a, **kw):
-        b = super().on_sampler(*a, **kw)
-        b.providers["sampler"].calibration.clock = lambda: self.now
+    def sampler_browser(self):
+        b = super().sampler_browser()
+        b.providers["sampler"].calibration.clock = lambda: self.now  # before anything reads the file
         return b
 
     def voice(self):
@@ -258,12 +258,11 @@ class TheNormFaderTop(CalibratedCase):
 
     def test_the_top_follows_vol(self):
         b = self.on_sampler()
-        self.device(b, on=False)
-        b._apply_volume(VOLUME_MAX, persist=False)
+        provider = b.providers["sampler"]
+        provider.volume_changed(0.0, headroom_db=0.0)
         before = self.top(b)
-        b._apply_volume(0.3, persist=False)
-        trim = pn.volume_fader_trim_to_db(b.volume_level, fader_min=VOLUME_MIN, fader_max=VOLUME_MAX)
-        self.assertAlmostEqual(self.top(b) - before, min(0.0, trim) * -1, places=2)
+        provider.volume_changed(-3.0, headroom_db=0.0)
+        self.assertAlmostEqual(self.top(b) - before, 3.0, places=6)
 
     def test_the_top_follows_the_mode_switch(self):
         b = self.on_sampler()

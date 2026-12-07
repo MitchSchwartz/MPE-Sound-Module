@@ -18,6 +18,7 @@ install_fake_pygame()
 from patch_browser import engine_slots as es  # noqa: E402
 from patch_browser import mixer_controls as mc  # noqa: E402
 from patch_browser import fx_policy as fp  # noqa: E402
+from patch_browser import sampler_calibration as sc  # noqa: E402
 from patch_browser import sampler_fx  # noqa: E402
 from patch_browser.sampler_fx_policy import SamplerFxPolicy  # noqa: E402
 from patch_browser.sampler_stores import NORM_MAX_DB, NORM_MIN_DB, SamplerStores  # noqa: E402
@@ -281,17 +282,24 @@ class TheWheelSwitchIsTwoWayOnBothTabs(Case):
         self.assertEqual(b.mod_wheel_switch_rect.w, 0)
 
 
+def level_cc(trim_db, norm_db, headroom_db=0.0):
+    """CC 7 for an unmeasured preset (no calibration file in these tests)."""
+    return sc.sampler_level_cc(gain_db=0.0, trim_db=norm_db, ceiling_db=None, headroom_db=headroom_db,
+                               vol_db=trim_db, engine_gain=1.0)
+
+
 class VolAndNormAreOneCc7(Case):
     def cc7(self):
         return json.loads((self.root / "sampler-voice.json").read_text())["cc7"]
 
-    def test_device_mode_sends_norm_alone(self):
+    def test_device_mode_sends_norm_and_the_fixed_headroom_not_the_fader(self):
         b = self.on_sampler()
         b.device_volume = mock.Mock(active=True)
         b._apply_volume(0.2, persist=False)  # the DAC moves, not the engine
-        self.assertEqual(self.cc7(), sampler_fx.volume_cc(0.0, 0.0))
+        self.assertEqual(self.cc7(), level_cc(0.0, 0.0, headroom_db=-9.0))
+        self.assertEqual(self.cc7(), 60)
         b._set_mixer_value(self.channel(b, "norm"), -6.0, persist=True)
-        self.assertEqual(self.cc7(), sampler_fx.volume_cc(0.0, -6.0))
+        self.assertEqual(self.cc7(), level_cc(0.0, -6.0, headroom_db=-9.0))
 
     def test_trim_mode_sends_the_trim_times_norm(self):
         from patch_browser.patch_normalization import volume_fader_trim_to_db
@@ -302,8 +310,8 @@ class VolAndNormAreOneCc7(Case):
         b._set_mixer_value(self.channel(b, "norm"), -3.0, persist=True)
         b._apply_volume(0.3, persist=False)
         trim = volume_fader_trim_to_db(b.volume_level, fader_min=VOLUME_MIN, fader_max=VOLUME_MAX)
-        self.assertEqual(self.cc7(), sampler_fx.volume_cc(trim, -3.0))
-        self.assertLess(self.cc7(), sampler_fx.volume_cc(0.0, -3.0))
+        self.assertEqual(self.cc7(), level_cc(trim, -3.0))
+        self.assertLess(self.cc7(), level_cc(0.0, -3.0))
 
     def voice(self):
         return json.loads((self.root / "sampler-voice.json").read_text())
@@ -328,10 +336,11 @@ class VolAndNormAreOneCc7(Case):
     def test_selecting_another_preset_publishes_its_own_norm(self):
         b = self.on_sampler()
         b.device_volume = mock.Mock(active=True)
+        b._apply_volume(0.2, persist=False)  # the rebind poll's call: tells the providers the mode
         b._set_mixer_value(self.channel(b, "norm"), -6.0, persist=True)
         with mock.patch.object(es, "restart_sampler", return_value=True):
             b._select_nav_index(self.row(b, "Prog 2"))
-        self.assertEqual(self.cc7(), sampler_fx.volume_cc(0.0, 0.0), "Norm is per preset")
+        self.assertEqual(self.cc7(), level_cc(0.0, 0.0, headroom_db=-9.0), "Norm is per preset")
 
     def test_surge_never_hears_about_it(self):
         b = self.sampler_browser()
@@ -737,9 +746,10 @@ class WhatIsPlayingIsFollowedNotOnlyTapped(Case):
         self.assertEqual(b.detail_patch["name"], "Prog 2")
         self.assertEqual(b.loaded_patch_info["name"], "Prog 2")
         b.device_volume = mock.Mock(active=True)
+        b._apply_volume(0.2, persist=False)
         b._set_mixer_value(self.channel(b, "norm"), -6.0, persist=True)
         store = b.providers["sampler"].stores.norm
-        self.assertEqual(self.voice()["cc7"], sampler_fx.volume_cc(0.0, -6.0))
+        self.assertEqual(self.voice()["cc7"], level_cc(0.0, -6.0, headroom_db=-9.0))
         old = b.providers["sampler"].catalog.item_for(self.big, 0, 32)
         self.assertEqual(store.get_trim_db(old["name"], stable_key=old["stable_key"]), 0.0, "Deep Bass untouched")
 
