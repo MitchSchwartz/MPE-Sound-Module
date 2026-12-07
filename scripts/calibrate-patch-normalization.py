@@ -141,6 +141,10 @@ SUSTAIN_ANCHOR_VELOCITY = 80
 SUSTAIN_ANCHOR_PRESSURE = 127
 ANCHOR_HOLD_SECONDS = 1.5
 ANCHOR_GESTURE_SECONDS = 2.5
+#: ffmpeg is started this long before the gesture's pre-roll begins, so the
+#: note lands CAPTURE_START_DELAY_SECONDS + ANCHOR_PRE_ROLL_SECONDS into the file.
+CAPTURE_START_DELAY_SECONDS = 0.15
+ANCHOR_PRE_ROLL_SECONDS = 0.25
 SUSTAIN_ANCHOR_GESTURE_SECONDS = (2.5, 4.0, 6.0, 8.0)
 # Surge's master volume: read by `read_master_volume`, written only by
 # `set_capture_volume`. After the patch's effects, so a pad there is exact.
@@ -865,7 +869,7 @@ def send_anchor_gesture(
     velocity: int,
     pressure: int,
     hold_seconds: float = ANCHOR_HOLD_SECONDS,
-    pre_roll: float = 0.25,
+    pre_roll: float = ANCHOR_PRE_ROLL_SECONDS,
 ) -> None:
     time.sleep(pre_roll)
     ch = MPE_CHANNEL - 1
@@ -909,7 +913,7 @@ def capture_anchor_wav(
             str(wav),
         ]
     )
-    time.sleep(0.15)
+    time.sleep(CAPTURE_START_DELAY_SECONDS)
     send_anchor_gesture(
         midi_out, velocity=velocity, pressure=pressure, hold_seconds=hold_seconds
     )
