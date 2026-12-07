@@ -13,6 +13,8 @@ the tap that closes it cannot also open a card or move a fader.
 
 from __future__ import annotations
 
+import math
+
 import pygame
 
 from patch_browser.geometry import Rect
@@ -53,6 +55,64 @@ def draw_speaker(surface, color, x: int, cy: int) -> None:
     )
     pygame.draw.arc(surface, color, pygame.Rect(x + 6, cy - 5, 10, 10), -0.9, 0.9, 2)
     pygame.draw.arc(surface, color, pygame.Rect(x + 6, cy - 9, 18, 18), -0.9, 0.9, 2)
+
+
+_SS = 8  # supersample factor for the Soft speaker
+_SOFT_SPEAKER_CACHE: dict = {}
+
+
+def _soft_speaker_surface(color) -> "pygame.Surface":
+    """The Soft speaker, drawn at `_SS`x on a transparent surface and smoothscaled
+    down, so the strokes are an even ~1.5 px and anti-aliased. Cached per colour."""
+    key = tuple(color)[:3]
+    cached = _SOFT_SPEAKER_CACHE.get(key)
+    if cached is not None:
+        return cached
+    big = pygame.Surface((ICON_W * _SS, ICON_H * _SS), pygame.SRCALPHA)
+    big.fill((*key, 0))  # same RGB as the ink, so the scale leaves no dark fringe
+    ink = (*key, 255)
+    cy = ICON_H * _SS / 2
+    # Speaker body: a small box and a cone, inset so the arcs fit in ICON_W.
+    box_w, cone_x = 3.2 * _SS, 8.2 * _SS
+    box_h, cone_h = 2.6 * _SS, 6.4 * _SS
+    x0 = 1.0 * _SS
+    pygame.draw.polygon(
+        big,
+        ink,
+        [(x0, cy - box_h), (x0 + box_w, cy - box_h), (cone_x, cy - cone_h),
+         (cone_x, cy + cone_h), (x0 + box_w, cy + box_h), (x0, cy + box_h)],
+    )
+    # Soften the polygon's corners with a thin rounded outline of the same ink.
+    pygame.draw.polygon(
+        big,
+        ink,
+        [(x0, cy - box_h), (x0 + box_w, cy - box_h), (cone_x, cy - cone_h),
+         (cone_x, cy + cone_h), (x0 + box_w, cy + box_h), (x0, cy + box_h)],
+        int(0.8 * _SS),
+    )
+    # Two sound waves: thin arcs with round caps.
+    stroke = 1.5 * _SS
+    for radius, half_angle in ((4.6 * _SS, 0.85), (8.0 * _SS, 0.85)):
+        centre_x = cone_x + 0.4 * _SS
+        pts = [
+            (centre_x + radius * math.cos(a), cy + radius * math.sin(a))
+            for a in (-half_angle + 2 * half_angle * i / 24 for i in range(25))
+        ]
+        pygame.draw.lines(big, ink, False, pts, int(stroke))
+        for px, py in (pts[0], pts[-1]):
+            pygame.draw.circle(big, ink, (px, py), stroke / 2)
+    small = pygame.transform.smoothscale(big, (ICON_W, ICON_H))
+    _SOFT_SPEAKER_CACHE[key] = small
+    return small
+
+
+def draw_speaker_soft(surface, color, x: int, cy: int) -> None:
+    """The Soft speaker: same footprint as `draw_speaker` (`ICON_W` wide from `x`,
+    centred on `cy`), but fine and anti-aliased."""
+    if getattr(pygame, "transform", None) is None:  # a pygame stub with no scaler (as soft_skin)
+        draw_speaker(surface, color, x, cy)
+        return
+    surface.blit(_soft_speaker_surface(color), (x, cy - ICON_H // 2))
 
 
 class TouchBrowserVolChipMixin:
@@ -182,7 +242,7 @@ class TouchBrowserVolChipMixin:
         ink = self.theme.text
         if self.theme.soft:
             tones = accent_tones(self.theme.accent)
-            draw_speaker(self.screen, soft_tone("icon"), x, cy)
+            draw_speaker_soft(self.screen, soft_tone("icon"), x, cy)
             ink = tones.text  # the mockup's accent value on the pill
         else:
             draw_speaker(self.screen, ink, x, cy)
