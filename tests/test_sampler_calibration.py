@@ -602,6 +602,14 @@ class Migration(unittest.TestCase):
         self.assertEqual(store2.get_trim_db("Piano", stable_key=KEY), -2.0)
         self.assertEqual(self.file()[KEY]["trim_db_legacy"], -6.0, "the first old value is kept, not overwritten")
 
+    def test_a_row_that_already_has_a_legacy_value_is_never_migrated_again_whatever_else_it_holds(self):
+        """E.g. a trims file restored or merged by hand: the legacy value alone says "done"."""
+        self.path.write_text(json.dumps({KEY: {"trim_db": -2.0, "trim_db_legacy": -6.0}}))
+        store = SamplerNormStore(self.path)
+        store.calibrated = lambda key: True
+        self.assertEqual(store.get_trim_db("Piano", stable_key=KEY), -2.0)
+        self.assertEqual(json.loads(self.path.read_text())[KEY], {"trim_db": -2.0, "trim_db_legacy": -6.0})
+
     def test_a_trim_set_after_the_calibration_is_never_migrated_even_with_no_legacy_to_keep(self):
         key = "sf:library/Fonts/Piano.sf2@0:42"
         self.calibrated[key] = True
