@@ -23,8 +23,24 @@ from patch_browser.sampler_items import is_sampler_item
 from patch_browser.sampler_stores import SamplerStores
 from patch_browser.all_patches_index import build_flat_patch_list
 from patch_browser.soundfont_catalog import ALL_LABEL, FAVORITES_LABEL, SoundfontCatalog
-from patch_browser.soundfont_presets import Preset
+from patch_browser.soundfont_presets import Preset, is_breath_preset
 
+
+
+def _preset_key(patch: dict) -> str | None:
+    """`<font key>@<bank>:<program>`: the key the router builds from the choice
+    file, so it can tell a voice file for the slot's preset from a stale one."""
+    try:
+        return f"{engine_slots.font_key(patch['path'])}@{int(patch['bank'])}:{int(patch['program'])}"
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _is_breath(patch: dict) -> bool:
+    try:
+        return is_breath_preset(Path(patch["path"]), int(patch["bank"]), int(patch["program"]))
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 #: The empty confirmation's memory line while the font's size is not known yet
@@ -101,11 +117,18 @@ class SamplerProvider:
         kw = sidecar_kwargs_from_patch(patch)
         cc7 = sampler_fx.volume_cc(self._trim_db, self.stores.norm.get_trim_db(patch["name"], **kw))
         tail = sampler_fx.tail_timecents(self.stores.hold.get_effective_hold_mult(patch["name"], **kw))
-        state = (cc7, tail)
+        # Which preset this describes, and whether it takes its level from CC 2.
+        # The router applies a voice file only to the preset it names, and the
+        # dedupe includes both: selecting an Expr. preset after a normal one at
+        # the same level must still rewrite the file.
+        preset_key = _preset_key(patch)
+        breath = _is_breath(patch)
+        state = (cc7, tail, preset_key, breath)
         if state == self._voice_sent:
             return
         try:
-            atomic_write_json(sampler_fx.voice_path(self.slot_id), {"cc7": cc7, "tail_tc": tail})
+            atomic_write_json(sampler_fx.voice_path(self.slot_id),
+                              {"cc7": cc7, "tail_tc": tail, "preset": preset_key, "breath": breath})
         except OSError as exc:
             print(f"Warning: could not publish the sampler's level ({exc})")
             return

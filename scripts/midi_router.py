@@ -271,6 +271,7 @@ CC_EXPRESSION = 11
 CC_SUSTAIN = 64
 CC_ALL_NOTES_OFF = 123
 CC_ALL_SOUND_OFF = 120
+CC_RESET_ALL_CONTROLLERS = 121
 CC_MOD_WHEEL = 1
 #: Expression with no pressure on a held note. Pressure raises it to 127, so a
 #: resting finger is quieter rather than silent. One number to tune by ear.
@@ -280,6 +281,22 @@ SWELL_FLOOR = 64
 #: controllers without pressure 12 dB down at the floor. Pressure reaches
 #: FluidSynth as it is (vibrato) until the Touch slider sets a swell amount.
 PRESSURE_SWELL = False
+
+#: Breath: on a SoundFont preset that takes its level from CC 2 (an "Expr."
+#: preset, `soundfont_presets.read_breath_presets`), pressure becomes CC 2
+#: instead of reaching the engine as vibrato. `0` in MPE_SAMPLER_BREATH restores
+#: the old stream exactly (a kill switch while this is new); read once at start.
+BREATH_ENABLED = os.environ.get("MPE_SAMPLER_BREATH", "1") != "0"
+CC_BREATH = 2
+#: CC 2 for a key touched with no pressure on an MPE device, and the level a
+#: device with no pressure plays at. Pressure raises CC 2 from the floor to 127.
+#: TODO(Pi/T5): both are PLACEHOLDERS, not measurements. They are set by the
+#: offline render (BREATH_FIXED: the CC 2 whose attenuation sits 6 dB under the
+#: CC 2 = 127 level for the median Expr. preset, predicted 80-115; BREATH_FLOOR:
+#: about 20 dB under that). A later change to BREATH_FIXED invalidates the
+#: Expr. rows of the loudness calibration.
+BREATH_FLOOR = 40
+BREATH_FIXED = 100
 #: Bank select is MSB (CC 0) and LSB (CC 32). scripts/start-sampler.sh runs the
 #: engine with synth.midi-bank-select=mma, where bank = MSB * 128 + LSB: the only
 #: style that reaches bank 128 (drum kits) on a melodic channel AND returns from
@@ -433,6 +450,20 @@ class SamplerSwell:
 
     def __init__(self) -> None:
         self.drum = False
+        #: The slot's preset takes its level from CC 2 (set by the daemon, which
+        #: has it from the UI's voice file). Pressure becomes CC 2, not CC 11.
+        self.breath = False
+        #: Breath ended with notes (or the pedal) still sounding the old preset:
+        #: pressure stays consumed until they are released, or raw pressure
+        #: would reach ringing breath voices as vibrato.
+        self._draining = False
+        self._drain_notes: set[tuple[str, int, int]] = set()
+        self._drain_pedal = False
+        self._sent_breath: dict[int, int] = {}  # output channel -> last CC 2 value; absent = unknown, send
+        #: Each device's kind (as the binding classified it) and which classic
+        #: devices have shown pressure. Both are dropped when the leg goes.
+        self._kind: dict[str, str | None] = {}
+        self._switched: set[str] = set()
         self._held: set[tuple[str, int, int]] = set()  # (owner, source channel, note)
         self._channel_pressure: dict[tuple[str, int], int] = {}
         self._key_pressure: dict[tuple[str, int, int], int] = {}
@@ -453,6 +484,8 @@ class SamplerSwell:
         self._channel_pressure.clear()
         self._key_pressure.clear()
         self._sent.clear()
+        self._sent_breath.clear()
+        self._end_drain()
 
     def forget_pedals(self) -> None:
         """Pedal up was sent on the slot's channel: no device holds it down now."""
@@ -478,8 +511,89 @@ class SamplerSwell:
 
     def forget_levels(self) -> None:
         """The engine's expression was reset behind this tracker's back: forget
-        the CC 11 values sent, keep the held notes and their pressure."""
+        the CC 11 and CC 2 values sent, keep the held notes and their pressure."""
         self._sent.clear()
+        self._sent_breath.clear()
+
+    def forget_owners(self) -> None:
+        """The inputs were closed (unplugged, reopened): every device starts
+        again from its kind's default mode."""
+        self._kind.clear()
+        self._switched.clear()
+        # A device unplugged with its pedal down never sends the pedal-up: its
+        # entry would keep a drain (and pressure consumed) going for good.
+        self._pedal.clear()
+        self._drain_pedal = False
+
+    # --- breath ------------------------------------------------------------------
+
+    def set_breath(self, on: bool) -> bool:
+        """The slot's preset became (or stopped being) a breath preset. True when
+        it changed. Leaving it with notes or the pedal still sounding keeps
+        pressure consumed until they end; nothing is sent on the way out."""
+        on = bool(on) and BREATH_ENABLED
+        if on == self.breath:
+            return False
+        self.breath = on
+        if on:
+            self._end_drain()
+        elif self._held or self._pedal:
+            self._draining = True
+            self._drain_notes = set(self._held)
+            self._drain_pedal = bool(self._pedal)
+        return True
+
+    def _end_drain(self) -> None:
+        self._draining = False
+        self._drain_notes = set()
+        self._drain_pedal = False
+
+    def consumes_pressure(self) -> bool:
+        """Pressure and a device's own CC 2 must not reach the engine as they are."""
+        if self.breath:
+            return True
+        if self._draining:
+            if (self._drain_notes & self._held) or (self._drain_pedal and self._pedal):
+                return True
+            self._end_drain()
+        return False
+
+    def breath_on_select(self, channel: int) -> list[list[int]]:
+        """What a slot that has just become a breath preset sends, right after
+        its program change: channel pressure 0 (the engine may hold a raw value
+        from the previous preset, and its default pressure-to-vibrato modulator
+        would stick on every note), then CC 2 at the level held notes have now.
+        With nothing held, no CC 2: the next note primes it."""
+        if not self.breath or self.drum:
+            return []
+        return [[0xD0 | channel, 0], *self._breath_for(channel, channel)]
+
+    def _in_pressure_mode(self, owner: str) -> bool:
+        return self._kind.get(owner) == KIND_MPE or owner in self._switched
+
+    def _note_breath(self, owner: str, channel: int, note: int) -> int:
+        """A held note's breath value: the fixed level for a device with no
+        pressure, else the floor raised by the larger of the note's key pressure
+        and its channel's pressure."""
+        if not self._in_pressure_mode(owner):
+            return BREATH_FIXED
+        p = max(self._channel_pressure.get((owner, channel), 0), self._key_pressure.get((owner, channel, note), 0))
+        return BREATH_FLOOR + p * (127 - BREATH_FLOOR) // 127
+
+    def _breath_for(self, out_channel: int, forced: int | None) -> list[list[int]]:
+        notes = self._held_on(out_channel, forced)
+        if not notes:
+            return []
+        value = max(self._note_breath(*n) for n in notes)
+        # Its own map, and an unknown channel always sends: the engine's CC 2
+        # powers on at 0, so CC 11's "unknown means 127" would swallow a prime at 127.
+        if self._sent_breath.get(out_channel) == value:
+            return []
+        self._sent_breath[out_channel] = value
+        return [[0xB0 | out_channel, CC_BREATH, value]]
+
+    def _level_for(self, out_channel: int, forced: int | None) -> list[list[int]]:
+        return self._breath_for(out_channel, forced) if self.breath else self._swell_for(out_channel, forced)
 
     def set_drum(self, drum: bool) -> bool:
         """The selected preset became (or stopped being) a drum kit: forget what
@@ -517,27 +631,48 @@ class SamplerSwell:
             return []
         return self._expression(out_channel, self._value(notes))
 
-    def pressure(self, raw: list[int], forced: int | None, owner: str = "") -> list[list[int]]:
-        """CC 11 for a pressure message ([] while nothing is held there)."""
+    def pressure(self, raw: list[int], forced: int | None, owner: str = "",
+                 *, kind: str | None = None) -> list[list[int]]:
+        """CC 2 on a breath preset, else CC 11, for a pressure message ([] while
+        nothing is held there)."""
         status, source = raw[0] & 0xF0, raw[0] & 0x0F
+        if kind is not None:
+            self._kind[owner] = kind
+        if not self.breath and self._draining:
+            return []  # consumed, never stored: the preset it described is gone
         if status == 0xD0 and len(raw) >= 2:
             self._channel_pressure[(owner, source)] = raw[1]
         elif status == 0xA0 and len(raw) >= 3:
             self._key_pressure[(owner, source, raw[1])] = raw[2]
         else:
             return []
+        if self.breath:
+            value = raw[1] if status == 0xD0 else raw[2]
+            if value > 0 and not self._in_pressure_mode(owner):
+                self._switched.add(owner)  # zero never switches: some keyboards send it at power-up
+            if self.drum:
+                return []
+            return self._breath_for(self._out_channel(source, forced), forced)
         if self.drum:
             return []
         return self._swell_for(self._out_channel(source, forced), forced)
 
     def track(self, raw: list[int], forced: int | None, owner: str = "",
-              *, track_mod: bool = True) -> tuple[list[list[int]], list[list[int]]]:
+              *, track_mod: bool = True, kind: str | None = None) -> tuple[list[list[int]], list[list[int]]]:
         """Note bookkeeping. Returns (before, after): CC 11 messages to send
         before the note message and after it. Also records the device's pedal,
         pitch bend and (with `track_mod`) mod wheel, for `release_owner`."""
         if not raw:
             return [], []
+        if kind is not None:
+            self._kind[owner] = kind
         status, source = raw[0] & 0xF0, raw[0] & 0x0F
+        if status == 0xD0 and len(raw) >= 2:
+            self._channel_pressure[(owner, source)] = raw[1]  # passed on as it is; kept for a breath preset's sake
+            return [], []
+        if status == 0xA0 and len(raw) >= 3:
+            self._key_pressure[(owner, source, raw[1])] = raw[2]
+            return [], []
         if len(raw) >= 3 and (status == 0xE0 or (status == 0xB0 and raw[1] in (CC_SUSTAIN, CC_MOD_WHEEL))):
             self._controls(raw, owner, track_mod)
         out = self._out_channel(source, forced)
@@ -549,15 +684,30 @@ class SamplerSwell:
             self._key_pressure.pop(mine, None)
             if not any(n[:2] == (owner, source) and n != mine for n in self._held):
                 self._channel_pressure.pop((owner, source), None)
-            if first_here and not self.drum:
+            if self.drum:
+                return [], []
+            if self.breath:
+                # Before the note sounds, so the attack is neither silent nor
+                # loud-then-dip; the repeat filter drops what the engine has.
+                return self._breath_for(out, forced), []
+            if first_here:
                 return self._expression(out, SWELL_FLOOR), []
+            return [], []
+        if status == 0xB0 and len(raw) >= 3 and raw[1] in (CC_BREATH, CC_RESET_ALL_CONTROLLERS):
+            # Passed to the engine as it is: a CC 2 sets the engine's value, a
+            # CC 121 zeroes it. Either way the repeat filter's record is stale.
+            self._sent_breath.pop(out, None)
+            if self.breath and not self.drum and raw[1] == CC_RESET_ALL_CONTROLLERS:
+                # The reset zeroed CC 2 under notes still held: put their level back.
+                return [], self._breath_for(out, forced)
             return [], []
         if status == 0x80 or (status == 0x90 and len(raw) >= 3):
             self._held.discard((owner, source, raw[1]))
+            self._drain_notes.discard((owner, source, raw[1]))
             self._key_pressure.pop((owner, source, raw[1]), None)
             if self.drum or not self._held_on(out, forced):
                 return [], []
-            return [], self._swell_for(out, forced)
+            return [], self._level_for(out, forced)
         if status == 0xB0 and len(raw) >= 3 and raw[1] == CC_ALL_NOTES_OFF:
             return [], self.release_all()
         return [], []
@@ -603,13 +753,15 @@ class SamplerSwell:
             if self.drum:
                 continue
             if self._held_on(ch, forced):
-                out.extend(self._swell_for(ch, forced))
+                out.extend(self._level_for(ch, forced))
             else:
                 self._sent.pop(ch, None)
         out.extend(self._put_back(self._bend, owner, forced,
                                   lambda ch, v: [0xE0 | ch, v[0], v[1]], lambda ch: [0xE0 | ch, 0x00, 0x40]))
         out.extend(self._put_back(self._mod, owner, forced,
                                   lambda ch, v: [0xB0 | ch, CC_MOD_WHEEL, v], lambda ch: [0xB0 | ch, CC_MOD_WHEEL, 0]))
+        self._kind.pop(owner, None)  # the next binding starts from its kind's default mode
+        self._switched.discard(owner)
         return out
 
     def _put_back(self, table: dict, owner: str, forced: int | None, value_msg, rest_msg) -> list[list[int]]:
@@ -647,6 +799,10 @@ class SourceBinding:
     channel: int | None = None
     #: Sampler only: the config's wheel router (`SamplerConfig.wheel`).
     wheel: object = None
+    #: Sampler only: what the router classified the device as (`KIND_MPE` or
+    #: `KIND_CLASSIC`), which `kind` (always KIND_SAMPLER here) throws away. A
+    #: device with no pressure plays breath presets at a fixed level.
+    device_kind: str | None = None
     #: Sampler only: the config's shared tracker (`SamplerConfig.swell`), never
     #: one per binding.
     _swell: SamplerSwell = field(default_factory=SamplerSwell, repr=False)
@@ -736,8 +892,13 @@ class SourceBinding:
         another font or kit (spec decision 8)."""
         if is_preset_selection(raw):
             return []
-        if PRESSURE_SWELL and SamplerSwell.is_pressure(raw):
-            return self._swell.pressure(raw, self.channel, self.port_name)
+        if SamplerSwell.is_pressure(raw) and (PRESSURE_SWELL or self._swell.consumes_pressure()):
+            return self._swell.pressure(raw, self.channel, self.port_name, kind=self.device_kind)
+        if self._swell.breath and len(raw) >= 3 and (raw[0] & 0xF0) == 0xB0 and raw[1] == CC_BREATH:
+            # A device's own CC 2 is that device's channel pressure (the max
+            # rule and the mode switch apply). On any other preset it passes.
+            return self._swell.pressure([0xD0 | (raw[0] & 0x0F), raw[2]], self.channel, self.port_name,
+                                        kind=self.device_kind)
         if self.wheel is not None and len(raw) >= 3 and (raw[0] & 0xF0) == 0xB0 and raw[1] == 1:
             # The router's pickup works on the master channel's CC 1; the value
             # it leaves in `probe` is what the engine is sent when it is not the
@@ -748,7 +909,8 @@ class SourceBinding:
             raw = [raw[0], 1, probe[2]]
         # Always tracked: the held notes are also what ends one device's notes
         # when it moves off the sampler. With the swell off it sends nothing.
-        before, after = self._swell.track(raw, self.channel, self.port_name, track_mod=self.wheel is None)
+        before, after = self._swell.track(raw, self.channel, self.port_name, track_mod=self.wheel is None,
+                                          kind=self.device_kind)
         return [*before, self._to_sampler(raw), *after]
 
     def _to_sampler(self, raw: list[int]) -> list[int]:
@@ -813,6 +975,7 @@ def bind_source(
             channel=sampler.channel_for(target),
             wheel=sampler.wheel_for(target),
             _swell=sampler.swell_for(target),
+            device_kind=classification.kind,
         )
         binding.set_sampler_drum(sampler.drum_for(target))
         return binding

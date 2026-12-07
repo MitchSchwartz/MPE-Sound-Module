@@ -191,6 +191,12 @@ class SlotFx:
         self.voice_sent: int | None = None
         self.tail_tc: int | None = None
         self.tail_sent: int | None = None
+        #: What the voice file said about the preset it describes, kept because
+        #: the stat gate means the file is not read again: the preset it names
+        #: (None when absent or malformed) and whether that preset takes its
+        #: level from CC 2. Applied only when `voice_preset` is the slot's preset.
+        self.voice_preset: str | None = None
+        self.breath = False
 
 
 def _slot_attr(name: str):
@@ -758,6 +764,9 @@ class PressureRemapDaemon:
         self._release_pedal_held()
         # Same reason for the sampler: nothing else would end a held sample.
         self._sampler_all_notes_off()
+        # Each device starts again from its kind's default breath mode on replug.
+        self._sampler_cfg.swell.forget_owners()
+        self._sampler_cfg.swell_b.forget_owners()
         self._bindings = []
         self._legs = []
         for midi_in in self._inputs:
@@ -980,6 +989,10 @@ class PressureRemapDaemon:
             cc, tail = data.get("cc7"), data.get("tail_tc")
             fx.voice_cc = cc if isinstance(cc, int) and not isinstance(cc, bool) and 0 <= cc <= 127 else None
             fx.tail_tc = tail if isinstance(tail, int) and not isinstance(tail, bool) and abs(tail) <= 2400 else None
+            preset, breath = data.get("preset"), data.get("breath")
+            fx.voice_preset = preset if isinstance(preset, str) else None
+            fx.breath = breath if isinstance(breath, bool) else False
+            self._sync_slot_voice(fx)
         channel = self._sampler_cfg.channel_for(fx.slot)
         def deliver(messages):
             return self._slot_ready(fx.slot) and self._deliver_to_sampler(messages)
@@ -990,6 +1003,35 @@ class PressureRemapDaemon:
         if fx.tail_tc is not None and fx.tail_tc != fx.tail_sent:
             if deliver(sampler_fx.tail_messages(fx.tail_tc, channel)):
                 fx.tail_sent = fx.tail_tc
+
+    def _slot_preset_key(self, slot: str) -> str | None:
+        """The key the UI's voice file names a preset by: the font's resolved path
+        and `@bank:program` (`SamplerProvider._publish_voice`)."""
+        state = self._slots[slot]
+        if state.preset is None or state.font_key is None:
+            return None
+        return f"{state.font_key}@{state.preset.bank}:{state.preset.program}"
+
+    def _sync_slot_voice(self, fx: SlotFx) -> None:
+        """Apply what the voice file says about a slot's preset, but only while it
+        describes the preset the router has put on the engine.
+
+        The voice file is read within 50 ms; the choice file only at its 1 s poll.
+        So at first read the two usually disagree, and a slot keeps its previous
+        mode until they match, whichever side arrived last. Called from both:
+        `_refresh_slot_voice` (the voice side changed) and `_apply_slot_preset`
+        (after the preset's bank and program messages went out). The one place
+        that compares them: breath mode is decided here (and a preset-gated CC 7
+        would be)."""
+        slot = fx.slot
+        state = self._slots[slot]
+        if state.preset_dirty or fx.voice_preset is None or fx.voice_preset != self._slot_preset_key(slot):
+            return  # the engine is not on that preset yet (or the file is another preset's)
+        swell = self._sampler_cfg.swell_for(slot)
+        if swell.set_breath(fx.breath) and fx.breath and self._sampler_connected:
+            # Into a breath preset with notes held: they sound the old preset and
+            # have no CC 2 modulator, so this is for the notes that follow.
+            self._deliver_to_sampler(swell.breath_on_select(self._sampler_cfg.channel_for(slot)))
 
     def _preset_is_drum(self, slot: str) -> bool:
         preset = self._slots[slot].preset
@@ -1131,6 +1173,7 @@ class PressureRemapDaemon:
             label = "Sampler" if slot == TARGET_SAMPLER_A else "Sampler B"
             print(f"{label} preset: {preset.bank}:{preset.program} {preset.name}", flush=True)
         state.preset_dirty = False
+        self._sync_slot_voice(self._slot_fx[slot])  # after bank and program: the D6 "into" send follows them
 
     def _release_binding(self, binding: SourceBinding) -> None:
         """End whatever a device is holding on its OLD target, before its next
