@@ -54,7 +54,7 @@ VOICES = [
     Voice(0, 1, "Quiet", amp=7500),
     Voice(0, 2, "HighOnly", amp=20000, keys=(72, 84)),
     Voice(0, 3, "Mute", amp=0),
-    Voice(128, 0, "Kit", amp=20000, keys=(36, 40)),
+    Voice(128, 0, "Kit", amp=20000, keys=(36, 48)),
 ]
 
 
@@ -286,7 +286,7 @@ class KeyRanges(Fixture):
     def test_ranges_are_read_from_the_font_as_preset_and_instrument_intersect(self):
         ranges = self.tool.read_key_ranges(self.font)
         self.assertEqual(ranges[(0, 2)], [(72, 84)])
-        self.assertEqual(ranges[(128, 0)], [(36, 40)])
+        self.assertEqual(ranges[(128, 0)], [(36, 48)])
         self.assertEqual(ranges[(0, 0)], [(0, 127)])
 
 
