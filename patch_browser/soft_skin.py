@@ -384,7 +384,7 @@ BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -1), 14, (1, 2
 HEADER_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -1), 8, (1, 1), 8, 30, 38, 2)
 #: Which header treatment the Soft theme draws: "A" quiet pills on the page,
 #: "B" one recessed display strip with the items set in it.
-HEADER_VARIANT = "A"
+HEADER_VARIANT = "B"
 CAP_RAISE = Raise((0x3C, 0x3D, 0x43), INSTRUMENT.cap_dark, (-1, -1), 3, (1, 3), 5, 230, 255, 12)
 
 
