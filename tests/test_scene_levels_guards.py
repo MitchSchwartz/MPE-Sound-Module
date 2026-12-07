@@ -343,8 +343,6 @@ class SceneReachesTheStage(_RealStage, _DotCase):
         self.assertFalse(b.scene_modified)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class PinSurvivesAMissingCeiling(_Stage):
@@ -385,3 +383,7 @@ class FileLimitHeldToNormsTop(unittest.TestCase):
                 "level_db": 60, "patch": "/p/Raw.fxp", "limit_db": 60}}}))
             pin = rack_levels.LevelPins(path).get("surge")
         self.assertEqual(pin.limit_db, rack_levels.LEVEL_MAX_DB)
+
+
+if __name__ == "__main__":
+    unittest.main()
