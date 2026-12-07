@@ -536,6 +536,30 @@ class AccentDragKeepsTheShadows(_FadersCase):
         self.assertLessEqual(soft_skin.TINTS.bytes, soft_skin.TINT_CACHE_MAX_BYTES)
 
 
+class SettingsClose(_FadersCase):
+    """The System panel's close button shows its X in Soft (a raised face
+    with nothing on it read as a blank square). Flat's drawing is the golden's."""
+
+    def test_soft_draws_an_x_on_the_settings_close_button(self):
+        b = self.rack()
+        b.theme_mode = ui_theme.THEME_MODE_SOFT
+        b.theme = ui_theme.theme_for_mode(b.theme_mode)
+        b._layout()
+        b._open_settings_panel()
+        pg = sys.modules["pygame"]
+        with mock.patch.object(pg.draw, "line") as line:
+            b._draw_settings()
+        close = b._panel_local_to_screen(b._close_settings_btn)
+
+        def inside(p):
+            return close.x <= p[0] <= close.right and close.y <= p[1] <= close.bottom
+
+        strokes = [c for c in line.call_args_list if len(c.args) >= 4 and inside(c.args[2]) and inside(c.args[3])]
+        self.assertEqual(len(strokes), 2, "the close button's X")
+        (a0, a1), (b0, b1) = [(c.args[2], c.args[3]) for c in strokes]
+        self.assertNotEqual((a1[1] - a0[1]) * (a1[0] - a0[0]) > 0, (b1[1] - b0[1]) * (b1[0] - b0[0]) > 0)  # crossed
+
+
 class SoftPatchScreen(_AddRemove):
     """R7/R9: the Soft Patch screen draws (it never ran in a test before the
     fake Rect had `centerx`), on the neutral card, with the open slot's tab

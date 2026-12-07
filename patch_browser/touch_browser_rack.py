@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pygame
 
+from patch_browser.draw_primitives import draw_x
 from patch_browser import engine_slots as slots
 from patch_browser import soft_skin
 from patch_browser.geometry import Rect
@@ -547,10 +548,7 @@ class TouchBrowserRackMixin:
         """The empty-slot control: a bare X drawn as two strokes (no glyph to
         depend on a font, no ring, no filled box; Mitch, 2026-12-06). The hit
         target is `rect`, invisible."""
-        cx, cy, k = rect.centerx, rect.centery, UNLOAD_X_HALF
-        color = self._rack_icon_colour()
-        pygame.draw.line(self.screen, color, (cx - k, cy - k), (cx + k, cy + k), 2)
-        pygame.draw.line(self.screen, color, (cx - k, cy + k), (cx + k, cy - k), 2)
+        draw_x(self.screen, rect.centerx, rect.centery, self._rack_icon_colour(), half=UNLOAD_X_HALF)
 
     def _rack_icon_colour(self) -> tuple[int, int, int]:
         return soft_tone("icon") if self.theme.soft else self.theme.text

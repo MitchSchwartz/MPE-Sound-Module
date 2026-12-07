@@ -14,6 +14,7 @@ from patch_browser.draw_primitives import (
     draw_filter_icon,
     draw_looper_icon,
     draw_sidebar_panel_icon,
+    draw_x,
 )
 from patch_browser import soft_skin
 from patch_browser.fx_policy import MOD_WHEEL_EFFECT
@@ -221,6 +222,10 @@ class TouchBrowserDrawMixin:
             draw_filter_icon(self.screen, rect, icon_color)
         elif icon == "looper":
             draw_looper_icon(self.screen, rect, icon_color)
+        elif icon == "×" and self.theme.soft:
+            # The Settings close button. Soft only: Flat's face is the panel's
+            # own colour and never showed a mark, and Flat stays as it was.
+            draw_x(self.screen, rect.centerx, rect.centery, icon_color)
     def _draw_modal_backdrop(self, legacy_alpha: int = 150) -> None:
         alpha = self.theme.backdrop_alpha if self.theme.backdrop_alpha is not None else legacy_alpha
         overlay = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
