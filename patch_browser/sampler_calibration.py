@@ -38,8 +38,9 @@ from patch_browser.soundfont_presets import is_breath_preset
 CAL_PATH = "fluid-cc7-v1"
 #: The `synth.gain` every row was rendered at (the tool's render settings table).
 REFERENCE_GAIN = 0.2
-#: The shell's default when the engine's gain file is absent or invalid.
+#: `start-sampler.sh`'s own default for `MPE_SAMPLER_GAIN` (a test holds the two together).
 DEFAULT_ENGINE_GAIN = 0.2
+GAIN_ENV = "MPE_SAMPLER_GAIN"
 MAX_ENGINE_GAIN = 10.0
 #: A row's gain beyond this is not believed (the tool halts on it too).
 MAX_ABS_GAIN_DB = 40.0
@@ -85,14 +86,26 @@ def _parse_gain(text: str) -> float:
     return value if 0.0 <= value <= MAX_ENGINE_GAIN else DEFAULT_ENGINE_GAIN
 
 
+def configured_gain() -> float:
+    """The gain `start-sampler.sh` would start the engine with now: `MPE_SAMPLER_GAIN`
+    from the environment, else the appliance env file (what systemd loads), else
+    the script's default, validated the way the script does."""
+    from patch_browser.engine_switch import _appliance_env_value
+
+    raw = _appliance_env_value(GAIN_ENV, os.environ)
+    return _parse_gain(raw) if raw else DEFAULT_ENGINE_GAIN
+
+
 def engine_gain(run: Path | None = None) -> float:
     """The `synth.gain` the running engine started with, from `<run dir>/sampler-gain`
-    (stat-gated). No file yet means the shell's default, 0.2."""
+    (stat-gated). No file (an engine started before this file was written) means
+    the gain the start script would use now, not an assumed 0.2: a guess below the
+    real gain turns a measured level up."""
     path = (Path(run) if run is not None else run_dir()) / GAIN_FILE_NAME
     try:
         st = path.stat()
     except OSError:
-        return DEFAULT_ENGINE_GAIN
+        return configured_gain()
     ident = (st.st_ino, st.st_mtime_ns)
     hit = _gain_cache.get(str(path))
     if hit is not None and hit[0] == ident:
@@ -100,7 +113,7 @@ def engine_gain(run: Path | None = None) -> float:
     try:
         value = _parse_gain(path.read_text())
     except (OSError, ValueError):
-        return DEFAULT_ENGINE_GAIN
+        return configured_gain()
     _gain_cache[str(path)] = (ident, value)
     return value
 
@@ -279,6 +292,12 @@ class SamplerCalibration:
                            f"the CC 2 in force ({breath_fixed}) differs; it plays unmeasured until re-measured")
             return None
         return row
+
+    def has_row(self, stable_key: str) -> bool:
+        """The file holds a valid row for the preset, whether or not its font's
+        hash is known yet (a trim set now is on top of that calibration)."""
+        self._maybe_reload()
+        return valid_row(self._rows.get(stable_key))
 
     def is_calibrated(self, stable_key: str, font: Path, *, breath_fixed: int | None) -> bool:
         return self.entry(stable_key, font, breath_fixed=breath_fixed) is not None

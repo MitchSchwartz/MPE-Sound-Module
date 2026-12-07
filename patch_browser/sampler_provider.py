@@ -72,6 +72,7 @@ class SamplerProvider:
         self.normalization_enabled = lambda: True
         self._font_paths: dict[str, Path] = {}
         self.stores.norm.calibrated = self._key_is_calibrated
+        self.stores.norm.has_row = self.calibration.has_row
         self.fx = SamplerFxPolicy(
             self.stores,
             route_path=sampler_fx.fx_route_path(self.slot_id),
@@ -309,9 +310,15 @@ class SamplerProvider:
 
     # --- the top bar and Settings ------------------------------------------------
 
-    def refresh(self, live) -> None:
+    def refresh_level(self) -> None:
+        """Republish when something the level is worked out from moved: a font
+        hash landed, the calibration or gain file changed, normalization flipped.
+        Called every stat interval by the UI, not only when a slot stamp moved."""
         if self._voice_patch is not None and self._current_level_inputs() != self._level_inputs:
-            self._publish_voice()  # a font hash landed, the file or the engine's gain changed
+            self._publish_voice()
+
+    def refresh(self, live) -> None:
+        self.refresh_level()
         stamp = engine_switch.off_stamp()
         if stamp != self._off_stamp:
             self._off_stamp = stamp

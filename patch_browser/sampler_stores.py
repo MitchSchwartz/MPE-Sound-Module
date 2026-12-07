@@ -72,6 +72,9 @@ class SamplerNormStore(SidecarKeyMixin):
         self._data: dict[str, dict[str, Any]] = {}
         #: stable_key -> whether that preset has a valid calibration right now.
         self.calibrated = None
+        #: stable_key -> whether the calibration file holds a valid row for it,
+        #: hash known or not (a trim set meanwhile is on top of it).
+        self.has_row = None
         self._migrated: list[dict[str, Any]] = []
         self.load()
 
@@ -102,6 +105,14 @@ class SamplerNormStore(SidecarKeyMixin):
         except Exception:
             return False
 
+    def _has_row(self, stable_key: str | None) -> bool:
+        if self.has_row is None or not stable_key:
+            return False
+        try:
+            return bool(self.has_row(stable_key))
+        except Exception:
+            return False
+
     def _should_migrate(self, entry: dict[str, Any], stable_key: str | None) -> bool:
         if self.calibrated is None or not stable_key or LEGACY_KEY in entry or TRIM_LAW_KEY in entry:
             return False
@@ -116,7 +127,7 @@ class SamplerNormStore(SidecarKeyMixin):
         migrated = {LEGACY_KEY: old, TRIM_LAW_KEY: TRIM_LAW}
         self._data[key] = migrated
         print(f"Sampler Norm migrated for {key}: {old} dB -> 0.0 (kept as {LEGACY_KEY})")
-        self._migrated.append({"key": key, "old": old, "new": 0.0})
+        self._migrated.append({"key": key, "old": old, "old_trim_db": old, "new": 0.0})
         try:
             self.save()
             self._write_report()
@@ -125,10 +136,10 @@ class SamplerNormStore(SidecarKeyMixin):
         return migrated
 
     def _write_report(self) -> None:
-        """A dated report in the run dir for the owner's review: key, old, new."""
-        from patch_browser.mpe_run_dir import run_dir
-
-        path = run_dir() / f"sampler-trim-migration-{time.strftime('%Y-%m-%d')}.json"
+        """A dated report beside the Norm store (it survives a reboot, unlike the
+        run dir) for the owner's review: key, old trim, new. Each row's old trim
+        is also the "got louder because the trim was reset" list."""
+        path = self.path.parent / f"sampler-trim-migration-{time.strftime('%Y-%m-%d')}.json"
         try:
             loaded = json.loads(path.read_text())
             rows = loaded if isinstance(loaded, list) else []
@@ -136,7 +147,7 @@ class SamplerNormStore(SidecarKeyMixin):
             rows = []
         seen = {r.get("key") for r in rows if isinstance(r, dict)}
         rows += [r for r in self._migrated if r["key"] not in seen]
-        path.write_text(json.dumps(rows, indent=2) + "\n")
+        atomic_write_json(path, rows)
 
     def set_trim_db(
         self, name: str, db: float, *, persist: bool = True,
@@ -148,7 +159,10 @@ class SamplerNormStore(SidecarKeyMixin):
         legacy = {LEGACY_KEY: old[LEGACY_KEY]} if LEGACY_KEY in old else {}
         # A trim set while the preset is calibrated is on top of that calibration:
         # marked, so a later read never takes it for an old by-ear one.
-        mark = {TRIM_LAW_KEY: TRIM_LAW} if self._is_calibrated(stable_key) or legacy else {}
+        # A row already marked keeps its mark, as does one set while the file holds
+        # a row for the preset but its font's hash is not known yet.
+        marked = TRIM_LAW_KEY in old or bool(legacy) or self._is_calibrated(stable_key) or self._has_row(stable_key)
+        mark = {TRIM_LAW_KEY: TRIM_LAW} if marked else {}
         if abs(db) < 0.05:
             if legacy:
                 self._data[key] = {**legacy, **mark}  # undo stays possible

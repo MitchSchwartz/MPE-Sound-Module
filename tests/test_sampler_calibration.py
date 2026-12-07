@@ -571,7 +571,7 @@ class Migration(unittest.TestCase):
         return json.loads(self.path.read_text())
 
     def reports(self):
-        return sorted(self.run.glob("sampler-trim-migration-*.json"))
+        return sorted(self.path.parent.glob("sampler-trim-migration-*.json"))
 
     def test_q1_a_calibrated_presets_trim_reads_zero_after_migration(self):
         self.assertEqual(self.get(), 0.0)
@@ -635,14 +635,14 @@ class Migration(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertIn("-6.0", lines[0])
 
-    def test_a7_the_run_dir_report_lists_key_old_and_new(self):
+    def test_a7_the_report_beside_the_store_lists_key_old_and_new(self):
         self.get()
         self.get("sf:library/Fonts/Piano.sf2@0:9")  # uncalibrated: not in the report
         reports = self.reports()
         self.assertEqual(len(reports), 1)
         self.assertRegex(reports[0].name, r"^sampler-trim-migration-\d{4}-\d{2}-\d{2}\.json$")
         rows = json.loads(reports[0].read_text())
-        self.assertEqual(rows, [{"key": KEY, "old": -6.0, "new": 0.0}])
+        self.assertEqual(rows, [{"key": KEY, "old": -6.0, "old_trim_db": -6.0, "new": 0.0}])
 
     def test_the_report_accumulates_across_rows_in_one_day(self):
         self.calibrated["sf:library/Fonts/Piano.sf2@0:9"] = True

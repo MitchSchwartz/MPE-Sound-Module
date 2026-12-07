@@ -587,6 +587,10 @@ class TouchPatchBrowser(
         signal.signal(signal.SIGUSR1, self._signal_start_screen_record)
         signal.signal(signal.SIGUSR2, self._signal_stop_screen_record)
         clock = pygame.time.Clock()
+        # Bind the Vol fader's device before any frame draws: the boot splash's
+        # frames publish the Sampler's level, and device mode's headroom is part
+        # of it. (The loop's own poll comes a pass later.)
+        self._poll_device_volume()
         print("Touch patch browser running.")
         print(f"Display: {self.width}x{self.height}")
         print(f"Quick Select folder: {favorites_display_name()} ({FAVORITES_NAME.lstrip('!')})")
