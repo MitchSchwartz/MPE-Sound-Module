@@ -128,7 +128,7 @@ class TouchBrowserRackScenesMixin:
         """A slot's live Level pin, when it is for the patch the slot plays."""
         pins = getattr(self, "level_pins", None)
         pin = pins.get(engine) if pins is not None and patch_id is not None else None
-        return pin.db if pin is not None and pin.patch == patch_id else None
+        return pin.db if pin is not None and rack_levels.same_patch(pin.patch, patch_id) else None
 
     def _slot_preset(self, slot: str) -> rs.SlotPreset | None:
         sf = engine_slots.effective_soundfont(slot=slot)

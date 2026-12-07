@@ -143,16 +143,9 @@ class _BrowserCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def _make_browser(self, *, fx_enabled: bool) -> TouchPatchBrowser:
-        scanner = mock.Mock()
-        scanner.load_last_patch.return_value = None
-        scanner.get_categories.return_value = []
-        scanner.get_subfolders.return_value = []
-        scanner.get_patches_in_folder.return_value = []
-        scanner.scan_complete.is_set.return_value = True
-        scanner.wait_for_scan.return_value = True
-        scanner.patches = {}
-
+    def _make_loader(self):
+        """The browser's PatchLoader: a mock with real numbers for the faders.
+        A case that needs the real stage overrides this."""
         loader = mock.Mock()
         loader.osc_enabled = False
         loader.normalization.is_globally_enabled.return_value = True
@@ -166,6 +159,19 @@ class _BrowserCase(unittest.TestCase):
         loader.hold.get_effective_hold_mult.return_value = 1.0
         loader.pressure.get_slider_default_floor.return_value = 0.0
         loader.pressure.get_user_touch_offset.return_value = 0.0
+        return loader
+
+    def _make_browser(self, *, fx_enabled: bool) -> TouchPatchBrowser:
+        scanner = mock.Mock()
+        scanner.load_last_patch.return_value = None
+        scanner.get_categories.return_value = []
+        scanner.get_subfolders.return_value = []
+        scanner.get_patches_in_folder.return_value = []
+        scanner.scan_complete.is_set.return_value = True
+        scanner.wait_for_scan.return_value = True
+        scanner.patches = {}
+
+        loader = self._make_loader()
 
         surge_monitor = mock.Mock()
         surge_monitor.get_status_summary.return_value = {"status": "Running", "details": "ok", "can_restart": False}

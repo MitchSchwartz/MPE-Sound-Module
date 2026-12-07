@@ -44,7 +44,8 @@ also answers for its slot's Level pin (`rack_levels`):
     level_pin()          the pin in dB, None while Level follows Norm
     level_headroom_db()  how far above Norm Level reaches (its top stop)
     pin_level(db)        pin the slot at `db` total (None: follow Norm again)
-    set_level_pin(id, db) a scene load: the pin for the patch with that id
+    set_level_pin(id, db) a scene load: the pin for the patch with that id, as
+                         the scene stored it
     save_levels()        write the live pins (the end of a drag)
 
 Optional, asked with getattr: `row_hold(patch)` (a reason a row cannot be
@@ -245,25 +246,33 @@ class SurgeProvider:
         value = getattr(self._get_loader(), "norm_total_db", 0.0)
         return float(value) if isinstance(value, (int, float)) else 0.0
 
+    def _level_limit(self) -> float | None:
+        limit = getattr(self._get_loader(), "level_limit_db", None)
+        value = limit() if callable(limit) else None
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
     def level_pin(self) -> float | None:
+        """The pin as it plays: held to the loader's limit, so the number shown
+        is the level heard."""
         pins, patch_id = self._pins(), self.level_patch_id()
         pin = pins.get(self.engine) if pins is not None and patch_id is not None else None
-        return pin.db if pin is not None and pin.patch == patch_id else None
+        if pin is None or not rack_levels.same_patch(pin.patch, patch_id):
+            return None
+        limit = self._level_limit()
+        return pin.db if limit is None else min(pin.db, limit)
 
     def level_headroom_db(self) -> float:
         """Up to the loader's limit (the peak ceiling), never past Norm's travel."""
-        base = self.level_base_db()
-        limit = getattr(self._get_loader(), "level_limit_db", None)
-        value = limit() if callable(limit) else None
-        if base is None or not isinstance(value, (int, float)):
+        base, value = self.level_base_db(), self._level_limit()
+        if base is None or value is None:
             return rack_levels.LEVEL_MAX_DB
-        return max(0.0, min(rack_levels.LEVEL_MAX_DB, float(value) - base))
+        return max(0.0, min(rack_levels.LEVEL_MAX_DB, value - base))
 
     def set_level_pin(self, patch_id: str | None, db: float | None, *, persist: bool = False) -> None:
         pins = self._pins()
         if pins is None or patch_id is None:
             return
-        pins.put(self.engine, None if db is None else rack_levels.LevelPin(float(db), patch_id), persist=persist)
+        pins.pin(self.engine, db, patch_id, persist=persist)
         refresh = getattr(self._get_loader(), "refresh_stage", None)
         if callable(refresh):
             refresh()

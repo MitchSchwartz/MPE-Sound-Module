@@ -345,6 +345,10 @@ def cc7_for_level_db(level_db: float) -> int:
     """CC 7 for a level in dB over unity, FluidSynth's law: 100 x 10^(dB / 40)."""
     if level_db == -math.inf or level_db != level_db:
         return 0
+    # Held to a range where 10^(dB/40) cannot overflow: CC 7 is 0 or 127 well
+    # inside it, so a wild level (a corrupt file) is the top or silence, never
+    # an exception in the UI loop.
+    level_db = max(-200.0, min(200.0, float(level_db)))
     return max(0, min(127, int(round(UNITY_CC7 * 10 ** (level_db / 40.0)))))
 
 

@@ -334,7 +334,7 @@ class SceneLevels(_DotCase):
         b, scene = self.loaded()
         b.providers["surge"].pin_level(-5.0)
         sampler = b.providers["sampler"]
-        sampler.pin_level(2.0)
+        sampler.pin_level(-2.0)  # below Norm: an unmeasured preset is never boosted
         mine = b._overwrite_scene(b.scene_store.get(scene.id))
         other = rs.RackScene("s2", "Two", self.scene(surge=rs.SurgePatch(str(self.kick), None, "Kick", "X"),
                                                      a=rs.SlotPreset(str(self.big), 0, 0, "Grand")).state)
@@ -346,7 +346,7 @@ class SceneLevels(_DotCase):
         self.assertTrue(b._apply_scene(b.scene_store.get(mine.id)))
         self.settle(b)
         self.assertEqual(b.providers["surge"].level_pin(), -5.0)
-        self.assertEqual(sampler.level_pin(), 2.0)
+        self.assertEqual(sampler.level_pin(), -2.0)
         self.assertFalse(b.scene_modified)
 
     def test_after_a_restart_the_level_is_still_applied_and_there_is_no_dot(self):

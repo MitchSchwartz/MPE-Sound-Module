@@ -339,13 +339,14 @@ class EveryControlOnEverySlot(_FadersCase):
         self.touch("pygame", b, center(ch.track_rect))
         self.touch("pygame", b, center(ch.track_rect))
         self.assertEqual(self.mods(b), {"surge": SURGE_MOD, "sampler": 40, "sampler_b": 0})
-        for engine, db in (("sampler_b", 3.0), ("sampler", 2.0)):
+        # Below Norm: an unmeasured preset's pin never boosts past as authored.
+        for engine, db in (("sampler_b", -3.0), ("sampler", -2.0)):
             b.providers[engine].pin_level(db, persist=False)
         n = self.channel(b, "sampler_b", "level")
         self.touch("pygame", b, center(n.track_rect))
         self.touch("pygame", b, center(n.track_rect))
         self.assertIsNone(b.providers["sampler_b"].level_pin(), "double-tap: B follows Norm again")
-        self.assertEqual(b.providers["sampler"].level_pin(), 2.0, "A keeps its pin")
+        self.assertEqual(b.providers["sampler"].level_pin(), -2.0, "A keeps its pin")
 
     def test_a_press_on_the_rack_never_acts_on_the_hidden_patch_screens_fx_label(self):
         b = self.rack()
