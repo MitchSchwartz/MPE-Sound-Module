@@ -588,8 +588,11 @@ class Slider(trf._FadersCase):
                 centre = left[want[3]]
                 self.assertTrue(all(centre > w for y, w in left.items() if y != want[3]), "0 is longer")
                 if mode == ui_theme.THEME_MODE_SOFT:
-                    below = {a[2][1] - 1 for a in flat if a[3][0] < track.x and a[2][1] - 1 in want}
-                    self.assertEqual(sorted(below), want, "each etch has its lit lower edge")
+                    groove = {a[2][1] - 1 for a in flat if a[3][0] < track.x and a[2][1] - 1 in want}
+                    self.assertEqual(sorted(groove), want, "each groove is 2 px deep")
+                    lit = {a[2][1] - 2 for a in flat if a[3][0] < track.x and a[2][1] - 2 in want}
+                    self.assertEqual(sorted(lit), want, "each etch has its lit lower edge")
+                    self.assertTrue(all(w >= 7 for w in left.values()), "long enough to read at arm's length")
                 level = []
                 with mock.patch.object(pygame.draw, "line", side_effect=lambda *a, **k: level.append(a)):
                     b._draw_vertical_fader(self.pane(b, "surge", "level"))

@@ -19,15 +19,15 @@ from patch_browser.mixer import MixerChannel
 #: Each etched mark starts this far from the track's side and is this long;
 #: the centre's is longer.
 STEP_MARK_GAP = 3
-STEP_MARK_LEN = 5
-STEP_MARK_LEN_CENTRE = 9
+STEP_MARK_LEN = 8
+STEP_MARK_LEN_CENTRE = 12
 #: Soft: an etch is a groove in the panel, lit from the top left (`soft_skin`):
 #: a dark line, and under it a faint light line where the groove's lower wall
 #: catches the light.
-ETCH_DARK = (0x0E, 0x0E, 0x10)
-ETCH_LIGHT = (0x32, 0x33, 0x38)
-ETCH_DARK_CENTRE = (0x06, 0x06, 0x07)
-ETCH_LIGHT_CENTRE = (0x3C, 0x3D, 0x43)
+#: Every step carries the full etch (Mitch, 2026-12-08: the lighter ones were
+#: invisible at arm's length); the centre differs only in length.
+ETCH_DARK = (0x06, 0x06, 0x07)
+ETCH_LIGHT = (0x3C, 0x3D, 0x43)
 
 
 class TouchBrowserOctaveMixin:
@@ -66,9 +66,9 @@ class TouchBrowserOctaveMixin:
             right = (track.right + STEP_MARK_GAP, track.right + STEP_MARK_GAP + length - 1)
             for x0, x1 in (left, right):
                 if self.theme.soft:
-                    dark = ETCH_DARK_CENTRE if is_centre and enabled else ETCH_DARK
-                    light = ETCH_LIGHT_CENTRE if is_centre and enabled else ETCH_LIGHT
-                    pygame.draw.line(self.screen, dark, (x0, y), (x1, y), 1)
-                    pygame.draw.line(self.screen, light, (x0, y + 1), (x1, y + 1), 1)
+                    # A 2 px groove (rows y and y+1, centred on the step) and its lit lower edge.
+                    pygame.draw.line(self.screen, ETCH_DARK, (x0, y), (x1, y), 1)
+                    pygame.draw.line(self.screen, ETCH_DARK, (x0, y + 1), (x1, y + 1), 1)
+                    pygame.draw.line(self.screen, ETCH_LIGHT, (x0, y + 2), (x1, y + 2), 1)
                 else:
                     pygame.draw.line(self.screen, self.theme.muted, (x0, y), (x1, y), 1)
