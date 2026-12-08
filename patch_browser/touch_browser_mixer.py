@@ -255,6 +255,12 @@ class TouchBrowserMixerMixin:
         value = self._mixer_value(channel)
         self._mixer_grab = Grab(pos[1], self._value_to_track_y(channel, value), value)
         lift_tracker(self, "_mixer_lift").start(self._mixer_grab.handle, touch_time(self))
+        # A finger on it holds it against the hardware knob, moved or not
+        # (the release's persist clears this).
+        control = self._channel_control(channel)
+        hold = getattr(control, "grab", None)
+        if hold is not None:
+            hold(self._channel_target(channel))
         return True
 
     def _handle_mixer_motion(self, pos: tuple[int, int]) -> None:

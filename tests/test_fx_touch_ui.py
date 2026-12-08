@@ -576,7 +576,7 @@ class EffectFaderTests(_BrowserCase):
         top = channel.track_rect.y
         x = channel.column_rect.centerx
         browser._handle_mixer_down((x, channel.track_rect.bottom))
-        self.assertFalse(self.policy.dragging_depth, "a press alone moves nothing (faders grab)")
+        self.assertTrue(self.policy.dragging_depth, "a finger on it holds it from the press")
         browser._handle_mixer_motion((x, top + channel.track_rect.h // 2))
         self.assertTrue(self.policy.dragging_depth)
         browser._handle_mixer_motion((x, top))

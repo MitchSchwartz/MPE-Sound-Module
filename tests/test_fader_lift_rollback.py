@@ -386,6 +386,83 @@ class PatchScreenFaderTests(_BrowserCase):
         self.assertEqual(self.policy.depth, 0.0)
 
 
+class KnobHoldTests(_BrowserCase):
+    """A finger on a control, even a still one, holds it against the hardware
+    knob from the press; the release lets go."""
+
+    _browser = fx_ui.EffectPickerTests._browser
+    _open = fx_ui.EffectLevelSliderTests._open
+    _slider = fx_ui.EffectLevelSliderTests._slider
+    CHORUS = fx_ui.EffectLevelSliderTests.CHORUS
+
+    def knob(self, **levels) -> bool:
+        import json
+
+        (self.root / "fx-levels.json").write_text(json.dumps(levels))
+        return self.policy.poll_levels(now=1e12)
+
+    def test_a_still_finger_on_the_effect_fader_holds_it_against_the_knob(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                clock = patch_clock(self)
+                b = self._make_browser(fx_enabled=True)
+                b.screen_state = Screen.BROWSER
+                b._layout()
+                self.policy.set_mask(D)
+                self.policy.set_depth(0.5, final=True)
+                channel = next(c for c in b.mixer_channels if c.channel_id == "effect")
+                x, y0 = channel.column_rect.centerx, round(b._value_to_track_y(channel, 0.5))
+                self.assertFalse(self.policy.dragging_depth)
+                send(path, b, clock, "down", (x, y0), 0.0)
+                self.assertTrue(self.policy.dragging_depth, "held from the press")
+                self.assertEqual(self.policy.depth, 0.5)
+                self.knob(depth=0.9, source="knob", request=None)
+                self.assertEqual(self.policy.depth, 0.5, "the knob does not take the handle")
+                send(path, b, clock, "up", (x, y0), 1.0)
+                self.assertFalse(self.policy.dragging_depth, "released")
+                self.assertEqual(self.policy.depth, 0.5)
+
+    def test_a_still_finger_on_patch_mod_holds_it_against_the_knob(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                clock = patch_clock(self)
+                b = self._make_browser(fx_enabled=True)
+                b.screen_state = Screen.BROWSER
+                b._layout()
+                channel = next(c for c in b.mixer_channels if c.channel_id == "patch_mod")
+                held = b._mixer_value(channel)
+                x, y0 = channel.column_rect.centerx, round(b._value_to_track_y(channel, held))
+                self.assertFalse(self.policy.dragging_patch_mod)
+                send(path, b, clock, "down", (x, y0), 0.0)
+                self.assertTrue(self.policy.dragging_patch_mod, "held from the press")
+                self.knob(patch_mod=int(held) + 20 if held < 100 else 5, patch_mod_at=1e12)
+                self.assertEqual(b._mixer_value(channel), held, "the knob does not take the handle")
+                send(path, b, clock, "up", (x, y0), 1.0)
+                self.assertFalse(self.policy.dragging_patch_mod, "released")
+                self.assertEqual(b._mixer_value(channel), held)
+
+    def test_a_still_finger_on_a_level_or_bass_slider_holds_it_and_the_release_lets_go(self):
+        from patch_browser.touch_browser_fx_effect_modal import bass_x
+
+        for path in PATHS:
+            with self.subTest(path=path):
+                clock = patch_clock(self)
+                b = self._open(mask=C | D)
+                level, track = self._slider(b, self.CHORUS)
+                self.assertFalse(self.policy.dragging_level)
+                send(path, b, clock, "down", (track.x + track.w, level.y + level.h // 2), 0.0)
+                self.assertTrue(self.policy.dragging_level)
+                send(path, b, clock, "up", (track.x + track.w, level.y + level.h // 2), 0.5)
+                self.assertFalse(self.policy.dragging_level)
+                slider, btrack = b._fx_bass_layout()
+                self.assertFalse(self.policy.dragging_bass)
+                bx = (bass_x(btrack, self.policy.bass_hz), slider.y + slider.h // 2)
+                send(path, b, clock, "down", bx, 1.0)
+                self.assertTrue(self.policy.dragging_bass)
+                send(path, b, clock, "up", bx, 1.5)
+                self.assertFalse(self.policy.dragging_bass)
+
+
 # -- the Rack's card faders ------------------------------------------------------
 
 

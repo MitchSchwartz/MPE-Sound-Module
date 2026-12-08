@@ -623,6 +623,7 @@ class TouchBrowserFxEffectModalMixin:
             hz = self.fx_model.bass_hz
             handle = bass_x(track, hz)
             self._fx_slider_grab = Grab(pos[0], handle, hz)
+            self.fx_model.hold_bass()
             lift_tracker(self, "_fx_slider_lift").start(handle, touch_time(self))
             return
         if hit is not None and hit.startswith("level:"):
@@ -635,6 +636,7 @@ class TouchBrowserFxEffectModalMixin:
             level = self.fx_model.level(effect_id)
             handle = track.x + track.w * level
             self._fx_slider_grab = Grab(pos[0], handle, level)
+            self.fx_model.hold_level()
             lift_tracker(self, "_fx_slider_lift").start(handle, touch_time(self))
             return
         self._modal_press_hit(pos, hit)

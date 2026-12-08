@@ -993,6 +993,22 @@ class FxPolicy:
             self._bass_unsent = False
             self.publish()
 
+    # A finger on a control holds it against the hardware knob from the press,
+    # before it has moved anything: these set the "dragging" flags and write
+    # nothing. The matching finish_* clears them.
+
+    def hold_bass(self) -> None:
+        self.dragging_bass = True
+
+    def hold_level(self) -> None:
+        self.dragging_level = True
+
+    def hold_depth(self) -> None:
+        self.dragging_depth = True
+
+    def hold_patch_mod(self) -> None:
+        self.dragging_patch_mod = True
+
     def finish_bass(self) -> None:
         """Slider released: write the last crossover if a throttle held it back."""
         self.dragging_bass = False
