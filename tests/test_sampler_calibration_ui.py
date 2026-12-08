@@ -238,7 +238,7 @@ class TheNormFaderTop(CalibratedCase):
     every Vol move and mode switch, and the fader says when it has stopped acting."""
 
     def control(self, b):
-        return b.providers["sampler"].mixer_controls()[2]
+        return next(c for c in b.providers["sampler"].mixer_controls() if c.spec.channel_id == "norm")
 
     def top(self, b):
         c = self.control(b)

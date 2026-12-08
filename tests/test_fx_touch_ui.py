@@ -44,6 +44,7 @@ from patch_browser.touch_ui_enums import Screen  # noqa: E402
 from patch_browser.touch_browser_fx_effect_modal import (  # noqa: E402
     EFFECT_CARET_GAP_PX,
     EFFECT_CARET_W,
+    EFFECT_LABEL_GAP_PX,
 )
 
 SCREEN_W, SCREEN_H = 800, 480
@@ -250,7 +251,7 @@ class PlayScreenLayoutTests(_BrowserCase):
     def test_six_faders_and_the_switch_fit_without_overlap(self) -> None:
         browser = self._make_browser(fx_enabled=True)
         ids = [c.channel_id for c in browser.mixer_channels]
-        self.assertEqual(ids, ["level", "tail", "touch", "norm", "patch_mod", "effect"])
+        self.assertEqual(ids, ["level", "patch_mod", "effect", "tail", "touch", "norm"])
         screen = Rect(0, 0, SCREEN_W, SCREEN_H)
         main = browser.main_rect
         self.assertTrue(_inside(main, screen), main)
@@ -366,7 +367,8 @@ class PlayScreenLayoutTests(_BrowserCase):
     def test_measured_widths_cover_every_label(self) -> None:
         for size, widths in LABEL_PX.items():
             self.assertEqual(set(widths), set(mod_knob_labels()), size)
-        self.assertEqual(set(FADER_LABEL_PX_18), {"Patch mod"} | set(chain_labels()))
+        # The Effect label's neighbours on the Patch screen: Mod left, Oct or Tail right.
+        self.assertEqual(set(FADER_LABEL_PX_18), {"Mod", "Oct", "Tail"} | set(chain_labels()))
         self.assertEqual(set(SWITCH_PX[22]), {"Patch mod"} | set(chain_labels()))
 
     def test_draw_does_not_raise(self) -> None:
@@ -422,14 +424,15 @@ class PlayScreenSwitchTests(_BrowserCase):
                 self.assertEqual(on, target == MOD_WHEEL_EFFECT)
 
     def test_label_names_the_faders_it_means(self) -> None:
-        """The switch names the Patch mod fader, or the same chain the Effect
-        fader names (in full, or counted where the switch has less room)."""
+        """The switch names the Patch mod fader ("Patch mod" for the fader
+        labelled "Mod"), or the same chain the Effect fader names (in full,
+        or counted where the switch has less room)."""
         browser = self._make_browser(fx_enabled=True)
         self._measure(browser)
         browser.left_nav_collapsed = True
         browser._layout()
         names = {c.channel_id: browser._mixer_channel_label(c) for c in browser.mixer_channels}
-        self.assertTrue(mod_knob_label(CC1_TO_SURGE).endswith(names["patch_mod"]))
+        self.assertTrue(mod_knob_label(CC1_TO_SURGE).lower().endswith(names["patch_mod"].lower()))
         self.policy.target = MOD_WHEEL_EFFECT
         for mask in ALL_MASKS:
             with self.subTest(mask=mask):
@@ -677,18 +680,23 @@ class EffectPickerTests(_BrowserCase):
 
     def test_fader_label_in_every_state_and_both_navs(self) -> None:
         """Names in run order where they fit under the fader, else the count,
-        "No FX" with none: each clears Patch mod's label and the pane edge."""
+        "No FX" with none: each clears Mod's label on the left, and with its
+        caret the next fader (its column and label) and the pane edge."""
         for collapsed in (False, True):
             browser = self._browser(collapsed=collapsed)
             self._measure(browser)
             effect = self._effect_channel(browser)
             patch_mod = next(c for c in browser.mixer_channels if c.channel_id == "patch_mod")
-            pm_right = patch_mod.column_rect.x + (patch_mod.column_rect.w + FADER_LABEL_PX_18["Patch mod"]) // 2
+            pm_right = patch_mod.column_rect.x + (patch_mod.column_rect.w + FADER_LABEL_PX_18["Mod"]) // 2
+            after = browser.mixer_channels[browser.mixer_channels.index(effect) + 1]
+            after_w = FADER_LABEL_PX_18[browser._mixer_channel_label(after)]
+            right_limit = min(browser.main_rect.right, after.column_rect.x,
+                              after.column_rect.x + (after.column_rect.w - after_w) // 2 - EFFECT_LABEL_GAP_PX)
 
             def clears(text: str) -> bool:
                 w = FADER_LABEL_PX_18[text]
                 left = effect.column_rect.x + (effect.column_rect.w - w) // 2
-                return pm_right < left and left + w <= browser.main_rect.right
+                return pm_right < left and left + w + EFFECT_CARET_GAP_PX + EFFECT_CARET_W <= right_limit
 
             for mask in ALL_MASKS:
                 with self.subTest(collapsed=collapsed, mask=mask):
@@ -1502,7 +1510,7 @@ class PatchModNoWheelTests(_BrowserCase):
         texts, rects, lines = self._draw_fader(browser)
         theme = browser.theme
         self.assertIn(("0", theme.muted), texts)
-        self.assertIn(("Patch mod", theme.muted), texts)
+        self.assertIn(("Mod", theme.muted), texts)  # the fader's short name, as on the Rack card
         self.assertNotIn(str(self.KEPT), [t for t, _c in texts])
         # The same greys as the locked switch: its knob and border make the
         # handle; the track is dimmed (a muted bar would read as full level).
@@ -1524,7 +1532,7 @@ class PatchModNoWheelTests(_BrowserCase):
         texts, rects, lines = self._draw_fader(browser)
         theme = browser.theme
         self.assertIn((str(self.KEPT), theme.muted), texts)
-        self.assertIn(("Patch mod", theme.text), texts)
+        self.assertIn(("Mod", theme.text), texts)
         colours = [c.args[1] for c in rects]
         self.assertEqual(colours[:3], [theme.surface_alt, theme.accent, theme.text])
         self.assertEqual(lines[-1].args[1], theme.bg)
@@ -1754,14 +1762,14 @@ class EffectCaretTests(_BrowserCase):
                     self.assertEqual(browser.screen_state, Screen.FX_EFFECT_MODAL)
 
     def test_longest_label_fits_with_the_caret(self) -> None:
-        """Every label the fader can show, both navs: text clears Patch mod's
+        """Every label the fader can show, both navs: text clears Mod's
         label, the caret clears the pane edge, and the tap target stays in
         the pane and off every other control."""
         for collapsed in (False, True):
             browser = self._browser(collapsed=collapsed)
             effect = self._effect(browser)
             pm = next(c for c in browser.mixer_channels if c.channel_id == "patch_mod")
-            pm_right = pm.column_rect.x + (pm.column_rect.w + FADER_LABEL_PX_18["Patch mod"]) // 2
+            pm_right = pm.column_rect.x + (pm.column_rect.w + FADER_LABEL_PX_18["Mod"]) // 2
             widest = 0
             for mask in ALL_MASKS:
                 with self.subTest(collapsed=collapsed, mask=mask):
@@ -1781,8 +1789,9 @@ class EffectCaretTests(_BrowserCase):
                     for channel in browser.mixer_channels:
                         if channel is not effect:
                             self.assertFalse(_overlaps(target, channel.column_rect), channel.channel_id)
-            # The widest label each nav shows: Tremolo open, Tube+Flanger collapsed.
-            self.assertEqual(widest, FADER_LABEL_PX_18["Tremolo" if not collapsed else "Tube+Flanger"])
+            # The widest label each nav shows: Auto-wah open, Flanger+Rotary
+            # collapsed (more room since the left neighbour reads "Mod").
+            self.assertEqual(widest, FADER_LABEL_PX_18["Auto-wah" if not collapsed else "Flanger+Rotary"])
 
     def test_no_caret_without_the_fx_host(self) -> None:
         browser = self._make_browser(fx_enabled=False)

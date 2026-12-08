@@ -16,7 +16,7 @@ other live Rack state:
 Keys are engine ids (`engine_switch.ENGINE_SURGE`, `ENGINE_SAMPLER`,
 `ENGINE_SAMPLER_B`); a patch id is the one a Level pin carries
 (`rack_levels.surge_patch_id`, `sampler_patch_id`). A slot with no entry is at
-0. The UI is the only writer (on a step, a patch swap, a scene load); the
+0. The UI is the only writer (on each step of the Oct fader, a patch swap, a scene load); the
 router reads the file when it changes (`OctaveFile`: mtime, inode, size), one stat per poll.
 
 The router's side is `OctaveShifter`: it moves note-on, note-off and poly
@@ -37,7 +37,7 @@ from patch_browser.json_store import atomic_write_json
 VERSION = 1
 OCTAVE_FILE_ENV = "MPE_RACK_OCTAVE_FILE"
 #: Oct reaches this many octaves down and up. The one number for the range:
-#: clamping, the stepper's stops and every read from a file use it.
+#: clamping, the Oct fader's ends and steps, and every read from a file use it.
 OCTAVE_RANGE = 3
 OCTAVE_MIN = -OCTAVE_RANGE
 OCTAVE_MAX = OCTAVE_RANGE

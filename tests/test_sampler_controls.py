@@ -28,8 +28,10 @@ from tests.test_engine_slots import ROW_LUMI  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 # The slot's Level where the master Vol was (the master is the top bar's chip).
-SURGE_IDS = ["level", "tail", "touch", "norm", "patch_mod", "effect"]
-SAMPLER_IDS = ["level", "tail", "norm", "patch_mod", "effect"]
+# The Rack card's faders first, in its order (Level, Mod, FX), then the ones
+# the Rack hides, Oct leading them.
+SURGE_IDS = ["level", "patch_mod", "effect", "octave", "tail", "touch", "norm"]
+SAMPLER_IDS = ["level", "patch_mod", "effect", "octave", "tail", "norm"]
 
 
 class Case(ProviderCase):
@@ -49,7 +51,7 @@ class Case(ProviderCase):
 
 
 class ListsComeFromTheProvider(Case):
-    def test_surges_list_is_unchanged(self):
+    def test_surges_list_is_pinned(self):
         b = self.sampler_browser()
         self.assertEqual([c.spec.channel_id for c in b.providers["surge"].mixer_controls()], SURGE_IDS)
         self.assertEqual([c.spec.channel_id for c in mc.mixer_controls_for_browser(b)], SURGE_IDS)
@@ -72,6 +74,35 @@ class ListsComeFromTheProvider(Case):
         b = self.on_sampler()
         b._set_active_engine("surge")
         self.assertEqual(mc.mixer_controls_for_browser(b), mc._MIXER_CONTROLS)
+
+
+class RackFadersComeFirst(Case):
+    """The Patch screen reads Level, Mod, FX (a Rack card's faders, in its
+    order), then the faders the Rack hides, Oct first, for every engine."""
+
+    def rack_first(self, ids):
+        rack = [channel_id for channel_id, _label in mc.RACK_FADERS]
+        shown = [i for i in ids if i in rack]
+        self.assertEqual(shown, [i for i in rack if i in ids], ids)
+        self.assertEqual(ids[:len(shown)], shown, "every Rack fader before every hidden one")
+
+    def test_every_providers_panel_starts_with_the_rack_faders_in_the_racks_order(self):
+        b = self.on_sampler()
+        self.assertEqual(set(b.providers), {"surge", "sampler", "sampler_b"})
+        for engine, provider in b.providers.items():
+            with self.subTest(engine=engine):
+                b._set_active_engine(engine)
+                ids = [c.spec.channel_id for c in mc.mixer_controls_for_browser(b)]
+                self.rack_first(ids)
+                self.assertEqual(ids[:4], ["level", "patch_mod", "effect", "octave"])
+        self.assertEqual(self.ids(self.on_sampler()), SAMPLER_IDS, "as laid out on the Patch screen")
+
+    def test_a_provider_listing_a_rack_fader_late_still_shows_it_first(self):
+        b = self.sampler_browser()
+        late = [mc.TailControl(), mc.OctaveControl(), mc.EffectControl(), mc.NormControl(), mc.LevelControl()]
+        with mock.patch.object(b.providers["surge"], "mixer_controls", return_value=late):
+            ids = [c.spec.channel_id for c in mc.mixer_controls_for_browser(b)]
+        self.assertEqual(ids, ["level", "effect", "octave", "tail", "norm"], "Oct leads the hidden ones, the rest keep their order")
 
 
 class TheNavigatorMarksTheTappedPreset(Case):

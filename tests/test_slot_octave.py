@@ -1,5 +1,5 @@
-"""Each slot's Oct in the UI: the − value + stepper on a Rack card and on the
-Patch screen beside Level, the live file the router reads, the scene that
+"""Each slot's Oct in the UI: a stepped fader right after Effect on the Patch
+screen and the open Rack card (not on a collapsed card), the live file the router reads, the scene that
 stores it, and the patch swap that puts it back to 0 (`patch_browser.rack_octave`).
 
 The router's side is `tests.test_slot_octave_router`."""
@@ -24,6 +24,8 @@ from tests import test_rack_faders as trf  # noqa: E402
 from tests import test_rack_scenes_dot as trsd  # noqa: E402
 from tests import test_sampler_controls as tsc  # noqa: E402
 from tests import test_stage_gain as tsg  # noqa: E402
+from patch_browser.mixer_controls import SlotView, mixer_control_by_id  # noqa: E402
+from tests.test_fader_lift_rollback import patch_clock, send  # noqa: E402
 from tests.test_rack_home import center  # noqa: E402
 
 LEAD = "/p/Lead.fxp"
@@ -35,21 +37,12 @@ def ro():
     return importlib.import_module("patch_browser.rack_octave")
 
 
-def tap_every_point_of_the_buttons(case, b, steppers, channels, touch):
-    """Tap across each drawn button (every 3 px, top, middle and bottom row):
-    each tap steps Oct by one or does nothing, and never moves a fader."""
-    import pygame
-
-    for stepper in steppers:
-        for rect, delta in ((stepper.plus_rect, 1), (stepper.minus_rect, -1)):
-            xs = list(range(rect.x, rect.right, 3)) + [rect.right - 1]
-            for x in xs:
-                for y in (rect.y, rect.centery, rect.bottom - 1):
-                    before = [b._mixer_value(c) for c in channels()]
-                    touch((x, y))
-                    case.assertEqual([b._mixer_value(c) for c in channels()], before, (stepper.engine, x, y))
-                    case.assertIn(b._slot_octave(stepper.engine), (0, delta), (stepper.engine, x, y))
-                    b.slot_octaves.set(stepper.engine, 0, b.providers[stepper.engine].level_patch_id())
+def step(b, engine, delta):
+    """Move a slot's Oct by `delta` through its fader's control, as a drag does."""
+    view = SlotView(b, engine)
+    control = mixer_control_by_id(view, "octave")
+    control.write(view, control.read(view) + delta, persist=False)
+    control.persist(view)
 
 
 def octave_file() -> dict:
@@ -244,7 +237,7 @@ class SceneOctave(trsd._DotCase):
     def test_stepping_oct_shows_the_dot_and_overwriting_clears_it_and_stores_it(self):
         b, scene = self.loaded()
         self.assertFalse(b.scene_modified)
-        self.assertTrue(b._step_octave("surge", +1))
+        step(b, "surge", +1)
         self.settle(b)
         self.assertTrue(b.scene_modified, "an Oct step marks the scene modified")
         saved = b._overwrite_scene(b.scene_store.get(scene.id))
@@ -256,8 +249,8 @@ class SceneOctave(trsd._DotCase):
 
     def test_after_a_restart_the_oct_is_still_applied_and_there_is_no_dot(self):
         b, scene = self.loaded()
-        b._step_octave("surge", +1)
-        b._step_octave("sampler", -1)
+        step(b, "surge", +1)
+        step(b, "sampler", -1)
         b._overwrite_scene(b.scene_store.get(scene.id))
         self.assertEqual(ro().target_octaves(), {"surge": 1, "sampler_a": -1}, "what the router reads")
         info = dict(b.surge_session.loaded_patch_info)
@@ -270,9 +263,9 @@ class SceneOctave(trsd._DotCase):
 
     def test_loading_another_scene_and_back_brings_the_oct_back(self):
         b, scene = self.loaded()
-        b._step_octave("surge", -1)
-        b._step_octave("sampler", +1)
-        b._step_octave("sampler", +1)
+        step(b, "surge", -1)
+        step(b, "sampler", +1)
+        step(b, "sampler", +1)
         mine = b._overwrite_scene(b.scene_store.get(scene.id))
         other = rs.RackScene("s2", "Two", self.scene(surge=rs.SurgePatch(str(self.kick), None, "Kick", "X"),
                                                      a=rs.SlotPreset(str(self.big), 0, 0, "Grand")).state)
@@ -302,6 +295,56 @@ class SceneOctave(trsd._DotCase):
         self.assertFalse(b.scene_modified)
 
 
+class DoubleTapGoesBackToTheScene(trsd._DotCase):
+    """A double-tap on Oct restores the loaded scene's Oct for that slot; with
+    no scene, or one that does not hold the slot as it plays, it goes to 0."""
+
+    def double_tap(self, b, engine):
+        view = SlotView(b, engine)
+        mixer_control_by_id(view, "octave").reset(view)
+
+    def test_with_the_scene_loaded_it_goes_back_to_the_scenes_oct_and_the_dot_clears(self):
+        b, scene = self.loaded()
+        step(b, "surge", +1)
+        b._overwrite_scene(b.scene_store.get(scene.id))  # the scene holds Surge at +1
+        step(b, "surge", +1)
+        self.settle(b)
+        self.assertEqual(b._slot_octave("surge"), 2)
+        self.assertTrue(b.scene_modified)
+        self.double_tap(b, "surge")
+        self.assertEqual(b._slot_octave("surge"), 1, "the scene's Oct, not 0")
+        self.assertEqual(ro().target_octaves(), {"surge": 1})
+        self.assertFalse(b.scene_modified, "nothing else differs: the dot goes")
+        self.assertEqual(b.toast_message, "Oct back to scene")
+
+    def test_a_sampler_slot_goes_back_to_its_own_saved_oct(self):
+        b, scene = self.loaded()
+        step(b, "sampler", -1)
+        b._overwrite_scene(b.scene_store.get(scene.id))
+        step(b, "sampler", +1)
+        step(b, "sampler", +1)
+        self.double_tap(b, "sampler")
+        self.assertEqual(b._slot_octave("sampler"), -1)
+
+    def test_with_no_scene_loaded_it_goes_to_zero(self):
+        b = self.browser()
+        self.settle(b)
+        step(b, "surge", +1)
+        self.double_tap(b, "surge")
+        self.assertEqual(b._slot_octave("surge"), 0)
+        self.assertEqual(b.toast_message, "Oct reset to 0")
+
+    def test_a_slot_playing_another_patch_than_the_scenes_goes_to_zero(self):
+        b, scene = self.loaded()
+        step(b, "surge", +1)
+        b._overwrite_scene(b.scene_store.get(scene.id))
+        b._load_surge_patch(self.surge_row(self.kick))  # not the scene's patch
+        self.settle(b)
+        step(b, "surge", -1)
+        self.double_tap(b, "surge")
+        self.assertEqual(b._slot_octave("surge"), 0)
+
+
 class SurgeSwap(unittest.TestCase):
     """Acceptance 7, Surge: the real loader's patch swap."""
 
@@ -329,7 +372,7 @@ class SamplerSwap(tsc.Case):
 
     def test_another_preset_plays_at_zero_and_the_same_preset_keeps_its_oct(self):
         b = self.on_sampler()
-        self.assertTrue(b._step_octave("sampler", +1))
+        step(b, "sampler", +1)
         with mock.patch.object(es, "restart_sampler", return_value=True):
             b._select_nav_index(self.row(b, "Deep Bass"))
         self.assertEqual(b._slot_octave("sampler"), 1, "the same preset keeps it")
@@ -338,216 +381,220 @@ class SamplerSwap(tsc.Case):
         self.assertEqual(b._slot_octave("sampler"), 0)
         self.assertEqual(ro().target_octaves(), {})
 
-    def test_the_patch_screen_has_the_stepper_right_after_level(self):
+    def test_the_patch_screen_has_the_oct_fader_right_after_effect(self):
         b = self.on_sampler()
-        self.assertEqual(len(b.pane_steppers), 1)
-        stepper = b.pane_steppers[0]
-        level = self.channel(b, "level")
-        after = [c for c in b.mixer_channels if c.column_rect.x > level.column_rect.x]
-        self.assertTrue(level.column_rect.right < stepper.column_rect.x)
-        self.assertTrue(all(stepper.column_rect.right < c.column_rect.x for c in after), "beside Level")
-
-    def test_a_tap_anywhere_on_a_patch_screen_button_never_moves_a_fader(self):
-        import pygame
-
-        b = self.on_sampler()
-
-        def touch(pos):
-            b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": pos, "button": 1}))
-            b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, {"pos": pos, "button": 1}))
-        tap_every_point_of_the_buttons(self, b, b.pane_steppers, lambda: b.mixer_channels, touch)
-
-    def test_a_press_in_the_stepper_edge_does_not_reach_a_fader_further_away(self):
-        """On the Patch screen the faders beside the stepper are 10-12 px off:
-        a press in its edge does nothing."""
-        import pygame
-
-        b = self.on_sampler()
-        stepper = b.pane_steppers[0]
-        before = [b._mixer_value(c) for c in b.mixer_channels]
-        for x in (stepper.column_rect.x + 1, stepper.column_rect.right - 2):
-            pos = (x, stepper.plus_rect.centery)
-            b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": pos, "button": 1}))
-            b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, {"pos": pos, "button": 1}))
-        self.assertEqual([b._mixer_value(c) for c in b.mixer_channels], before)
-        self.assertEqual(b._slot_octave("sampler"), 0)
-
-    def test_the_faders_after_the_stepper_keep_their_places_and_the_effect_its_names(self):
-        """Acceptance 9 on the Patch screen: the stepper takes its room from
-        Level's side, so Patch mod and Effect sit where they sit without it and
-        the Effect label still names the chain."""
-        b = self.on_sampler()
-        with_oct = {c.channel_id: c.column_rect.x for c in b.mixer_channels}
-        effect = self.channel(b, "effect")
-        label = b._mixer_channel_label(effect)
+        self.assertEqual(self.ids(b)[:4], ["level", "patch_mod", "effect", "octave"])
+        octave = self.channel(b, "octave")
+        self.assertEqual(b._mixer_channel_label(octave), "Oct")
         with mock.patch.object(b.providers["sampler"], "level_patch_id", return_value=None):
             b._layout()
-            self.assertEqual(b.pane_steppers, [])
-            without = {c.channel_id: c.column_rect.x for c in b.mixer_channels}
-            self.assertEqual(b._mixer_channel_label(self.channel(b, "effect")), label)
-        for channel_id, x in without.items():
-            if channel_id != "level":
-                self.assertEqual(with_oct[channel_id], x, channel_id)
-        self.assertFalse(label.endswith(" FX"), label)
+            self.assertNotIn("octave", self.ids(b), "no patch, no Oct")
 
 
-class Stepper(trf._FadersCase):
-    """Acceptance 8: the stepper on the Rack cards."""
+def step_px(b, ch) -> float:
+    """The handle's travel between two neighbouring steps."""
+    return b._value_to_track_y(ch, 0) - b._value_to_track_y(ch, 1)
 
-    def stepper(self, b, engine):
-        return next(s for s in b.rack_steppers if s.engine == engine)
 
-    def tap(self, b, pos):
-        self.touch("pygame", b, pos)
+class Slider(trf._FadersCase):
+    """Oct on the open Rack card (the Patch screen's pane): a stepped fader that
+    follows every fader's touch rules. The collapsed cards do not show it."""
 
-    def test_each_card_has_a_stepper_and_a_tap_steps_its_own_slot(self):
+    PATHS = ("pygame", "evdev")
+
+    def pane(self, b, engine, channel_id):
+        """The open card's fader, opening `engine`'s card first."""
+        if b.rack_expanded != engine:
+            b._expand_slot(engine)
+        return next(c for c in b.mixer_channels if c.engine == engine and c.channel_id == channel_id)
+
+    def oct(self, b, engine):
+        return self.pane(b, engine, "octave")
+
+    def drag(self, path, b, ch, moves, clock=None):
+        """Press on the handle, move by each of `moves` px (up is negative),
+        reports 0.1 s apart, and lift. Returns the Oct seen after each move."""
+        clock = clock or patch_clock(self)
+        x, y0 = ch.column_rect.centerx, round(b._value_to_track_y(ch, b._mixer_value(ch)))
+        send(path, b, clock, "down", (x, y0), 0.0)
+        seen, at = [], 0.0
+        for dy in moves:
+            at += 0.1
+            send(path, b, clock, "motion", (x, round(y0 + dy)), at)
+            seen.append(b._slot_octave(ch.engine))
+        send(path, b, clock, "up", (x, round(y0 + moves[-1])), at + 0.2)
+        return seen
+
+    def test_a_collapsed_card_shows_level_mod_and_fx_only(self):
         b = self.rack()
-        self.assertEqual(sorted(s.engine for s in b.rack_steppers), ["sampler", "sampler_b", "surge"])
-        self.tap(b, center(self.stepper(b, "sampler_b").plus_rect))
-        self.tap(b, center(self.stepper(b, "surge").minus_rect))
+        for engine in trf.ENGINES:
+            row = sorted((c for c in b.rack_channels if c.engine == engine), key=lambda c: c.column_rect.x)
+            self.assertEqual([c.channel_id for c in row], ["level", "patch_mod", "effect"], engine)
+
+    def test_the_open_card_has_oct_right_after_fx_inside_the_card(self):
+        b = self.rack()
+        for engine in trf.ENGINES:
+            ch = self.oct(b, engine)
+            card = b.rack_expanded_card
+            row = sorted(b.mixer_channels, key=lambda c: c.column_rect.x)
+            ids = [c.channel_id for c in row]
+            self.assertEqual(ids[:4], ["level", "patch_mod", "effect", "octave"], engine)
+            for left, right in zip(row, row[1:]):
+                self.assertTrue(left.column_rect.right <= right.column_rect.x, (engine, left.channel_id))
+            self.assertTrue(card.rect.x <= row[0].column_rect.x and row[-1].column_rect.right <= card.rect.right)
+            self.assertEqual(b._mixer_channel_label(ch), "Oct")
+
+    def test_a_press_never_changes_it(self):
+        for path in self.PATHS:
+            b = self.rack()
+            ch = self.oct(b, "surge")
+            for y in (ch.track_rect.y + 4, ch.track_rect.bottom - 4):  # far from the handle
+                self.touch(path, b, (ch.column_rect.centerx, y))
+                self.assertEqual(b._slot_octave("surge"), 0, (path, y))
+            self.assertEqual(ro().target_octaves(), {}, path)
+
+    def test_a_drag_moves_it_in_whole_octaves_and_writes_each_step_at_once(self):
+        for path in self.PATHS:
+            b = self.rack()
+            ch = self.oct(b, "sampler")
+            s = step_px(b, ch)
+            self.assertGreater(s, 10)
+            clock = patch_clock(self)
+            x, y0 = ch.column_rect.centerx, round(b._value_to_track_y(ch, 0))
+            send(path, b, clock, "down", (x, y0), 0.0)
+            send(path, b, clock, "motion", (x, round(y0 - 0.4 * s)), 0.1)
+            self.assertEqual(b._slot_octave("sampler"), 0, "less than half a step: still 0")
+            send(path, b, clock, "motion", (x, round(y0 - 1.4 * s)), 0.2)
+            self.assertEqual(b._slot_octave("sampler"), 1)
+            self.assertEqual(ro().target_octaves(), {"sampler_a": 1}, "the router's file, mid-drag")
+            send(path, b, clock, "motion", (x, round(y0 + 2.4 * s)), 0.3)
+            self.assertEqual(b._slot_octave("sampler"), -2)
+            self.assertEqual(b._mixer_value(ch), -2)
+            self.assertEqual(b._value_to_handle_y(ch, b._mixer_value(ch)), b._value_to_handle_y(ch, -2),
+                             "the handle rests on the step, not under the finger")
+            send(path, b, clock, "up", (x, round(y0 + 2.4 * s)), 0.5)
+            self.assertEqual(b._slot_octave("sampler"), -2, path)
+            self.assertEqual(ro().target_octaves(), {"sampler_a": -2}, path)
+            self.assertEqual(octave_file()["slots"]["sampler"]["octave"], -2)
+            ro().SlotOctaves.default().set("sampler", 0, b.providers["sampler"].level_patch_id())
+
+    def test_it_stops_at_the_range_ends(self):
+        b = self.rack()
+        ch = self.oct(b, "surge")
+        self.drag("pygame", b, ch, [-ch.track_rect.h * 2])
+        self.assertEqual(b._slot_octave("surge"), 3)
+        self.drag("pygame", b, self.oct(b, "surge"), [ch.track_rect.h * 2])
+        self.assertEqual(b._slot_octave("surge"), -3)
+
+    def test_each_card_moves_its_own_slot(self):
+        b = self.rack()
+        s = step_px(b, self.oct(b, "sampler_b"))
+        self.drag("pygame", b, self.oct(b, "sampler_b"), [-1.2 * s])
+        self.drag("pygame", b, self.oct(b, "surge"), [1.2 * s])
         self.assertEqual([b._slot_octave(e) for e in trf.ENGINES], [-1, 0, 1])
         self.assertEqual(ro().target_octaves(), {"surge": -1, "sampler_b": 1})
 
-    def test_a_cards_stepper_sits_inside_the_card_beside_level(self):
-        b = self.rack()
-        for engine in trf.ENGINES:
-            card, stepper = b.rack_cards[engine], self.stepper(b, engine)
-            columns = [c.column_rect for c in b.rack_channels if c.engine == engine]
-            level = self.channel(b, engine, "level").column_rect
-            self.assertTrue(card.rect.x <= stepper.column_rect.x and stepper.column_rect.right <= card.rect.right)
-            self.assertTrue(level.right <= stepper.column_rect.x)
-            for rect in columns:
-                if rect is not level:
-                    self.assertTrue(stepper.column_rect.right <= rect.x, "right after Level")
-                self.assertTrue(rect.right <= card.rect.right)
-
-    def test_a_tap_steps_on_the_release_not_the_press(self):
-        import pygame
-
-        for path in ("pygame", "evdev"):
+    def test_the_lifts_drift_over_a_step_boundary_is_rolled_back(self):
+        for path in self.PATHS:
             b = self.rack()
-            plus = center(self.stepper(b, "sampler").plus_rect)
-            if path == "pygame":
-                b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": plus, "button": 1}))
-            else:
-                b._evdev_touch_queue.put(("down", plus))
-                b._drain_evdev_touch_queue()
+            ch = self.oct(b, "surge")
+            s = step_px(b, ch)
+            clock = patch_clock(self)
+            x, y0 = ch.column_rect.centerx, round(b._value_to_track_y(ch, 0))
+            settled = round(y0 - 1.5 * s) + 2  # just short of the boundary to +2
+            send(path, b, clock, "down", (x, y0), 0.0)
+            send(path, b, clock, "motion", (x, settled), 0.2)
+            self.assertEqual(b._slot_octave("surge"), 1)
+            send(path, b, clock, "motion", (x, settled - 3), 1.5)  # the lift's drift, over it
+            self.assertEqual(b._slot_octave("surge"), 2)
+            send(path, b, clock, "up", (x, settled - 3), 1.53)
+            self.assertEqual(b._slot_octave("surge"), 1, path)
+            self.assertEqual(ro().target_octaves(), {"surge": 1}, path)
+            ro().SlotOctaves.default().set("surge", 0, b.providers["surge"].level_patch_id())
+
+    def test_a_double_tap_resets_it_to_zero(self):
+        for path in self.PATHS:
+            b = self.rack()
+            step(b, "sampler", -1)
+            step(b, "sampler", -1)
+            ch = self.oct(b, "sampler")
+            pos = (ch.column_rect.centerx, ch.track_rect.y + 6)
+            self.touch(path, b, pos)
+            self.assertEqual(b._slot_octave("sampler"), -2, "one tap: nothing")
+            self.touch(path, b, pos)
             self.assertEqual(b._slot_octave("sampler"), 0, path)
-            if path == "pygame":
-                b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, {"pos": plus, "button": 1}))
-            else:
-                b._evdev_touch_queue.put(("up", plus))
-                b._drain_evdev_touch_queue()
-            self.assertEqual(b._slot_octave("sampler"), 1, path)
-            ro().SlotOctaves.default().set("sampler", 0, b.providers["sampler"].level_patch_id())
-
-    def test_a_press_that_slides_off_its_button_does_not_step(self):
-        for path in ("pygame", "evdev"):
-            b = self.rack()
-            stepper = self.stepper(b, "surge")
-            plus = center(stepper.plus_rect)
-            self.touch(path, b, plus, end=(plus[0], plus[1] + 30))
-            self.touch(path, b, plus, end=center(stepper.minus_rect))
-            self.assertEqual(b._slot_octave("surge"), 0, path)
-
-    def test_a_press_just_inside_the_stepper_beside_level_drags_level(self):
-        """A finger aimed at Level that lands 1-3 px into the stepper's column."""
-        for path in ("pygame", "evdev"):
-            for inset in (1, 2, 3):
-                b = self.rack()
-                for engine in trf.ENGINES:
-                    stepper = self.stepper(b, engine)
-                    level = self.channel(b, engine, "level")
-                    track = level.track_rect
-                    x = stepper.column_rect.x + inset - 1
-                    start = (x, stepper.plus_rect.centery)
-                    before = b._mixer_value(level)
-                    self.touch(path, b, start, end=(x, track.bottom - 2))
-                    self.assertEqual(b._slot_octave(engine), 0, (path, inset, engine))
-                    self.assertNotEqual(b._mixer_value(self.channel(b, engine, "level")), before,
-                                        (path, inset, engine))
-
-    def test_a_tap_anywhere_on_a_cards_button_never_moves_a_fader(self):
-        b = self.rack()
-        tap_every_point_of_the_buttons(self, b, b.rack_steppers, lambda: b.rack_channels,
-                                       lambda pos: self.touch("pygame", b, pos))
-
-    def test_the_drawn_button_is_its_tap_area(self):
-        import pygame
-
-        b = self.rack()
-        stepper = self.stepper(b, "surge")
-        rects = []
-        with mock.patch.object(pygame.draw, "rect", side_effect=lambda _s, _c, r, *a, **k: rects.append((r.x, r.y, r.w, r.h))):
-            b._draw_octave_stepper(stepper)
-        for button in (stepper.plus_rect, stepper.minus_rect):
-            self.assertIn((button.x, button.y, button.w, button.h), rects)
-            self.assertTrue(stepper.column_rect.x < button.x and button.right < stepper.column_rect.right)
-
-    def test_a_clean_tap_in_the_buttons_middle_still_steps(self):
-        b = self.rack()
-        stepper = self.stepper(b, "sampler_b")
-        x, y = center(stepper.minus_rect)
-        self.touch("pygame", b, (x, y), end=(x + 5, y + 5))
-        self.assertEqual(b._slot_octave("sampler_b"), -1)
-
-    def test_the_button_greys_at_three_and_does_nothing(self):
-        b = self.rack()
-        plus = center(self.stepper(b, "surge").plus_rect)
-        for _ in range(5):
-            self.tap(b, plus)
-        self.assertEqual(b._slot_octave("surge"), 3)
-        self.assertFalse(b._step_octave("surge", +1))
-        drawn = self.button_colours(b, "surge")
-        self.assertEqual(drawn["plus"], b.theme.muted, "greyed")
-        self.assertEqual(drawn["minus"], b.theme.text)
-        minus = center(self.stepper(b, "surge").minus_rect)
-        for _ in range(8):
-            self.tap(b, minus)
-        self.assertEqual(b._slot_octave("surge"), -3)
-        drawn = self.button_colours(b, "surge")
-        self.assertEqual((drawn["plus"], drawn["minus"]), (b.theme.text, b.theme.muted))
-
-    def button_colours(self, b, engine):
-        """The glyph colour each button was drawn in (Flat)."""
-        import pygame
-
-        stepper = self.stepper(b, engine)
-        lines = []
-        with mock.patch.object(pygame.draw, "line", side_effect=lambda *a, **k: lines.append(a)):
-            b._draw_octave_stepper(stepper)
-        out = {}
-        for _surf, colour, start, _end, *_ in lines:
-            out["plus" if stepper.plus_rect.contains(*start) else "minus"] = colour
-        return out
+            self.assertEqual(ro().target_octaves(), {}, path)
 
     def test_an_empty_slot_shows_no_oct(self):
         b = self.rack()
+        self.oct(b, "sampler_b")
         with mock.patch.object(b.providers["sampler_b"], "level_patch_id", return_value=None):
             b._layout()
-            self.assertNotIn("sampler_b", [s.engine for s in b.rack_steppers])
+            self.assertNotIn(("sampler_b", "octave"), [c.key for c in b.mixer_channels])
             self.assertIsNone(b._slot_octave("sampler_b"))
-            self.assertFalse(b._step_octave("sampler_b", +1))
         b._layout()
-        self.assertIn("sampler_b", [s.engine for s in b.rack_steppers])
+        self.assertIn(("sampler_b", "octave"), [c.key for c in b.mixer_channels])
 
-    def test_the_value_and_label_are_drawn(self):
+    def test_the_value_and_label_are_drawn_under_it(self):
         b = self.rack()
-        b._step_octave("sampler", -1)
-        b._step_octave("sampler", -1)
+        step(b, "sampler", -1)
+        step(b, "sampler", -1)
         seen = []
-        real_md, real_sm = b.font_md.render, b.font_sm.render
-        with mock.patch.object(b.font_md, "render", side_effect=lambda t, *a: seen.append(t) or real_md(t, *a)), \
-                mock.patch.object(b.font_sm, "render", side_effect=lambda t, *a: seen.append(t) or real_sm(t, *a)):
-            b._draw_octave_stepper(self.stepper(b, "sampler"))
+        real = b.font_sm.render
+        with mock.patch.object(b.font_sm, "render", side_effect=lambda t, *a: seen.append(t) or real(t, *a)):
+            b._draw_vertical_fader(self.oct(b, "sampler"))
         self.assertEqual(seen, ["−2", "Oct"])
 
-    def test_a_press_on_the_stepper_is_not_a_fader_drag(self):
+    def test_in_soft_it_has_no_fill_and_level_keeps_its_own(self):
+        from patch_browser import soft_skin, ui_theme
+
         b = self.rack()
-        level_before = b._mixer_value(self.channel(b, "surge", "level"))
-        self.tap(b, center(self.stepper(b, "surge").plus_rect))
-        self.assertIsNone(b._dragging_mixer_id)
-        self.assertEqual(b._mixer_value(self.channel(b, "surge", "level")), level_before)
+        b.theme_mode = ui_theme.THEME_MODE_SOFT
+        b.theme = ui_theme.theme_for_mode(b.theme_mode)
+        b._layout()
+        with mock.patch.object(soft_skin, "draw_fader_fill", return_value=(0, 0, 0, 0)) as fill:
+            b._draw_vertical_fader(self.oct(b, "surge"))
+        fill.assert_not_called()
+        with mock.patch.object(soft_skin, "draw_fader_fill", return_value=(0, 0, 0, 0)) as fill:
+            b._draw_vertical_fader(self.pane(b, "surge", "level"))
+        fill.assert_called_once()
+
+    def test_each_step_is_etched_beside_the_track_never_across_it(self):
+        """Mitch 2026-12-08: the marks only on the side of the track, looking
+        like a control panel's etches (a dark groove lit from the top left)."""
+        import pygame
+
+        from patch_browser import ui_theme
+
+        for mode in (ui_theme.THEME_MODE_STANDARD, ui_theme.THEME_MODE_SOFT):
+            with self.subTest(mode=mode):
+                b = self.rack()
+                b.theme_mode = mode
+                b.theme = ui_theme.theme_for_mode(mode)
+                b._layout()
+                ch = self.oct(b, "surge")
+                lines = []
+                with mock.patch.object(pygame.draw, "line", side_effect=lambda *a, **k: lines.append(a)):
+                    b._draw_vertical_fader(ch)
+                track = ch.track_rect
+                flat = [a for a in lines if a[2][1] == a[3][1] and a[4:5] == (1,)]  # not the handle's 2 px line
+                self.assertFalse([a for a in flat if a[2][0] < track.right and a[3][0] >= track.x],
+                                 "no mark crosses the track")
+                want = sorted(round(b._value_to_track_y(ch, v)) for v in range(-3, 4))
+                left = {a[2][1]: a[3][0] - a[2][0] for a in flat if a[3][0] < track.x and a[2][1] in want}
+                right = {a[2][1] for a in flat if a[2][0] >= track.right and a[2][1] in want}
+                self.assertEqual(sorted(left), want, "a mark left of the track at each step")
+                self.assertEqual(sorted(right), want, "and one right of it")
+                centre = left[want[3]]
+                self.assertTrue(all(centre > w for y, w in left.items() if y != want[3]), "0 is longer")
+                if mode == ui_theme.THEME_MODE_SOFT:
+                    below = {a[2][1] - 1 for a in flat if a[3][0] < track.x and a[2][1] - 1 in want}
+                    self.assertEqual(sorted(below), want, "each etch has its lit lower edge")
+                level = []
+                with mock.patch.object(pygame.draw, "line", side_effect=lambda *a, **k: level.append(a)):
+                    b._draw_vertical_fader(self.pane(b, "surge", "level"))
+                lt = self.pane(b, "surge", "level").track_rect
+                self.assertFalse([a for a in level if a[2][1] == a[3][1] and a[2][0] < lt.x and a[4:5] == (1,)], "Level has none")
 
 
 if __name__ == "__main__":
