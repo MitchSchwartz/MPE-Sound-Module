@@ -56,6 +56,7 @@ import pygame
 
 from patch_browser import fx_host_protocol
 from patch_browser.geometry import Rect
+from patch_browser.lift_rollback import lift_tracker
 from patch_browser.mixer import FADER_NAME_DY
 from patch_browser.touch_ui_constants import SETTINGS_ROW_GAP, TAP_MOVE_THRESHOLD_PX
 from patch_browser.touch_ui_enums import Screen
@@ -601,6 +602,7 @@ class TouchBrowserFxEffectModalMixin:
             # A drag from the first touch, as a level slider is.
             self._fx_bass_dragging = True
             self._apply_fx_bass_x(pos[0], final=False)
+            lift_tracker(self, "_fx_slider_lift").start(pos[0])
             return
         if hit is not None and hit.startswith("level:"):
             # A slider press is a drag from the first touch: the level jumps
@@ -608,28 +610,34 @@ class TouchBrowserFxEffectModalMixin:
             # anywhere (even off the panel) only ends the drag.
             self._fx_level_dragging = int(hit.split(":", 1)[1])
             self._apply_fx_level_x(self._fx_level_dragging, pos[0], final=False)
+            lift_tracker(self, "_fx_slider_lift").start(pos[0])
             return
         self._modal_press_hit(pos, hit)
 
     def _handle_fx_effect_modal_pointer_move(self, pos: tuple[int, int]) -> None:
         if getattr(self, "_fx_bass_dragging", False):
             self._apply_fx_bass_x(pos[0], final=False)
+            lift_tracker(self, "_fx_slider_lift").note(pos[0])
             return
         effect_id = getattr(self, "_fx_level_dragging", None)
         if effect_id is not None:
             self._apply_fx_level_x(effect_id, pos[0], final=False)
+            lift_tracker(self, "_fx_slider_lift").note(pos[0])
 
     def _handle_fx_effect_modal_pointer_up(self, pos: tuple[int, int]) -> None:
         if getattr(self, "_fx_bass_dragging", False):
             self._fx_bass_dragging = False
-            self._apply_fx_bass_x(pos[0], final=True)
+            # The lift's own position, unless it is the lift's jitter.
+            rollback_x = lift_tracker(self, "_fx_slider_lift").release(final=pos[0])
+            self._apply_fx_bass_x(pos[0] if rollback_x is None else rollback_x, final=True)
             self.fx_model.finish_bass()
             self._clear_modal_pointer()
             return
         effect_id = getattr(self, "_fx_level_dragging", None)
         if effect_id is not None:
             self._fx_level_dragging = None
-            self._apply_fx_level_x(effect_id, pos[0], final=True)
+            rollback_x = lift_tracker(self, "_fx_slider_lift").release(final=pos[0])
+            self._apply_fx_level_x(effect_id, pos[0] if rollback_x is None else rollback_x, final=True)
             self.fx_model.finish_level()
             self._clear_modal_pointer()
             return

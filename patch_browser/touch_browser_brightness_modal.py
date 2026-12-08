@@ -5,6 +5,7 @@ from __future__ import annotations
 import pygame
 
 from patch_browser.geometry import Rect
+from patch_browser.lift_rollback import lift_tracker
 from patch_browser.touch_ui_constants import (
     DEFAULT_BRIGHTNESS_PERCENT,
     SETTINGS_ROW_GAP,
@@ -142,17 +143,21 @@ class TouchBrowserBrightnessModalMixin:
         if hit == "slider":
             self._brightness_modal_dragging = True
             self._apply_brightness_modal_x(pos[0])
+            lift_tracker(self, "_brightness_lift").start(pos[0])
         else:
             self._modal_press_hit(pos, hit)
 
     def _handle_brightness_modal_pointer_move(self, pos: tuple[int, int]) -> None:
         if getattr(self, "_brightness_modal_dragging", False):
             self._apply_brightness_modal_x(pos[0])
+            lift_tracker(self, "_brightness_lift").note(pos[0])
 
     def _handle_brightness_modal_pointer_up(self, pos: tuple[int, int]) -> None:
         if getattr(self, "_brightness_modal_dragging", False):
             self._brightness_modal_dragging = False
-            self._apply_brightness_modal_x(pos[0])
+            # The lift's own position, unless it is the lift's jitter.
+            rollback_x = lift_tracker(self, "_brightness_lift").release(final=pos[0])
+            self._apply_brightness_modal_x(pos[0] if rollback_x is None else rollback_x)
             self._clear_modal_pointer()
             return
         if (

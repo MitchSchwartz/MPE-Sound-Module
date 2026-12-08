@@ -108,6 +108,23 @@ SCROLL_FLING_BOOST_MAX = 2.5
 LONG_PRESS_S = 0.6
 MIXER_DOUBLE_TAP_MS = 800
 MIXER_DRAG_THRESHOLD_PX = 10
+# Lift-off rollback for faders and sliders (patch_browser/lift_rollback.py).
+# As a finger rolls off the glass, the panel's last one to three reports move
+# the contact's centre by a few px, and a fader that follows the finger takes
+# that as a move: the value set by a held finger shifts on release. So on
+# release, a finger that had settled (moved at most LIFT_SETTLE_PX over the
+# LIFT_SETTLE_S before the cutoff) and then moved at most LIFT_JITTER_MAX_PX
+# gets back the position it held LIFT_ROLLBACK_S before the lift. A move still
+# under way at the cutoff, or a bigger one after it (a flick to the end), keeps
+# its last position. Starting values: the panel's real lift jitter has not been
+# measured on the appliance.
+LIFT_ROLLBACK_S = 0.080
+LIFT_SETTLE_S = 0.150
+LIFT_SETTLE_PX = 4
+LIFT_JITTER_MAX_PX = 24
+# Samples kept per drag: covers LIFT_ROLLBACK_S + LIFT_SETTLE_S at well over
+# the panel's report rate, and bounds the work done at release.
+LIFT_SAMPLES = 64
 DEFAULT_VOLUME = 1.0
 DEFAULT_BRIGHTNESS_PERCENT = 100
 CPU_METER_LABEL_GAP = 5

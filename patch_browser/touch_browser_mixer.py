@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from patch_browser.geometry import Rect
+from patch_browser.lift_rollback import lift_tracker
 from patch_browser.mixer import MixerChannel, channel_slot
 from patch_browser.mixer_controls import SlotView, mixer_control_by_id, mixer_controls_for_browser
 from patch_browser.touch_ui_constants import (
@@ -119,10 +120,21 @@ class TouchBrowserMixerMixin:
         self._mixer_levels[channel.channel_id] = clamped
 
     def _persist_mixer_drag(self) -> None:
-        """Save what the finished drag changed, on the slot the drag started on."""
+        """Save what the finished drag changed, on the slot the drag started on.
+
+        Every release of a fader comes here (pygame, evdev, the Vol popover),
+        so this is where the lift's jitter is undone: a finger that had
+        settled gets back the value it held just before the lift, and that is
+        the value saved (see `lift_rollback`)."""
         key = self._dragging_mixer_id
+        rollback_y = lift_tracker(self, "_mixer_lift").release()
         if key is None:
             return
+        if rollback_y is not None:
+            for channel in self._live_mixer_channels():
+                if channel.key == key and self._mixer_channel_enabled(channel):
+                    self._set_mixer_value(channel, self._value_from_track_y(channel, rollback_y), persist=False)
+                    break
         engine, channel_id = key
         target = self if engine is None else SlotView(self, engine)
         control = mixer_control_by_id(target, channel_id)
@@ -186,6 +198,7 @@ class TouchBrowserMixerMixin:
             self._mixer_drag_origin = None
             self._mixer_drag_moved = False
             self._dragging_mixer_id = None
+            lift_tracker(self, "_mixer_lift").clear()
             return True
 
         now = time.time()
@@ -200,6 +213,7 @@ class TouchBrowserMixerMixin:
             self._mixer_drag_origin = None
             self._mixer_drag_moved = False
             self._dragging_mixer_id = None
+            lift_tracker(self, "_mixer_lift").clear()
             return True
 
         self._mixer_last_tap_id = channel.key
@@ -209,6 +223,7 @@ class TouchBrowserMixerMixin:
         self._dragging_mixer_id = channel.key
         if self._mixer_channel_enabled(channel):
             self._set_mixer_value(channel, self._value_from_track_y(channel, pos[1]), persist=False)
+        lift_tracker(self, "_mixer_lift").start(pos[1])
         return True
 
     def _handle_mixer_motion(self, pos: tuple[int, int]) -> None:
@@ -227,4 +242,5 @@ class TouchBrowserMixerMixin:
                     self._value_from_track_y(channel, pos[1]),
                     persist=False,
                 )
+                lift_tracker(self, "_mixer_lift").note(pos[1])
                 break

@@ -9,6 +9,7 @@ import pygame
 
 from patch_browser.dsi_splash import release_display_for_shutdown, trigger_user_shutdown
 from patch_browser.geometry import Rect
+from patch_browser.lift_rollback import lift_tracker
 from patch_browser.shutdown_trace import begin_shutdown_session, log_shutdown_event
 from patch_browser.touch_ui_constants import (
     SETTINGS_PANEL_HEADER_H,
@@ -720,6 +721,7 @@ class TouchBrowserInputMixin:
         if hit.startswith("picker_slider:"):
             self._picker_slider_channel = hit.split(":", 1)[1]
             self._apply_picker_slider_channel(self._picker_slider_channel, pos)
+            lift_tracker(self, "_picker_lift").start(pos[0])
         self._modal_press_hit(pos, hit)
 
     def _handle_theme_modal_pointer_up(self, pos: tuple[int, int]) -> None:
@@ -1011,6 +1013,10 @@ class TouchBrowserInputMixin:
             self._mixer_drag_origin = None
             self._mixer_drag_moved = False
             if self._picker_slider_channel and self.screen_state == Screen.THEME:
+                # Undo the lift's jitter: the colour the settled finger held.
+                rollback_x = lift_tracker(self, "_picker_lift").release()
+                if rollback_x is not None:
+                    self._apply_picker_slider_channel(self._picker_slider_channel, (rollback_x, event.pos[1]))
                 self._picker_slider_channel = None
             if self._try_dismiss_modal_backdrop(event.pos):
                 pass
@@ -1064,6 +1070,7 @@ class TouchBrowserInputMixin:
                 pass
             elif self._picker_slider_channel and self.screen_state == Screen.THEME:
                 self._apply_picker_slider_channel(self._picker_slider_channel, event.pos)
+                lift_tracker(self, "_picker_lift").note(event.pos[0])
             elif (
                 self.screen_state == Screen.THEME
                 and self._theme_view() == THEME_VIEW_COLORS
