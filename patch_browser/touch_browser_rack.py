@@ -1,5 +1,5 @@
 """The Rack: the slots in use, side by side, each a card with its name, its
-live faders (Level, Mod, FX) and a bottom row with its controllers and "Patch ›",
+live faders (Level, Mod, FX) with its Oct stepper beside Level, and a bottom row with its controllers and "Patch ›",
 and an optional "+" column on the right.
 
 Geometry is in `rack_home` (pure, tested); this mixin lays the rects out for
@@ -18,6 +18,12 @@ from patch_browser import soft_skin
 from patch_browser.geometry import Rect
 from patch_browser.mixer import MixerChannel
 from patch_browser.mixer_controls import SlotView
+from patch_browser.touch_browser_octave import (
+    OCTAVE_COLUMN_W,
+    OctaveStepper,
+    octave_row,
+    octave_stepper,
+)
 from patch_browser.rack_home import (
     CARD_PAD,
     CARD_HEADER_H,
@@ -88,6 +94,8 @@ class TouchBrowserRackMixin:
         #: Each card's live faders: the Patch screen's own controls, run
         #: against the card's slot (`SlotView`), never the active tab.
         self.rack_channels: list[MixerChannel] = []
+        #: Each card's Oct stepper (`touch_browser_octave`), beside its Level.
+        self.rack_steppers: list[OctaveStepper] = []
         self._rack_fader_sig: tuple = ()
 
     # --- layout ------------------------------------------------------------------
@@ -202,17 +210,23 @@ class TouchBrowserRackMixin:
         """One MixerChannel per visible fader per card, spread across the card
         under the name block (and a strip's Level under its name)."""
         channels: list[MixerChannel] = []
+        steppers: list[OctaveStepper] = []
         sig = []
         for engine, area, only in self._rack_fader_areas():
             defs = self._rack_fader_defs(engine, only)
-            sig.append((engine, tuple(d[0] for d in defs)))
-            count = len(defs)
+            # A card's Oct stepper is a column of its row, right after Level (not on a strip).
+            octave_at = self._octave_column_index([d[0] for d in defs], engine) if only is None else None
+            sig.append((engine, tuple(d[0] for d in defs), octave_at))
+            count = len(defs) + (0 if octave_at is None else 1)
             if count == 0 or area.h <= MIXER_LABEL_H + 40:
                 continue
             track_h = max(FADER_TRACK_H // 2, area.h - MIXER_LABEL_H)
-            gap = max(8, (area.w - count * FADER_COLUMN_W) // (count + 1))
+            xs, col_x = octave_row(area.x, area.w, len(defs), octave_at, 8)
+            if col_x is not None:
+                steppers.append(octave_stepper(engine, Rect(col_x, area.y, OCTAVE_COLUMN_W, track_h + MIXER_LABEL_H),
+                                               Rect(col_x, area.y, OCTAVE_COLUMN_W, track_h)))
             for i, (channel_id, label, lo, hi) in enumerate(defs):
-                col_x = area.x + gap + i * (FADER_COLUMN_W + gap)
+                col_x = xs[i]
                 channels.append(
                     MixerChannel(
                         channel_id=channel_id,
@@ -226,13 +240,16 @@ class TouchBrowserRackMixin:
                     )
                 )
         self.rack_channels = channels
+        self.rack_steppers = steppers
         self._rack_fader_sig = tuple(sig)
 
     def _rack_faders_changed(self) -> bool:
         """A patch load can show or hide a fader (Level, FX) with no relayout."""
-        return self._rack_fader_sig != tuple(
-            (e, tuple(d[0] for d in self._rack_fader_defs(e, only))) for e, _a, only in self._rack_fader_areas()
-        )
+        sig = []
+        for engine, _area, only in self._rack_fader_areas():
+            ids = [d[0] for d in self._rack_fader_defs(engine, only)]
+            sig.append((engine, tuple(ids), self._octave_column_index(ids, engine) if only is None else None))
+        return self._rack_fader_sig != tuple(sig)
 
     # --- taps --------------------------------------------------------------------
 
@@ -459,6 +476,7 @@ class TouchBrowserRackMixin:
         for channel in self.rack_channels:
             if channel.engine == card.engine:
                 self._draw_vertical_fader(channel)
+        self._draw_octave_steppers(self.rack_steppers, card.engine)
 
     # --- the bottom row's bare controls -------------------------------------------
 

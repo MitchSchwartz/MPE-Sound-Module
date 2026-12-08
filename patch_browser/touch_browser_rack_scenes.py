@@ -16,8 +16,8 @@ Order on load (decision 9), so no wrong sound plays:
   4. the engine: on to off, off to on (one restart), or one swap request
   5. the routing file, in one write (the router applies presets before routes
      in each cycle, so routes go last)
-  6. each slot's Level pin (a patch swap above cleared the slot's old one;
-     a Sampler pin applies once the slot follows its new preset), then the
+  6. each slot's Level pin and Oct (a patch swap above cleared the slot's
+     old ones; a Sampler pin applies once the slot follows its new preset), then the
      scenes file (`current`, `used`)
 
 A step that fails (Surge's load, a choice write, the engine start or stop,
@@ -132,6 +132,11 @@ class TouchBrowserRackScenesMixin:
         pin = pins.get(engine) if pins is not None and patch_id is not None else None
         return pin.db if pin is not None and rack_levels.same_patch(pin.patch, patch_id) else None
 
+    def _scene_octave(self, engine: str, patch_id: str | None) -> int:
+        """A slot's live Oct, when it was set on the patch the slot plays."""
+        octaves = getattr(self, "slot_octaves", None)
+        return octaves.for_patch(engine, patch_id) if octaves is not None and patch_id is not None else 0
+
     def _slot_preset(self, slot: str) -> rs.SlotPreset | None:
         sf = engine_slots.effective_soundfont(slot=slot)
         if sf is None:
@@ -139,13 +144,15 @@ class TouchBrowserRackScenesMixin:
         preset = sf.preset
         bank = None if preset is None else preset.bank
         program = None if preset is None else preset.program
-        level = self._scene_level(self._SLOT_ENGINES[slot], rack_levels.sampler_patch_id(sf.path, bank, program))
+        patch_id = rack_levels.sampler_patch_id(sf.path, bank, program)
+        level = self._scene_level(self._SLOT_ENGINES[slot], patch_id)
         return rs.SlotPreset(
             str(sf.path),
             bank,
             program,
             preset.name if preset is not None else engine_slots.soundfont_display_name(sf.path),
             level,
+            self._scene_octave(self._SLOT_ENGINES[slot], patch_id),
         )
 
     def _capture_scene_state(self) -> rs.SceneState:
@@ -153,9 +160,11 @@ class TouchBrowserRackScenesMixin:
         info = self.surge_session.loaded_patch_info or {}
         surge = None
         if info.get("path"):
-            level = self._scene_level(engine_switch.ENGINE_SURGE, rack_levels.surge_patch_id(info["path"]))
+            patch_id = rack_levels.surge_patch_id(info["path"])
+            level = self._scene_level(engine_switch.ENGINE_SURGE, patch_id)
             surge = rs.SurgePatch(str(info["path"]), info.get("stable_key"),
-                                  str(info.get("name") or ""), str(info.get("category") or ""), level)
+                                  str(info.get("name") or ""), str(info.get("category") or ""), level,
+                                  self._scene_octave(engine_switch.ENGINE_SURGE, patch_id))
         on = self._scene_sampler_provider() is not None and not engine_switch.is_off(engine_switch.ENGINE_SAMPLER)
         routes, multi = self._scene_routes()
         return rs.SceneState(
@@ -353,8 +362,9 @@ class TouchBrowserRackScenesMixin:
             except (OSError, ValueError):
                 return self._scene_failed("Could not save the controller routes")
 
-        # 6. The Level pins, then the store.
+        # 6. The Level pins and each slot's Oct, then the store.
         self._apply_scene_levels(state, surge_row, choices)
+        self._apply_scene_octaves(state, surge_row, choices)
         self._scene_mark_used(scene, current=True)
 
         if missing:
@@ -387,6 +397,28 @@ class TouchBrowserRackScenesMixin:
                     patch_id = rack_levels.sampler_patch_id(saved.font, saved.bank, saved.program)
                     provider.set_level_pin(patch_id, saved.level_db)
         pins.save()
+
+    def _apply_scene_octaves(self, state: rs.SceneState, surge_row: dict | None,
+                             choices: dict[str, engine_slots.Choice | None]) -> None:
+        """Each slot the scene set takes the scene's Oct (0 for a scene saved
+        before Oct), on the patch the scene brought in, so the swap that
+        follows (a Sampler slot taking its new preset) keeps it. A slot the
+        scene left alone keeps its own. Written to the live file once."""
+        octaves = getattr(self, "slot_octaves", None)
+        if octaves is None:
+            return
+        if surge_row is not None and state.surge is not None:
+            octaves.set(engine_switch.ENGINE_SURGE, state.surge.octave,
+                        rack_levels.surge_patch_id(surge_row["path"]), persist=False)
+        if state.sampler_on and self._scene_sampler_provider() is not None:
+            for slot, saved in ((engine_slots.SLOT_A, state.a), (engine_slots.SLOT_B, state.b)):
+                engine, chosen = self._SLOT_ENGINES[slot], choices.get(slot)
+                if saved is None:
+                    octaves.set(engine, 0, None, persist=False)
+                elif chosen is not None and str(Path(chosen.font)) == str(Path(saved.font)):
+                    octaves.set(engine, saved.octave,
+                                rack_levels.sampler_patch_id(saved.font, saved.bank, saved.program), persist=False)
+        octaves.save()
 
     def _scene_failed(self, what: str) -> bool:
         """A step of a load failed: say which, and stop. What was already

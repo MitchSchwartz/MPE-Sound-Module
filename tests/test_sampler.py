@@ -294,7 +294,9 @@ class DaemonCase(unittest.TestCase):
         self.ready_file = tmp / "sampler-ready"
         env = {"MPE_PEDAL_FADE_S": "3", "MPE_PEDAL_RELEASE_FADE_S": "0",
                "MPE_SAMPLER_READY_FILE": str(self.ready_file),
-               "MPE_SAMPLER_CMD_FIFO": str(tmp / "sampler-cmd")}
+               "MPE_SAMPLER_CMD_FIFO": str(tmp / "sampler-cmd"),
+               # Every slot at Oct 0 unless a test writes this file.
+               "MPE_RACK_OCTAVE_FILE": str(tmp / "rack-octave.json")}
         env.update(self.env)
         self.module = _load_daemon()
         fake_rtmidi = types.SimpleNamespace(MidiOut=FakeMidiOut)

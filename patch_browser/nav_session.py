@@ -91,11 +91,13 @@ class NavSessionsMixin:
     """Mixin — owns the sessions and the providers, one pair per engine tab."""
 
     def _init_nav_sessions(self) -> None:
-        from patch_browser import engine_registry, rack_levels
+        from patch_browser import engine_registry, rack_levels, rack_octave
 
         #: Each slot's Level pin, live (`rack_levels`): read once here, before
         #: the providers that apply them are built.
         self.level_pins = rack_levels.LevelPins.default()
+        #: Each slot's Oct, live (`rack_octave`): the router reads the same file.
+        self.slot_octaves = rack_octave.SlotOctaves.default()
         #: Every registered engine, in tab order; Surge's catalog joins when
         #: `surge_scanner` is set (the scanner is built after this).
         self.providers: dict[str, object] = engine_registry.build_providers(self)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from patch_browser.touch_browser_octave import OCTAVE_COLUMN_W, octave_row, octave_stepper
 from patch_browser.geometry import Rect
 from patch_browser.mixer import MixerChannel
 from patch_browser.patch_identity import patch_browse_subtitle
@@ -699,8 +700,11 @@ class TouchBrowserLayoutMixin:
 
     def _layout_mixer_strip(self) -> None:
         defs = self._mixer_channel_defs()
-        count = len(defs)
-        if count <= 0:
+        self.pane_steppers = []
+        self._pane_octave_laid = self._pane_octave_sig()
+        # The Oct stepper is a column of the row, right after Level.
+        octave_at = self._octave_column_index([d["id"] for d in defs], self._pane_octave_engine())
+        if not defs:
             self.mixer_channels = []
             return
 
@@ -710,13 +714,16 @@ class TouchBrowserLayoutMixin:
         track_h = max(FADER_TRACK_H, available - MIXER_LABEL_H)
         pad_x = DETAIL_TITLE_PAD_X
         inner_w = max(FADER_COLUMN_W, self.main_rect.w - pad_x * 2)
-        columns_w = count * FADER_COLUMN_W
-        gap = max(16, (inner_w - columns_w) // (count + 1))
         strip_x = self.main_rect.x + pad_x
+        xs, col_x = octave_row(strip_x, inner_w, len(defs), octave_at, 16)
 
         self.mixer_channels = []
+        if col_x is not None:
+            self.pane_steppers = [octave_stepper(
+                self._pane_octave_engine(), Rect(col_x, strip_top, OCTAVE_COLUMN_W, track_h + MIXER_LABEL_H),
+                Rect(col_x, strip_top, OCTAVE_COLUMN_W, track_h))]
         for i, spec in enumerate(defs):
-            col_x = strip_x + gap + i * (FADER_COLUMN_W + gap)
+            col_x = xs[i]
             track_x = col_x + (FADER_COLUMN_W - FADER_TRACK_W) // 2
             column_rect = Rect(col_x, strip_top, FADER_COLUMN_W, track_h + MIXER_LABEL_H)
             track_rect = Rect(track_x, strip_top, FADER_TRACK_W, track_h)

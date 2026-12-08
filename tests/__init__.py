@@ -18,3 +18,5 @@ for _env, _name in (
     os.environ.setdefault(_env, os.path.join(_STATE, _name))
 # Each slot's live Level pin (`patch_browser.rack_levels`): never the real home.
 os.environ.setdefault("MPE_RACK_LEVELS_FILE", os.path.join(_STATE, "rack-levels.json"))
+# Each slot's live Oct (`patch_browser.rack_octave`): never the real home.
+os.environ.setdefault("MPE_RACK_OCTAVE_FILE", os.path.join(_STATE, "rack-octave.json"))

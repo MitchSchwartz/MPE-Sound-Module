@@ -42,7 +42,7 @@ from patch_browser.surge_playback import (
     write_poly_state,
 )
 from patch_browser.engine_switch import ENGINE_SURGE
-from patch_browser.rack_levels import capped
+from patch_browser.rack_levels import capped, surge_patch_id
 from patch_browser.surge_poly_governor import governor_active
 from patch_browser.touch_ui_constants import VOLUME_MAX, VOLUME_MIN
 
@@ -151,6 +151,10 @@ class PatchLoader:
         # hands it its live store. A pin stands in for `_norm_db` on the patch
         # it was set on and on no other; a load of another patch clears it.
         self.level_pins = None
+        # The Surge slot's Oct (`rack_octave`), the UI's live store; None (the
+        # default) for a loader that is not the instrument's. A load of another
+        # patch puts it back to 0, as it clears the Level pin.
+        self.slot_octaves = None
         self._authored_volume: float | None = None
         self._authored_volume_b: float | None = None
         # Where the stage gain goes. None sends nothing: the default, so a
@@ -281,6 +285,13 @@ class PatchLoader:
         pin = pins.get(ENGINE_SURGE)
         if pin is not None and not same_patch_path(pin.patch, patch_path):
             pins.put(ENGINE_SURGE, None)
+
+    def _clear_octave_unless(self, patch_path: str) -> None:
+        """A patch swap puts the Surge slot's Oct back to 0 (the same rule as
+        Level); reloading the same patch keeps it."""
+        octaves = self.slot_octaves
+        if octaves is not None:
+            octaves.clear_unless(ENGINE_SURGE, surge_patch_id(patch_path))
 
     def _effective_norm(self) -> tuple[float, float | None]:
         """The (norm_db, ceiling_db) the stage is playing: the loaded patch's
@@ -724,6 +735,7 @@ class PatchLoader:
                 # A browse never fails on a slow answer; only the raise waits.
                 confirmed = self._confirm_patch_loaded(path_no_ext, BROWSE_CONFIRM_TIMEOUT_S)
             self._clear_level_pin_unless(str(patch_path))
+            self._clear_octave_unless(str(patch_path))
             self._loaded_patch_path = str(patch_path)
             self._loaded_stable_key = stable_key
             print(f"Loaded patch: {Path(patch_path).name}")

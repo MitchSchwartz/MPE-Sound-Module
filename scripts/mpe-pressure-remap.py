@@ -40,6 +40,7 @@ from patch_browser.midi_routing import (  # noqa: E402
     write_live_devices,
 )
 from patch_browser.patch_pressure import PatchPressureStore  # noqa: E402
+from patch_browser.rack_octave import OctaveFile, OctaveShifter  # noqa: E402
 from patch_browser.pedal_fade import PedalFade  # noqa: E402
 from patch_browser.poly_voice_tracker import (  # noqa: E402
     FADE_REQUEST_FILE,
@@ -120,6 +121,10 @@ OFFSET_REFRESH_S = 1.0
 # always); now one stat() per 20 ms, and a read only when it changed. 20 ms is
 # well inside the governor's own 50-150 ms poll, so no shed is delayed by it.
 SHED_POLL_S = 0.02
+# Each slot's Oct (patch_browser/rack_octave.py) is a file the UI writes on a
+# step. One stat() per 50 ms, a read only when it changed: a step takes effect
+# on the next note-on within 50 ms, at ~20 syscalls/s.
+OCTAVE_POLL_S = 0.05
 
 
 def lsusb_has_roli() -> bool:
@@ -256,6 +261,10 @@ class PressureRemapDaemon:
         self._shed_request_mtime = 0.0
         # (limit, requested_at, reason) while a request still has work to do.
         self._shed_pending: tuple[int, float, str] | None = None
+        # Each slot's Oct, and the shift every held note started with.
+        self._octaves = OctaveFile()
+        self._octave_shift = OctaveShifter()
+        self._next_octave_poll = 0.0
         # None unless MPE_FX_HOST is on: then CC 1 is forwarded exactly as before.
         self._cc1 = Cc1Router.from_env()
         # None when MPE_PEDAL_FADE_S=0: CC 64 then goes to Surge untouched and
@@ -605,9 +614,28 @@ class PressureRemapDaemon:
         self._sampler_out = None
         self._sampler_port_name = None
 
+    def _refresh_octaves(self, now: float) -> None:
+        if now < self._next_octave_poll:
+            return
+        self._next_octave_poll = now + OCTAVE_POLL_S
+        if self._octaves.refresh():
+            print(f"Slot octaves: {self._octaves.octaves or 'all 0'}", flush=True)
+
+    def _shift_octave(self, binding: SourceBinding, message: list[int]) -> list[list[int]]:
+        """The leg's slot Oct, on the way in to the leg: everything the leg
+        keeps (held notes, the swell, a translator's voices) is in the shifted
+        numbers, so its own releases end the notes that sound. Empty: nothing
+        is sent; two: a retriggered note's off at its old number, then the on."""
+        target = binding.target
+        return self._octave_shift.apply(binding.port_name, target, message, self._octaves.get(target))
+
     def _emit_message(self, binding: SourceBinding, message: list[int]) -> None:
         if getattr(binding, "retired", False):
             return
+        for shifted in self._shift_octave(binding, message):
+            self._emit_shifted(binding, shifted)
+
+    def _emit_shifted(self, binding: SourceBinding, message: list[int]) -> None:
         if getattr(binding, "targets_sampler", False):
             self._emit_to_sampler(binding, message)
             return
@@ -739,6 +767,7 @@ class PressureRemapDaemon:
         self._refresh_clock(now)
         self._refresh_floor()
         self._refresh_offset(now)
+        self._refresh_octaves(now)
         if self._cc1 is not None:
             self._cc1.refresh(now)
         self._refresh_sampler_fx(now)
@@ -771,6 +800,7 @@ class PressureRemapDaemon:
         self._sampler_cfg.swell_b.forget_owners()
         self._bindings = []
         self._legs = []
+        self._octave_shift.clear()  # each reset above ended what its leg held
         for midi_in in self._inputs:
             # close_port() does NOT free the ALSA sequencer client — that is
             # owned by the MidiIn object, and rtmidi's callback keeps a
@@ -1189,6 +1219,8 @@ class PressureRemapDaemon:
         """End whatever a device is holding on its OLD target, before its next
         message can go to the new one -- a note-off routed to the new target
         would never reach the voice that is still sounding."""
+        # The release ends the leg's notes: their Oct records with them.
+        self._octave_shift.end_leg(binding.port_name, binding.target)
         if binding.targets_sampler:
             # Only this device's notes: another controller on the sampler keeps
             # what it is holding, and so does its swell.

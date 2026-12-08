@@ -61,6 +61,7 @@ from patch_browser.touch_browser_engine_slots import TouchBrowserEngineSlotsMixi
 from patch_browser.rack_home import RackHomeMixin
 from patch_browser.touch_browser_rack import TouchBrowserRackMixin
 from patch_browser.touch_browser_rack_scenes import TouchBrowserRackScenesMixin
+from patch_browser.touch_browser_octave import TouchBrowserOctaveMixin
 from patch_browser.touch_browser_slot_confirm import TouchBrowserSlotConfirmMixin
 from patch_browser.touch_browser_vol_chip import TouchBrowserVolChipMixin
 from patch_browser.touch_browser_midi_sync_modal import TouchBrowserMidiSyncModalMixin
@@ -86,6 +87,7 @@ class TouchPatchBrowser(
     RackHomeMixin,
     TouchBrowserRackMixin,
     TouchBrowserRackScenesMixin,
+    TouchBrowserOctaveMixin,
     TouchBrowserSlotConfirmMixin,
     TouchBrowserVolChipMixin,
     TerminalMixin,
@@ -179,6 +181,7 @@ class TouchPatchBrowser(
         self.fx_policy = FxPolicy()
         self.loader = PatchLoader(fx_policy=self.fx_policy, stage_sender=UdpStageSender())
         self.loader.level_pins = self.level_pins  # Surge's Level pin, applied in the stage
+        self.loader.slot_octaves = self.slot_octaves  # a patch swap puts Surge's Oct back to 0
         self.surge_scanner.bind_sidecar_loader(self.loader)
         self.surge_monitor = SurgeMonitor()
         self.cpu_monitor = SurgeCpuMonitor(self.surge_monitor)
@@ -247,6 +250,7 @@ class TouchPatchBrowser(
         #: The press now down landed on a fader (see _handle_mixer_down);
         #: its release must not also act as a tap on what lies under it.
         self._mixer_press_taken = False
+        self._octave_press = None  # (engine, ±1 or 0, where) of a press on an Oct stepper
         self._mixer_levels: dict[str, float] = {}
         self._mixer_last_tap_id: tuple[str | None, str] | None = None
         self._mixer_last_tap_time = 0.0

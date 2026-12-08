@@ -1168,7 +1168,14 @@ def measure_lufs(wav_path: Path) -> tuple[float, float]:
 
 
 def load_patch_confirmed(loader: PatchLoader, patch_path: Path) -> bool:
-    """Load by full path; True only once Surge reports that same path loaded."""
+    """Load by full path; True only once Surge reports that same path loaded.
+
+    The loader has no slot Oct store, so these loads leave the slot's Oct
+    alone, as they leave its Level pin. That is deliberate: calibration's notes
+    go straight to Surge's own MIDI input, never through the router, so Oct
+    never shifts them; and when calibration ends the UI loads the player's patch
+    back (at boot, or when it sees Surge restart), so that patch's Oct must
+    still be there."""
     return bool(
         loader.load_patch(
             str(patch_path),
