@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import time
 
 import pygame
 
@@ -20,7 +21,10 @@ class TouchBrowserEvdevMixin:
         self._touch_browse_capture = False
 
         def enqueue(kind: str, pos: tuple[int, int]) -> None:
-            self._evdev_touch_queue.put((kind, pos))
+            # Stamped here, in the reader thread, when the report arrived: the
+            # loop drains a frame at a time, and the lift rule needs the
+            # report's own time (lift_rollback).
+            self._evdev_touch_queue.put((kind, pos, time.monotonic()))
 
         bridge = TouchEvdevBridge(
             self.width,
@@ -37,16 +41,23 @@ class TouchBrowserEvdevMixin:
         touched = False
         while True:
             try:
-                kind, pos = self._evdev_touch_queue.get_nowait()
+                item = self._evdev_touch_queue.get_nowait()
             except queue.Empty:
                 return touched
             touched = True
-            if self._vol_popover_intercept(kind, pos):
-                continue
-            if self._patch_view_up():
-                self._handle_evdev_browser_touch(kind, pos)
-            else:
-                self._inject_evdev_pointer_event(kind, pos)
+            kind, pos = item[0], item[1]
+            # The report's own time while it is handled (an unstamped item is
+            # handled at its drain time).
+            self._touch_report_t = item[2] if len(item) > 2 else time.monotonic()
+            try:
+                if self._vol_popover_intercept(kind, pos):
+                    continue
+                if self._patch_view_up():
+                    self._handle_evdev_browser_touch(kind, pos)
+                else:
+                    self._inject_evdev_pointer_event(kind, pos)
+            finally:
+                self._touch_report_t = None
     def _inject_evdev_pointer_event(self, kind: str, pos: tuple[int, int]) -> None:
         if kind == "down":
             event = pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": pos, "button": 1})

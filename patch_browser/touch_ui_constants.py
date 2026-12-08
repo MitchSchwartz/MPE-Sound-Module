@@ -109,26 +109,17 @@ LONG_PRESS_S = 0.6
 MIXER_DOUBLE_TAP_MS = 800
 MIXER_DRAG_THRESHOLD_PX = 10
 # Lift-off rollback for faders and sliders (patch_browser/lift_rollback.py).
-# As a finger rolls off the glass, the panel's last one or two reports move
-# the contact's centre by a few px, and a fader that follows the finger takes
-# that as a move: the value set by a held finger shifts on release. So on
-# release, at most the last LIFT_DROP_REPORTS reports are dropped, and only
-# when the LIFT_SETTLE_REPORTS before them lie within LIFT_SETTLE_PX of each
-# other (the finger was still) and the dropped ones moved more than
-# LIFT_SETTLE_PX but at most LIFT_JITTER_MAX_PX from there, short of a track
-# end. Reports, not milliseconds: the loop drains reports a frame at a time,
-# so their times are the frame's, and a count does not depend on frame rate or
-# a stalled frame. These values are unmeasured starting points: the panel's
-# real lift jitter has not been recorded on the appliance. The rule is built
-# to hold up if they are off (a deliberate move spans many reports and breaks
-# the stillness test; a flick to the end is never rolled back).
-LIFT_DROP_REPORTS = 2
-LIFT_SETTLE_REPORTS = 4
-LIFT_SETTLE_PX = 3
-LIFT_JITTER_MAX_PX = 24
-# Reports kept per drag; only the last LIFT_DROP_REPORTS + LIFT_SETTLE_REPORTS
-# are read, the rest bounds memory.
-LIFT_SAMPLES = 16
+# The panel reports only when the position changes and sends no position at
+# the lift; the contact's centre drifts 1-2 px in the last ~50 ms before the
+# up. So on release, the reports newer than LIFT_WINDOW_S are undone (the
+# position goes back to the last report at or before the window) when they all
+# stay within LIFT_JITTER_MAX_PX of it and none reaches a track end. Time, not
+# a count: a still finger sends nothing, so a hold protects what came before
+# it, and a move older than the window always stands.
+LIFT_WINDOW_S = 0.080
+LIFT_JITTER_MAX_PX = 4
+# Reports kept per drag (memory bound; at 24 ms a window holds about four).
+LIFT_SAMPLES = 64
 DEFAULT_VOLUME = 1.0
 DEFAULT_BRIGHTNESS_PERCENT = 100
 CPU_METER_LABEL_GAP = 5

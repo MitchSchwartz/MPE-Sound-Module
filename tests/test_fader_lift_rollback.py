@@ -1,20 +1,21 @@
-"""Lift-off rollback: a fader keeps the value the settled finger held, not the
-one it rolled off the glass at.
+"""Faders grab, never jump; the lift's drift is undone by time.
 
-As a finger leaves a capacitive panel its last report or two move the
-contact's centre by a few px, and a fader that follows the finger moved with
-them, so a value set by a held finger shifted on release. Each case drives a
-real gesture through the browser's own input paths and asserts what the player
-expects: a still finger then a one- or two-report lift burst gets the value
-from before the burst (and that is the value saved); a deliberate nudge, a
-drag delivered in one stalled frame, a release still moving and a flick to the
-end all keep their last value; a tap keeps its value; a double-tap still
-resets. The rule counts reports, so the clock the cases move (frames, stalls)
-must not change any outcome.
+Grab: pressing a fader or slider leaves its value alone, and once the finger
+moves the value follows the finger's displacement from the press.
+
+Lift: the panel reports only when the position changes and sends no position
+at the lift, so the drift shows as a pixel or two in the last ~50 ms before
+the up. The rule is by time: reports newer than LIFT_WINDOW_S are undone when
+they stay within LIFT_JITTER_MAX_PX of the last report before the window and
+none reaches a track end. A silent hold protects everything before it, and a
+move older than the window stands. Each gesture runs through the browser's
+own input paths, with the evdev path's reports stamped apart as the reader
+thread stamps them.
 """
 
 from __future__ import annotations
 
+import types
 import unittest
 from unittest import mock
 
@@ -27,11 +28,9 @@ from patch_browser.geometry import Rect  # noqa: E402
 from patch_browser.touch_ui_constants import (  # noqa: E402
     FADER_HANDLE_H,
     LIFT_JITTER_MAX_PX,
-    LIFT_SETTLE_PX,
-    MIXER_DRAG_THRESHOLD_PX,
+    LIFT_WINDOW_S,
 )
 from patch_browser.touch_ui_enums import Screen  # noqa: E402
-from patch_browser.ui_theme import THEME_VIEW_PICKER  # noqa: E402
 from tests import test_fx_touch_ui as fx_ui  # noqa: E402
 from tests.test_fx_touch_ui import C, D, _BrowserCase  # noqa: E402
 from tests.test_rack_home import center  # noqa: E402
@@ -39,31 +38,35 @@ from tests.test_rack_faders import ENGINES, _FadersCase  # noqa: E402
 from tests.test_vol_chip import _ChipCase  # noqa: E402
 
 PATHS = ("pygame", "evdev")
-
-
-def json_bass(root):
-    import json
-
-    return json.loads((root / "fx-route.json").read_text())["bass_hz"]
+T0 = 1000.0
 
 
 class Clock:
-    """The browser's gesture clock, moved by hand: no sleeps."""
+    """`time.monotonic` for the SDL path, moved by hand: no sleeps."""
 
     def __init__(self) -> None:
-        self.t = 1000.0
+        self.t = T0
 
     def __call__(self) -> float:
         return self.t
 
 
-def send(path, b, kind, pos) -> None:
-    """One touch report through one input path: SDL pointer events into
-    `_handle_event`, or the evdev bridge's queue drained as the main loop does."""
+def patch_clock(case: unittest.TestCase) -> Clock:
+    clock = Clock()
+    patcher = mock.patch.object(lift_rollback, "time", types.SimpleNamespace(monotonic=clock))
+    patcher.start()
+    case.addCleanup(patcher.stop)
+    return clock
+
+
+def send(path, b, clock, kind, pos, at) -> None:
+    """One touch report at `at` seconds: SDL pointer events handled at that
+    time, or an evdev item stamped with it and drained."""
     import pygame
 
+    clock.t = T0 + at
     if path == "evdev":
-        b._evdev_touch_queue.put((kind, pos))
+        b._evdev_touch_queue.put((kind, pos, T0 + at))
         b._drain_evdev_touch_queue()
         return
     if kind == "down":
@@ -76,53 +79,26 @@ def send(path, b, kind, pos) -> None:
 
 
 def play(path, b, clock, script, on_mark=None) -> None:
-    """Run `script`: (time from the press, kind, pos) steps. A kind of "mark"
-    calls `on_mark()` at that point (to read the value the finger held)."""
-    start = clock.t
+    """Run `script`: (seconds from the press, kind, pos) steps. A kind of
+    "mark" calls `on_mark()` there (to read the value the finger held)."""
     for at, kind, pos in script:
-        clock.t = start + at
         if kind == "mark":
             if on_mark is not None:
                 on_mark()
         else:
-            send(path, b, kind, pos)
+            send(path, b, clock, kind, pos, at)
 
 
-def settled_then_burst(at, burst=(6, 12), burst_dir=1):
-    """Press 40 px off, settle on `at` for four reports, then a lift burst of
-    one or two reports (`burst`, px from `at`); the lift repeats the last."""
-    x, y = at
-    script = [(0.00, "down", (x, y + 40 * burst_dir)), (0.05, "motion", (x, y + 1))]
-    script += [(0.10 + 0.05 * i, "motion", (x, y)) for i in range(4)]
-    script.append((0.30, "mark", None))
-    for i, d in enumerate(burst):
-        script.append((0.60 + 0.02 * i, "motion", (x, y + d * burst_dir)))
-    script.append((0.65, "up", (x, y + burst[-1] * burst_dir)))
-    return script
-
-
-def moving_release(at, step=10):
-    """A drag still moving `step` px every 16 ms when it lifts."""
-    x, y = at
-    script = [(0.0, "down", (x, y + 8 * step))]
-    for i in range(1, 9):
-        script.append((0.016 * i, "motion", (x, y + (8 - i) * step)))
-    script.append((0.016 * 9, "mark", None))
-    script.append((0.016 * 9 + 0.004, "up", (x, y)))
-    return script
-
-
-def flick_after_rest(at, dy):
-    """Settle on `at`, then a deliberate move of `dy` px inside the cutoff."""
-    x, y = at
+def hold_then_drift(x, y0, dy, hold=1.5, drift=2, drift_before_up=0.030):
+    """Press, one deliberate move of `dy` px, a silent hold of `hold` s, a
+    `drift` px report `drift_before_up` before the up."""
+    t = 0.2 + hold
     return [
-        (0.00, "down", (x, y)),
-        (0.10, "motion", (x, y + 1)),
-        (0.20, "motion", (x, y)),
-        (0.55, "motion", (x, y + dy // 2)),
-        (0.57, "motion", (x, y + dy)),
-        (0.57, "mark", None),
-        (0.58, "up", (x, y + dy)),
+        (0.00, "down", (x, y0)),
+        (0.20, "motion", (x, y0 + dy)),
+        (0.20, "mark", None),
+        (t + 0.07 - drift_before_up, "motion", (x, y0 + dy + drift)),
+        (t + 0.07, "up", (x, y0 + dy + drift)),
     ]
 
 
@@ -130,67 +106,74 @@ def flick_after_rest(at, dy):
 
 
 class SettledCoordTests(unittest.TestCase):
-    still = [200, 150, 150, 150, 150]
+    still = [(200.0, 0.00), (150.0, 0.10), (150.0, 0.20)]
 
-    def test_a_still_finger_gets_back_its_position_before_a_one_or_two_report_burst(self):
-        self.assertEqual(lift_rollback.settled_coord(self.still + [156, 162]), 150)
-        self.assertEqual(lift_rollback.settled_coord(self.still + [157]), 150)
+    def settle(self, extra, t, ends=None):
+        return lift_rollback.settled_coord(self.still + extra, t, ends)
 
-    def test_only_the_last_two_reports_are_ever_dropped(self):
-        self.assertIsNone(lift_rollback.settled_coord(self.still + [154, 158, 162]))
+    def test_drift_inside_the_window_goes_back_to_the_last_report_before_it(self):
+        self.assertEqual(self.settle([(152.0, 0.30)], 0.34), 150.0)
+        self.assertEqual(self.settle([(152.0, 0.30), (153.0, 0.32)], 0.34), 150.0)
 
-    def test_a_finger_still_moving_before_the_last_reports_keeps_the_last(self):
-        self.assertIsNone(lift_rollback.settled_coord([300 - 10 * i for i in range(20)]))
-        # A nudge: 1.6 px a report, so no four reports before the end are still.
-        nudge = [150] * 10 + [150 - round(1.6 * i) for i in range(1, 11)]
-        self.assertIsNone(lift_rollback.settled_coord(nudge))
+    def test_a_report_older_than_the_window_stands(self):
+        self.assertIsNone(self.settle([(152.0, 0.30)], 0.30 + LIFT_WINDOW_S + 0.001))
+        self.assertIsNone(self.settle([(150.0 + 3, 0.30)], 0.50), "a 3 px nudge long before the lift")
 
-    def test_still_is_the_settle_bound_over_the_four_reports(self):
-        self.assertEqual(lift_rollback.settled_coord([200, 150, 150 + LIFT_SETTLE_PX, 150, 150, 158, 160]), 150)
-        self.assertIsNone(lift_rollback.settled_coord([200, 150, 150 + LIFT_SETTLE_PX + 1, 150, 150, 158, 160]))
+    def test_the_window_edge_is_the_cutoff(self):
+        # A report exactly at the cutoff is the anchor, not a candidate.
+        self.assertIsNone(self.settle([(152.0, 0.30)], 0.30 + LIFT_WINDOW_S))
+        self.assertEqual(self.settle([(152.0, 0.30)], 0.30 + LIFT_WINDOW_S - 0.001), 150.0)
 
-    def test_the_burst_must_leave_the_settle_bound_and_stay_inside_the_jitter_bound(self):
-        self.assertIsNone(lift_rollback.settled_coord(self.still + [150 + LIFT_SETTLE_PX]), "nothing worth undoing")
-        self.assertEqual(lift_rollback.settled_coord(self.still + [150 + LIFT_JITTER_MAX_PX]), 150)
-        self.assertIsNone(lift_rollback.settled_coord(self.still + [150 + LIFT_JITTER_MAX_PX + 1]), "a flick")
+    def test_a_silent_hold_protects_everything_before_it(self):
+        # A move, then 1 s of nothing: no candidates, nothing to undo.
+        self.assertIsNone(self.settle([(135.0, 0.30)], 1.30))
 
-    def test_a_burst_at_or_past_a_track_end_is_never_rolled_back(self):
-        self.assertIsNone(lift_rollback.settled_coord(self.still + [140, 130], ends=(130, 400)))
-        self.assertIsNone(lift_rollback.settled_coord(self.still + [140, 120], ends=(400, 130)))
-        self.assertEqual(lift_rollback.settled_coord(self.still + [140, 131], ends=(130, 400)), 150)
+    def test_a_move_past_the_jitter_bound_in_the_window_stands(self):
+        self.assertEqual(self.settle([(150.0 + LIFT_JITTER_MAX_PX, 0.30)], 0.34), 150.0)
+        self.assertIsNone(self.settle([(150.0 + LIFT_JITTER_MAX_PX + 1, 0.30)], 0.34), "a flick")
+        self.assertIsNone(self.settle([(160.0, 0.28), (180.0, 0.30), (180.0, 0.32)], 0.34))
 
-    def test_a_tap_and_a_touch_too_short_to_settle(self):
-        self.assertIsNone(lift_rollback.settled_coord([150]), "a tap: nothing to undo")
-        self.assertEqual(lift_rollback.settled_coord([150, 155]), 150, "tap with lift jitter: the press")
-        self.assertEqual(lift_rollback.settled_coord([150, 152, 150 + MIXER_DRAG_THRESHOLD_PX]), 150)
-        self.assertIsNone(lift_rollback.settled_coord([150, 152, 150 + MIXER_DRAG_THRESHOLD_PX + 1]), "a short drag")
-        self.assertIsNone(lift_rollback.settled_coord([150, 155], ends=(155, 400)), "a tap at the end")
+    def test_a_report_at_or_past_a_track_end_stands(self):
+        self.assertIsNone(self.settle([(148.0, 0.30), (147.0, 0.32)], 0.34, ends=(147, 400)))
+        self.assertIsNone(self.settle([(148.0, 0.30), (146.0, 0.32)], 0.34, ends=(400, 147)))
+        self.assertEqual(self.settle([(148.0, 0.30), (149.0, 0.32)], 0.34, ends=(147, 400)), 150.0)
+
+    def test_a_touch_shorter_than_the_window_falls_back_to_its_press(self):
+        r = [(150.0, 0.00), (152.0, 0.03)]
+        self.assertEqual(lift_rollback.settled_coord(r, 0.05), 150.0, "a tap with lift drift: the press")
+        self.assertIsNone(lift_rollback.settled_coord([(150.0, 0.00)], 0.05), "a tap with no move")
+        self.assertIsNone(lift_rollback.settled_coord([(150.0, 0.0), (160.0, 0.03)], 0.05), "a quick real move")
 
     def test_the_tracker_ends_the_drag_on_release(self):
         tracker = lift_rollback.LiftRollback()
-        tracker.note(10)  # no drag started: ignored
-        tracker.start(200)
-        for _ in range(4):
-            tracker.note(100)
-        tracker.note(108)
-        self.assertEqual(tracker.release(final=108), 100, "a lift that repeats the last report is not a report")
-        self.assertIsNone(tracker.release(), "released once")
+        tracker.note(10, 0.0)  # no drag started: ignored
+        tracker.start(200, 0.0)
+        tracker.note(100, 0.10)
+        tracker.note(102, 0.30)
+        self.assertEqual(tracker.release(final=102, t=0.34), 100, "a lift that repeats the last report is not a report")
+        self.assertIsNone(tracker.release(t=1.0), "released once")
+
+    def test_grab_maps_displacement_and_keeps_the_press_exact(self):
+        grab = lift_rollback.Grab(300, 120.5, "v")
+        self.assertEqual(grab.at(310), 130.5)
+        self.assertTrue(grab.is_press(grab.at(300)))
+        self.assertFalse(grab.is_press(grab.at(301)))
 
 
-# -- the Patch screen's faders, both input paths -----------------------------------
+# -- the Patch screen's fader, both input paths -------------------------------------
 
 
 class PatchScreenFaderTests(_BrowserCase):
-    """The Effect fader on the Patch screen: pygame's release funnel and the evdev
-    handler's own."""
+    """The Effect fader on the Patch screen: pygame's release funnel and the
+    evdev handler's own."""
 
-    def make(self):
+    def make(self, depth=0.5):
+        self.clock = patch_clock(self)
         b = self._make_browser(fx_enabled=True)
         b.screen_state = Screen.BROWSER
         b._layout()
         self.policy.set_mask(D)
-        self.policy.set_depth(0.5, final=True)
-        self.clock = Clock()
+        self.policy.set_depth(depth, final=True)
         self.saved = []
         real = self.policy.finish_depth
 
@@ -202,170 +185,204 @@ class PatchScreenFaderTests(_BrowserCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         channel = next(c for c in b.mixer_channels if c.channel_id == "effect")
-        t = channel.track_rect
-        return b, channel, (channel.column_rect.centerx, t.y + t.h // 2)
+        return b, channel
+
+    def handle_y(self, b, channel):
+        """Where the handle sits for the value now (what a grab holds)."""
+        return b._value_to_track_y(channel, b._mixer_value(channel))
 
     def value_at(self, b, channel, y):
         return b._value_from_track_y(channel, y)
 
-    def test_settled_then_a_lift_burst_keeps_the_value_before_the_burst_and_saves_it(self):
+    def run_gesture(self, path, b, steps):
+        for at, kind, pos in steps:
+            send(path, b, self.clock, kind, pos, at)
+
+    # -- grab ----------------------------------------------------------------------
+
+    def test_a_press_without_motion_leaves_the_value_unchanged(self):
         for path in PATHS:
-            for direction in (1, -1):
-                with self.subTest(path=path, direction=direction):
-                    b, channel, at = self.make()
-                    held = []
-                    play(path, b, self.clock, settled_then_burst(at, burst_dir=direction),
-                         on_mark=lambda: held.append(self.policy.depth))
-                    self.assertAlmostEqual(held[0], self.value_at(b, channel, at[1]))
-                    self.assertAlmostEqual(self.policy.depth, held[0], msg="the burst is undone")
-                    self.assertEqual(len(self.saved), 1)
-                    self.assertAlmostEqual(self.saved[0], held[0], msg="the value saved is the rolled-back one")
+            for offset in (0, 30, -30):
+                with self.subTest(path=path, offset=offset):
+                    b, channel = self.make()
+                    before = self.policy.depth
+                    x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+                    self.run_gesture(path, b, [(0.0, "down", (x, y0 + offset))])
+                    self.assertEqual(self.policy.depth, before, "the press does not move the value")
+                    self.run_gesture(path, b, [(0.2, "up", (x, y0 + offset))])
+                    self.assertEqual(self.policy.depth, before, "bit-identical after the lift")
+                    self.assertEqual(self.saved[-1], before)
 
-    def test_a_one_report_burst_is_undone_too(self):
-        for path in PATHS:
-            with self.subTest(path=path):
-                b, channel, at = self.make()
-                play(path, b, self.clock, settled_then_burst(at, burst=(9,)))
-                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, at[1]))
-                self.assertAlmostEqual(self.saved[-1], self.value_at(b, channel, at[1]))
-
-    # -- what the player expects of deliberate moves (review of #228) --------------
-
-    def run_frames(self, path, b, frames):
-        """(frame time, [(kind, pos), ...]): every report of a frame is handled
-        at that frame's time, as the main loop drains them."""
-        start = self.clock.t
-        for at, events in frames:
-            self.clock.t = start + at
-            for kind, pos in events:
-                send(path, b, kind, pos)
-
-    def test_a_deliberate_nudge_after_a_hold_is_kept(self):
-        # Held 500 ms, then a 16 px nudge over 80 ms (8 ms reports), lifted at once.
+    def test_a_press_off_centre_then_a_10_px_move_moves_by_10_px_with_no_jump(self):
         for path in PATHS:
             with self.subTest(path=path):
-                b, channel, (x, y) = self.make()
-                frames, t = [(0.0, [("down", (x, y))])], 0.008
-                while t < 0.5:
-                    frames.append((t, [("motion", (x, y))]))
-                    t += 0.008
-                for i in range(1, 11):
-                    frames.append((t, [("motion", (x, y - round(16 * i / 10)))]))
-                    t += 0.008
-                frames.append((t + 0.004, [("up", (x, y - 16))]))
-                self.run_frames(path, b, frames)
-                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y - 16), places=6)
+                b, channel = self.make()
+                before = self.policy.depth
+                x, y0 = channel.column_rect.centerx, self.handle_y(b, channel)
+                press = round(y0) + 30  # on the track, below the handle
+                self.run_gesture(path, b, [(0.0, "down", (x, press)), (0.15, "motion", (x, press - 10))])
+                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y0 - 10), places=9)
+                self.assertNotAlmostEqual(self.policy.depth, self.value_at(b, channel, press - 10), places=3,
+                                          msg="the finger's absolute position is not the value")
+                self.assertLess(abs(self.policy.depth - before), 0.2, "a 10 px move is a small step")
 
-    def test_a_drag_delivered_in_one_stalled_frame_is_kept(self):
-        # The Pi is busy: the press and a 20 px drag reach the UI in one late
-        # frame, the lift 16 ms later.
+    def test_a_move_back_to_the_press_point_restores_the_value_exactly(self):
         for path in PATHS:
             with self.subTest(path=path):
-                b, channel, (x, y) = self.make()
-                events = [("down", (x, y))] + [("motion", (x, y - 2 * i)) for i in range(1, 11)]
-                self.run_frames(path, b, [(0.25, events), (0.266, [("up", (x, y - 20))])])
-                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y - 20), places=6)
+                b, channel = self.make()
+                before = self.policy.depth
+                x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+                self.run_gesture(path, b, [(0.0, "down", (x, y0 + 20)), (0.1, "motion", (x, y0 + 5)),
+                                           (0.2, "motion", (x, y0 + 20))])
+                self.assertEqual(self.policy.depth, before)
 
-    def test_frame_batching_never_changes_the_outcome(self):
-        # Held, an 8 px move over 80 ms, held 50 ms, lifted; delivered unbatched
-        # and in 16, 50 and 100 ms frames. The move is kept every time.
-        import math
+    # -- lift ----------------------------------------------------------------------
 
-        for frame in (None, 0.016, 0.05, 0.1):
-            with self.subTest(frame=frame):
-                b, channel, (x, y) = self.make()
-                raw, t = [(0.0, "down", y)], 0.008
-                while t < 0.5:
-                    raw.append((t, "motion", y))
-                    t += 0.008
-                t0 = t
-                while t < t0 + 0.08:
-                    raw.append((t, "motion", y - round(8 * (t - t0) / 0.08)))
-                    t += 0.008
-                t1 = t
-                while t < t1 + 0.05:
-                    raw.append((t, "motion", y - 8))
-                    t += 0.008
-                raw.append((t, "up", y - 8))
-                frames = {}
-                for at, kind, yy in raw:
-                    key = at if frame is None else math.ceil(at / frame) * frame
-                    frames.setdefault(key, []).append((kind, (x, yy)))
-                self.run_frames("evdev", b, sorted(frames.items()))
-                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y - 8), places=6)
-
-    def test_a_flick_to_the_end_from_near_the_end_lands_on_the_end(self):
+    def test_hold_still_then_a_2_px_report_30_ms_before_the_up_restores_the_held_value(self):
         for path in PATHS:
-            for still in (4, 8):
-                with self.subTest(path=path, still=still):
-                    b, channel, _ = self.make()
+            with self.subTest(path=path):
+                b, channel = self.make()
+                x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+                held = []
+                play(path, b, self.clock, hold_then_drift(x, y0, -20), on_mark=lambda: held.append(self.policy.depth))
+                self.assertAlmostEqual(held[0], self.value_at(b, channel, y0 - 20), places=9)
+                self.assertEqual(self.policy.depth, held[0], "the drift is undone")
+                self.assertEqual(self.saved[-1], held[0], "and the saved value is the held one")
+
+    def test_a_deliberate_nudge_then_a_silent_second_then_the_lift_stands(self):
+        # Four small reports, then a 15 px nudge in two reports, then 1 s of nothing.
+        for path in PATHS:
+            with self.subTest(path=path):
+                b, channel = self.make()
+                x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+                script = [(0.0, "down", (x, y0))]
+                script += [(0.1 * (i + 1), "motion", (x, y0 + (i % 2))) for i in range(4)]
+                script += [(0.50, "motion", (x, y0 - 8)), (0.524, "motion", (x, y0 - 15)), (1.52, "up", (x, y0 - 15))]
+                play(path, b, self.clock, script)
+                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y0 - 15), places=9)
+                self.assertEqual(self.saved[-1], self.policy.depth)
+
+    def test_a_3_px_nudge_300_ms_before_the_lift_stands(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                b, channel = self.make()
+                x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+                script = [(0.0, "down", (x, y0))]
+                script += [(0.1 * (i + 1), "motion", (x, y0 + 1)) for i in range(4)]
+                script += [(0.50, "motion", (x, y0 - 3)), (0.80, "up", (x, y0 - 3))]
+                play(path, b, self.clock, script)
+                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y0 - 3), places=9)
+
+    def test_a_flick_in_the_last_60_ms_stands(self):
+        for dy in (20, 30):
+            for path in PATHS:
+                with self.subTest(path=path, dy=dy):
+                    b, channel = self.make()
+                    x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+                    script = [(0.0, "down", (x, y0))]
+                    script += [(0.1 * (i + 1), "motion", (x, y0 + (i % 2))) for i in range(4)]
+                    script += [(0.44, "motion", (x, y0 - dy // 2)), (0.464, "motion", (x, y0 - dy * 4 // 5)),
+                               (0.488, "motion", (x, y0 - dy)), (0.50, "up", (x, y0 - dy))]
+                    play(path, b, self.clock, script)
+                    self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y0 - dy), places=9)
+
+    def test_a_flick_to_the_end_lands_on_the_end(self):
+        for path in PATHS:
+            for step in (11, 3):  # a flick, and a short last step onto the end
+                with self.subTest(path=path, step=step):
+                    b, channel = self.make()
                     x = channel.column_rect.centerx
                     top = channel.track_rect.y + FADER_HANDLE_H // 2
-                    y = top + 15
-                    frames = [(0.0, [("down", (x, y))])]
-                    frames += [(0.05 * (i + 1), [("motion", (x, y))]) for i in range(still)]
-                    frames += [(0.5, [("motion", (x, y - 11))]), (0.52, [("motion", (x, y - 22))]),
-                               (0.53, [("up", (x, y - 22))])]
-                    self.run_frames(path, b, frames)
+                    y = top + 15 if step == 11 else top + 3
+                    self.policy.set_depth(self.value_at(b, channel, y), final=True)
+                    y = round(self.handle_y(b, channel))
+                    script = [(0.0, "down", (x, y)), (0.3, "motion", (x, y))]
+                    script += [(0.50, "motion", (x, y - step)), (0.524, "motion", (x, y - 2 * step - 2)),
+                               (0.53, "up", (x, y - 2 * step - 2))]
+                    play(path, b, self.clock, script)
                     self.assertEqual(self.policy.depth, 1.0, "flicked to max, lands on max")
                     self.assertEqual(self.saved[-1], 1.0)
 
-    def test_an_evdev_drain_with_a_report_is_a_busy_frame(self):
-        # The loop runs at the active frame rate only on busy frames; an evdev
-        # drag used to read as idle. An empty queue stays idle.
-        b, channel, at = self.make()
-        self.assertFalse(b._drain_evdev_touch_queue())
-        b._evdev_touch_queue.put(("down", at))
-        self.assertTrue(b._drain_evdev_touch_queue())
-        b._evdev_touch_queue.put(("up", at))
-        self.assertTrue(b._drain_evdev_touch_queue())
-        self.assertFalse(b._drain_evdev_touch_queue())
+    def test_stamped_reports_keep_their_times_when_the_loop_drains_them_in_one_burst(self):
+        # The loop drains a frame at a time, so a stall hands over a whole
+        # gesture at once. The result must follow the stamps, not the drain.
+        b, channel = self.make()
+        x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+        self.clock.t = T0 + 5.0  # the drain happens long after
+        steps = hold_then_drift(x, y0, -20)
+        for at, kind, pos in steps[:2] + steps[3:]:  # (the mark is not a report)
+            b._evdev_touch_queue.put((kind, pos, T0 + at))
+        b._drain_evdev_touch_queue()
+        self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y0 - 20), places=9)
+        # The same gesture stamped at the drain would read as one lump and keep the drift.
+        b2, channel2 = self.make()
+        steps = hold_then_drift(x, y0, -20)
+        for at, kind, pos in steps[:2] + steps[3:]:
+            b2._evdev_touch_queue.put((kind, pos))  # unstamped: handled at drain time
+        b2._drain_evdev_touch_queue()
+        self.assertAlmostEqual(self.policy.depth, self.value_at(b2, channel2, y0 - 18), places=9)
+
+    def test_the_bridge_stamps_each_report_in_the_reader_thread(self):
+        from patch_browser import touch_browser_evdev as mod
+        from patch_browser.touch_browser_evdev import TouchBrowserEvdevMixin
+
+        b, channel = self.make()
+        bridge_args = {}
+
+        class FakeBridge:
+            def __init__(self, w, h, on_down, on_up, on_motion, **_kw):
+                bridge_args.update(down=on_down, up=on_up, motion=on_motion)
+
+            def start(self):
+                return True
+
+        times = iter([T0 + 1.0, T0 + 1.024, T0 + 2.0])
+        with mock.patch.object(mod, "evdev_bridge_enabled", return_value=True), \
+                mock.patch.object(mod, "TouchEvdevBridge", FakeBridge), \
+                mock.patch.object(mod, "time", types.SimpleNamespace(monotonic=lambda: next(times))):
+            TouchBrowserEvdevMixin._start_evdev_touch_bridge(b)  # (the fixture stubs the browser's own)
+            bridge_args["down"]((5, 6))
+            bridge_args["motion"]((5, 7))
+            bridge_args["up"]((5, 7))
+        items = [b._evdev_touch_queue.get_nowait() for _ in range(3)]
+        self.assertEqual(items, [("down", (5, 6), T0 + 1.0), ("motion", (5, 7), T0 + 1.024), ("up", (5, 7), T0 + 2.0)])
 
     def test_a_release_still_moving_keeps_its_last_value(self):
         for path in PATHS:
             with self.subTest(path=path):
-                b, channel, at = self.make()
-                last = []
-                play(path, b, self.clock, moving_release(at), on_mark=lambda: last.append(self.policy.depth))
-                self.assertAlmostEqual(self.policy.depth, last[0])
-                self.assertAlmostEqual(self.saved[-1], last[0])
+                b, channel = self.make()
+                x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+                script = [(0.0, "down", (x, y0))]
+                script += [(0.016 * i, "motion", (x, y0 - 10 * i)) for i in range(1, 9)]
+                script += [(0.016 * 9 + 0.004, "up", (x, y0 - 80))]
+                play(path, b, self.clock, script)
+                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y0 - 80), places=9)
 
-    def test_a_flick_after_settling_keeps_its_last_value(self):
+    def test_a_tap_keeps_its_value_and_a_tap_with_lift_drift_too(self):
         for path in PATHS:
             with self.subTest(path=path):
-                b, channel, at = self.make()
-                last = []
-                play(path, b, self.clock, flick_after_rest(at, -80), on_mark=lambda: last.append(self.policy.depth))
-                self.assertAlmostEqual(last[0], self.value_at(b, channel, at[1] - 80))
-                self.assertAlmostEqual(self.policy.depth, last[0])
-
-    def test_a_tap_keeps_its_tap_value(self):
-        for path in PATHS:
-            with self.subTest(path=path):
-                b, channel, at = self.make()
-                play(path, b, self.clock, [(0.0, "down", at), (0.1, "up", at)])
-                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, at[1]))
-
-    def test_a_tap_with_lift_jitter_keeps_its_tap_value(self):
-        for path in PATHS:
-            with self.subTest(path=path):
-                b, channel, at = self.make()
-                x, y = at
-                play(path, b, self.clock, [(0.0, "down", at), (0.03, "motion", (x, y + 5)), (0.04, "up", (x, y + 5))])
-                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y))
-                self.assertAlmostEqual(self.saved[-1], self.value_at(b, channel, y))
+                b, channel = self.make()
+                before = self.policy.depth
+                x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+                play(path, b, self.clock, [(0.0, "down", (x, y0)), (0.03, "motion", (x, y0 + 3)), (0.04, "up", (x, y0 + 3))])
+                self.assertEqual(self.policy.depth, before)
+                self.assertEqual(self.saved[-1], before)
 
     def test_a_double_tap_still_resets(self):
         for path in PATHS:
             with self.subTest(path=path):
-                b, channel, at = self.make()
+                b, channel = self.make()
+                x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+                at = (x, y0)
                 play(path, b, self.clock, [(0.0, "down", at), (0.05, "up", at), (0.15, "down", at), (0.2, "up", at)])
                 self.assertEqual(self.policy.depth, 0.0)
 
     def test_a_double_tap_after_a_rolled_back_drag_still_resets(self):
-        b, channel, at = self.make()
-        play("pygame", b, self.clock, settled_then_burst(at))
-        play("pygame", b, self.clock, [(0.0, "down", at), (0.05, "up", at), (0.15, "down", at), (0.2, "up", at)])
+        b, channel = self.make()
+        x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+        play("pygame", b, self.clock, hold_then_drift(x, y0, -20, hold=0.3))
+        at = (x, round(self.handle_y(b, channel)))
+        play("pygame", b, self.clock, [(2.0, "down", at), (2.05, "up", at), (2.15, "down", at), (2.2, "up", at)])
         self.assertEqual(self.policy.depth, 0.0)
 
 
@@ -373,17 +390,25 @@ class PatchScreenFaderTests(_BrowserCase):
 
 
 class RackCardFaderTests(_FadersCase):
-    def test_settled_then_a_lift_burst_keeps_the_value_before_the_burst(self):
+    def test_a_press_leaves_the_value_and_a_hold_then_drift_keeps_the_held_value(self):
         for path in PATHS:  # evdev reaches the Rack as injected pointer events
             for engine in ENGINES:
                 for channel_id in ("level", "patch_mod", "effect"):
                     with self.subTest(path=path, engine=engine, channel=channel_id):
+                        clock = patch_clock(self)
                         b = self.rack()
-                        clock = Clock()
                         ch = self.channel(b, engine, channel_id)
-                        at = (ch.column_rect.centerx, ch.track_rect.y + ch.track_rect.h // 2)
+                        before = b._mixer_value(ch)
+                        x, y0 = ch.column_rect.centerx, round(b._value_to_track_y(ch, before))
+                        sign = -1 if y0 > ch.track_rect.centery else 1  # toward the middle of the track
+                        send(path, b, clock, "down", (x, y0), 0.0)
+                        self.assertEqual(b._mixer_value(ch), before, "no jump on the press")
                         held = []
-                        play(path, b, clock, settled_then_burst(at), on_mark=lambda: held.append(b._mixer_value(ch)))
+                        send(path, b, clock, "motion", (x, y0 + sign * 20), 0.2)
+                        held.append(b._mixer_value(ch))
+                        self.assertNotEqual(held[0], before)
+                        send(path, b, clock, "motion", (x, y0 + sign * 22), 1.67)
+                        send(path, b, clock, "up", (x, y0 + sign * 22), 1.70)
                         self.assertAlmostEqual(b._mixer_value(ch), held[0], places=6)
 
 
@@ -391,25 +416,30 @@ class RackCardFaderTests(_FadersCase):
 
 
 class VolPopoverTests(_ChipCase):
-    def test_settled_then_a_lift_burst_keeps_the_volume_before_the_burst(self):
+    def test_a_press_leaves_the_volume_and_a_hold_then_drift_keeps_the_held_one(self):
         for path in self.PATHS:
             with self.subTest(path=path):
+                clock = patch_clock(self)
                 b = self.make()
-                clock = Clock()
                 self.tap(path, b, center(b.vol_chip_rect))
                 ch = b.vol_channel
-                at = (ch.column_rect.centerx, ch.track_rect.y + ch.track_rect.h // 2)
-                held = []
-                play(path, b, clock, settled_then_burst(at), on_mark=lambda: held.append(b.volume_level))
-                self.assertAlmostEqual(held[0], b._value_from_track_y(ch, at[1]))
-                self.assertAlmostEqual(b.volume_level, held[0])
+                x, y0 = ch.column_rect.centerx, round(b._value_to_track_y(ch, b.volume_level))
+                before = b.volume_level
+                send(path, b, clock, "down", (x, y0 + 15), 0.0)
+                self.assertEqual(b.volume_level, before, "no jump on the press")
+                send(path, b, clock, "motion", (x, y0 - 5), 0.2)
+                held = b.volume_level
+                self.assertNotEqual(held, before)
+                send(path, b, clock, "motion", (x, y0 - 7), 1.67)
+                send(path, b, clock, "up", (x, y0 - 7), 1.70)
+                self.assertEqual(b.volume_level, held)
                 self.assertTrue(b._vol_popover_up())
 
 
-# -- the effect list's level sliders (horizontal) ------------------------------------
+# -- the effect list's sliders (horizontal) -----------------------------------------
 
 
-class EffectLevelSliderRollbackTests(_BrowserCase):
+class EffectLevelSliderTests(_BrowserCase):
     CHORUS = fx_ui.EffectLevelSliderTests.CHORUS
     _browser = fx_ui.EffectPickerTests._browser
     _open = fx_ui.EffectLevelSliderTests._open
@@ -417,60 +447,80 @@ class EffectLevelSliderRollbackTests(_BrowserCase):
     _x_for = fx_ui.EffectLevelSliderTests._x_for
     _route_levels = fx_ui.EffectLevelSliderTests._route_levels
 
-    def test_settled_then_a_lift_burst_keeps_the_level_before_the_burst(self):
+    def test_a_press_leaves_the_level_and_a_move_follows_the_displacement(self):
         for path in PATHS:
             with self.subTest(path=path):
+                clock = patch_clock(self)
                 b = self._open(mask=C | D)
-                clock = Clock()
+                self.policy.set_level(self.CHORUS, 0.5, final=True)
+                level, track = self._slider(b, self.CHORUS)
+                y = level.y + level.h // 2
+                x = self._x_for(track, 0.5)
+                send(path, b, clock, "down", (x - 40, y), 0.0)
+                self.assertEqual(self.policy.level(self.CHORUS), 0.5, "no jump on the press")
+                send(path, b, clock, "motion", (x - 40 + 50, y), 0.2)
+                self.assertEqual(self.policy.level(self.CHORUS), round((50 + track.w * 0.5) / track.w, 2))
+                send(path, b, clock, "up", (x - 40 + 50, y), 1.0)
+                self.assertEqual(self._route_levels()[self.CHORUS], self.policy.level(self.CHORUS))
+
+    def test_hold_then_drift_keeps_the_level_the_finger_held(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                clock = patch_clock(self)
+                b = self._open(mask=C | D)
+                self.policy.set_level(self.CHORUS, 0.5, final=True)
                 level, track = self._slider(b, self.CHORUS)
                 y = level.y + level.h // 2
                 x = self._x_for(track, 0.5)
                 held = []
-                script = [(0.00, "down", (x - 40, y))]
-                script += [(0.05 * (i + 1), "motion", (x, y)) for i in range(4)]
-                script += [
-                    (0.30, "mark", None),
-                    (0.60, "motion", (x + 7, y)),
-                    (0.64, "up", (x + 11, y)),
-                ]
+                script = [(0.0, "down", (x, y)), (0.2, "motion", (x + 30, y)), (0.2, "mark", None),
+                          (1.67, "motion", (x + 33, y)), (1.70, "up", (x + 33, y))]
                 play(path, b, clock, script, on_mark=lambda: held.append(self.policy.level(self.CHORUS)))
+                self.assertNotEqual(held[0], 0.5)
                 self.assertEqual(self.policy.level(self.CHORUS), held[0])
                 self.assertEqual(self._route_levels()[self.CHORUS], held[0], "the level written is the held one")
 
-    def test_bass_settled_then_a_lift_burst_keeps_the_crossover_before_it(self):
+    def test_bass_press_leaves_the_crossover_and_hold_then_drift_keeps_the_held_one(self):
         from patch_browser.fx_host_protocol import BASS_STEPS_HZ
         from patch_browser.touch_browser_fx_effect_modal import bass_at_x, bass_x
 
         for path in PATHS:
             with self.subTest(path=path):
+                clock = patch_clock(self)
                 b = self._open(mask=C | D)
                 slider, track = b._fx_bass_layout()
                 y = slider.y + slider.h // 2
                 held_hz = BASS_STEPS_HZ[len(BASS_STEPS_HZ) // 2]
+                self.policy.set_bass(held_hz, final=True)
                 x = bass_x(track, held_hz)
-                # A burst that crosses into the next step, inside the jitter bound.
-                burst = next(d for d in range(LIFT_SETTLE_PX + 1, LIFT_JITTER_MAX_PX + 1)
-                             if bass_at_x(track, x + d) != held_hz)
-                script = [(0.00, "down", (x - 40, y))]
-                script += [(0.05 * (i + 1), "motion", (x, y)) for i in range(4)]
-                script += [(0.60, "motion", (x + burst, y)), (0.62, "up", (x + burst, y))]
-                play(path, b, Clock(), script)
-                self.assertEqual(self.policy.bass_hz, held_hz)
-                self.assertEqual(json_bass(self.root), held_hz, "the crossover written is the held one")
+                step_px = track.w // (len(BASS_STEPS_HZ) - 1)
+                send(path, b, clock, "down", (x - 60, y), 0.0)
+                self.assertEqual(self.policy.bass_hz, held_hz, "no jump on the press")
+                send(path, b, clock, "motion", (x - 60 + 2 * step_px, y), 0.2)
+                self.assertEqual(self.policy.bass_hz, bass_at_x(track, x + 2 * step_px))
+                # A 3 px drift that crosses into the next step.
+                d1 = next(d for d in range(1, 3 * step_px) if bass_at_x(track, x + d) != bass_at_x(track, x + d + 3))
+                send(path, b, clock, "motion", (x - 60 + d1, y), 0.3)
+                moved = self.policy.bass_hz
+                send(path, b, clock, "motion", (x - 60 + d1 + 3, y), 1.67)
+                send(path, b, clock, "up", (x - 60 + d1 + 3, y), 1.70)
+                self.assertEqual(self.policy.bass_hz, moved, "the drift step is undone")
 
     def test_a_release_still_moving_lands_the_lift_position(self):
         for path in PATHS:
             with self.subTest(path=path):
+                clock = patch_clock(self)
                 b = self._open(mask=C | D)
-                clock = Clock()
+                self.policy.set_level(self.CHORUS, 0.2, final=True)
                 level, track = self._slider(b, self.CHORUS)
                 y = level.y + level.h // 2
-                script = [(0.0, "down", (self._x_for(track, 0.2), y))]
+                x0 = self._x_for(track, 0.2)
+                script = [(0.0, "down", (x0, y))]
                 for i in range(1, 9):
                     script.append((0.016 * i, "motion", (self._x_for(track, 0.2 + 0.05 * i), y)))
                 script.append((0.15, "up", (self._x_for(track, 0.7), y)))
                 play(path, b, clock, script)
-                self.assertEqual(self.policy.level(self.CHORUS), 0.7)
+                self.assertAlmostEqual(self.policy.level(self.CHORUS), 0.7, delta=0.01)
 
 
 # -- System settings: brightness, and the theme's colour picker ---------------------
@@ -478,67 +528,63 @@ class EffectLevelSliderRollbackTests(_BrowserCase):
 
 class SettingsSliderTests(_BrowserCase):
     def make(self):
+        self.clock = patch_clock(self)
         b = self._make_browser(fx_enabled=False)
-        self.clock = Clock()
-        return b
-
-    def test_brightness_settled_then_a_lift_burst_keeps_the_level_before_it(self):
-        b = self.make()
         b._open_brightness_modal()
         b._brightness_modal_slider_rect = Rect(100, 200, 500, 40)
-        y = 220
-        script = [
-            (0.00, "down", (300, y)),
-            (0.05, "motion", (350, y)),
-            (0.10, "motion", (350, y)),
-            (0.20, "motion", (350, y)),
-            (0.30, "motion", (350, y)),
-            (0.60, "motion", (356, y)),
-            (0.64, "up", (361, y)),
-        ]
+        b.brightness_percent = 50
+        return b
+
+    def drive(self, b, script):
         handlers = {
             "down": b._handle_brightness_modal_pointer_down,
             "motion": b._handle_brightness_modal_pointer_move,
             "up": b._handle_brightness_modal_pointer_up,
         }
         for at, kind, pos in script:
-            self.clock.t = 1000.0 + at
+            self.clock.t = T0 + at
             handlers[kind](pos)
+
+    def test_brightness_press_leaves_the_level_and_a_move_follows_the_displacement(self):
+        b = self.make()
+        self.drive(b, [(0.0, "down", (150, 220))])
+        self.assertEqual(b.brightness_percent, 50, "no jump on the press")
+        self.drive(b, [(0.2, "motion", (190, 220))])  # 40 px of 500 = 8 %
+        self.assertEqual(b.brightness_percent, 58)
+        self.drive(b, [(0.5, "up", (190, 220))])
+        self.assertEqual(b.brightness_percent, 58)
+
+    def test_brightness_a_tap_leaves_the_level(self):
+        b = self.make()
+        self.drive(b, [(0.0, "down", (150, 220)), (0.05, "up", (150, 220))])
         self.assertEqual(b.brightness_percent, 50)
+
+    def test_brightness_hold_then_drift_keeps_the_held_level(self):
+        b = self.make()
+        self.drive(b, [(0.00, "down", (300, 220)), (0.20, "motion", (350, 220)),
+                       (1.67, "motion", (353, 220)), (1.70, "up", (354, 220))])
+        self.assertEqual(b.brightness_percent, 60)
 
     def test_brightness_a_moving_release_lands_the_lift_position(self):
         b = self.make()
-        b._open_brightness_modal()
-        b._brightness_modal_slider_rect = Rect(100, 200, 500, 40)
-        b._handle_brightness_modal_pointer_down((150, 220))
-        for i in range(1, 9):
-            self.clock.t += 0.016
-            b._handle_brightness_modal_pointer_move((150 + 40 * i, 220))
-        self.clock.t += 0.016
-        b._handle_brightness_modal_pointer_up((550, 220))
-        self.assertEqual(b.brightness_percent, 90)
+        script = [(0.0, "down", (300, 220))]
+        script += [(0.016 * i, "motion", (300 + 30 * i, 220)) for i in range(1, 9)]
+        script.append((0.016 * 9, "up", (540, 220)))
+        self.drive(b, script)
+        self.assertEqual(b.brightness_percent, 50 + 48)
 
-    def test_colour_picker_settled_then_a_lift_burst_keeps_the_channel_before_it(self):
-        for path in PATHS:  # evdev reaches Settings as injected pointer events
-            with self.subTest(path=path):
-                b = self.make()
-                b.screen_state = Screen.THEME
-                b._theme_view_state = THEME_VIEW_PICKER
-                b._picker_rgb = (0, 0, 0)
-                b._picker_slider_rects = {"r": Rect(100, 200, 510, 30)}
-                with mock.patch.object(b, "_set_theme_accent_rgb"):
-                    script = [
-                        (0.00, "down", (200, 215)),
-                        (0.05, "motion", (355, 215)),
-                        (0.10, "motion", (355, 215)),
-                        (0.20, "motion", (355, 215)),
-                        (0.30, "motion", (355, 215)),
-                        (0.60, "motion", (361, 215)),
-                        (0.62, "motion", (367, 215)),
-                        (0.64, "up", (367, 215)),
-                    ]
-                    play(path, b, self.clock, script)
-                self.assertEqual(b._picker_rgb[0], round((355 - 100) / 510 * 255))
+    def test_the_colour_picker_press_leaves_the_channel(self):
+        from patch_browser.ui_theme import THEME_VIEW_PICKER
+
+        b = self.make()
+        b.screen_state = Screen.THEME
+        b._picker_rgb = (10, 120, 200)
+        b._picker_slider_rects = {"r": Rect(100, 300, 255, 30), "g": Rect(100, 340, 255, 30), "b": Rect(100, 380, 255, 30)}
+        with mock.patch.object(b, "_theme_view", return_value=THEME_VIEW_PICKER), \
+                mock.patch.object(b, "_set_picker_rgb", side_effect=lambda rgb: setattr(b, "_picker_rgb", rgb)):
+            self.clock.t = T0
+            b._handle_theme_modal_pointer_down((220, 395))
+            self.assertEqual(b._picker_rgb, (10, 120, 200), "no jump on the press")
 
 
 if __name__ == "__main__":

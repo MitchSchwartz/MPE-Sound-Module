@@ -248,6 +248,11 @@ class TouchPatchBrowser(
         #: its release must not also act as a tap on what lies under it.
         self._mixer_press_taken = False
         self._mixer_levels: dict[str, float] = {}
+        #: Where the fader drag took hold (lift_rollback.Grab), None between drags.
+        self._mixer_grab = None
+        #: Monotonic time the evdev reader stamped on the touch report now being
+        #: handled; None for SDL pointer events (handled when they arrive).
+        self._touch_report_t: float | None = None
         self._mixer_last_tap_id: tuple[str | None, str] | None = None
         self._mixer_last_tap_time = 0.0
         self._mixer_drag_origin: tuple[int, int] | None = None
@@ -315,7 +320,7 @@ class TouchPatchBrowser(
         self._wifi_key_flash_until = 0.0
         self._profile_switch_reload_active = False
         self._profile_switch_sent_once = False
-        self._evdev_touch_queue: queue.SimpleQueue[tuple[str, tuple[int, int]]] = queue.SimpleQueue()
+        self._evdev_touch_queue: queue.SimpleQueue[tuple[str, tuple[int, int], float]] = queue.SimpleQueue()
         self._evdev_bridge: TouchEvdevBridge | None = None
         self._touch_list_capture = False
         self._az_rail_capture = False

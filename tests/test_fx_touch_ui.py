@@ -576,8 +576,9 @@ class EffectFaderTests(_BrowserCase):
         top = channel.track_rect.y
         x = channel.column_rect.centerx
         browser._handle_mixer_down((x, channel.track_rect.bottom))
-        self.assertTrue(self.policy.dragging_depth)
+        self.assertFalse(self.policy.dragging_depth, "a press alone moves nothing (faders grab)")
         browser._handle_mixer_motion((x, top + channel.track_rect.h // 2))
+        self.assertTrue(self.policy.dragging_depth)
         browser._handle_mixer_motion((x, top))
         browser._persist_mixer_drag()
         self.assertFalse(self.policy.dragging_depth)
@@ -807,7 +808,9 @@ class EffectPickerTests(_BrowserCase):
         browser = self._browser()
         self.policy.set_mask(1 << self.DRIVE)
         channel = self._effect_channel(browser)
-        browser._handle_mixer_down((channel.column_rect.centerx, channel.track_rect.bottom - 1))
+        x = channel.column_rect.centerx
+        browser._handle_mixer_down((x, channel.track_rect.bottom - 1))
+        browser._handle_mixer_motion((x, channel.track_rect.bottom - 30))
         self.assertTrue(self.policy.dragging_depth)
         browser._persist_mixer_drag()
         self.assertEqual(browser.screen_state, Screen.BROWSER)
@@ -1008,7 +1011,8 @@ class EffectLevelSliderTests(_BrowserCase):
                 browser = self._open(mask=C | D)
                 level, track = self._slider(browser, self.CHORUS)
                 y = level.y + level.h // 2
-                # Press: the level jumps to the finger and is written at once.
+                self.policy.set_level(self.CHORUS, 0.8, final=True)
+                # Press: the level holds (faders grab, never jump).
                 self._event(path, browser, "down", (self._x_for(track, 0.8), y))
                 self.assertEqual(self.policy.level(self.CHORUS), 0.8)
                 self.assertEqual(self._route_levels()[self.CHORUS], 0.8)
@@ -1123,6 +1127,7 @@ class EffectLevelSliderTests(_BrowserCase):
         for path in self.PATHS:
             with self.subTest(path=path):
                 browser = self._open(mask=C)
+                self.policy.set_level(self.CHORUS, 0.5, final=True)
                 level, track = self._slider(browser, self.CHORUS)
                 y = level.y + level.h // 2
                 self._event(path, browser, "down", (self._x_for(track, 0.5), y))
@@ -1158,6 +1163,7 @@ class EffectLevelSliderTests(_BrowserCase):
         browser = self._open(mask=C)
         level, track = self._slider(browser, self.CHORUS)
         y = level.y + level.h // 2
+        self.policy.set_level(self.CHORUS, 0.9, final=True)
         self._event("pygame", browser, "down", (self._x_for(track, 0.9), y))
         self.now += 0.01
         self._event("pygame", browser, "motion", (self._x_for(track, 0.3), y))
@@ -1182,7 +1188,8 @@ class EffectLevelSliderTests(_BrowserCase):
         self.policy.set_mask(C | D)
         level, track = self._slider(browser, self.DRIVE)
         y = level.y + level.h // 2
-        self._event("pygame", browser, "down", (self._x_for(track, 0.25), y))
+        self._event("pygame", browser, "down", (self._x_for(track, 1.0), y))
+        self._event("pygame", browser, "motion", (self._x_for(track, 0.25), y))
         self._event("pygame", browser, "up", (self._x_for(track, 0.25), y))
         self.policy.on_patch_loaded(pad, patch_name="Pad", stable_key="factory:Test/Pad")
         self.assertEqual(self.policy.levels, (1.0,) * len(fx_host_protocol.EFFECT_IDS))
@@ -1276,6 +1283,7 @@ class BassSliderTests(_BrowserCase):
                 browser = self._open(mask=C | D)
                 slider, track = browser._fx_bass_layout()
                 y = slider.y + slider.h // 2
+                self.policy.set_bass(200.0, final=True)
                 self._event(path, browser, "down", (self._x_for(track, 200.0), y))
                 self.assertEqual(self.policy.bass_hz, 200.0)
                 self.assertEqual(self._route_bass(), 200.0)
@@ -1310,6 +1318,7 @@ class BassSliderTests(_BrowserCase):
         browser = self._open(mask=C)
         slider, track = browser._fx_bass_layout()
         y = slider.y + slider.h // 2
+        self.policy.set_bass(150.0, final=True)
         self._event("mouse", browser, "down", (self._x_for(track, 150.0), y))
         self.now += 0.01
         self._event("mouse", browser, "motion", (self._x_for(track, 250.0), y))
@@ -1355,7 +1364,9 @@ class PatchModFaderTests(_BrowserCase):
         browser = self._browser()
         channel = self._channel(browser)
         x = channel.column_rect.centerx
-        browser._handle_mixer_down((x, channel.track_rect.y))
+        held = round(browser._value_to_track_y(channel, self._read(browser)))
+        browser._handle_mixer_down((x, held))
+        browser._handle_mixer_motion((x, channel.track_rect.y))
         self.assertTrue(self.policy.dragging_patch_mod)
         self.assertEqual(self._read(browser), 127)
         # The knob moves while the finger is on the fader: the handle stays put.
@@ -1581,7 +1592,8 @@ class PatchModNoWheelTests(_BrowserCase):
         self.assertEqual(self._control().read(browser), float(self.KEPT))
         channel = self._channel(browser)
         x = channel.column_rect.centerx
-        self._touch("pygame", browser, (x, channel.track_rect.y))
+        held = round(browser._value_to_track_y(channel, self._control().read(browser)))
+        self._touch("pygame", browser, (x, held), end=(x, channel.track_rect.y))
         browser.loader.send_patch_mod.assert_called()
         self.assertEqual(self.policy.patch_mod, 127)
 

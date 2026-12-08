@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 
 from patch_browser.geometry import Rect
-from patch_browser.lift_rollback import lift_tracker
+from patch_browser.lift_rollback import Grab, lift_tracker, touch_time
 from patch_browser.mixer import MixerChannel, channel_slot
 from patch_browser.mixer_controls import SlotView, mixer_control_by_id, mixer_controls_for_browser
 from patch_browser.touch_ui_constants import (
@@ -77,7 +77,7 @@ class TouchBrowserMixerMixin:
             return control.read(self._channel_target(channel))
         return self._mixer_levels.get(channel.channel_id, self._mixer_default_value(channel))
 
-    def _value_to_handle_y(self, channel: MixerChannel, value: float) -> int:
+    def _value_ratio(self, channel: MixerChannel, value: float) -> float:
         control = self._channel_control(channel)
         to_ratio = getattr(control, "to_ratio", None)
         if to_ratio is not None:
@@ -85,9 +85,27 @@ class TouchBrowserMixerMixin:
         else:
             span = channel.max_value - channel.min_value
             ratio = 0.0 if span <= 0 else (value - channel.min_value) / span
-        ratio = max(0.0, min(1.0, ratio))
+        return max(0.0, min(1.0, ratio))
+
+    def _value_to_handle_y(self, channel: MixerChannel, value: float) -> int:
+        ratio = self._value_ratio(channel, value)
         travel = channel.track_rect.h - FADER_HANDLE_H
         return int(channel.track_rect.y + travel * (1.0 - ratio))
+
+    def _value_to_track_y(self, channel: MixerChannel, value: float) -> float:
+        """The screen y `_value_from_track_y` maps back to `value` (the handle's
+        centre, unrounded: a grab must not shift the value by a pixel's worth)."""
+        travel = max(1, channel.track_rect.h - FADER_HANDLE_H)
+        ratio = self._value_ratio(channel, value)
+        return channel.track_rect.y + FADER_HANDLE_H // 2 + travel * (1.0 - ratio)
+
+    def _mixer_value_at(self, channel: MixerChannel, effective_y: float) -> float:
+        """The value for a grab's effective y. The press position is the value
+        held at the press, exactly (not its round trip through the track)."""
+        grab = getattr(self, "_mixer_grab", None)
+        if grab is not None and grab.is_press(effective_y):
+            return grab.value
+        return self._value_from_track_y(channel, effective_y)
 
     def _mixer_limit_y(self, channel: MixerChannel) -> int | None:
         """Screen y where a control's reachable range ends (the handle's centre
@@ -106,7 +124,7 @@ class TouchBrowserMixerMixin:
         top = channel.track_rect.y + FADER_HANDLE_H // 2
         return top, top + max(1, channel.track_rect.h - FADER_HANDLE_H)
 
-    def _value_from_track_y(self, channel: MixerChannel, y: int) -> float:
+    def _value_from_track_y(self, channel: MixerChannel, y: float) -> float:
         travel = max(1, channel.track_rect.h - FADER_HANDLE_H)
         local = y - channel.track_rect.y - FADER_HANDLE_H // 2
         ratio = 1.0 - max(0.0, min(1.0, local / travel))
@@ -136,14 +154,16 @@ class TouchBrowserMixerMixin:
         tracker = lift_tracker(self, "_mixer_lift")
         if key is None:
             tracker.clear()
+            self._mixer_grab = None
             return
         channel = next((c for c in self._live_mixer_channels() if c.key == key), None)
         if channel is None or not self._mixer_channel_enabled(channel):
             tracker.clear()
         else:
-            rollback_y = tracker.release(ends=self._mixer_track_ends(channel))
+            rollback_y = tracker.release(ends=self._mixer_track_ends(channel), t=touch_time(self))
             if rollback_y is not None:
-                self._set_mixer_value(channel, self._value_from_track_y(channel, rollback_y), persist=False)
+                self._set_mixer_value(channel, self._mixer_value_at(channel, rollback_y), persist=False)
+        self._mixer_grab = None
         engine, channel_id = key
         target = self if engine is None else SlotView(self, engine)
         control = mixer_control_by_id(target, channel_id)
@@ -230,9 +250,11 @@ class TouchBrowserMixerMixin:
         self._mixer_drag_origin = pos
         self._mixer_drag_moved = False
         self._dragging_mixer_id = channel.key
-        if self._mixer_channel_enabled(channel):
-            self._set_mixer_value(channel, self._value_from_track_y(channel, pos[1]), persist=False)
-        lift_tracker(self, "_mixer_lift").start(pos[1])
+        # Grab, never jump: the press leaves the value alone. The value then
+        # follows the finger's displacement from the handle's position here.
+        value = self._mixer_value(channel)
+        self._mixer_grab = Grab(pos[1], self._value_to_track_y(channel, value), value)
+        lift_tracker(self, "_mixer_lift").start(self._mixer_grab.handle, touch_time(self))
         return True
 
     def _handle_mixer_motion(self, pos: tuple[int, int]) -> None:
@@ -246,10 +268,10 @@ class TouchBrowserMixerMixin:
             return
         for channel in self._live_mixer_channels():
             if channel.key == self._dragging_mixer_id and self._mixer_channel_enabled(channel):
-                self._set_mixer_value(
-                    channel,
-                    self._value_from_track_y(channel, pos[1]),
-                    persist=False,
-                )
-                lift_tracker(self, "_mixer_lift").note(pos[1])
+                grab = getattr(self, "_mixer_grab", None)
+                if grab is None:
+                    break
+                effective = grab.at(pos[1])
+                self._set_mixer_value(channel, self._mixer_value_at(channel, effective), persist=False)
+                lift_tracker(self, "_mixer_lift").note(effective, touch_time(self))
                 break
