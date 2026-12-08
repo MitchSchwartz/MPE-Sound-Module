@@ -109,7 +109,7 @@ class List(_UiCase):
                 tiles = b._scene_tiles()
                 self.assertEqual(tiles[0][0], trs.TILE_SAVE_NEW)
                 first = tiles[1][1]
-                self.assertEqual(first.name, "Kick + Grand + Grand")
+                self.assertEqual(first.name, "Kick +2")
                 self.assertEqual(b.scene_store.current, first.id)
                 self.assertTrue(rs.matches(first, b._capture_scene_state()))
                 self.assertEqual([s.id for s in rs.load_store().scenes if s.id == first.id], [first.id], "written")

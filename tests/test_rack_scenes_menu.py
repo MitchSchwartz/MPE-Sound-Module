@@ -294,7 +294,7 @@ class Overwrite(_MenuCase):
         self.assertTrue(rs.matches(saved, b._capture_scene_state()))
         self.assertEqual(saved.state.surge.path, str(self.kick), "what the Rack plays, not what it held")
         self.assertEqual(rs.mru(b.scene_store.scenes)[0].id, "s1")
-        self.assertEqual(saved.name, "Kick + Grand + Grand", "an auto-named scene is renamed from its contents")
+        self.assertEqual(saved.name, "Kick +2", "an auto-named scene is renamed from its contents")
 
 
 class OtherMenus(_MenuCase):

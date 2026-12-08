@@ -215,7 +215,7 @@ class NoSaveOverTile(_DotCase):
         self.assertEqual(kinds, [trs.TILE_SAVE_NEW, trs.TILE_SCENE])
 
     def test_the_long_press_overwrite_re_derives_an_auto_name_and_keeps_a_renamed_one(self):
-        for auto, expect in ((True, "Kick + Deep Bass + Solo Thing"), (False, "My Gig")):
+        for auto, expect in ((True, "Kick +2"), (False, "My Gig")):
             scene = rs.RackScene("s1", "My Gig", self.scene().state, auto_name=auto)
             b, _ = self.loaded(scene)
             b._load_surge_patch(self.surge_row(self.kick))
