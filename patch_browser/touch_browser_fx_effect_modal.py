@@ -430,7 +430,18 @@ class TouchBrowserFxEffectModalMixin:
     def _draw_fx_effect_row(self, rect: Rect, label: str, *, checked: bool, pressed: bool = False) -> None:
         """One row's toggle: the box, then the effect's name."""
         theme = self.theme
-        pygame.draw.rect(self.screen, theme.accent if pressed else theme.surface_alt, rect.pygame_rect, border_radius=10)
+        if theme.soft:
+            # Bare at rest, as a toggle's label; pressed in under a finger.
+            if pressed:
+                from patch_browser import soft_skin
+                from patch_browser.ui_theme import INSTRUMENT
+
+                soft_skin.draw_recessed(self.screen, rect, fill=INSTRUMENT.chip, radius=10,
+                                        style=soft_skin.WELL_INSET)
+            pressed = False  # the box and name keep their resting colours in the well
+        else:
+            pygame.draw.rect(self.screen, theme.accent if pressed else theme.surface_alt, rect.pygame_rect,
+                             border_radius=10)
         box = Rect(
             rect.x + FX_EFFECT_CHECK_PAD,
             rect.y + (rect.h - FX_EFFECT_CHECK_PX) // 2,
@@ -456,12 +467,29 @@ class TouchBrowserFxEffectModalMixin:
             (box.right + FX_EFFECT_CHECK_PAD, rect.y + (rect.h - self.font_md.get_height()) // 2),
         )
 
+    def _fx_track_colour(self, enabled: bool) -> tuple[int, int, int]:
+        """A level slider's track. Soft draws it as the faders' slot, so an off
+        effect's track still shows against the panel without a row card."""
+        if self.theme.soft:
+            from patch_browser.ui_theme import INSTRUMENT
+
+            return INSTRUMENT.slot
+        return self.theme.bg if enabled else self.theme.surface
+
     def _draw_fx_effect_done(self, rect: Rect, *, pressed: bool = False) -> None:
         """The close control: the modals' primary button with a check icon in
         place of the word. Drawn with primitives, so it does not depend on the font."""
-        self._draw_button(rect, "", accent=True, pressed=pressed)
         cx, cy = rect.x + rect.w // 2, rect.y + rect.h // 2
-        color = self.theme.accent if pressed else self.theme.bg
+        if self.theme.soft:
+            # Bare, as the Scenes screen's check: the icon is the button.
+            from patch_browser.ui_theme import INSTRUMENT, accent_tones, soft_tone
+
+            if pressed:
+                self._draw_soft_button_face(rect, INSTRUMENT.button, pressed=True)
+            color = accent_tones(self.theme.accent).text if pressed else soft_tone("pill_text")
+        else:
+            self._draw_button(rect, "", accent=True, pressed=pressed)
+            color = self.theme.accent if pressed else self.theme.bg
         points = [(cx - 10, cy), (cx - 3, cy + 7), (cx + 10, cy - 8)]
         pygame.draw.lines(self.screen, color, False, points, 4)
 
@@ -478,7 +506,8 @@ class TouchBrowserFxEffectModalMixin:
         for rect, effect_id in options:
             level, track = sliders[effect_id]
             row = Rect(rect.x, rect.y, level.right - rect.x, rect.h)
-            pygame.draw.rect(self.screen, self.theme.surface_alt, row.pygame_rect, border_radius=10)
+            if not self.theme.soft:  # Soft: rows sit on the panel, no card each
+                pygame.draw.rect(self.screen, self.theme.surface_alt, row.pygame_rect, border_radius=10)
             checked = self.fx_model.is_on(effect_id)
             self._draw_fx_effect_row(
                 rect,
@@ -506,7 +535,7 @@ class TouchBrowserFxEffectModalMixin:
         hz = self.fx_model.bass_hz
         label = self.font_sm.render(FX_BASS_LABEL, True, theme.text if enabled else theme.muted)
         self.screen.blit(label, (slider.x, slider.y + (slider.h - self.font_sm.get_height()) // 2))
-        pygame.draw.rect(self.screen, theme.bg if enabled else theme.surface, track.pygame_rect, border_radius=4)
+        pygame.draw.rect(self.screen, self._fx_track_colour(enabled), track.pygame_rect, border_radius=4)
         handle_cx = bass_x(track, hz)
         if enabled and handle_cx > track.x:
             fill = pygame.Rect(track.x, track.y, handle_cx - track.x, track.h)
@@ -534,7 +563,7 @@ class TouchBrowserFxEffectModalMixin:
         no fill, a hollow handle and muted text, at the value it keeps."""
         theme = self.theme
         value = max(0.0, min(1.0, float(value)))
-        pygame.draw.rect(self.screen, theme.bg if enabled else theme.surface, track.pygame_rect, border_radius=4)
+        pygame.draw.rect(self.screen, self._fx_track_colour(enabled), track.pygame_rect, border_radius=4)
         handle_cx = track.x + int(round(track.w * value))
         if enabled and handle_cx > track.x:
             fill = pygame.Rect(track.x, track.y, handle_cx - track.x, track.h)

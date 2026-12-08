@@ -208,15 +208,8 @@ class TouchBrowserNormalizationMixin:
             # without drawing, and soft_skin must bind the pygame that draws.
             from patch_browser import soft_skin
 
-            # The relief belongs to the switch itself: a recessed track, a raised knob.
             track = track_on if enabled else track_off
-            soft_skin.draw_recessed(self.screen, toggle, fill=track, radius=toggle.h // 2,
-                                    style=soft_skin.TOGGLE_TRACK_INSET)
-            pad = max(2, min(3, toggle.h // 8))
-            size = toggle.h - pad * 2
-            kx = toggle.right - pad - size if enabled else toggle.x + pad
-            soft_skin.draw_raised(self.screen, Rect(kx, toggle.y + pad, size, size), fill=knob_color,
-                                  radius=size // 2, style=soft_skin.TOGGLE_KNOB_RAISE)
+            soft_skin.draw_toggle(self.screen, toggle, on=enabled, track=track, knob=knob_color)
             return
         draw_toggle_switch(
             self.screen,

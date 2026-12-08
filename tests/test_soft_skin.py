@@ -677,6 +677,67 @@ class SoftMinimalPatchScreen(_AddRemove):
         self.assertTrue(any(c.args[1].h > rect.h // 2 for c in well.call_args_list), "a slot down the strip")
         self.assertNotEqual(thumb.call_args.kwargs["fill"], b.theme.accent, "accent only while held")
 
+
+class SoftMinimalOtherScreens(_AddRemove):
+    """The same standard on the other screens (Mitch 2026-12-08, "did we apply
+    the UI minimalism to other screens as well?"): rows sit on their panel with
+    no card each, icon and check buttons are bare at rest, and every toggle is
+    the shared recessed track and raised knob."""
+
+    def soft(self):
+        b = self.rack(3)
+        b.theme_mode = ui_theme.THEME_MODE_SOFT
+        b.theme = ui_theme.theme_for_mode(b.theme_mode)
+        b._layout()
+        return b
+
+    def rects_drawn(self, draw):
+        import pygame
+
+        with mock.patch.object(pygame.draw, "rect", wraps=pygame.draw.rect) as rect:
+            draw()
+        return [self.box(c.args[1]) for c in rect.call_args_list]
+
+    @staticmethod
+    def box(r):
+        return (r.x, r.y, r.w, r.h) if hasattr(r, "x") else tuple(r)
+
+    def test_midi_routing_rows_have_no_card_and_soft_switches(self):
+        b = self.soft()
+        b._open_midi_routing_modal()
+        rows = []
+        real = b._draw_midi_routing_row
+        with mock.patch.object(b, "_draw_midi_routing_row",
+                               side_effect=lambda r, row: (rows.append(r), real(r, row))), \
+                mock.patch.object(soft_skin, "draw_toggle", wraps=soft_skin.draw_toggle) as toggle:
+            drawn = self.rects_drawn(b._draw_midi_routing_modal)
+        self.assertTrue(rows, "the modal drew controller rows")
+        for row in rows:
+            self.assertNotIn(self.box(row), drawn, "no card behind a row")
+        self.assertEqual(len(toggle.call_args_list), len(rows), "each Layer switch is the shared toggle")
+
+    def test_effects_rows_have_no_card_and_the_check_is_bare(self):
+        b = self.soft()
+        b._open_fx_effect_modal("surge")
+        panel, options, done = b._fx_effect_modal_layout()
+        with mock.patch.object(b, "_draw_button") as button:
+            drawn = self.rects_drawn(b._draw_fx_effect_modal)
+        self.assertEqual(button.call_args_list, [], "the check is its icon at rest")
+        for rect, _effect in options:
+            self.assertNotIn(self.box(rect), drawn, "no face behind a row's checkbox and name")
+
+    def test_icon_and_scenes_check_buttons_are_bare_at_rest(self):
+        from patch_browser.geometry import Rect
+
+        b = self.soft()
+        with mock.patch.object(b, "_draw_button_face") as face, \
+                mock.patch.object(b, "_draw_soft_button_face") as soft_face:
+            b._draw_icon_button(Rect(10, 10, 44, 44), "×", muted=True)
+            b._open_scenes_screen()
+            b._draw_scenes_screen()
+        self.assertEqual(face.call_args_list, [], "the close icon is bare")
+        self.assertEqual(soft_face.call_args_list, [], "the Scenes check is bare")
+
 class BaseThemeRow(_FadersCase):
     def test_the_row_offers_soft_flat_and_black_and_a_tap_picks_one(self):
         from patch_browser.touch_browser_draw import THEME_BASE_OPTIONS

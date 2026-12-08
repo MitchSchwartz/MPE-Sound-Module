@@ -696,3 +696,15 @@ def draw_fader_cap(target: Any, centre_x: int, top_y: int, accent: RGB, *, w: in
     glow = TINTS.get(("glow", bar_rect.w, bar_rect.h, bar), lambda: _cap_glow_pieces(bar_rect.w, bar_rect.h, bar))
     _blit_pieces(target, glow, bar_rect.x, bar_rect.y)
     pygame.draw.rect(target, bar, bar_rect, border_radius=2)
+
+
+def draw_toggle(target: Any, rect: Any, *, on: bool, track: RGB, knob: RGB) -> None:
+    """A switch whose relief is the switch itself: a recessed track and a
+    raised knob, at the end its state names (Mitch, 2026-12-08). Every Soft
+    toggle draws through here so they cannot drift apart."""
+    draw_recessed(target, rect, fill=track, radius=rect.h // 2, style=TOGGLE_TRACK_INSET)
+    pad = max(2, min(3, rect.h // 8))
+    size = rect.h - pad * 2
+    kx = rect.right - pad - size if on else rect.x + pad
+    knob_rect = type(rect)(kx, rect.y + pad, size, size)
+    draw_raised(target, knob_rect, fill=knob, radius=size // 2, style=TOGGLE_KNOB_RAISE)

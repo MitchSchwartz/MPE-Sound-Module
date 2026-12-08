@@ -265,7 +265,8 @@ class TouchBrowserMidiRoutingModalMixin:
         self._draw_button(self._midi_routing_done_rect, "Done", pressed=self._pressed("done"))
 
     def _draw_midi_routing_row(self, rect: Rect, row: dict) -> None:
-        pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=10)
+        if not self.theme.soft:  # Soft: the row sits on the panel, no card
+            pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=10)
         key = row["key"]
         selected = self._midi_routing_selected[key]
         layer = bool(self._midi_routing_multi.get(key))
@@ -312,6 +313,9 @@ class TouchBrowserMidiRoutingModalMixin:
             layer_rect.right - LAYER_SWITCH_W, layer_rect.centery - LAYER_SWITCH_H // 2,
             LAYER_SWITCH_W, LAYER_SWITCH_H,
         )
+        if self.theme.soft:
+            self._draw_soft_layer_switch(switch, on=layer, enabled=True)
+            return
         draw_toggle_switch(
             self.screen, switch, on=layer,
             track_on=self.theme.accent, track_off=self.theme.surface,
@@ -324,7 +328,8 @@ class TouchBrowserMidiRoutingModalMixin:
         saved route shown, no hit rect on its segments or Layer switch (editing an
         absent controller is a later step); a tap on the row says why."""
         theme = self.theme
-        pygame.draw.rect(self.screen, theme.surface_alt, rect.pygame_rect, border_radius=10)
+        if not theme.soft:
+            pygame.draw.rect(self.screen, theme.surface_alt, rect.pygame_rect, border_radius=10)
         scene = self.scene_store.get(self.scene_store.current)
         saved = scene.state.routes.get(key, ()) if scene is not None else ()
         layer = bool(scene.state.multi.get(key)) if scene is not None else False
@@ -351,11 +356,27 @@ class TouchBrowserMidiRoutingModalMixin:
         self.screen.blit(label_surf, (layer_rect.x, layer_rect.centery - label_surf.get_height() // 2))
         switch = Rect(layer_rect.right - LAYER_SWITCH_W, layer_rect.centery - LAYER_SWITCH_H // 2,
                       LAYER_SWITCH_W, LAYER_SWITCH_H)
-        draw_toggle_switch(
-            self.screen, switch, on=layer, track_on=theme.muted, track_off=theme.surface,
-            knob_color=theme.surface_alt, border_color=theme.muted,
-        )
+        if theme.soft:
+            self._draw_soft_layer_switch(switch, on=layer, enabled=False)
+        else:
+            draw_toggle_switch(
+                self.screen, switch, on=layer, track_on=theme.muted, track_off=theme.surface,
+                knob_color=theme.surface_alt, border_color=theme.muted,
+            )
         self._midi_routing_absent_rects.append((key, rect))
+
+    def _draw_soft_layer_switch(self, switch: Rect, *, on: bool, enabled: bool) -> None:
+        """The Layer switch in Soft: the same recessed track and raised knob as
+        every other toggle. Imported here: engine code imports this module."""
+        from patch_browser import soft_skin
+        from patch_browser.ui_theme import INSTRUMENT, soft_tone
+
+        if enabled:
+            track = self.theme.accent if on else INSTRUMENT.slot
+            knob = self.theme.bg if on else soft_tone("icon")
+        else:
+            track, knob = INSTRUMENT.slot, self.theme.muted
+        soft_skin.draw_toggle(self.screen, switch, on=on, track=track, knob=knob)
 
     def _fit_midi_routing_text(self, font, text: str, max_w: int) -> str:
         if max_w <= 0 or font.size(text)[0] <= max_w:

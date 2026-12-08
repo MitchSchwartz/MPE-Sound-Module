@@ -276,6 +276,8 @@ class TouchBrowserDrawMixin:
             # Pressed in, the icon in the accent's light tone.
             self._draw_soft_button_face(rect, INSTRUMENT.button, pressed=True)
             icon_color = accent_tones(self.theme.accent).text
+        elif self.theme.soft:
+            pass  # an icon button is its icon: no face at rest (Mitch, 2026-12-08)
         else:
             self._draw_button_face(rect, color)
         if icon == "back":
