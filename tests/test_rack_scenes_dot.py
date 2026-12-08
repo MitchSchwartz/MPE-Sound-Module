@@ -1,4 +1,5 @@
-"""Release 3 step 6: the dot after the loaded scene's name, and "Save over"."""
+"""Release 3 step 6: the dot after the loaded scene's name; tapping the changed
+loaded scene asks before it reverts."""
 
 from __future__ import annotations
 from pathlib import Path
@@ -17,6 +18,7 @@ from patch_browser import rack_scenes as rs  # noqa: E402
 from patch_browser import touch_browser_engine_slots as tbes  # noqa: E402
 from patch_browser import touch_browser_rack_scenes as trs  # noqa: E402
 from tests.test_rack_home import center  # noqa: E402
+from patch_browser.touch_ui_enums import Screen  # noqa: E402
 from tests.test_rack_scenes_ui import _UiCase  # noqa: E402
 
 
@@ -201,33 +203,18 @@ class FalseDots(_DotCase):
         self.assertFalse(rs._same_surge_patch(gone, rs.SurgePatch(str(self.bass), "factory:Other.fxp", "", "")))
 
 
-class SaveOver(_DotCase):
-    def test_save_over_is_present_only_while_modified(self):
-        b, scene = self.loaded()
-        b._open_scenes_screen()
-        self.assertNotIn(trs.TILE_SAVE_OVER, [k for k, _s in b._scene_tiles()])
+class NoSaveOverTile(_DotCase):
+    def test_a_modified_scene_lists_no_save_over_tile(self):
+        """Mitch 2026-12-07: saving over is the long-press menu only."""
+        b, _scene = self.loaded()
         b._load_surge_patch(self.surge_row(self.kick))
         self.settle(b)
-        tiles = b._scene_tiles()
-        self.assertEqual(tiles[0][0], trs.TILE_SAVE_NEW, "the save-new tile is always the first")
-        self.assertEqual(tiles[1], (trs.TILE_SAVE_OVER, b.scene_store.get(scene.id)))
-
-    def test_save_over_overwrites_clears_the_dot_and_moves_the_scene_to_the_top(self):
-        b, scene = self.loaded()
-        other = rs.RackScene("s2", "Newer", scene.state, used=b.scene_store.take_use())
-        b.scene_store.put(other)
-        b._load_surge_patch(self.surge_row(self.kick))
-        self.settle(b)
+        self.assertTrue(b.scene_modified)
         b._open_scenes_screen()
-        self.tap(b, self.tile(b, 1))
-        saved = b.scene_store.get(scene.id)
-        self.assertEqual(saved.state.surge.path, str(self.kick))
-        self.assertFalse(b.scene_modified)
-        self.assertEqual(rs.mru(b.scene_store.scenes)[0].id, scene.id)
-        self.assertEqual(rs.load_store().get(scene.id).state.surge.path, str(self.kick), "written")
-        self.assertNotIn(trs.TILE_SAVE_OVER, [k for k, _s in b._scene_tiles()])
+        kinds = [k for k, _s in b._scene_tiles()]
+        self.assertEqual(kinds, [trs.TILE_SAVE_NEW, trs.TILE_SCENE])
 
-    def test_save_over_re_derives_an_auto_name_and_keeps_a_renamed_one(self):
+    def test_the_long_press_overwrite_re_derives_an_auto_name_and_keeps_a_renamed_one(self):
         for auto, expect in ((True, "Kick + Deep Bass + Solo Thing"), (False, "My Gig")):
             scene = rs.RackScene("s1", "My Gig", self.scene().state, auto_name=auto)
             b, _ = self.loaded(scene)
@@ -235,9 +222,71 @@ class SaveOver(_DotCase):
             self.settle(b)
             with self.subTest(auto=auto):
                 b._open_scenes_screen()
-                self.tap(b, self.tile(b, 1))
-                self.assertEqual(b.scene_store.get("s1").name, expect)
-                self.assertEqual(b.scene_store.get("s1").auto_name, auto)
+                b._run_scene_action("scene_overwrite", "s1")
+                saved = b.scene_store.get("s1")
+                self.assertEqual(saved.name, expect)
+                self.assertEqual(saved.auto_name, auto)
+                self.assertEqual(saved.state.surge.path, str(self.kick))
+                self.assertFalse(b.scene_modified)
+
+
+class RevertAsks(_DotCase):
+    def modified(self):
+        b, scene = self.loaded()
+        b._load_surge_patch(self.surge_row(self.kick))
+        self.settle(b)
+        self.assertTrue(b.scene_modified)
+        b._open_scenes_screen()
+        return b, scene
+
+    def tap_loaded(self, b):
+        self.tap(b, self.tile(b, 1))  # the loaded scene, after the save tile
+
+    def test_a_tap_on_the_modified_loaded_scene_asks_and_loads_nothing(self):
+        b, scene = self.modified()
+        with mock.patch.object(b, "_apply_scene") as apply:
+            self.tap_loaded(b)
+        apply.assert_not_called()
+        self.assertEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+        self.assertEqual(b._empty_confirm_title, f"Revert to {scene.name}?")
+        self.assertEqual(b._empty_confirm_ok_label, "Revert")
+
+    def test_cancel_keeps_the_changes(self):
+        b, scene = self.modified()
+        self.tap_loaded(b)
+        self.tap(b, center(b._empty_confirm_cancel))
+        self.assertEqual(b.screen_state, Screen.SCENES)
+        self.settle(b)
+        self.assertTrue(b.scene_modified)
+        self.assertEqual(b.scene_store.get(scene.id).state.surge.path, scene.state.surge.path, "saved scene untouched")
+
+    def test_revert_reloads_the_saved_scene_and_returns_to_the_rack(self):
+        b, scene = self.modified()
+        self.tap_loaded(b)
+        with mock.patch.object(b, "_apply_scene", wraps=b._apply_scene) as apply:
+            self.tap(b, center(b._empty_confirm_empty))
+        apply.assert_called_once()
+        self.assertEqual(apply.call_args.args[0].id, scene.id)
+        self.assertNotEqual(b.screen_state, Screen.SCENES)
+        self.assertNotEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+
+    def test_an_unmodified_loaded_scene_and_any_other_scene_load_without_asking(self):
+        b, scene = self.loaded()
+        b._open_scenes_screen()
+        with mock.patch.object(b, "_apply_scene", return_value=True) as apply:
+            self.tap_loaded(b)
+        apply.assert_called_once()
+        self.assertNotEqual(b.screen_state, Screen.EMPTY_CONFIRM)
+
+        b, scene = self.modified()
+        other = rs.RackScene("s2", "Other", scene.state, used=b.scene_store.take_use())
+        b.scene_store.put(other)
+        index = next(i for i, (_k, sc) in enumerate(b._scene_tiles()) if sc is not None and sc.id == "s2")
+        with mock.patch.object(b, "_apply_scene", return_value=True) as apply:
+            self.tap(b, self.tile(b, index))
+        apply.assert_called_once()
+        self.assertEqual(apply.call_args.args[0].id, "s2")
+        self.assertNotEqual(b.screen_state, Screen.EMPTY_CONFIRM)
 
 
 class SaveClearsTheDot(_DotCase):

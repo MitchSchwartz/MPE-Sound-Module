@@ -73,7 +73,9 @@ NOT_LOADED = "Scene not loaded"
 SCENES_TITLE = "Scenes"
 SCENES_SUBTITLE = "most recently used first"
 SAVE_NEW_LABEL = "+ Save current as scene"
-SAVE_OVER_LABEL = "Save over"
+REVERT_TITLE = "Revert to {name}?"
+REVERT_LINE = "Changes since it was saved will be lost."
+REVERT_OK = "Revert"
 EMPTY_HINT = "Saves what the Rack plays now."
 LOADED_LABEL = "loaded"
 SAVED_NEAR_LIMIT = "Saved. Close to the memory limit: it may not load later."
@@ -81,7 +83,7 @@ SAVED_NEAR_LIMIT = "Saved. Close to the memory limit: it may not load later."
 EMPTY_SLOT = "\u2014"
 SAMPLER_OFF = "off"
 #: Tile kinds, in the order they are listed.
-TILE_SAVE_OVER, TILE_SAVE_NEW, TILE_SCENE = "save_over", "save_new", "scene"
+TILE_SAVE_NEW, TILE_SCENE = "save_new", "scene"
 TILE_PAD = 12
 CARET_W = 8
 DOT_R = 4
@@ -426,13 +428,10 @@ class TouchBrowserRackScenesMixin:
     # --- the Scenes screen -----------------------------------------------------------
 
     def _scene_tiles(self) -> list[tuple[str, rs.RackScene | None]]:
-        """The tiles in order: "+ Save current as scene" always first, "Save over
-        <name>" second while the loaded scene is modified, then the scenes, most
-        recently used first."""
+        """The tiles in order: "+ Save current as scene" first, then the scenes,
+        most recently used first. Saving over a scene is its long-press menu
+        only: a tile for it was one stray tap from losing the saved version."""
         tiles: list[tuple[str, rs.RackScene | None]] = [(TILE_SAVE_NEW, None)]
-        current = self.scene_store.get(self.scene_store.current)
-        if current is not None and self.scene_modified:
-            tiles.append((TILE_SAVE_OVER, current))
         tiles.extend((TILE_SCENE, scene) for scene in rs.mru(self.scene_store.scenes))
         return tiles
 
@@ -461,9 +460,9 @@ class TouchBrowserRackScenesMixin:
 
     @staticmethod
     def _scene_tile_key(kind: str, scene: rs.RackScene | None) -> str:
-        """A tile's identity: its kind for the two action tiles, `scene:<id>`
-        for a scene. A press holds this, so a tile that moves under the finger
-        (the "Save over" tile appearing, a reorder) is not mistaken for another."""
+        """A tile's identity: its kind for the save tile, `scene:<id>` for a
+        scene. A press holds this, so a tile that moves under the finger (a
+        reorder) is not mistaken for another."""
         return f"{TILE_SCENE}:{scene.id}" if kind == TILE_SCENE and scene is not None else kind
 
     def _scene_tile_by_key(self, key: object) -> tuple[str, rs.RackScene | None] | None:
@@ -642,11 +641,19 @@ class TouchBrowserRackScenesMixin:
         kind, scene = tile
         if kind == TILE_SAVE_NEW:
             self._save_current_as_scene()
-        elif kind == TILE_SAVE_OVER and scene is not None:
-            self._overwrite_scene(scene)
         elif kind == TILE_SCENE and scene is not None:
-            if self._apply_scene(scene):
-                self._close_scenes_screen()
+            if scene.id == self.scene_store.current and self.scene_modified:
+                # Tapping the loaded scene would throw away what changed since
+                # its save: ask. Any other scene loads without a question.
+                self._open_confirm_popup(REVERT_TITLE.format(name=scene.name), REVERT_LINE,
+                                         ok_label=REVERT_OK, action=lambda: self._load_scene_and_close(scene),
+                                         return_screen=Screen.SCENES)
+                return
+            self._load_scene_and_close(scene)
+
+    def _load_scene_and_close(self, scene: rs.RackScene) -> None:
+        if self._apply_scene(scene):
+            self._close_scenes_screen()
 
     def _scene_memory_toast(self, state: rs.SceneState, saved: str) -> None:
         """After a save: the one-line warning when the scene's fonts are close
@@ -678,7 +685,7 @@ class TouchBrowserRackScenesMixin:
         return scene
 
     def _overwrite_scene(self, scene: rs.RackScene) -> rs.RackScene | None:
-        """"Save over <name>" (and the long-press "Overwrite with current"): the
+        """The long-press "Overwrite with current": the
         scene takes what the Rack plays now, goes to the top and is the loaded
         scene. An auto-named
         scene is renamed from its new contents; a renamed one keeps its name.
@@ -815,7 +822,7 @@ class TouchBrowserRackScenesMixin:
                 y += self.font_md.get_height() + 2
             return
         loaded = scene is not None and scene.id == self.scene_store.current
-        fill = expanded_fill(theme.bg) if (loaded or kind == TILE_SAVE_OVER) else card_fill(theme.bg)
+        fill = expanded_fill(theme.bg) if loaded else card_fill(theme.bg)
         if theme.soft:  # raised like a Rack card; pressed in under a finger
             if pressed:
                 soft_skin.draw_recessed(self.screen, rect, fill=fill, radius=14, style=soft_skin.WELL_INSET)
@@ -826,16 +833,6 @@ class TouchBrowserRackScenesMixin:
                 fill = theme.surface_alt
             pygame.draw.rect(self.screen, fill, rect.pygame_rect, border_radius=10)
         x, y = rect.x + TILE_PAD, rect.y + TILE_PAD
-        if kind == TILE_SAVE_OVER:
-            pygame.draw.rect(self.screen, theme.accent, rect.pygame_rect, width=2, border_radius=14 if theme.soft else 10)
-            head = self.font_md.render(SAVE_OVER_LABEL, True, theme.accent)
-            self.screen.blit(head, (x, y))
-            y += head.get_height() + 4
-            for line in self._name_lines(scene.name if scene else "", inner_w, 3):
-                surf = self.font_md.render(line, True, theme.text)
-                self.screen.blit(surf, (x, y))
-                y += surf.get_height() + 2
-            return
         for line in self._name_lines(scene.name, inner_w, 2):
             surf = self.font_md.render(line, True, theme.text)
             self.screen.blit(surf, (x, y))
@@ -857,7 +854,7 @@ class TouchBrowserRackScenesMixin:
 
     def _draw_scenes_screen(self) -> None:
         """The full-screen list over the Rack (decision 12)."""
-        self._refresh_engine_slots()  # keeps "Save over" and the dot current
+        self._refresh_engine_slots()  # keeps the dot current
         theme = self.theme
         self.screen.fill(theme.bg)
         title = self.font_md.render(SCENES_TITLE, True, theme.text)
