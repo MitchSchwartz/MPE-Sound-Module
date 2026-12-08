@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from patch_browser.touch_browser_octave import OCTAVE_COLUMN_W, octave_stepper, row_columns
+from patch_browser.touch_browser_octave import OCTAVE_COLUMN_W, OCTAVE_MIN_GAP, octave_stepper, row_columns
 from patch_browser.geometry import Rect
 from patch_browser.mixer import MixerChannel
 from patch_browser.patch_identity import patch_browse_subtitle
@@ -718,7 +718,7 @@ class TouchBrowserLayoutMixin:
         widths = [FADER_COLUMN_W] * len(defs)
         if octave_at is not None:
             widths.insert(octave_at, OCTAVE_COLUMN_W)
-        xs = row_columns(strip_x, inner_w, widths, 16)
+        xs = row_columns(strip_x, inner_w, widths, 16 if octave_at is None else OCTAVE_MIN_GAP)
 
         self.mixer_channels = []
         if octave_at is not None:

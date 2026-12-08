@@ -16,7 +16,7 @@ the only writer, so nothing polls it. Version 1:
         {"id": "s7", "name": "Bass Ocarina + Jazz Kit", "auto_name": true, "used": 11,
          "surge": {"path": ..., "stable_key": ..., "name": ..., "category": ..., "level_db": -3.5, "octave": -1},
          "sampler": {"on": true, "a": {"font": ..., "bank": 128, "program": 25, "name": ...,
-                                       "level_db": null, "octave": 0},
+                                       "level_db": null},
                      "b": null},
          "routes": {"Seaboard RISE 2": ["surge"]},
          "multi": {"Seaboard RISE 2": true}}]}
@@ -25,7 +25,7 @@ A slot saved empty is null. A scene saved with the Sampler off has `"on":
 false` and no slots. Routes are stored normalized, always as lists. A slot's
 `level_db` is its Level pin (total dB); absent or null, the slot follows Norm,
 so a scene saved before Level loads with every slot following Norm. A slot's
-`octave` is its Oct in whole octaves; absent, it is 0, so a scene saved before
+`octave` is its Oct in whole octaves, written only when not 0; absent, it is 0, so a scene saved before
 Oct loads with every slot at 0.
 
 Order is a use counter, not a clock (the Pi's clock can jump at boot before
@@ -282,8 +282,9 @@ def _slot_from(raw: object) -> SlotPreset | None:
 def _slot_to(slot: SlotPreset | None) -> dict | None:
     if slot is None:
         return None
-    return {"font": slot.font, "bank": slot.bank, "program": slot.program, "name": slot.name,
-            "level_db": None if slot.level_db is None else round(slot.level_db, 3), "octave": slot.octave}
+    out = {"font": slot.font, "bank": slot.bank, "program": slot.program, "name": slot.name,
+           "level_db": None if slot.level_db is None else round(slot.level_db, 3)}
+    return _with_octave(out, slot.octave)
 
 
 def _surge_from(raw: object) -> SurgePatch | None:
@@ -300,8 +301,16 @@ def _surge_from(raw: object) -> SurgePatch | None:
 def _surge_to(patch: SurgePatch | None) -> dict | None:
     if patch is None:
         return None
-    return {"path": patch.path, "stable_key": patch.stable_key, "name": patch.name, "category": patch.category,
-            "level_db": None if patch.level_db is None else round(patch.level_db, 3), "octave": patch.octave}
+    out = {"path": patch.path, "stable_key": patch.stable_key, "name": patch.name, "category": patch.category,
+           "level_db": None if patch.level_db is None else round(patch.level_db, 3)}
+    return _with_octave(out, patch.octave)
+
+
+def _with_octave(out: dict, octave: int) -> dict:
+    """Write `octave` only when it is not 0: absent reads back as 0."""
+    if octave:
+        out["octave"] = octave
+    return out
 
 
 def scene_from_dict(raw: object) -> RackScene:
