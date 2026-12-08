@@ -119,6 +119,7 @@ class List(_UiCase):
         for path in ("pygame", "evdev"):
             b = self.opened()
             scene = self.add(b, self.scene())
+            b.scene_store.current = None  # the first pass loaded it; a changed loaded scene asks first
             index = next(i for i, (k, sc) in enumerate(b._scene_tiles()) if k == trs.TILE_SCENE and sc is scene)
             with self.subTest(path=path), mock.patch.object(b, "_apply_scene", wraps=b._apply_scene) as apply:
                 self.tap(b, self.tile(b, index), path=path)
@@ -221,7 +222,7 @@ class PressRules(_UiCase):
             b._tick_scenes_screen(0.016)
         menu.assert_not_called()
 
-    def test_a_hold_names_the_scene_pressed_even_when_save_over_appears_meanwhile(self):
+    def test_a_hold_names_the_scene_pressed_even_when_a_scene_moves_in_ahead_meanwhile(self):
         b = self.browser()
         state = self.scene().state
         self.add(b, rs.RackScene("s1", "Loaded", state, used=2))
@@ -231,11 +232,11 @@ class PressRules(_UiCase):
         b.scene_modified = False
         index = next(i for i, (k, sc) in enumerate(b._scene_tiles()) if sc is not None and sc.id == "s1")
         b._scenes_pointer("down", self.tile(b, index))
-        b.scene_modified = True  # a stamp moved during the hold: "Save over" is listed first now
+        self.add(b, rs.RackScene("s3", "Newest", state, used=9))  # listed first now: "Loaded" moved on
         b._scenes_press["started"] -= 1.0
         with mock.patch.object(b, "_open_context_menu") as menu:
             b._tick_scenes_screen(0.016)
-        menu.assert_called_once()  # not lost on the "Save over" tile that took its index
+        menu.assert_called_once()  # not lost on the scene that took its index
         self.assertEqual(menu.call_args.args[0].category, "s1", "the menu opened for the neighbour")
 
     def test_a_tap_whose_tile_moved_under_the_finger_presses_nothing(self):
@@ -248,7 +249,7 @@ class PressRules(_UiCase):
         b.scene_modified = False
         pos = self.tile(b, 1)  # "Loaded", after the save tile
         b._scenes_pointer("down", pos)
-        b.scene_modified = True  # "Save over" is first: "Loaded" moved one tile on
+        self.add(b, rs.RackScene("s3", "Newest", state, used=9))  # listed first: "Loaded" moved one tile on
         with mock.patch.object(b, "_apply_scene") as apply, \
                 mock.patch.object(b, "_save_current_as_scene") as save, \
                 mock.patch.object(b, "_overwrite_scene") as overwrite:
