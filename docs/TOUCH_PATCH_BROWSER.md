@@ -73,7 +73,7 @@ Interaction model:
 
 ### Oct (slot octave)
 
-Each slot (Surge, Sampler A, Sampler B) has an **Oct** fader: whole octaves, **−3** to **+3**, reading `0`, `+1`, `−2` and so on. It sits right after **Effect** on the Patch screen and the open Rack card, with its value under it and **Oct** on the fader names' line. It is a stepped fader: a notch crosses the track at each of the seven steps (the centre, 0, a little longer), the slot has no accent fill (it names a position, not an amount), the handle always rests on a step, and a drag moves it in whole octaves (it changes when the finger has taken the handle past half a step). Otherwise it is a fader like the others: a press never changes it (grab, never jump), the lift's drift is rolled back, and a double-tap puts it back to the loaded scene's Oct for that slot (0 with no scene, or when the slot plays another patch than the scene's). A collapsed Rack card does not show it: the card keeps Level, Mod and FX, the faders played often, and Oct is set from the open card or the Patch screen. An empty slot shows no Oct.
+Each slot (Surge, Sampler A, Sampler B) has an **Oct** fader: whole octaves, **−3** to **+3**, reading `0`, `+1`, `−2` and so on. It sits right after **Effect** on the Patch screen and the open Rack card, with its value under it and **Oct** on the fader names' line. It is a stepped fader: each of the seven steps is etched beside the track on both sides, a dark groove with a faint lit lower edge as on an engraved panel, never across the track (the centre, 0, a little longer), the slot has no accent fill (it names a position, not an amount), the handle always rests on a step, and a drag moves it in whole octaves (it changes when the finger has taken the handle past half a step). Otherwise it is a fader like the others: a press never changes it (grab, never jump), the lift's drift is rolled back, and a double-tap puts it back to the loaded scene's Oct for that slot (0 with no scene, or when the slot plays another patch than the scene's). A collapsed Rack card does not show it: the card keeps Level, Mod and FX, the faders played often, and Oct is set from the open card or the Patch screen. An empty slot shows no Oct.
 
 Each step is written as it happens, mid-drag included: the live file below is updated and the next note-on plays at the new Oct.
 
@@ -85,7 +85,7 @@ Use it to layer one keyboard across two slots at different octaves, for example 
 - **Scenes.** Oct is part of the scene: a change marks the loaded scene modified (the dot), save and overwrite store it (`octave` per slot; absent is 0, so older scenes load at 0 with no dot), and loading a scene applies it.
 - **Live state.** `~/.patch_browser_rack_octave.json` (override: `MPE_RACK_OCTAVE_FILE`), `{"version": 1, "slots": {"surge": {"octave": 1, "patch": "/path/Lead.fxp"}}}`. The UI writes it on each step of the fader, a patch swap and a scene load; the router checks it every 50 ms (mtime, inode and size, since each write replaces the file) and reads it only when it changed. A value outside the range is brought back to it when read.
 
-`patch_browser/rack_octave.py`, `patch_browser/mixer_controls.py` (`OctaveControl`), `patch_browser/touch_browser_octave.py` (the notches); tests `tests/test_slot_octave.py`, `tests/test_slot_octave_router.py`.
+`patch_browser/rack_octave.py`, `patch_browser/mixer_controls.py` (`OctaveControl`), `patch_browser/touch_browser_octave.py` (the etched step marks); tests `tests/test_slot_octave.py`, `tests/test_slot_octave_router.py`.
 
 ### Scenes
 

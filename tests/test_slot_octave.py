@@ -559,7 +559,9 @@ class Slider(trf._FadersCase):
             b._draw_vertical_fader(self.pane(b, "surge", "level"))
         fill.assert_called_once()
 
-    def test_a_notch_is_drawn_across_the_track_at_each_step(self):
+    def test_each_step_is_etched_beside_the_track_never_across_it(self):
+        """Mitch 2026-12-08: the marks only on the side of the track, looking
+        like a control panel's etches (a dark groove lit from the top left)."""
         import pygame
 
         from patch_browser import ui_theme
@@ -575,14 +577,19 @@ class Slider(trf._FadersCase):
                 with mock.patch.object(pygame.draw, "line", side_effect=lambda *a, **k: lines.append(a)):
                     b._draw_vertical_fader(ch)
                 track = ch.track_rect
-                across = {(a[2][1], a[2][0] < track.x and a[3][0] >= track.right - 1, a[3][0] - a[2][0])
-                          for a in lines if a[2][1] == a[3][1] and a[4:5] == (1,)}  # not the handle's 2 px line
+                flat = [a for a in lines if a[2][1] == a[3][1] and a[4:5] == (1,)]  # not the handle's 2 px line
+                self.assertFalse([a for a in flat if a[2][0] < track.right and a[3][0] >= track.x],
+                                 "no mark crosses the track")
                 want = sorted(round(b._value_to_track_y(ch, v)) for v in range(-3, 4))
-                ys = sorted(y for y, crosses, _w in across if crosses)
-                self.assertEqual(ys, want, "one notch per step, across the track")
-                widths = {y: w for y, crosses, w in across if crosses}
-                centre = widths[round(b._value_to_track_y(ch, 0))]
-                self.assertTrue(all(centre > w for y, w in widths.items() if y != want[3]), "0 is longer")
+                left = {a[2][1]: a[3][0] - a[2][0] for a in flat if a[3][0] < track.x and a[2][1] in want}
+                right = {a[2][1] for a in flat if a[2][0] >= track.right and a[2][1] in want}
+                self.assertEqual(sorted(left), want, "a mark left of the track at each step")
+                self.assertEqual(sorted(right), want, "and one right of it")
+                centre = left[want[3]]
+                self.assertTrue(all(centre > w for y, w in left.items() if y != want[3]), "0 is longer")
+                if mode == ui_theme.THEME_MODE_SOFT:
+                    below = {a[2][1] - 1 for a in flat if a[3][0] < track.x and a[2][1] - 1 in want}
+                    self.assertEqual(sorted(below), want, "each etch has its lit lower edge")
                 level = []
                 with mock.patch.object(pygame.draw, "line", side_effect=lambda *a, **k: level.append(a)):
                     b._draw_vertical_fader(self.pane(b, "surge", "level"))

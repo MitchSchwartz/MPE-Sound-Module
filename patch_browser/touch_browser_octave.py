@@ -4,9 +4,10 @@ collapsed cards keep only Level, Mod and FX.
 
 It is a fader like the others (grab, lift rollback, double-tap to 0), whose
 value is a whole number of octaves: the handle always rests on a step. Each
-step is drawn on the slider itself as a notch across the track, the centre
-(0) a little longer, so it reads as stepped at a glance where the other
-faders are continuous. A slot with no patch shows no Oct.
+step is etched beside the track on both sides, as a control panel's scale
+is engraved: never across the slot (Mitch, 2026-12-08). The centre (0) is a
+little longer, so it reads as stepped at a glance where the other faders
+are continuous. A slot with no patch shows no Oct.
 """
 
 from __future__ import annotations
@@ -14,11 +15,19 @@ from __future__ import annotations
 import pygame
 
 from patch_browser.mixer import MixerChannel
-from patch_browser.ui_theme import INSTRUMENT
 
-#: A notch reaches this far past each side of the track; the centre's further.
-STEP_NOTCH_OVERHANG = 5
-STEP_NOTCH_OVERHANG_CENTRE = 9
+#: Each etched mark starts this far from the track's side and is this long;
+#: the centre's is longer.
+STEP_MARK_GAP = 3
+STEP_MARK_LEN = 5
+STEP_MARK_LEN_CENTRE = 9
+#: Soft: an etch is a groove in the panel, lit from the top left (`soft_skin`):
+#: a dark line, and under it a faint light line where the groove's lower wall
+#: catches the light.
+ETCH_DARK = (0x0E, 0x0E, 0x10)
+ETCH_LIGHT = (0x32, 0x33, 0x38)
+ETCH_DARK_CENTRE = (0x06, 0x06, 0x07)
+ETCH_LIGHT_CENTRE = (0x3C, 0x3D, 0x43)
 
 
 class TouchBrowserOctaveMixin:
@@ -46,18 +55,20 @@ class TouchBrowserOctaveMixin:
         return None if steps is None else steps(self._channel_target(channel))
 
     def _draw_fader_steps(self, channel: MixerChannel, steps, *, enabled: bool) -> None:
-        """A notch across the track at each step, where the handle's centre
-        rests on it. Quiet ink; the centre (0) longer and a shade brighter."""
+        """An etched mark each side of the track at each step, level with where
+        the handle's centre rests on it; never across the track itself."""
         track = channel.track_rect
-        if self.theme.soft:
-            minor, centre = INSTRUMENT.font_line, INSTRUMENT.label
-        else:
-            minor = centre = self.theme.muted
-        if not enabled:
-            centre = minor
         for value in steps:
             y = int(round(self._value_to_track_y(channel, value)))
             is_centre = value == 0
-            reach = STEP_NOTCH_OVERHANG_CENTRE if is_centre else STEP_NOTCH_OVERHANG
-            pygame.draw.line(self.screen, centre if is_centre else minor,
-                             (track.x - reach, y), (track.right - 1 + reach, y), 1)
+            length = STEP_MARK_LEN_CENTRE if is_centre else STEP_MARK_LEN
+            left = (track.x - STEP_MARK_GAP - length, track.x - STEP_MARK_GAP - 1)
+            right = (track.right + STEP_MARK_GAP, track.right + STEP_MARK_GAP + length - 1)
+            for x0, x1 in (left, right):
+                if self.theme.soft:
+                    dark = ETCH_DARK_CENTRE if is_centre and enabled else ETCH_DARK
+                    light = ETCH_LIGHT_CENTRE if is_centre and enabled else ETCH_LIGHT
+                    pygame.draw.line(self.screen, dark, (x0, y), (x1, y), 1)
+                    pygame.draw.line(self.screen, light, (x0, y + 1), (x1, y + 1), 1)
+                else:
+                    pygame.draw.line(self.screen, self.theme.muted, (x0, y), (x1, y), 1)
