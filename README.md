@@ -109,6 +109,18 @@ Enable via `MPE_LOOPER_ENABLED=1` in `/etc/mpe/mpe.env` (Pi 5 only in practice).
 - **On-screen keyboard** — Wi‑Fi passwords, folder rename, and other text entry on the panel
 - **Recovery** — **Restart everything** in System settings unwedges the audio/MIDI stack without a reboot; clearer toasts for MIDI connect/disconnect and missing audio devices
 
+
+**Screens** (800×480, Soft theme)
+
+| | |
+|---|---|
+| ![The Rack: Surge and two samplers, each with Level, Mod and FX](docs/images/readme/rack.png) | ![A Patch screen: the browser and the slot's faders, Oct with its etched steps](docs/images/readme/patch.png) |
+| The Rack | Patch screen |
+| ![Scenes: saved Racks, most recently used first](docs/images/readme/scenes.png) | ![MIDI routing: each controller's slot, and Layer](docs/images/readme/routing.png) |
+| Scenes | MIDI routing |
+| ![Effects: each effect on or off with its own level](docs/images/readme/effects.png) | |
+| Effects | |
+
 **Status:**
 
 - **Synth + touch browser (Pi 5):** solid for hours-long playing sessions
