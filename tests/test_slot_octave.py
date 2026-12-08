@@ -545,6 +545,20 @@ class Slider(trf._FadersCase):
             b._draw_vertical_fader(self.oct(b, "sampler"))
         self.assertEqual(seen, ["−2", "Oct"])
 
+    def test_in_soft_it_has_no_fill_and_level_keeps_its_own(self):
+        from patch_browser import soft_skin, ui_theme
+
+        b = self.rack()
+        b.theme_mode = ui_theme.THEME_MODE_SOFT
+        b.theme = ui_theme.theme_for_mode(b.theme_mode)
+        b._layout()
+        with mock.patch.object(soft_skin, "draw_fader_fill", return_value=(0, 0, 0, 0)) as fill:
+            b._draw_vertical_fader(self.oct(b, "surge"))
+        fill.assert_not_called()
+        with mock.patch.object(soft_skin, "draw_fader_fill", return_value=(0, 0, 0, 0)) as fill:
+            b._draw_vertical_fader(self.pane(b, "surge", "level"))
+        fill.assert_called_once()
+
     def test_a_notch_is_drawn_across_the_track_at_each_step(self):
         import pygame
 

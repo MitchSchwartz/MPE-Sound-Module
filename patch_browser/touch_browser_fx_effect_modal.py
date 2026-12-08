@@ -317,8 +317,9 @@ class TouchBrowserFxEffectModalMixin:
     def _effect_fader_label(self) -> str:
         """The enabled effects' names if they fit under the Effect fader, else
         the count. Centred on its column like every fader label, it must clear
-        the label to its left (Patch mod, wider than its column), and its caret
-        the pane's right edge."""
+        the label to its left (Mod), and its caret the fader to its right
+        (column and label; Oct, when the slot has a patch) or the pane's right
+        edge."""
         channels = list(getattr(self, "mixer_channels", ()))
         index = next((i for i, c in enumerate(channels) if c.channel_id == EFFECT_CHANNEL_ID), None)
         if index is None:
@@ -330,12 +331,18 @@ class TouchBrowserFxEffectModalMixin:
             n_col = neighbour.column_rect
             n_w = self._text_px(self.font_sm, self._mixer_channel_label(neighbour))
             left_limit = n_col.x + (n_col.w + n_w) // 2 + EFFECT_LABEL_GAP_PX
+        right_limit = self.main_rect.right
+        if index + 1 < len(channels):
+            neighbour = channels[index + 1]
+            n_col = neighbour.column_rect
+            n_w = self._text_px(self.font_sm, self._mixer_channel_label(neighbour))
+            right_limit = min(right_limit, n_col.x, n_col.x + (n_col.w - n_w) // 2 - EFFECT_LABEL_GAP_PX)
 
         def fits(text: str) -> bool:
             width = self._text_px(self.font_sm, text)
             left = column.x + (column.w - width) // 2
             caret_right = left + width + EFFECT_CARET_GAP_PX + EFFECT_CARET_W
-            return left >= left_limit and caret_right <= self.main_rect.right
+            return left >= left_limit and caret_right <= right_limit
 
         return self.fx_model.chain_label(fits)
 

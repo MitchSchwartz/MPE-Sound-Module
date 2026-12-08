@@ -73,7 +73,7 @@ Interaction model:
 
 ### Oct (slot octave)
 
-Each slot (Surge, Sampler A, Sampler B) has an **Oct** fader: whole octaves, **−3** to **+3**, reading `0`, `+1`, `−2` and so on. It sits right after **Effect** on the Patch screen and the open Rack card, with its value under it and **Oct** on the fader names' line. It is a stepped fader: a notch crosses the track at each of the seven steps (the centre, 0, a little longer), the handle always rests on a step, and a drag moves it in whole octaves (it changes when the finger has taken the handle past half a step). Otherwise it is a fader like the others: a press never changes it (grab, never jump), the lift's drift is rolled back, and a double-tap puts it back to the loaded scene's Oct for that slot (0 with no scene, or when the slot plays another patch than the scene's). A collapsed Rack card does not show it: the card keeps Level, Mod and FX, the faders played often, and Oct is set from the open card or the Patch screen. An empty slot shows no Oct.
+Each slot (Surge, Sampler A, Sampler B) has an **Oct** fader: whole octaves, **−3** to **+3**, reading `0`, `+1`, `−2` and so on. It sits right after **Effect** on the Patch screen and the open Rack card, with its value under it and **Oct** on the fader names' line. It is a stepped fader: a notch crosses the track at each of the seven steps (the centre, 0, a little longer), the slot has no accent fill (it names a position, not an amount), the handle always rests on a step, and a drag moves it in whole octaves (it changes when the finger has taken the handle past half a step). Otherwise it is a fader like the others: a press never changes it (grab, never jump), the lift's drift is rolled back, and a double-tap puts it back to the loaded scene's Oct for that slot (0 with no scene, or when the slot plays another patch than the scene's). A collapsed Rack card does not show it: the card keeps Level, Mod and FX, the faders played often, and Oct is set from the open card or the Patch screen. An empty slot shows no Oct.
 
 Each step is written as it happens, mid-drag included: the live file below is updated and the next note-on plays at the new Oct.
 
@@ -284,7 +284,7 @@ Spec: [`Documents/specs/touch-patch-browser-spec.md`](../Documents/specs/touch-p
 
 The patch detail pane uses a **vertical fader strip** (mixing-board style) instead of a thin horizontal slider.
 
-**Order.** The faders a Rack card shows come first, in the card's order: **Level**, **Patch mod** (**Mod** on the card), **Effect** (**FX** on the card). The ones the Rack hides follow, **Oct** first and then the rest in their own order: **Tail**, **Touch**, **Norm** on Surge, **Tail**, **Norm** on a Sampler tab. The rule is `mixer_controls.panel_order`, from the Rack's own list (`RACK_FADERS`) and `HIDDEN_FIRST`, so it holds for every engine's panel.
+**Order.** The faders a Rack card shows come first, in the card's order: **Level**, **Mod** (the Patch mod fader; the knob switch still says **Patch mod**), **Effect** (**FX** on the card). The ones the Rack hides follow, **Oct** first and then the rest in their own order: **Tail**, **Touch**, **Norm** on Surge, **Tail**, **Norm** on a Sampler tab. The rule is `mixer_controls.panel_order`, from the Rack's own list (`RACK_FADERS`) and `HIDDEN_FIRST`, so it holds for every engine's panel.
 
 **Canon — three different zero semantics** (do not conflate Tail and Touch):
 

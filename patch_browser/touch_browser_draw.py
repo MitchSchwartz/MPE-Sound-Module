@@ -643,13 +643,14 @@ class TouchBrowserDrawMixin:
         soft_skin.draw_recessed(self.screen, track, fill=INSTRUMENT.slot, radius=6)
         cap_mid = handle_y + FADER_HANDLE_H // 2
         accent = self._channel_accent(channel)  # the slot's own shade
-        if enabled:
+        steps = self._fader_steps(channel)
+        if enabled and steps is None:
+            # A stepped fader (Oct) has no fill: it names a position, not an amount.
             soft_skin.draw_fader_fill(self.screen, track, cap_mid, accent)
         limit_y = self._mixer_limit_y(channel) if enabled else None
         if limit_y is not None:
             for start, end in crosshatch_segments(track.x, track.y, track.w, limit_y - track.y):
                 pygame.draw.line(self.screen, OUT_OF_REACH_HATCH, start, end, 1)
-        steps = self._fader_steps(channel)
         if steps is not None:
             self._draw_fader_steps(channel, steps, enabled=enabled)  # Oct's notches, under the cap
         bar = accent if enabled else soft_tone("font_line")

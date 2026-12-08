@@ -559,7 +559,9 @@ class PatchModControl:
     out: it reads 0 and takes no input. The kept value is only hidden.
     """
 
-    spec = MixerControlSpec("patch_mod", PATCH_MOD_FADER_LABEL, 0.0, 127.0)
+    #: "Mod" under the fader, as on the Rack card (room for the FX label beside it);
+    #: the knob switch still says "Patch mod".
+    spec = MixerControlSpec("patch_mod", "Mod", 0.0, 127.0)
 
     def visible(self, browser) -> bool:
         return bool(browser.detail_patch)
