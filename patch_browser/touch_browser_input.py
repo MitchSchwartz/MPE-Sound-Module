@@ -1025,10 +1025,9 @@ class TouchBrowserInputMixin:
             self._mixer_drag_moved = False
             if self._picker_slider_channel and self.screen_state == Screen.THEME:
                 # Undo the lift's jitter: the colour the settled finger held.
-                rect = getattr(self, "_picker_slider_rects", {}).get(self._picker_slider_channel)
-                ends = None if rect is None else (rect.x, rect.x + rect.w)
-                rollback_x = lift_tracker(self, "_picker_lift").release(ends=ends, t=touch_time(self))
-                if rollback_x is not None:
+                grab = getattr(self, "_picker_grab", None)
+                rollback_x = lift_tracker(self, "_picker_lift").release(t=touch_time(self))
+                if rollback_x is not None and grab is not None and grab.live:
                     self._apply_picker_slider_channel(self._picker_slider_channel, (rollback_x, event.pos[1]))
                 self._picker_slider_channel = None
                 self._picker_grab = None
@@ -1085,8 +1084,10 @@ class TouchBrowserInputMixin:
             elif self._picker_slider_channel and self.screen_state == Screen.THEME:
                 grab = getattr(self, "_picker_grab", None)
                 if grab is not None:
-                    effective = grab.at(event.pos[0])
-                    self._apply_picker_slider_channel(self._picker_slider_channel, (effective, event.pos[1]))
+                    rect = getattr(self, "_picker_slider_rects", {}).get(self._picker_slider_channel)
+                    effective = grab.track(event.pos[0], None if rect is None else (rect.x, rect.x + rect.w))
+                    if grab.live:
+                        self._apply_picker_slider_channel(self._picker_slider_channel, (effective, event.pos[1]))
                     lift_tracker(self, "_picker_lift").note(effective, touch_time(self))
             elif (
                 self.screen_state == Screen.THEME

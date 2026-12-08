@@ -120,9 +120,11 @@ class TouchBrowserMixerMixin:
 
     def _mixer_track_ends(self, channel: MixerChannel) -> tuple[int, int]:
         """The screen y at and past which the value is at its max (first) and
-        its min (second): where `_value_from_track_y` clamps."""
+        its min (second): where `_value_from_track_y` clamps. A control whose
+        reachable range stops short of the top (`limit_y`) stops there."""
         top = channel.track_rect.y + FADER_HANDLE_H // 2
-        return top, top + max(1, channel.track_rect.h - FADER_HANDLE_H)
+        limit = self._mixer_limit_y(channel)
+        return (top if limit is None else max(top, limit)), top + max(1, channel.track_rect.h - FADER_HANDLE_H)
 
     def _value_from_track_y(self, channel: MixerChannel, y: float) -> float:
         travel = max(1, channel.track_rect.h - FADER_HANDLE_H)
@@ -160,8 +162,10 @@ class TouchBrowserMixerMixin:
         if channel is None or not self._mixer_channel_enabled(channel):
             tracker.clear()
         else:
-            rollback_y = tracker.release(ends=self._mixer_track_ends(channel), t=touch_time(self))
-            if rollback_y is not None:
+            rollback_y = tracker.release(t=touch_time(self))
+            grab = getattr(self, "_mixer_grab", None)
+            # Nothing is written for a touch that never left the dead zone.
+            if rollback_y is not None and grab is not None and grab.live:
                 self._set_mixer_value(channel, self._mixer_value_at(channel, rollback_y), persist=False)
         self._mixer_grab = None
         engine, channel_id = key
@@ -220,6 +224,9 @@ class TouchBrowserMixerMixin:
         # From here the press is the fader's, whatever it does (drag, reset or
         # nothing on a greyed-out one), and so is its release: one tap acts once.
         self._mixer_press_taken = True
+        if self._dragging_mixer_id is not None:
+            self._persist_mixer_drag()  # a press with no up before it (a dropped release): finish that drag
+            self._dragging_mixer_id = None
         if not self._mixer_channel_enabled(channel):
             # Greyed out: the touch is taken (nothing under it reacts) and
             # does nothing, double-tap reset included.
@@ -277,7 +284,8 @@ class TouchBrowserMixerMixin:
                 grab = getattr(self, "_mixer_grab", None)
                 if grab is None:
                     break
-                effective = grab.at(pos[1])
-                self._set_mixer_value(channel, self._mixer_value_at(channel, effective), persist=False)
+                effective = grab.track(pos[1], self._mixer_track_ends(channel))
+                if grab.live:
+                    self._set_mixer_value(channel, self._mixer_value_at(channel, effective), persist=False)
                 lift_tracker(self, "_mixer_lift").note(effective, touch_time(self))
                 break

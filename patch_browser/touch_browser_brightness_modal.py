@@ -162,20 +162,26 @@ class TouchBrowserBrightnessModalMixin:
             grab = getattr(self, "_brightness_grab", None)
             if grab is None:
                 return
-            effective = grab.at(pos[0])
-            self._apply_brightness_modal_x(effective)
+            slider = getattr(self, "_brightness_modal_slider_rect", None)
+            effective = grab.track(pos[0], None if slider is None else (slider.x, slider.x + slider.w))
+            if grab.live:
+                self._apply_brightness_modal_x(effective)
             lift_tracker(self, "_brightness_lift").note(effective, touch_time(self))
 
     def _handle_brightness_modal_pointer_up(self, pos: tuple[int, int]) -> None:
         if getattr(self, "_brightness_modal_dragging", False):
             self._brightness_modal_dragging = False
-            # The lift's own position, unless it is the lift's jitter.
-            slider = getattr(self, "_brightness_modal_slider_rect", None)
-            ends = None if slider is None else (slider.x, slider.x + slider.w)
+            # The lift's own position, unless it is the lift's jitter. A touch
+            # that never left the dead zone writes nothing.
             grab = getattr(self, "_brightness_grab", None)
-            final = pos[0] if grab is None else grab.at(pos[0])
-            rollback_x = lift_tracker(self, "_brightness_lift").release(final=final, ends=ends, t=touch_time(self))
-            self._apply_brightness_modal_x(final if rollback_x is None else rollback_x)
+            if grab is None:
+                lift_tracker(self, "_brightness_lift").clear()
+            else:
+                slider = getattr(self, "_brightness_modal_slider_rect", None)
+                final = grab.track(pos[0], None if slider is None else (slider.x, slider.x + slider.w))
+                rollback_x = lift_tracker(self, "_brightness_lift").release(final=final, t=touch_time(self))
+                if grab.live:
+                    self._apply_brightness_modal_x(final if rollback_x is None else rollback_x)
             self._brightness_grab = None
             self._clear_modal_pointer()
             return

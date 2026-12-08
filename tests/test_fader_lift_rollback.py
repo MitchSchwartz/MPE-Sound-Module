@@ -108,8 +108,8 @@ def hold_then_drift(x, y0, dy, hold=1.5, drift=2, drift_before_up=0.030):
 class SettledCoordTests(unittest.TestCase):
     still = [(200.0, 0.00), (150.0, 0.10), (150.0, 0.20)]
 
-    def settle(self, extra, t, ends=None):
-        return lift_rollback.settled_coord(self.still + extra, t, ends)
+    def settle(self, extra, t):
+        return lift_rollback.settled_coord(self.still + extra, t)
 
     def test_drift_inside_the_window_goes_back_to_the_last_report_before_it(self):
         self.assertEqual(self.settle([(152.0, 0.30)], 0.34), 150.0)
@@ -133,10 +133,11 @@ class SettledCoordTests(unittest.TestCase):
         self.assertIsNone(self.settle([(150.0 + LIFT_JITTER_MAX_PX + 1, 0.30)], 0.34), "a flick")
         self.assertIsNone(self.settle([(160.0, 0.28), (180.0, 0.30), (180.0, 0.32)], 0.34))
 
-    def test_a_report_at_or_past_a_track_end_stands(self):
-        self.assertIsNone(self.settle([(148.0, 0.30), (147.0, 0.32)], 0.34, ends=(147, 400)))
-        self.assertIsNone(self.settle([(148.0, 0.30), (146.0, 0.32)], 0.34, ends=(400, 147)))
-        self.assertEqual(self.settle([(148.0, 0.30), (149.0, 0.32)], 0.34, ends=(147, 400)), 150.0)
+    def test_drift_into_a_track_end_is_undone_but_a_flick_to_it_stands(self):
+        # The cap, not the end, decides: 4 px of drift onto an end goes back,
+        # a move bigger than the cap onto the end stays.
+        self.assertEqual(self.settle([(150.0 - LIFT_JITTER_MAX_PX, 0.30)], 0.34), 150.0)
+        self.assertIsNone(self.settle([(150.0 - LIFT_JITTER_MAX_PX - 1, 0.30)], 0.34))
 
     def test_a_touch_shorter_than_the_window_falls_back_to_its_press(self):
         r = [(150.0, 0.00), (152.0, 0.03)]
@@ -262,16 +263,16 @@ class PatchScreenFaderTests(_BrowserCase):
                 self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y0 - 15), places=9)
                 self.assertEqual(self.saved[-1], self.policy.depth)
 
-    def test_a_3_px_nudge_300_ms_before_the_lift_stands(self):
+    def test_a_6_px_nudge_300_ms_before_the_lift_stands(self):
         for path in PATHS:
             with self.subTest(path=path):
                 b, channel = self.make()
                 x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
                 script = [(0.0, "down", (x, y0))]
                 script += [(0.1 * (i + 1), "motion", (x, y0 + 1)) for i in range(4)]
-                script += [(0.50, "motion", (x, y0 - 3)), (0.80, "up", (x, y0 - 3))]
+                script += [(0.50, "motion", (x, y0 - 6)), (0.80, "up", (x, y0 - 6))]
                 play(path, b, self.clock, script)
-                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y0 - 3), places=9)
+                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, y0 - 6), places=9)
 
     def test_a_flick_in_the_last_60_ms_stands(self):
         for dy in (20, 30):
@@ -288,12 +289,12 @@ class PatchScreenFaderTests(_BrowserCase):
 
     def test_a_flick_to_the_end_lands_on_the_end(self):
         for path in PATHS:
-            for step in (11, 3):  # a flick, and a short last step onto the end
+            for step in (11,):
                 with self.subTest(path=path, step=step):
                     b, channel = self.make()
                     x = channel.column_rect.centerx
                     top = channel.track_rect.y + FADER_HANDLE_H // 2
-                    y = top + 15 if step == 11 else top + 3
+                    y = top + 15
                     self.policy.set_depth(self.value_at(b, channel, y), final=True)
                     y = round(self.handle_y(b, channel))
                     script = [(0.0, "down", (x, y)), (0.3, "motion", (x, y))]
@@ -390,11 +391,6 @@ class KnobHoldTests(_BrowserCase):
     """A finger on a control, even a still one, holds it against the hardware
     knob from the press; the release lets go."""
 
-    _browser = fx_ui.EffectPickerTests._browser
-    _open = fx_ui.EffectLevelSliderTests._open
-    _slider = fx_ui.EffectLevelSliderTests._slider
-    CHORUS = fx_ui.EffectLevelSliderTests.CHORUS
-
     def knob(self, **levels) -> bool:
         import json
 
@@ -440,27 +436,6 @@ class KnobHoldTests(_BrowserCase):
                 send(path, b, clock, "up", (x, y0), 1.0)
                 self.assertFalse(self.policy.dragging_patch_mod, "released")
                 self.assertEqual(b._mixer_value(channel), held)
-
-    def test_a_still_finger_on_a_level_or_bass_slider_holds_it_and_the_release_lets_go(self):
-        from patch_browser.touch_browser_fx_effect_modal import bass_x
-
-        for path in PATHS:
-            with self.subTest(path=path):
-                clock = patch_clock(self)
-                b = self._open(mask=C | D)
-                level, track = self._slider(b, self.CHORUS)
-                self.assertFalse(self.policy.dragging_level)
-                send(path, b, clock, "down", (track.x + track.w, level.y + level.h // 2), 0.0)
-                self.assertTrue(self.policy.dragging_level)
-                send(path, b, clock, "up", (track.x + track.w, level.y + level.h // 2), 0.5)
-                self.assertFalse(self.policy.dragging_level)
-                slider, btrack = b._fx_bass_layout()
-                self.assertFalse(self.policy.dragging_bass)
-                bx = (bass_x(btrack, self.policy.bass_hz), slider.y + slider.h // 2)
-                send(path, b, clock, "down", bx, 1.0)
-                self.assertTrue(self.policy.dragging_bass)
-                send(path, b, clock, "up", bx, 1.5)
-                self.assertFalse(self.policy.dragging_bass)
 
 
 # -- the Rack's card faders ------------------------------------------------------
@@ -662,6 +637,237 @@ class SettingsSliderTests(_BrowserCase):
             self.clock.t = T0
             b._handle_theme_modal_pointer_down((220, 395))
             self.assertEqual(b._picker_rgb, (10, 120, 200), "no jump on the press")
+
+
+# -- a tap with lift drift changes no state (the grab's dead zone) ---------------------
+
+
+class TapWithDriftTests(_FadersCase):
+    def tap_with_drift(self, path, b, clock, ch, dy=2):
+        x, y0 = ch.column_rect.centerx, round(b._value_to_track_y(ch, b._mixer_value(ch)))
+        send(path, b, clock, "down", (x, y0), 0.0)
+        send(path, b, clock, "motion", (x, y0 + dy), 0.040)
+        send(path, b, clock, "up", (x, y0 + dy), 0.070)
+
+    def test_a_tap_with_drift_writes_nothing_on_any_rack_fader(self):
+        for path in PATHS:
+            for engine in ENGINES:
+                for channel_id in ("level", "patch_mod", "effect"):
+                    with self.subTest(path=path, engine=engine, channel=channel_id):
+                        clock = patch_clock(self)
+                        b = self.rack()
+                        ch = self.channel(b, engine, channel_id)
+                        before = b._mixer_value(ch)
+                        with mock.patch.object(b, "_set_mixer_value") as write:
+                            self.tap_with_drift(path, b, clock, ch)
+                        write.assert_not_called()
+                        self.assertEqual(b._mixer_value(ch), before)
+
+    def test_a_tap_with_drift_leaves_an_unpinned_level_following_norm(self):
+        for path in PATHS:
+            for engine in ENGINES:
+                with self.subTest(path=path, engine=engine):
+                    clock = patch_clock(self)
+                    b = self.rack()
+                    ch = self.channel(b, engine, "level")
+                    self.assertIsNone(b.providers[engine].level_pin())
+                    self.tap_with_drift(path, b, clock, ch)
+                    self.assertIsNone(b.providers[engine].level_pin(), "a tap must not pin Level")
+
+    def test_a_tap_with_drift_on_a_level_pinned_past_the_travel_moves_nothing(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                clock = patch_clock(self)
+                b = self.rack()
+                p = b.providers["sampler"]
+                p.pin_level(p.level_base_db() - 35.0, persist=False)
+                before = p.level_pin()
+                self.tap_with_drift(path, b, clock, self.channel(b, "sampler", "level"), dy=-2)
+                self.assertAlmostEqual(p.level_pin(), before, places=3)
+
+    def test_a_drag_out_of_the_dead_zone_still_moves_the_value(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                clock = patch_clock(self)
+                b = self.rack()
+                ch = self.channel(b, "surge", "patch_mod")
+                x, y0 = ch.column_rect.centerx, round(b._value_to_track_y(ch, b._mixer_value(ch)))
+                sign = -1 if y0 > ch.track_rect.centery else 1
+                send(path, b, clock, "down", (x, y0), 0.0)
+                send(path, b, clock, "motion", (x, y0 + sign * LIFT_JITTER_MAX_PX), 0.1)
+                held = b._mixer_value(ch)
+                send(path, b, clock, "motion", (x, y0 + sign * (LIFT_JITTER_MAX_PX + 1)), 0.2)
+                self.assertNotEqual(b._mixer_value(ch), held, "past the cap the grab is live")
+
+
+class TapWithDriftOnThePatchScreenTests(PatchScreenFaderTests):
+    def test_a_tap_with_drift_writes_nothing_on_any_patch_screen_fader(self):
+        for path in PATHS:
+            for channel_id in ("level", "tail", "touch", "norm", "patch_mod", "effect"):
+                with self.subTest(path=path, channel=channel_id):
+                    b, _ = self.make()
+                    channel = next((c for c in b.mixer_channels if c.channel_id == channel_id), None)
+                    if channel is None or not b._mixer_channel_enabled(channel):
+                        continue
+                    before = b._mixer_value(channel)
+                    x, y0 = channel.column_rect.centerx, round(b._value_to_track_y(channel, before))
+                    with mock.patch.object(b, "_set_mixer_value") as write:
+                        play(path, b, self.clock, [(0.0, "down", (x, y0)), (0.04, "motion", (x, y0 + 2)),
+                                                    (0.07, "up", (x, y0 + 2))])
+                    write.assert_not_called()
+                    self.assertEqual(b._mixer_value(channel), before)
+
+    def test_a_slider_in_a_modal_ignores_a_tap_with_drift(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                clock = patch_clock(self)
+                b = self._make_browser(fx_enabled=False)
+                b._open_brightness_modal()
+                b._brightness_modal_slider_rect = Rect(100, 200, 500, 40)
+                b.brightness_percent = 50
+                with mock.patch.object(b, "_apply_brightness") as apply:
+                    for at, kind, pos in [(0.0, "down", (350, 220)), (0.04, "motion", (352, 220)), (0.07, "up", (352, 220))]:
+                        send(path, b, clock, kind, pos, at)
+                apply.assert_not_called()
+
+
+# -- a press with no up before it -----------------------------------------------------
+
+
+class SecondPressWithoutUpTests(_BrowserCase):
+    def test_a_second_press_finishes_the_drag_the_lost_up_left_behind(self):
+        clock = patch_clock(self)
+        b = self._make_browser(fx_enabled=True)
+        b.screen_state = Screen.BROWSER
+        b._layout()
+        self.policy.set_mask(D)
+        self.policy.set_depth(0.5, final=True)
+        eff = next(c for c in b.mixer_channels if c.channel_id == "effect")
+        mod = next(c for c in b.mixer_channels if c.channel_id == "patch_mod")
+        send("evdev", b, clock, "down", (eff.column_rect.centerx, eff.track_rect.centery), 0.0)
+        self.assertTrue(self.policy.dragging_depth)
+        send("evdev", b, clock, "down", (mod.column_rect.centerx, mod.track_rect.centery), 1.0)
+        self.assertFalse(self.policy.dragging_depth, "the first drag is finished by the next press")
+        send("evdev", b, clock, "up", (mod.column_rect.centerx, mod.track_rect.centery), 1.2)
+        import json
+
+        (self.root / "fx-levels.json").write_text(json.dumps({"depth": 0.9, "source": "knob", "request": None}))
+        self.policy.poll_levels(now=1e12)
+        self.assertEqual(self.policy.depth, 0.9, "the knob drives the Effect fader again")
+
+
+# -- ends: re-anchoring, the control's real stop, bounded history ------------------------
+
+
+class EndsAndHistoryTests(PatchScreenFaderTests):
+    def test_reversing_after_an_overshoot_moves_the_value_at_once(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                b, channel = self.make(depth=0.9)
+                x, y0 = channel.column_rect.centerx, round(self.handle_y(b, channel))
+                top = b._mixer_track_ends(channel)[0]
+                script = [(0.0, "down", (x, y0)), (0.1, "motion", (x, top - 60)),
+                          (0.2, "motion", (x, top - 60 + 10))]
+                play(path, b, self.clock, script)
+                self.assertAlmostEqual(self.policy.depth, self.value_at(b, channel, top + 10), places=9,
+                                       msg="10 px back from the end is 10 px of value, with no dead travel")
+
+    def test_the_track_end_is_the_controls_own_stop_where_it_has_one(self):
+        b, channel = self.make()
+        top, bottom = b._mixer_track_ends(channel)
+        with mock.patch.object(b, "_mixer_limit_y", return_value=top + 40):
+            self.assertEqual(b._mixer_track_ends(channel), (top + 40, bottom))
+        with mock.patch.object(b, "_mixer_limit_y", return_value=None):
+            self.assertEqual(b._mixer_track_ends(channel), (top, bottom))
+
+    def test_the_grab_reanchors_at_an_end_and_forgets_the_press_value(self):
+        grab = lift_rollback.Grab(300, 120.0, "v")
+        self.assertEqual(grab.track(300 - 100, (100.0, 400.0)), 100.0)
+        self.assertEqual(grab.track(300 - 90, (100.0, 400.0)), 110.0, "reversal moves at once")
+        self.assertFalse(grab.is_press(grab.handle))
+
+    def test_the_history_is_pruned_by_time(self):
+        tracker = lift_rollback.LiftRollback()
+        tracker.start(3, 0.0)
+        for i in range(1, 5000):
+            tracker.note(3, i * 0.024)
+        self.assertLessEqual(len(tracker._reports), 6, "the window plus its anchor")
+        t = 5000 * 0.024
+        tracker.note(5, t - 0.03)  # drift inside the window: back to the anchor before it
+        self.assertEqual(tracker.release(t=t), 3)
+
+
+# -- the colour picker and brightness through the real input paths ------------------------
+
+
+class PickerAndBrightnessPathTests(_BrowserCase):
+    def picker(self):
+        from patch_browser.ui_theme import THEME_VIEW_PICKER
+
+        self.clock = patch_clock(self)
+        b = self._make_browser(fx_enabled=False)
+        b.screen_state = Screen.THEME
+        b._picker_rgb = (10, 120, 200)
+        b._picker_slider_rects = {"r": Rect(100, 300, 255, 30), "g": Rect(100, 340, 255, 30), "b": Rect(100, 380, 255, 30)}
+        for patcher in (
+            mock.patch.object(b, "_theme_view", return_value=THEME_VIEW_PICKER),
+            mock.patch.object(b, "_set_picker_rgb", side_effect=lambda rgb: setattr(b, "_picker_rgb", rgb)),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return b
+
+    def test_the_colour_picker_press_drag_and_lift(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                b = self.picker()
+                y = 395
+                x = 100 + 200  # the blue slider; blue is 200 of 255
+                send(path, b, self.clock, "down", (x + 20, y), 0.0)
+                self.assertEqual(b._picker_rgb, (10, 120, 200), "no jump on the press")
+                send(path, b, self.clock, "motion", (x + 20 + 30, y), 0.2)
+                self.assertEqual(b._picker_rgb[2], 230)
+                send(path, b, self.clock, "motion", (x + 20 + 32, y), 1.67)  # lift drift, 2 px
+                send(path, b, self.clock, "up", (x + 20 + 32, y), 1.70)
+                self.assertEqual(b._picker_rgb[2], 230, "the drift is undone")
+
+    def test_the_colour_picker_tap_with_drift_changes_nothing(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                b = self.picker()
+                send(path, b, self.clock, "down", (320, 395), 0.0)
+                send(path, b, self.clock, "motion", (322, 395), 0.04)
+                send(path, b, self.clock, "up", (322, 395), 0.07)
+                self.assertEqual(b._picker_rgb, (10, 120, 200))
+
+    def test_brightness_through_the_input_paths_with_stamped_reports(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                clock = patch_clock(self)
+                b = self._make_browser(fx_enabled=False)
+                b._open_brightness_modal()
+                b._brightness_modal_slider_rect = Rect(100, 200, 500, 40)
+                b.brightness_percent = 50
+                send(path, b, clock, "down", (400, 220), 0.0)
+                self.assertEqual(b.brightness_percent, 50, "no jump on the press")
+                send(path, b, clock, "motion", (440, 220), 0.2)  # +40 px of 500 = +8 %
+                self.assertEqual(b.brightness_percent, 58)
+                send(path, b, clock, "motion", (442, 220), 1.67)  # lift drift
+                send(path, b, clock, "up", (442, 220), 1.70)
+                self.assertEqual(b.brightness_percent, 58, "the drift is undone")
+
+    def test_brightness_evdev_burst_keeps_its_stamps(self):
+        clock = patch_clock(self)
+        b = self._make_browser(fx_enabled=False)
+        b._open_brightness_modal()
+        b._brightness_modal_slider_rect = Rect(100, 200, 500, 40)
+        b.brightness_percent = 50
+        clock.t = T0 + 9.0
+        for at, kind, pos in [(0.0, "down", (400, 220)), (0.2, "motion", (440, 220)),
+                              (1.67, "motion", (442, 220)), (1.70, "up", (442, 220))]:
+            b._evdev_touch_queue.put((kind, pos, T0 + at))
+        b._drain_evdev_touch_queue()
+        self.assertEqual(b.brightness_percent, 58)
 
 
 if __name__ == "__main__":

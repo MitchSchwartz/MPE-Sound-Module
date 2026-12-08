@@ -993,15 +993,9 @@ class FxPolicy:
             self._bass_unsent = False
             self.publish()
 
-    # A finger on a control holds it against the hardware knob from the press,
-    # before it has moved anything: these set the "dragging" flags and write
-    # nothing. The matching finish_* clears them.
-
-    def hold_bass(self) -> None:
-        self.dragging_bass = True
-
-    def hold_level(self) -> None:
-        self.dragging_level = True
+    # A finger on the Effect or Patch mod fader holds it against the hardware
+    # knob from the press, before it has moved anything: these set the
+    # "dragging" flag and write nothing. The matching finish_* clears it.
 
     def hold_depth(self) -> None:
         self.dragging_depth = True

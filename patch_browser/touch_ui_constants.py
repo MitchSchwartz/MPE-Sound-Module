@@ -115,11 +115,11 @@ MIXER_DRAG_THRESHOLD_PX = 10
 # position goes back to the last report at or before the window) when they all
 # stay within LIFT_JITTER_MAX_PX of it and none reaches a track end. Time, not
 # a count: a still finger sends nothing, so a hold protects what came before
-# it, and a move older than the window always stands.
+# it, and a move older than the window always stands. The same cap is the
+# grab's dead zone: nothing is written until the finger has moved more than
+# LIFT_JITTER_MAX_PX from the press.
 LIFT_WINDOW_S = 0.080
 LIFT_JITTER_MAX_PX = 4
-# Reports kept per drag (memory bound; at 24 ms a window holds about four).
-LIFT_SAMPLES = 64
 DEFAULT_VOLUME = 1.0
 DEFAULT_BRIGHTNESS_PERCENT = 100
 CPU_METER_LABEL_GAP = 5
