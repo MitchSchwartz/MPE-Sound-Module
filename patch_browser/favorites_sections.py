@@ -57,6 +57,7 @@ _SECTION_TAGS: dict[str, str] = {
     "synth": "Syn",
     "sequencer": "Seq",
     "percussion": "Prc",
+    "kits": "Kit",
     "fx": "FX",
     OTHER_GROUP: "Oth",
 }

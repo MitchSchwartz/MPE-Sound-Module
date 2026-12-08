@@ -63,8 +63,11 @@ class TouchBrowserPrefsMixin:
 
     def _apply_theme_preferences(self, prefs: ThemePreferences, *, persist: bool = True) -> None:
         apply_theme_preferences(prefs)
+        changed = prefs.theme_mode != getattr(self, "theme_mode", None)
         self.theme_mode = prefs.theme_mode
         self.theme = theme_for_mode(prefs.theme_mode)
+        if changed:
+            self._drop_theme_caches()
         if persist:
             save_theme_preferences(
                 theme_mode=prefs.theme_mode,
@@ -129,6 +132,17 @@ class TouchBrowserPrefsMixin:
 
     def _close_theme_color_palette(self) -> None:
         self._theme_view_state = THEME_VIEW_MAIN
+
+    def _drop_theme_caches(self) -> None:
+        """A new base theme: the soft skin's shapes and the rendered text were
+        drawn for the old one. Both caches rebuild on the next frame."""
+        from patch_browser import soft_skin
+
+        soft_skin.clear_caches()
+        for name in ("font_lg", "font_md", "font_sm", "font_xs"):
+            clear = getattr(getattr(self, name, None), "clear", None)
+            if callable(clear):
+                clear()
 
     def _apply_theme_draft(self, prefs: ThemePreferences) -> None:
         self._theme_draft_prefs = prefs
@@ -290,7 +304,7 @@ class TouchBrowserPrefsMixin:
         no hit area. Read per frame and per touch: a patch load needs no
         relayout."""
         rect = getattr(self, "mod_wheel_switch_rect", None)
-        policy = getattr(self, "fx_policy", None)
+        policy = getattr(self, "fx_model", None)
         if rect is None or rect.w <= 0 or policy is None:
             return False
         return not policy.switch_locked
@@ -302,7 +316,7 @@ class TouchBrowserPrefsMixin:
         """Play-screen switch: the loaded patch only; the next load re-resolves."""
         from patch_browser.fx_policy import MOD_WHEEL_EFFECT, MOD_WHEEL_PATCH_FIRST
 
-        policy = self.fx_policy
+        policy = self.fx_model
         if policy.switch_locked:
             return
         if policy.target == MOD_WHEEL_EFFECT:
@@ -311,15 +325,24 @@ class TouchBrowserPrefsMixin:
             policy.set_target(MOD_WHEEL_EFFECT)
         self._toast(policy.knob_label(), 1.2)
 
+    def _mod_wheel_policies(self) -> list:
+        """The effects models the Settings default applies to: those of the
+        engines this unit has (its slots) that are on (Surge's needs its FX
+        host, the Sampler's is always)."""
+        have = {slot.engine for slot in self._engine_slot_list}
+        found = (getattr(p, "fx", None) for engine, p in self.providers.items() if engine in have)
+        return [fx for fx in found if fx is not None and fx.enabled]
+
     def _cycle_mod_wheel_default(self) -> None:
-        """Settings: the default every patch load starts from."""
+        """Settings: the default every patch load starts from, for every engine."""
         from patch_browser.fx_policy import MOD_WHEEL_EFFECT, MOD_WHEEL_PATCH_FIRST
 
-        policy = self.fx_policy
-        if policy.global_target == MOD_WHEEL_EFFECT:
-            policy.set_global_default(MOD_WHEEL_PATCH_FIRST)
-        else:
-            policy.set_global_default(MOD_WHEEL_EFFECT)
+        policies = self._mod_wheel_policies()
+        if not policies:
+            return
+        new = MOD_WHEEL_PATCH_FIRST if policies[0].global_target == MOD_WHEEL_EFFECT else MOD_WHEEL_EFFECT
+        for index, policy in enumerate(policies):
+            policy.set_global_default(new, persist=index == 0)  # one write: the same pref
         self._layout_settings_content()
 
     def _toggle_poly_governor(self) -> None:
@@ -399,8 +422,8 @@ class TouchBrowserPrefsMixin:
 
         if loader_base:
             self._start_loader_toast(loader_base)
-        elif getattr(self, "_loader_toast_active", False):
-            self._stop_loader_toast()
+        elif getattr(self, "_loader_toast_active", False) and getattr(self, "_engine_load", None) is None:
+            self._stop_loader_toast()  # (a loading font owns its toast)
 
         self._last_engine_recovery_state = state
 
@@ -410,7 +433,7 @@ class TouchBrowserPrefsMixin:
         self._audio_switch_progress_hint = ""
         if ok:
             self._toast(message, 3.0)
-            patch = self.loaded_patch_info or self._pending_last_patch
+            patch = self.surge_session.loaded_patch_info or self._pending_last_patch
             if patch:
                 self._last_known_surge_pid = None
                 self._surge_was_healthy = False
@@ -454,9 +477,9 @@ class TouchBrowserPrefsMixin:
         if profile == current_profile():
             return
 
-        patch = self.loaded_patch_info
+        patch = self.surge_session.loaded_patch_info
         if patch:
-            self.scanner.save_last_patch(patch["category"], patch["path"])
+            self.surge_scanner.save_last_patch(patch["category"], patch["path"])
             self._pending_last_patch = dict(patch)
         self._profile_switch_reload_active = True
         self._profile_switch_sent_once = False
@@ -485,7 +508,7 @@ class TouchBrowserPrefsMixin:
         self._audio_switch_progress_hint = ""
         if ok:
             self._toast(message, 3.0)
-            patch = self.loaded_patch_info or self._pending_last_patch
+            patch = self.surge_session.loaded_patch_info or self._pending_last_patch
             if patch:
                 self._last_known_surge_pid = None
                 self._surge_was_healthy = False
@@ -521,9 +544,9 @@ class TouchBrowserPrefsMixin:
             self, "_surge_audio_switching", False
         ):
             return
-        patch = self.loaded_patch_info
+        patch = self.surge_session.loaded_patch_info
         if patch:
-            self.scanner.save_last_patch(patch["category"], patch["path"])
+            self.surge_scanner.save_last_patch(patch["category"], patch["path"])
             self._pending_last_patch = dict(patch)
 
         self._surge_audio_switching = True
@@ -627,25 +650,43 @@ class TouchBrowserPrefsMixin:
             return
         send_master(level)
 
-    def _apply_volume(self, level: float, persist: bool = True) -> None:
-        self.volume_level = max(VOLUME_MIN, min(VOLUME_MAX, level))
+    def _tell_providers_the_volume(self) -> None:
+        """An engine with no gain stage of its own follows the Vol fader: the
+        trim it stands for in dB, and the fixed headroom device mode holds Surge's
+        stage at (`DEVICE_MODE_SURGE_TRIM_DB`; 0 in trim mode). 0 trim while the
+        DAC is the level stage."""
+        from patch_browser.device_volume import DEVICE_MODE_SURGE_TRIM_DB
+        from patch_browser.patch_normalization import volume_fader_trim_to_db
+
         device = getattr(self, "device_volume", None)
         if device is not None and device.active:
-            # The DAC is the level stage (patch_browser/device_volume.py). Surge
-            # sits at a fixed trim (DEVICE_MODE_SURGE_TRIM_DB, headroom for the
+            trim, headroom = 0.0, DEVICE_MODE_SURGE_TRIM_DB
+        else:
+            trim = volume_fader_trim_to_db(self.volume_level, fader_min=VOLUME_MIN, fader_max=VOLUME_MAX)
+            headroom = 0.0
+        for provider in getattr(self, "providers", {}).values():
+            provider.volume_changed(trim, headroom_db=headroom)
+
+    def _apply_volume(self, level: float, persist: bool = True) -> None:
+        self.volume_level = max(VOLUME_MIN, min(VOLUME_MAX, level))
+        self._tell_providers_the_volume()
+        device = getattr(self, "device_volume", None)
+        if device is not None and device.active:
+            # The DAC is the level stage (patch_browser/device_volume.py). The
+            # stage gain holds a fixed cut (DEVICE_MODE_SURGE_TRIM_DB, headroom for the
             # FX and for chords) so nothing stacks, and the looper master is
             # left alone because the DAC already moves the loops with
             # everything else.
-            from patch_browser.device_volume import apply_surge_volume
+            from patch_browser.device_volume import apply_stage_volume
 
             if self.loader.osc_enabled:
-                apply_surge_volume(self.loader, device_active=True, level=self.volume_level)
+                apply_stage_volume(self.loader, device_active=True, level=self.volume_level)
             device.set_position(self.volume_level, persist=persist)
             return
         if self.loader.osc_enabled:
-            from patch_browser.device_volume import apply_surge_volume
+            from patch_browser.device_volume import apply_stage_volume
 
-            apply_surge_volume(self.loader, device_active=False, level=self.volume_level)
+            apply_stage_volume(self.loader, device_active=False, level=self.volume_level)
         self._send_looper_volume(self.volume_level)
         if persist:
             self._save_volume_level()

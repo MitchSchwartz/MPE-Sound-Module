@@ -11,6 +11,8 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || ec
 source "$SCRIPT_DIR/lib/paths.sh"
 # shellcheck source=lib/audio-engine.sh
 source "$SCRIPT_DIR/lib/audio-engine.sh"
+# shellcheck source=lib/engine-switch-check.sh
+source "$SCRIPT_DIR/lib/engine-switch-check.sh"
 
 SURGE_SERVICE="surge-xt-cli.service"
 USER_DEFAULTS="$MPE_SURGE_USER_DEFAULTS"
@@ -24,7 +26,7 @@ log() {
 
 _supervisor_restart_surge() {
     local reason="$1"
-    if mpe_planned_promote_flag_set; then
+    if mpe_planned_promote_flag_set || mpe_maintenance_active; then
         return 1
     fi
     local now decision last count jackd_start looper_label
@@ -72,7 +74,7 @@ _reconcile_engine() {
 
     looper_label="$(mpe_looper_state_label)"
 
-    if mpe_planned_promote_flag_set; then
+    if mpe_planned_promote_flag_set || mpe_maintenance_active; then
         return 0
     fi
 
@@ -151,11 +153,13 @@ _last_jack_probe=0
 # It checks apc_present() first.
 _reconcile_looper_units_if_needed() {
     local script need=0 state
-    local -a units=(
-        mpe-sooperlooper.service
-        sl-watchdog.service
-    )
+    # sl-watchdog always runs (it also supervises Surge's live path), so it is
+    # always checked. The engine is checked only while the authority says the
+    # looper should run: a looper switched off is stopped on purpose.
+    local -a units=(sl-watchdog.service)
     script="${MPE_MODULE_REPO}/scripts/ensure-looper-units-running.py"
+    mpe_engine_ensure_published
+    mpe_engine_off looper || units+=(mpe-sooperlooper.service)
 
     while IFS= read -r state; do
         if [ "$state" != "active" ]; then

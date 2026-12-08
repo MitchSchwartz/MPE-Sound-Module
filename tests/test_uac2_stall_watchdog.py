@@ -16,6 +16,26 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 WATCHDOG_SCRIPT = REPO_ROOT / "scripts" / "uac2-stall-watchdog.sh"
 
 
+
+def _write_rates_when_seen(log_file: Path, rate_file: Path, rates: list[str], seen: list[str | None],
+                           pause: float) -> None:
+    """Write each later rate once the watchdog has logged that it saw the one
+    before (`seen[i]` before writing `rates[i]`; None: just wait `pause`).
+    A fixed sleep raced the script's start under load: if its first poll came
+    late it never saw the opening rate, so the close was never a close."""
+    import time
+
+    for rate, text in zip(rates, seen):
+        if text is None:
+            time.sleep(pause)
+        else:
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline:
+                if log_file.exists() and text in log_file.read_text(encoding="utf-8"):
+                    break
+                time.sleep(0.05)
+        rate_file.write_text(rate, encoding="utf-8")
+
 class Uac2HostRouteWatchdogTests(unittest.TestCase):
     def _run_watchdog(
         self,
@@ -23,6 +43,7 @@ class Uac2HostRouteWatchdogTests(unittest.TestCase):
         stream_rates: list[str],
         poll_seconds: str = "1",
         cooldown: str = "0",
+        seen: list[str | None] | None = None,
     ) -> tuple[Path, Path, Path]:
         tmp_path = Path(tempfile.mkdtemp())
         asound = tmp_path / "asound"
@@ -93,17 +114,15 @@ class Uac2HostRouteWatchdogTests(unittest.TestCase):
             cwd=tmp_path,
         )
 
-        import time
-
-        for rate in stream_rates[1:]:
-            time.sleep(float(poll_seconds) + 0.1)
-            rate_file.write_text(rate, encoding="utf-8")
+        _write_rates_when_seen(log_file, rate_file, stream_rates[1:], list(seen or [None] * len(stream_rates[1:])),
+                               float(poll_seconds) + 0.1)
 
         proc.wait(timeout=12)
         bridge_marker = tmp_path / "bridge-started"
         return restart_marker, streaming_flag, log_file, bridge_marker
 
-    def _run_session_watchdog(self, stream_rates: list[str]) -> tuple[Path, Path, Path, Path]:
+    def _run_session_watchdog(self, stream_rates: list[str],
+                              seen: list[str | None] | None = None) -> tuple[Path, Path, Path, Path]:
         tmp_path = Path(tempfile.mkdtemp())
         asound = tmp_path / "asound"
         status = asound / "card4" / "pcm0p" / "sub0" / "status"
@@ -174,11 +193,7 @@ class Uac2HostRouteWatchdogTests(unittest.TestCase):
             cwd=tmp_path,
         )
 
-        import time
-
-        for rate in stream_rates[1:]:
-            time.sleep(1.1)
-            rate_file.write_text(rate, encoding="utf-8")
+        _write_rates_when_seen(log_file, rate_file, stream_rates[1:], list(seen or [None] * len(stream_rates[1:])), 1.1)
 
         proc.wait(timeout=12)
         return restart_marker, streaming_flag, log_file, bridge_marker
@@ -215,6 +230,7 @@ class Uac2HostRouteWatchdogTests(unittest.TestCase):
         # Hold streaming rate through init so the watchdog sees active capture before close.
         restart_marker, streaming_flag, log_file, _bridge = self._run_watchdog(
             stream_rates=["48000", "48000", "0"],
+            seen=[None, "Surge → UAC2"],  # close only once the capture was seen open
         )
         self.assertTrue(restart_marker.exists())
         self.assertFalse(streaming_flag.exists())
@@ -233,6 +249,7 @@ class Uac2HostRouteWatchdogTests(unittest.TestCase):
     def test_session_mode_stops_bridge_on_close(self) -> None:
         restart_marker, streaming_flag, log_file, bridge_marker = self._run_session_watchdog(
             stream_rates=["48000", "0"],
+            seen=["mic → UAC2"],  # close only once the capture was seen open
         )
         self.assertFalse(restart_marker.exists())
         self.assertFalse(bridge_marker.exists())

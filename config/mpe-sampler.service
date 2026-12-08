@@ -1,0 +1,46 @@
+[Unit]
+Description=MPE sample player (FluidSynth as a JACK client beside Surge XT)
+After=mpe-jackd.service surge-xt-cli.service
+Wants=mpe-jackd.service
+PartOf=mpe-jackd.service
+# Enabled constantly (install-units.sh ENABLED, mpe_enable_core_services). Whether
+# it runs is the owner's switch: engine-gate.sh below asks
+# patch_browser/engine_switch.py, which also answers "not provisioned" while
+# MPE_SAMPLER is unset or 0 in /etc/mpe/mpe.env.
+
+[Service]
+Type=simple
+User=@MPE_PI_USER@
+WorkingDirectory=@MPE_MODULE_REPO@
+EnvironmentFile=-/etc/mpe/mpe.env
+RuntimeDirectory=mpe
+RuntimeDirectoryPreserve=yes
+LimitRTPRIO=95
+LimitMEMLOCK=infinity
+# Skipped, not failed, while switched off from the touch UI (engine_switch.py).
+ExecCondition=@MPE_MODULE_REPO@/scripts/engine-gate.sh sampler
+ExecStart=@MPE_MODULE_REPO@/scripts/start-sampler.sh
+# Wiring the engine's outputs is the routing authority's job, done by the
+# script below (also run once at start by start-sampler.sh). Running it on stop
+# too keeps the same repair path every other JACK leaf client in this
+# appliance uses; it never disconnects anything. The `-` prefix keeps a
+# failure here from masking why the unit stopped.
+ExecStopPost=-@MPE_MODULE_REPO@/scripts/restore-direct-monitor-path.sh
+# Off and missing-soundfont exit 0 and so are not restarted. A crash or jackd
+# going away is non-zero and is.
+Restart=on-failure
+RestartSec=3
+# JACK leaf client — must not inherit 90s default when jackd tears down first.
+TimeoutStopSec=5
+KillMode=mixed
+StandardOutput=journal
+StandardError=journal
+
+# --- Audio cores (2026-08-21 hygiene baseline) --------------------------------
+# A JACK client's process callback is in the audio path like the other leaf
+# clients', so it sits on the same cores. One synthesis core
+# (synth.cpu-cores=1), at most 16 voices.
+CPUAffinity=2 3
+
+[Install]
+WantedBy=multi-user.target

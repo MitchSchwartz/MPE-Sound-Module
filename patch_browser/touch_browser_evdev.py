@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import time
 
 import pygame
 
@@ -20,7 +21,10 @@ class TouchBrowserEvdevMixin:
         self._touch_browse_capture = False
 
         def enqueue(kind: str, pos: tuple[int, int]) -> None:
-            self._evdev_touch_queue.put((kind, pos))
+            # Stamped here, in the reader thread, when the report arrived: the
+            # loop drains a frame at a time, and the lift rule needs the
+            # report's own time (lift_rollback).
+            self._evdev_touch_queue.put((kind, pos, time.monotonic()))
 
         bridge = TouchEvdevBridge(
             self.width,
@@ -31,16 +35,31 @@ class TouchBrowserEvdevMixin:
         )
         if bridge.start():
             self._evdev_bridge = bridge
-    def _drain_evdev_touch_queue(self) -> None:
+    def _drain_evdev_touch_queue(self) -> bool:
+        """Handle every queued touch report. True when there was one (the
+        frame handled input, so the loop stays at the active frame rate)."""
+        touched = False
         while True:
             try:
-                kind, pos = self._evdev_touch_queue.get_nowait()
+                item = self._evdev_touch_queue.get_nowait()
             except queue.Empty:
-                break
-            if self.screen_state == Screen.BROWSER:
-                self._handle_evdev_browser_touch(kind, pos)
-            else:
-                self._inject_evdev_pointer_event(kind, pos)
+                return touched
+            touched = True
+            kind, pos = item[0], item[1]
+            # The report's own time while it is handled (an unstamped item is
+            # handled at its drain time).
+            self._touch_report_t = item[2] if len(item) > 2 else time.monotonic()
+            try:
+                if kind == "down":
+                    self._finish_stale_drags()  # a press with no up before it (a dropped release)
+                if self._vol_popover_intercept(kind, pos):
+                    continue
+                if self._patch_view_up():
+                    self._handle_evdev_browser_touch(kind, pos)
+                else:
+                    self._inject_evdev_pointer_event(kind, pos)
+            finally:
+                self._touch_report_t = None
     def _inject_evdev_pointer_event(self, kind: str, pos: tuple[int, int]) -> None:
         if kind == "down":
             event = pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": pos, "button": 1})
@@ -56,6 +75,8 @@ class TouchBrowserEvdevMixin:
         if self._toast_action_touch(kind, pos):
             return
         if kind == "down":
+            self._note_press_origin(pos)
+            self._engine_slot_pointer_down(pos)
             self._touch_list_capture = False
             self._touch_browse_capture = False
             self._az_rail_capture = False
@@ -64,7 +85,7 @@ class TouchBrowserEvdevMixin:
                 return
             if self._handle_jump_strip_touch("down", pos):
                 return
-            if self.detail_patch and self.normalize_btn.contains(*pos):
+            if self._normalize_toggle_shown() and self.normalize_btn.contains(*pos):
                 self._pending_norm_toggle = True
                 return
             if self.detail_patch and self.favorites_btn.contains(*pos):
@@ -83,6 +104,7 @@ class TouchBrowserEvdevMixin:
             elif self.left_nav_mode != LeftNavMode.ALL_PATCHES:
                 self._handle_mixer_down(pos)
         elif kind == "motion":
+            self._engine_slot_pointer_move(pos)
             if self._handle_az_rail_touch("motion", pos):
                 return
             if self._handle_jump_strip_touch("motion", pos):
@@ -98,7 +120,9 @@ class TouchBrowserEvdevMixin:
             elif self.left_nav_mode != LeftNavMode.ALL_PATCHES:
                 self._handle_mixer_motion(pos)
         elif kind == "up":
-            was_mixer = self._dragging_mixer_id is not None
+            self._engine_slot_pointer_up()
+            was_mixer = self._dragging_mixer_id is not None or self._mixer_press_taken
+            self._mixer_press_taken = False
             if was_mixer:
                 if self._mixer_drag_moved:
                     self._mixer_last_tap_id = None
@@ -136,7 +160,7 @@ class TouchBrowserEvdevMixin:
                 self._handle_browse_pointer_up(pos)
                 self._touch_list_capture = False
                 self._touch_browse_capture = False
-                if self.screen_state == Screen.BROWSER and self._try_looper_list_tap_at(pos):
+                if self._patch_view_up() and self._try_looper_list_tap_at(pos):
                     return
                 return
 
@@ -150,9 +174,9 @@ class TouchBrowserEvdevMixin:
             if not self.left_nav_collapsed and list_gesture:
                 self._cancel_long_press()
                 idx = self.nav_list.pointer_up(pos)
-                if idx is not None and self.screen_state == Screen.BROWSER:
+                if idx is not None and self._patch_view_up():
                     self._select_nav_index(idx)
             elif not was_mixer:
-                self._handle_browser_tap(pos)
+                self._browser_release(pos)
             self._touch_list_capture = False
             self._az_rail_capture = False

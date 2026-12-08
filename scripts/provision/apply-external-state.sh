@@ -131,6 +131,14 @@ _apply_tree_on_appliance() {
         fi
     fi
 
+    if [ "$DRY" = false ]; then
+        # The owner's engine switch may just have been restored: tell the
+        # authority, which publishes the answer the shell loops read.
+        # shellcheck source=../lib/engine-switch-check.sh
+        source "$SCRIPT_DIR/../lib/engine-switch-check.sh"
+        mpe_engine_publish
+    fi
+
     echo ""
     echo "External state applied."
     echo "Next: sudo systemctl restart mpe-jackd surge-xt-cli touch-patch-browser 2>/dev/null || true"

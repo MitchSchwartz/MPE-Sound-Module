@@ -16,8 +16,11 @@ watching it. These tests assert the units exist, name real files, and are superv
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -31,10 +34,13 @@ LOOPER_UNITS = ("mpe-sooperlooper", "mpe-looper-session")
 def _enabled_units() -> list[str]:
     """Unit names from the ENABLED=( ... ) array in install-units.sh."""
     text = INSTALL_UNITS.read_text(encoding="utf-8")
-    block = text.split("ENABLED=(", 1)[1].split(")", 1)[0]
     names = []
-    for raw in block.splitlines():
+    # Comments are stripped before the closing paren is found: a ")" inside a
+    # comment would otherwise truncate the list and hide every entry after it.
+    for raw in text.split("ENABLED=(", 1)[1].splitlines():
         line = raw.split("#", 1)[0].strip()
+        if line.startswith(")"):
+            break
         if line:
             names.append(line)
     return names
@@ -60,7 +66,7 @@ class EnabledUnitsExistTests(unittest.TestCase):
         """The ghost-unit failure: enabled, silent, and pointing at nothing."""
         for name in _enabled_units():
             text = _unit_text(name)
-            for key in ("ExecStart", "ExecStartPre", "ExecStartPost"):
+            for key in ("ExecCondition", "ExecStart", "ExecStartPre", "ExecStartPost"):
                 for line in _directive(text, key):
                     for token in line.split():
                         token = token.lstrip("-@:+!")
@@ -77,7 +83,7 @@ class EnabledUnitsExistTests(unittest.TestCase):
 
         for name in _enabled_units():
             text = _unit_text(name)
-            for key in ("ExecStart", "ExecStartPre", "ExecStartPost"):
+            for key in ("ExecCondition", "ExecStart", "ExecStartPre", "ExecStartPost"):
                 for line in _directive(text, key):
                     for token in line.split():
                         token = token.lstrip("-@:+!")
@@ -96,30 +102,44 @@ class EnabledUnitsExistTests(unittest.TestCase):
 class LooperStackIsSupervisedTests(unittest.TestCase):
     """The looper must not go back to hand-started processes."""
 
-    def test_looper_units_are_not_started_at_boot(self) -> None:
-        """2026-08-18: the looper stack costs 24-31 xruns/min vs 2-6 without it.
+    def test_with_no_owner_choice_the_authority_says_the_looper_is_off(self) -> None:
+        """2026-08-18: the looper stack is opt-in. That default now lives in ONE place.
 
-        NOTE 2026-08-18 (same day): these numbers are VOID. They were taken while
-        surge-watchdog's jack_lsp probe was the dominant xrun source — the run that
-        produced them stopped the looper AND both watchdogs together, and credited the
-        looper. After the probe was fixed the appliance measures 0 xruns/min with the
-        looper off; the looper's own cost has not been re-measured and may be small.
-        See docs/measurements/crackle-root-cause-2026-08-18.md.
+        The measurement that motivated it (24-31 xruns/min against 2-6) is VOID: it was
+        taken while surge-watchdog's jack_lsp probe was the dominant xrun source, and the
+        run that produced it stopped the looper AND both watchdogs together. After the
+        probe was fixed the appliance measures 0 xruns/min with the looper off; the
+        looper's own cost has not been re-measured and may be small. See
+        docs/measurements/crackle-root-cause-2026-08-18.md.
 
-        The stack stays opt-in until it is re-measured — that is a deliberate default,
-        not a conclusion. Re-test with scripts/midi-load.py before D15 uses it.
-        They stay installed and supervised (Restart=always, so the 2026-08-17
-        six-hour outage stays fixed) but must not come up on their own: the
-        instrument boots clean and looping is an explicit choice.
+        So the stack stays opt-in until it is re-measured: a deliberate default, not a
+        conclusion. It used to be encoded by leaving the units out of ENABLED, which made
+        "Looper on" in the UI not survive a reboot and gave the owner two switches that
+        could disagree. The units are now enabled constantly and the authority
+        (patch_browser/engine_switch.py) says off until the owner chooses on.
         """
+        from patch_browser import engine_switch
+
+        absent = REPO / "no-such-owner-file"
+        self.assertEqual(engine_switch.DEFAULTS[engine_switch.ENGINE_LOOPER], engine_switch.OFF)
+        self.assertIs(engine_switch.decide("looper", absent, {}), engine_switch.Decision.OFF_DEFAULT)
+        self.assertIs(engine_switch.decide("sampler", absent, {"MPE_SAMPLER": "1"}), engine_switch.Decision.RUN)
+
+    def test_the_engine_units_are_enabled_constantly(self) -> None:
+        """Enable state is not a second switch: the owner's choice alone decides.
+        The list comes from the authority; install-units.sh does not spell it."""
+        from patch_browser import engine_switch
+
         enabled = _enabled_units()
-        for name in LOOPER_UNITS:
-            self.assertNotIn(
-                name,
-                enabled,
-                f"{name} must not be in install-units.sh ENABLED — the looper stack is "
-                "opt-in since 2026-08-18 (measured xrun cost). Start it explicitly.",
-            )
+        text = INSTALL_UNITS.read_text(encoding="utf-8")
+        self.assertIn("mpe_engine_enable_units", text)
+        self.assertIn("mpe_engine_watchdog_unit", text, "the watchdog is enabled at boot, named by the authority")
+        self.assertNotIn(engine_switch.WATCHDOG_UNIT, enabled, "not a hand-copied entry")
+        for unit in (u for units in engine_switch.UNITS.values() for u in units):
+            self.assertNotIn(unit, enabled, f"{unit} is the authority's to list, not a hand-copied entry")
+        self.assertEqual(_engine_enable_units(), {"mpe-sampler", "mpe-sooperlooper"},
+                         "enabled at boot, whatever the owner's switch says")
+        self.assertNotIn("mpe-looper-session", _engine_enable_units(), "udev starts the session; it has no [Install]")
 
     def test_looper_units_are_still_installed(self) -> None:
         """Opt-in, not deleted — the unit files must still ship and be startable."""
@@ -252,9 +272,10 @@ class SingleUnitSourceTests(unittest.TestCase):
                 break
             if line:
                 entries.append(line)
-        for name in ("mpe-apc-bench", "sl-hud-monitor", "mpe-sooperlooper",
-                     "mpe-looper-session", "sl-watchdog", "mpe-session-publisher"):
+        for name in ("mpe-apc-bench", "sl-hud-monitor", "mpe-looper-session", "mpe-session-publisher"):
             self.assertIn(name, entries, f"{name} must be in install-units DISABLED")
+        for name in ("mpe-sooperlooper", "sl-watchdog", "mpe-sampler"):
+            self.assertNotIn(name, entries, f"{name} is enabled constantly; the owner's switch decides")
 
     def test_retired_mpe_bench_is_gone_everywhere(self) -> None:
         """It could no longer free the APC — mpe-looper-session.service holds it now.
@@ -288,6 +309,67 @@ class EngineLauncherTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("mpe_wait_for_jack_server", text)
+
+
+def _run_lib(script: str, **env: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                          env={"PATH": os.environ["PATH"], **env})
+
+
+def _engine_enable_units() -> set[str]:
+    out = _run_lib(f'source "{REPO}/scripts/lib/engine-switch-check.sh"; mpe_engine_enable_units "{CONFIG}"')
+    return set(out.stdout.split())
+
+
+class InstallersShareOneEngineUnitList(unittest.TestCase):
+    """Neither installer spells the engine units: both ask the authority
+    (engine_switch.py all-units) through one library function, so a unit added
+    there reaches both, and the 2026-12-02 mpe-sampler gap cannot recur."""
+
+    def _configure_pi_enable_calls(self, repo: Path) -> list[str]:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / "bin").mkdir()
+        log = tmp / "calls"
+        for tool in ("sudo", "systemctl"):
+            (tmp / "bin" / tool).write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n')
+            (tmp / "bin" / tool).chmod(0o755)
+        script = f'source "{REPO}/scripts/lib/mpe-services.sh"; mpe_enable_core_services'
+        _run_lib(script, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", HOME=str(tmp),
+                 MPE_MODULE_REPO=str(repo), MPE_SCRIPTS_DIR=str(repo / "scripts"))
+        return log.read_text().splitlines()
+
+    def test_configure_pi_paths_enables_what_the_authority_lists(self) -> None:
+        calls = self._configure_pi_enable_calls(REPO)
+        engine = next(c for c in calls if "mpe-sampler.service" in c)
+        for unit in ("mpe-sampler.service", "mpe-sooperlooper.service", "sl-watchdog.service"):
+            self.assertIn(unit, engine.split())
+        self.assertNotIn("mpe-looper-session", " ".join(calls))
+
+    def test_both_installers_enable_the_same_engine_units(self) -> None:
+        calls = self._configure_pi_enable_calls(REPO)
+        engine_call = next(c for c in calls if "mpe-sampler.service" in c)
+        by_configure = {w.removesuffix(".service") for w in engine_call.split() if w.endswith(".service")}
+        self.assertEqual(by_configure - {"sl-watchdog"}, _engine_enable_units())
+
+    def test_neither_installer_hand_copies_an_engine_unit(self) -> None:
+        from patch_browser import engine_switch
+
+        core = (REPO / "scripts" / "lib" / "mpe-services.sh").read_text(encoding="utf-8")
+        core = core.split("mpe_enable_core_services() {", 1)[1].split("\n}\n", 1)[0]
+        core = "\n".join(ln for ln in core.splitlines() if not ln.lstrip().startswith("#"))
+        for unit in (u for units in engine_switch.UNITS.values() for u in units):
+            self.assertNotIn(unit, core)
+            self.assertNotIn(unit, _enabled_units())
+
+    def test_the_other_installer_reports_a_missing_gate_like_install_units(self) -> None:
+        empty = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, empty, ignore_errors=True)
+        out = _run_lib(f'source "{REPO}/scripts/lib/engine-switch-check.sh"; mpe_engine_gate_present "{empty}"')
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("engine-gate.sh", out.stderr)
+        ok = _run_lib(f'source "{REPO}/scripts/lib/engine-switch-check.sh"; mpe_engine_gate_present "{REPO}"')
+        self.assertEqual(ok.returncode, 0)
 
 
 class RepoLintIntegrationTests(unittest.TestCase):

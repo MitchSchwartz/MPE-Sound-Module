@@ -5,6 +5,8 @@ set -euo pipefail
 BRANCH="${1:-dev}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/engine-switch-check.sh
+source "$REPO_ROOT/scripts/lib/engine-switch-check.sh" 2>/dev/null || mpe_engine_switched_off() { return 1; }
 
 echo "looper-deploy: branch=$BRANCH @ $(git rev-parse --short HEAD 2>/dev/null || echo '?')"
 
@@ -99,6 +101,12 @@ if systemctl list-unit-files mpe-looper-session.service >/dev/null 2>&1; then
             exit 1
         fi
         if ! systemctl is-active --quiet mpe-looper-session.service \
+            && [ "$(systemctl show -p Result --value mpe-looper-session.service 2>/dev/null)" = exec-condition ] \
+            && mpe_engine_switched_off looper; then
+            # The owner switched the looper off: the unit's gate skipped the
+            # start. Nothing is running, so nothing runs pre-deploy code.
+            echo "looper-deploy: looper switched off by owner. Nothing is running old code."
+        elif ! systemctl is-active --quiet mpe-looper-session.service \
             && [ "$(systemctl show -p ExecMainStatus --value mpe-looper-session.service 2>/dev/null)" = 69 ]; then
             # 69 = no APC connected (patch_browser/apc_presence.py). The session
             # stopped on purpose before loading any code, so no process is left

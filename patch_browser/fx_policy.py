@@ -26,7 +26,8 @@ controller they are per-note expression.
 the patch's mod-wheel flag once per load, resolves the effective config and
 publishes the resulting CC 1 destination, plus any Effect fader request, to
 `fx-route.json` in the run dir. The remapper sees every controller message, so
-it owns `Cc1Router`, the one process that talks to the FX host: it reads that
+it owns `Cc1Router`, the one process that sends the FX host its effect
+commands (the stage `gain` is the patch loader's, one writer per command): it reads that
 file when it changes, asks `route_cc1` what to do with each message, and
 publishes what the knob and the fader have set to `fx-levels.json`: the depth
 in force, for the Effect fader, and the last CC 1 it sent Surge, for the Patch
@@ -270,6 +271,16 @@ def mod_knob_label(destination: str, mask: int = FACTORY_MASK, fits=_always_fits
     return MOD_KNOB_PREFIX + chain_label(mask, lambda names: fits(MOD_KNOB_PREFIX + names))
 
 
+def mod_knob_switch_label(destination: str, mask: int = FACTORY_MASK, fits=_always_fits) -> str:
+    """The play-screen switch's label: only where the knob goes now ("Patch mod",
+    or the chain as the Effect fader names it). The toast keeps the
+    "Mod knob ->" prefix (`mod_knob_label`); the switch sits next to a control
+    that already says what it is, so the prefix is dropped there."""
+    if destination != CC1_TO_FX:
+        return PATCH_MOD_FADER_LABEL
+    return chain_label(mask, fits)
+
+
 def mod_knob_labels() -> tuple[str, ...]:
     """Every label the switch can show, for layout checks."""
     return (mod_knob_label(CC1_TO_SURGE),) + tuple(MOD_KNOB_PREFIX + label for label in chain_labels())
@@ -326,6 +337,8 @@ def resolve_config(
     *,
     global_target: str,
     patch_config: PatchFx | None = None,
+    factory_mask: int = FACTORY_MASK,
+    factory_levels: tuple[float, ...] = FACTORY_LEVELS,
 ) -> FxConfig:
     """The patch's own effect state, and its target else the global one.
 
@@ -337,10 +350,10 @@ def resolve_config(
     patch = patch_config or PatchFx()
     target = patch.target if patch.target is not None else normalize_target(global_target)
     return FxConfig(
-        mask=FACTORY_MASK if patch.mask is None else patch.mask,
+        mask=factory_mask if patch.mask is None else patch.mask,
         mod_wheel_target=normalize_target(target),
         depth=FACTORY_DEPTH if patch.depth is None else patch.depth,
-        levels=FACTORY_LEVELS if patch.levels is None else patch.levels,
+        levels=factory_levels if patch.levels is None else patch.levels,
         bass_hz=fx_host_protocol.BASS_DEFAULT_HZ if patch.bass_hz is None else patch.bass_hz,
     )
 
@@ -726,6 +739,21 @@ class FxPolicy:
     def level(self, effect_id: int) -> float:
         return self.config.levels[effect_id]
 
+    #: The pop-out lists these effects, in this order, and names them from here,
+    #: so a provider with other effects (the sampler's reverb and chorus) hands
+    #: the same screen its own model. Surge's are the FX host's.
+    has_bass = True
+
+    @property
+    def effect_ids(self) -> tuple[int, ...]:
+        return fx_host_protocol.CHAIN_ORDER
+
+    def effect_label(self, effect_id: int) -> str:
+        return fx_host_protocol.EFFECT_NAMES[effect_id]
+
+    def is_on(self, effect_id: int) -> bool:
+        return fx_host_protocol.is_enabled(self.mask, effect_id)
+
     @property
     def bass_hz(self) -> float:
         """The bass bypass's crossover in force (Hz, or BASS_OFF): what the
@@ -747,8 +775,21 @@ class FxPolicy:
         """The mod-knob switch's label within the caller's budget."""
         return mod_knob_label(self.destination, self.mask, fits)
 
+    def switch_label(self, fits=_always_fits) -> str:
+        """The mod-knob switch's own label: the selection alone."""
+        return mod_knob_switch_label(self.destination, self.mask, fits)
+
+    #: What a patch with no stored effects starts with (an engine may differ).
+    factory_mask: int = FACTORY_MASK
+    factory_levels: tuple[float, ...] = FACTORY_LEVELS
+
     def _resolve(self) -> FxConfig:
-        return resolve_config(global_target=self.global_target, patch_config=self.patch_fx)
+        return resolve_config(
+            global_target=self.global_target,
+            patch_config=self.patch_fx,
+            factory_mask=self.factory_mask,
+            factory_levels=self.factory_levels,
+        )
 
     @property
     def switch_locked(self) -> bool:
@@ -814,6 +855,11 @@ class FxPolicy:
 
     # -- patch loads and switches -------------------------------------------
 
+    def _reads_mod_wheel(self, patch_path) -> bool | None:
+        """Does the loaded patch route the wheel (None: unknown, so unlocked)?
+        Surge asks the patch file; an engine with no patch file says so itself."""
+        return patch_uses_mod_wheel(patch_path)
+
     def on_patch_loaded(self, patch_path, *, patch_name: str | None = None, stable_key: str | None = None) -> None:
         """Resolve the new patch: its own values first, then the global ones.
 
@@ -821,7 +867,7 @@ class FxPolicy:
         patch's depth, the Patch mod fader what Surge has.
         """
         self.flush_store()
-        self.uses_mod_wheel = patch_uses_mod_wheel(patch_path)
+        self.uses_mod_wheel = self._reads_mod_wheel(patch_path)
         self.patch_loaded = True
         path = None if patch_path is None else str(patch_path)
         name = patch_name or (Path(path).stem if path else "")
@@ -946,6 +992,16 @@ class FxPolicy:
             self._next_bass_write = now + DEPTH_PUBLISH_S
             self._bass_unsent = False
             self.publish()
+
+    # A finger on the Effect or Patch mod fader holds it against the hardware
+    # knob from the press, before it has moved anything: these set the
+    # "dragging" flag and write nothing. The matching finish_* clears it.
+
+    def hold_depth(self) -> None:
+        self.dragging_depth = True
+
+    def hold_patch_mod(self) -> None:
+        self.dragging_patch_mod = True
 
     def finish_bass(self) -> None:
         """Slider released: write the last crossover if a throttle held it back."""
@@ -1111,33 +1167,32 @@ class FxPolicy:
             self._patch_mod_unsent = False
             self.publish()
 
+    def _payload(self) -> dict:
+        return {
+            "cc1": self.destination,
+            "mask": self.mask,
+            "levels": list(self.levels),
+            "bass_hz": self.bass_hz,
+            "target": self.target,
+            "uses_mod_wheel": self.uses_mod_wheel,
+            "route_stamp": self._route_stamp,
+            "depth_request": self._depth_request,
+            "depth_stamp": self._depth_stamp,
+            "patch_mod": self._patch_mod_request,
+            "patch_mod_stamp": self._patch_mod_stamp,
+            "patch_mod_at": self._patch_mod_set_at if self._patch_mod_request is not None else None,
+        }
+
     def publish(self) -> None:
         if not self.enabled:
             return
         path = self._route_path or route_state_path()
         try:
-            atomic_write_json(
-                path,
-                {
-                    "cc1": self.destination,
-                    "mask": self.mask,
-                    "levels": list(self.levels),
-                    "bass_hz": self.bass_hz,
-                    "target": self.target,
-                    "uses_mod_wheel": self.uses_mod_wheel,
-                    "route_stamp": self._route_stamp,
-                    "depth_request": self._depth_request,
-                    "depth_stamp": self._depth_stamp,
-                    "patch_mod": self._patch_mod_request,
-                    "patch_mod_stamp": self._patch_mod_stamp,
-                    "patch_mod_at": self._patch_mod_set_at if self._patch_mod_request is not None else None,
-                },
-            )
+            atomic_write_json(path, self._payload())
         except OSError as exc:
             print(f"Warning: could not publish FX route ({exc})")
 
 
-#: The one key the mod knob has in `Cc1Router`'s pickup.
 _KNOB = "cc1"
 
 
@@ -1177,8 +1232,13 @@ class Cc1Router:
         route_path: Path | None = None,
         levels_path: Path | None = None,
         clock=time.monotonic,
+        on_patch_mod=None,
     ) -> None:
         self._sender = sender or FxHostSender()
+        #: Called with the Patch mod fader's value when the fader moves it. Surge
+        #: gets it over OSC from the UI; an engine with no OSC (the Sampler) is
+        #: sent CC 1 by whoever passes this.
+        self._on_patch_mod = on_patch_mod
         self._path = route_path or route_state_path()
         self._levels_path = levels_path or levels_state_path()
         #: Must be the UI's clock: moves from both processes are compared.
@@ -1253,6 +1313,8 @@ class Cc1Router:
                 # Pickup re-arm: the knob's next move scales from this value.
                 self.patch_mod = route.patch_mod
                 self._surge_ref = float(route.patch_mod)
+                if self._on_patch_mod is not None:
+                    self._on_patch_mod(route.patch_mod)
         if route.depth_stamp is not None and route.depth_stamp != self._depth_stamp:
             self._depth_stamp = route.depth_stamp
             if route.depth_request is not None:
@@ -1260,6 +1322,13 @@ class Cc1Router:
                 self._set_depth(route.depth_request, DEPTH_FROM_FADER, route.depth_stamp)
         elif chain_changed and self.depth is not None:
             self._sender.send(self.mask, self.depth, self.levels, self.bass_hz)
+
+    def reassert(self) -> None:
+        """Send the depth in force again, whatever the sender last delivered: the
+        engine behind it restarted. No depth yet is a dry start (0)."""
+        self._sender.send(self.mask, 0.0 if self.depth is None else self.depth, self.levels, self.bass_hz)
+        if self._on_patch_mod is not None and self.patch_mod is not None:
+            self._on_patch_mod(self.patch_mod)
 
     def _set_depth(self, depth: float, source: str, request: str | None = None) -> None:
         self.depth = max(0.0, min(1.0, float(depth)))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pygame
 
 from patch_browser.geometry import Rect
+from patch_browser.lift_rollback import Grab, lift_tracker, touch_time
 from patch_browser.touch_ui_constants import (
     DEFAULT_BRIGHTNESS_PERCENT,
     SETTINGS_ROW_GAP,
@@ -44,21 +45,25 @@ class TouchBrowserBrightnessModalMixin:
         inner_pad = 24
         cols = 2
         preset_rows = (len(BRIGHTNESS_PRESETS) + 1 + cols - 1) // cols
-        slider_block = 56
+        slider_h = 36
         hint_h = self.font_sm.get_height() + 8
         grid_h = preset_rows * option_h + max(0, preset_rows - 1) * SETTINGS_ROW_GAP
+        # The same steps the drawing below takes, so Done never sits on the grid.
         panel_h = min(
             inner_pad
             + self.font_md.get_height()
-            + 12
+            + 8
             + hint_h
-            + slider_block
+            + 8
+            + self.font_md.get_height()
+            + 10
+            + slider_h
             + 16
             + grid_h
-            + 16
+            + 12
             + SETTINGS_ROW_H
             + inner_pad,
-            self.height - 32,
+            self.height - 16,
         )
         panel = Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
         self._draw_modal_shell(panel, border_radius=16)
@@ -81,7 +86,6 @@ class TouchBrowserBrightnessModalMixin:
         self.screen.blit(value_surf, (inner_x, y))
         y += value_surf.get_height() + 10
 
-        slider_h = 36
         slider_rect = Rect(inner_x, y, inner_w, slider_h)
         self._brightness_modal_slider_rect = slider_rect
         pygame.draw.rect(self.screen, self.theme.surface_alt, slider_rect.pygame_rect, border_radius=10)
@@ -127,9 +131,15 @@ class TouchBrowserBrightnessModalMixin:
                 return f"preset:{preset}"
         return None
 
-    def _apply_brightness_modal_x(self, x: int) -> None:
+    def _apply_brightness_modal_x(self, x: float) -> None:
+        """Set the brightness for a grab's effective x (the press position is
+        the level held at the press, exactly)."""
         slider = getattr(self, "_brightness_modal_slider_rect", None)
         if slider is None or slider.w <= 0:
+            return
+        grab = getattr(self, "_brightness_grab", None)
+        if grab is not None and grab.is_press(x):
+            self._apply_brightness(grab.value)
             return
         self._apply_brightness(self._brightness_from_x(x, slider))
 
@@ -137,19 +147,42 @@ class TouchBrowserBrightnessModalMixin:
         self._clear_modal_pointer()
         hit = self._brightness_modal_hit_at(pos)
         if hit == "slider":
+            # Grab, never jump: the press leaves the level alone.
             self._brightness_modal_dragging = True
-            self._apply_brightness_modal_x(pos[0])
+            slider = getattr(self, "_brightness_modal_slider_rect", None)
+            level = self.brightness_percent
+            handle = pos[0] if slider is None else slider.x + slider.w * level / 100.0
+            self._brightness_grab = Grab(pos[0], handle, level)
+            lift_tracker(self, "_brightness_lift").start(handle, touch_time(self))
         else:
             self._modal_press_hit(pos, hit)
 
     def _handle_brightness_modal_pointer_move(self, pos: tuple[int, int]) -> None:
         if getattr(self, "_brightness_modal_dragging", False):
-            self._apply_brightness_modal_x(pos[0])
+            grab = getattr(self, "_brightness_grab", None)
+            if grab is None:
+                return
+            slider = getattr(self, "_brightness_modal_slider_rect", None)
+            effective = grab.track(pos[0], None if slider is None else (slider.x, slider.x + slider.w))
+            if grab.live:
+                self._apply_brightness_modal_x(effective)
+            lift_tracker(self, "_brightness_lift").note(effective, touch_time(self))
 
     def _handle_brightness_modal_pointer_up(self, pos: tuple[int, int]) -> None:
         if getattr(self, "_brightness_modal_dragging", False):
             self._brightness_modal_dragging = False
-            self._apply_brightness_modal_x(pos[0])
+            # The lift's own position, unless it is the lift's jitter. A touch
+            # that never left the dead zone writes nothing.
+            grab = getattr(self, "_brightness_grab", None)
+            if grab is None:
+                lift_tracker(self, "_brightness_lift").clear()
+            else:
+                slider = getattr(self, "_brightness_modal_slider_rect", None)
+                final = grab.track(pos[0], None if slider is None else (slider.x, slider.x + slider.w))
+                rollback_x = lift_tracker(self, "_brightness_lift").release(final=final, t=touch_time(self))
+                if grab.live:
+                    self._apply_brightness_modal_x(final if rollback_x is None else rollback_x)
+            self._brightness_grab = None
             self._clear_modal_pointer()
             return
         if (

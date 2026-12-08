@@ -7,9 +7,8 @@ from typing import Literal
 
 from patch_browser.favorites_index import is_protected_qa_folder
 from patch_browser.patch_metadata import INSTRUMENT_DISPLAY_ORDER
-from patch_browser.patch_scanner import favorites_folder_matches
 
-ContextKind = Literal["library_folder", "patch", "qa_folder"]
+ContextKind = Literal["library_folder", "patch", "qa_folder", "slot", "scene"]
 
 
 @dataclass(frozen=True)
@@ -28,6 +27,11 @@ def build_context_actions(
     qa_patch_count: int = 0,
 ) -> list[tuple[str, str]]:
     """Return (action_id, label) rows for the primary context menu."""
+    if target.kind == "slot":
+        return [("empty_slot", "Empty this slot")]  # release 1: B's tab only (the Rack has a confirmation)
+    if target.kind == "scene":
+        # A Rack scene's tile (`category` is the scene's id, `folder_name` its name).
+        return [("scene_overwrite", "Overwrite with current"), ("scene_rename", "Rename"), ("scene_delete", "Delete")]
     if target.kind == "library_folder":
         return [
             ("add_all_qa", "Add folder to Quick Select"),
@@ -73,6 +77,3 @@ def qa_folder_display_name(target: ContextTarget) -> str:
         return target.folder_name
     return "Quick Select"
 
-
-def is_qa_browse(category: str) -> bool:
-    return favorites_folder_matches(category)

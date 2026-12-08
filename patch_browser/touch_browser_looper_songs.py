@@ -22,9 +22,10 @@ from patch_browser.touch_ui_constants import (
     BROWSE_FILTER_TAG_PAD_X,
     TAP_MOVE_THRESHOLD_PX,
 )
-from patch_browser.touch_ui_enums import Screen
+from patch_browser.touch_ui_enums import LeftNavMode, Screen
 from patch_browser.ui_text import ellipsize_text
 
+LOOPER_HINT_H = 20  # the one-line hint row under Back, in the small font
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SOOPER = _REPO_ROOT / "scripts" / "sooperlooper"
 if str(_SOOPER) not in sys.path:
@@ -48,6 +49,8 @@ class TouchBrowserLooperSongsMixin:
         self._looper_save_btn = Rect(0, 0, 0, 0)
         self._looper_load_btn = Rect(0, 0, 0, 0)
         self._looper_back_btn = Rect(0, 0, 0, 0)
+        self._looper_title_pos = (0, 0)
+        self._looper_hint_y = 0
         self._looper_list = ScrollList(Rect(0, 0, 0, 0), row_height=52)
         self._looper_confirm_yes = Rect(0, 0, 0, 0)
         self._looper_confirm_no = Rect(0, 0, 0, 0)
@@ -79,6 +82,38 @@ class TouchBrowserLooperSongsMixin:
         self._looper_pane_view = "menu"
         self._set_browse_stop("filter")
 
+    def _looper_tab_tap(self) -> None:
+        """A tap on the top bar's Looper tab (Rack on, Looper on).
+
+        Patch screen: toggles the songs pane, as the nav header's icon did; a
+        collapsed navigator or the All list first return to the folder list,
+        because the pane lives in the carousel. Rack: opens the active slot's
+        Patch screen with the pane open; closing the pane from the tab goes back
+        to the Rack."""
+        if self._rack_view_up():
+            self._open_patch_screen(self.active_engine)
+            self._looper_pane_ready()
+            self._open_browse_looper()
+            self._looper_from_rack = True
+            return
+        if self._looper_pane_open():
+            self._close_browse_filter()
+            self._browse_left_pane_mode = "filter"
+            if self._looper_from_rack:
+                self._show_rack_view()
+            return
+        self._looper_pane_ready()
+        self._open_browse_looper()
+        self._looper_from_rack = False
+
+    def _looper_pane_ready(self) -> None:
+        """Make the carousel exist: expand a collapsed navigator, and leave the
+        All list for the folder list."""
+        if self.left_nav_collapsed:
+            self._toggle_nav_collapsed()
+        if self.left_nav_mode == LeftNavMode.ALL_PATCHES:
+            self._go_back_from_all_patches()
+
     def _toggle_browse_looper(self) -> None:
         if self._browse_left_pane_mode == "looper" and self._browse_carousel.stop == "filter":
             self._close_browse_filter()
@@ -101,11 +136,14 @@ class TouchBrowserLooperSongsMixin:
         y = pane.y + BROWSE_FILTER_HEADER_H + 8
         btn_h = 44
         gap = 10
-        back_h = 36
+        back_h = 40
         self._looper_back_btn = Rect(0, 0, 0, 0)
         if self._looper_pane_view in ("save_list", "load_list"):
-            self._looper_back_btn = Rect(x, pane.y + 6, 88, back_h)
-            list_y = pane.y + BROWSE_FILTER_HEADER_H + 4
+            # Row 1: Back, then the title to its right. Row 2: the hint. Then the list.
+            self._looper_back_btn = Rect(x, pane.y + 4, 88, back_h)
+            self._looper_title_pos = (self._looper_back_btn.right + 8, self._looper_back_btn.y + 10)
+            self._looper_hint_y = self._looper_back_btn.bottom + 4
+            list_y = self._looper_hint_y + LOOPER_HINT_H + 4
         else:
             list_y = y + (btn_h + gap) * 2 + 8
         self._looper_save_btn = Rect(x, y, w, btn_h)
@@ -139,8 +177,7 @@ class TouchBrowserLooperSongsMixin:
                 )
             title_text = "Save song" if self._looper_pane_view == "save_list" else "Load song"
             title = self.font_sm.render(title_text, True, self.theme.muted)
-            title_x = max(header_x, self._looper_back_btn.right + 8)
-            self.screen.blit(title, (title_x, pane.y + 14))
+            self.screen.blit(title, self._looper_title_pos)
         else:
             title = self.font_sm.render("Looper songs", True, self.theme.muted)
             self.screen.blit(title, (header_x, pane.y + 8))
@@ -161,7 +198,7 @@ class TouchBrowserLooperSongsMixin:
         self._looper_list.draw(self.screen, self.font_md, self.theme)
         hint = "Pick a song to load" if self._looper_pane_view == "load_list" else "Overwrite, or pick New"
         hint_s = self.font_sm.render(hint, True, self.theme.muted)
-        self.screen.blit(hint_s, (header_x, self._looper_list.rect.y - hint_s.get_height() - 4))
+        self.screen.blit(hint_s, (header_x, self._looper_hint_y))
 
     def _draw_looper_action_btn(self, rect: Rect, label: str, *, pressed: bool = False) -> None:
         if rect.w <= 0:
@@ -568,36 +605,50 @@ class TouchBrowserLooperSongsMixin:
         return None
 
     def _draw_looper_name_modal(self) -> None:
+        self._draw_name_entry_modal(
+            "Song name", "Enter a name for this song", self._looper_name_text, "Save", prefix="looper:name:"
+        )
+        self._looper_name_panel = self._name_entry_panel
+        self._looper_name_field = self._name_entry_field
+        self._looper_name_cancel = self._name_entry_cancel
+        self._looper_name_ok = self._name_entry_ok
+        self._looper_name_keyboard = self._name_entry_keyboard
+
+    def _draw_name_entry_modal(self, title: str, hint: str, text: str, ok_label: str, *,
+                               prefix: str = "looper:name:") -> None:
+        """The on-screen keyboard prompt: a title, a hint, the field, the
+        keyboard, Back and `ok_label`. Shared by the looper's song name and the
+        Rack scene's rename; `prefix` is the hit ids' prefix (for the pressed key)."""
         self._draw_modal_backdrop(legacy_alpha=150)
         panel_w = min(560, self.width - 24)
         panel_h = min(self.height - 16, 430)
         panel = Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
-        self._looper_name_panel = panel
+        self._name_entry_panel = panel
         self._draw_modal_shell(panel, border_radius=16)
 
         inner_x = panel.x + 16
         inner_w = panel.w - 32
         y = panel.y + 14
-        self.screen.blit(self.font_md.render("Song name", True, self.theme.text), (inner_x, y))
+        self.screen.blit(self.font_md.render(title, True, self.theme.text), (inner_x, y))
         y += self.font_md.get_height() + 2
-        hint = self.font_sm.render("Enter a name for this song", True, self.theme.muted)
-        self.screen.blit(hint, (inner_x, y))
-        y += hint.get_height() + 8
+        hint_surf = self.font_sm.render(hint, True, self.theme.muted)
+        self.screen.blit(hint_surf, (inner_x, y))
+        y += hint_surf.get_height() + 8
 
         field_h = 44
-        self._looper_name_field = Rect(inner_x, y, inner_w, field_h)
+        self._name_entry_field = Rect(inner_x, y, inner_w, field_h)
         pygame.draw.rect(
-            self.screen, self.theme.surface_alt, self._looper_name_field.pygame_rect, border_radius=8
+            self.screen, self.theme.surface_alt, self._name_entry_field.pygame_rect, border_radius=8
         )
-        shown = self._looper_name_text or "Enter name…"
-        color = self.theme.muted if not self._looper_name_text else self.theme.text
-        clipped = ellipsize_text(self.font_md, shown, max(1, self._looper_name_field.w - 16))
+        shown = text or "Enter name…"
+        color = self.theme.muted if not text else self.theme.text
+        clipped = ellipsize_text(self.font_md, shown, max(1, self._name_entry_field.w - 16))
         surf = self.font_md.render(clipped, True, color)
         self.screen.blit(
             surf,
             (
-                self._looper_name_field.x + 8,
-                self._looper_name_field.y + (self._looper_name_field.h - surf.get_height()) // 2,
+                self._name_entry_field.x + 8,
+                self._name_entry_field.y + (self._name_entry_field.h - surf.get_height()) // 2,
             ),
         )
         y += field_h + 8
@@ -606,44 +657,49 @@ class TouchBrowserLooperSongsMixin:
         btn_gap = 10
         btn_w = (inner_w - btn_gap) // 2
         btn_y = panel.bottom - 16 - btn_h
-        self._looper_name_cancel = Rect(inner_x, btn_y, btn_w, btn_h)
-        self._looper_name_ok = Rect(inner_x + btn_w + btn_gap, btn_y, btn_w, btn_h)
-        pressed_key = self._looper_name_active_key()
+        self._name_entry_cancel = Rect(inner_x, btn_y, btn_w, btn_h)
+        self._name_entry_ok = Rect(inner_x + btn_w + btn_gap, btn_y, btn_w, btn_h)
+        active = self._touch_press.active_id
+        pressed_key = active[len(prefix):] if active and active.startswith(prefix) else None
         self._draw_button(
-            self._looper_name_cancel,
+            self._name_entry_cancel,
             "Back",
             pressed=pressed_key == "cancel",
         )
         self._draw_button(
-            self._looper_name_ok,
-            "Save",
+            self._name_entry_ok,
+            ok_label,
             accent=True,
             pressed=pressed_key == "save",
         )
 
         keyboard_panel = Rect(inner_x, y, inner_w, btn_y - y - 8)
-        self._looper_name_keyboard = TouchKeyboardLayout(
+        self._name_entry_keyboard = TouchKeyboardLayout(
             keyboard_panel,
             profile=KeyboardProfile.TEXT,
         )
         draw_touch_keyboard(
-            self._looper_name_keyboard,
+            self._name_entry_keyboard,
             draw_button=self._draw_button,
             pressed_key=pressed_key,
         )
 
     def _looper_name_hit_at(self, pos: tuple[int, int]) -> str | None:
-        ok = getattr(self, "_looper_name_ok", None)
+        return self._name_entry_hit_at("looper:name:", pos)
+
+    def _name_entry_hit_at(self, prefix: str, pos: tuple[int, int]) -> str | None:
+        """What a touch on the name prompt hits: `prefix` + save, cancel or a key."""
+        ok = getattr(self, "_name_entry_ok", None)
         if ok is not None and ok.contains(*pos):
-            return "looper:name:save"
-        cancel = getattr(self, "_looper_name_cancel", None)
+            return f"{prefix}save"
+        cancel = getattr(self, "_name_entry_cancel", None)
         if cancel is not None and cancel.contains(*pos):
-            return "looper:name:cancel"
-        keyboard = getattr(self, "_looper_name_keyboard", None)
+            return f"{prefix}cancel"
+        keyboard = getattr(self, "_name_entry_keyboard", None)
         if keyboard is not None:
             key = keyboard.hit(pos)
             if key is not None:
-                return f"looper:name:{key}"
+                return f"{prefix}{key}"
         return None
 
     def _apply_looper_name_hit(self, hit: str) -> None:
@@ -660,13 +716,17 @@ class TouchBrowserLooperSongsMixin:
             self._looper_pane_go_back()
             return
         if hit.startswith("looper:name:"):
-            key = hit[len("looper:name:") :]
-            if key == "backspace":
-                self._looper_name_text = self._looper_name_text[:-1]
-            elif key == " ":
-                self._looper_name_text += " "
-            elif key:
-                self._looper_name_text += key
+            self._looper_name_text = self._name_entry_typed(self._looper_name_text, hit[len("looper:name:"):])
+
+    @staticmethod
+    def _name_entry_typed(text: str, key: str) -> str:
+        """The name prompt's text after one keyboard key: backspace, space or a
+        character. Shared by the looper's song name and the scene rename."""
+        if key == "backspace":
+            return text[:-1]
+        if key == " ":
+            return text + " "
+        return text + key if key else text
 
     def _run_looper_save(
         self,
@@ -749,21 +809,30 @@ class TouchBrowserLooperSongsMixin:
         )
 
     def _handle_looper_name_pointer_down(self, pos: tuple[int, int]) -> None:
-        panel = getattr(self, "_looper_name_panel", None)
+        self._name_entry_pointer_down(getattr(self, "_looper_name_panel", None), "looper:name:", pos)
+
+    def _handle_looper_name_pointer_up(self, pos: tuple[int, int]) -> None:
+        self._name_entry_pointer_up(getattr(self, "_looper_name_panel", None), pos,
+                                    apply_hit=self._apply_looper_name_hit, back=self._looper_pane_go_back)
+
+    def _name_entry_pointer_down(self, panel: Rect | None, prefix: str, pos: tuple[int, int]) -> None:
+        """A finger down on a name prompt: presses the key or button under it.
+        Outside the panel it does nothing (the lift is Back)."""
         if panel is not None and panel.w > 0 and not panel.contains(*pos):
             return
         self._clear_modal_pointer()
-        self._modal_press_hit(pos, self._looper_name_hit_at(pos))
+        self._modal_press_hit(pos, self._name_entry_hit_at(prefix, pos))
 
-    def _handle_looper_name_pointer_up(self, pos: tuple[int, int]) -> None:
-        panel = getattr(self, "_looper_name_panel", None)
+    def _name_entry_pointer_up(self, panel: Rect | None, pos: tuple[int, int], *, apply_hit, back) -> None:
+        """A lift on a name prompt: outside the panel is `back`, else the press
+        that is still under the finger goes to `apply_hit`."""
         if panel is not None and panel.w > 0 and not panel.contains(*pos):
-            self._looper_pane_go_back()
+            back()
             self._clear_modal_pointer()
             return
         hit = self._modal_release_hit(pos)
         if hit:
-            self._apply_looper_name_hit(hit)
+            apply_hit(hit)
 
     def _handle_browse_pointer_down(self, pos: tuple[int, int]) -> bool:
         if (

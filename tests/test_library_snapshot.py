@@ -96,6 +96,34 @@ class SnapshotTests(unittest.TestCase):
         self.assertFalse((dest / ".patch_browser_poly_state.json").exists())
         self.assertFalse((dest / ".patch_browser_fx.json").is_symlink())
 
+    def test_restoring_the_engine_switch_publishes_the_authoritys_answer(self) -> None:
+        """The owner file is written by a plain copy; the shell loops read the
+        published answer, so the restore must tell the authority to publish."""
+        (self.capture / "home" / ".patch_browser_engines_off").write_text("looper=on\n")
+        self.run_script("--from", str(self.capture), "--device-id", "dev1")
+        live = self.root / "livehome"
+        published = self.root / "run" / "engines.state"
+        proc = self.run_script("--in", "--device-id", "dev1", "--force",
+                               extra_env={"MPE_HOME": str(live), "MPE_ENGINES_STATE_FILE": str(published)})
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertEqual((live / ".patch_browser_engines_off").read_text(), "looper=on\n")
+        self.assertIn("looper=run", published.read_text())
+
+    def test_a_restore_that_did_not_touch_the_switch_publishes_nothing(self) -> None:
+        self.run_script("--from", str(self.capture), "--device-id", "dev1")
+        published = self.root / "run" / "engines.state"
+        self.run_script("--in", "--device-id", "dev1", "--force",
+                        extra_env={"MPE_HOME": str(self.root / "h2"), "MPE_ENGINES_STATE_FILE": str(published)})
+        self.assertFalse(published.exists())
+
+    def test_the_capture_restore_also_publishes(self) -> None:
+        """apply-external-state.sh copies the same file and needs a whole
+        appliance (sudo, the parity script) to run here, so this only pins that
+        it hands the publish to the authority's helper, once, after the copies."""
+        text = (SCRIPT.parent / "provision" / "apply-external-state.sh").read_text()
+        self.assertEqual(text.count("mpe_engine_publish"), 1)
+        self.assertLess(text.index("daemon-reload"), text.index("mpe_engine_publish"))
+
     def fake_systemctl(self, active: str) -> dict:
         d = self.root / "fakebin"
         d.mkdir(exist_ok=True)
@@ -153,6 +181,28 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(elsewhere.read_text(), '{"user:Override": {}}')
         self.assertFalse((home / ".patch_browser_fx.json").exists())
+
+    def test_the_scenes_file_is_device_state_captured_and_snapshotted(self) -> None:
+        """Release 3's scenes name this device's controllers, like Sampler B's
+        choice file: reprovision captures it and the snapshot keeps it per device."""
+        name = ".patch_browser_scenes.json"
+        listed = (SCRIPT.parents[1] / "config/platform/external-state-paths.list").read_text().split()
+        self.assertIn(name, listed)
+        (self.capture / "home" / name).write_text('{"version": 1, "scenes": []}')
+        proc = self.run_script("--from", str(self.capture), "--device-id", "dev1")
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        s = self.repo / "settings"
+        self.assertEqual((s / "device/dev1/patch_browser_scenes.json").read_text(), '{"version": 1, "scenes": []}')
+
+    def test_the_scenes_files_override_is_honoured_for_the_live_side(self) -> None:
+        home = self.root / "liveh"
+        home.mkdir()
+        elsewhere = self.root / "elsewhere" / "scenes.json"
+        elsewhere.parent.mkdir()
+        elsewhere.write_text('{"version": 1}')
+        proc = self.run_script("--from", str(home), "--device-id", "dev1", extra_env={"MPE_SCENES_FILE": str(elsewhere)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((self.repo / "settings/device/dev1/patch_browser_scenes.json").read_text(), '{"version": 1}')
 
     def test_credential_in_a_setting_aborts_the_snapshot(self) -> None:
         token = "ghp_" + "A" * 30

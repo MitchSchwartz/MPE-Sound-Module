@@ -59,9 +59,11 @@ NORM_ROW_W = 128
 NORM_ROW_H = 40
 NORM_CHECKBOX_SIZE = 22
 # Play-screen mod-knob switch (same row as Norm., left of it). Its label names
-# the fader the knob drives; this width holds "Mod knob -> Patch mod" on one
+# the fader the knob drives; this width holds the label (the selection alone) on one
 # line in the 22 px UI font, and the row narrows it if the screen cannot.
 MOD_WHEEL_SWITCH_W = 320
+#: Space between the mod switch's label and its switch.
+MOD_WHEEL_LABEL_GAP = 10
 SETTINGS_TOGGLE_W = 48
 SETTINGS_TOGGLE_H = 28
 SETTINGS_TOGGLE_KNOB_PAD = 3
@@ -106,6 +108,18 @@ SCROLL_FLING_BOOST_MAX = 2.5
 LONG_PRESS_S = 0.6
 MIXER_DOUBLE_TAP_MS = 800
 MIXER_DRAG_THRESHOLD_PX = 10
+# Lift-off rollback for faders and sliders (patch_browser/lift_rollback.py).
+# The panel reports only when the position changes and sends no position at
+# the lift; the contact's centre drifts 1-2 px in the last ~50 ms before the
+# up. So on release, the reports newer than LIFT_WINDOW_S are undone (the
+# position goes back to the last report at or before the window) when they all
+# stay within LIFT_JITTER_MAX_PX of it and none reaches a track end. Time, not
+# a count: a still finger sends nothing, so a hold protects what came before
+# it, and a move older than the window always stands. The same cap is the
+# grab's dead zone: nothing is written until the finger has moved more than
+# LIFT_JITTER_MAX_PX from the press.
+LIFT_WINDOW_S = 0.080
+LIFT_JITTER_MAX_PX = 4
 DEFAULT_VOLUME = 1.0
 DEFAULT_BRIGHTNESS_PERCENT = 100
 CPU_METER_LABEL_GAP = 5
@@ -115,6 +129,11 @@ PEAK_METER_YELLOW_RGB = (255, 210, 70)
 PEAK_METER_ORANGE_RGB = (255, 130, 45)
 STATUS_BAR_ITEM_GAP = 12
 STATUS_SETTINGS_BTN_W = 48  # full-height ⋯ tap target (right edge of header)
+#: Every tappable header item (tabs, scenes, badge, Vol) is this tall, centred
+#: on the bar, `HEADER_ITEM_INSET` in from its top and bottom (Soft; Flat's
+#: tabs always were, its badge stays 24).
+HEADER_ITEM_H = 40
+HEADER_ITEM_INSET = 2
 AUDIO_BADGE_PAD_X = 10
 LOOPER_HUD_PAD_X = 6
 LOOPER_HUD_V_PAD = 4

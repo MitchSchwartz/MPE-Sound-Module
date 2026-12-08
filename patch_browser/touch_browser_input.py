@@ -9,6 +9,7 @@ import pygame
 
 from patch_browser.dsi_splash import release_display_for_shutdown, trigger_user_shutdown
 from patch_browser.geometry import Rect
+from patch_browser.lift_rollback import Grab, lift_tracker, touch_time
 from patch_browser.shutdown_trace import begin_shutdown_session, log_shutdown_event
 from patch_browser.touch_ui_constants import (
     SETTINGS_PANEL_HEADER_H,
@@ -19,8 +20,6 @@ from patch_browser.ui_theme import (
     ACCENT_PRESETS,
     ACCENT_STYLE_MINIMAL,
     ACCENT_STYLE_MONOCHROME,
-    THEME_MODE_OLED_BLACK,
-    THEME_MODE_STANDARD,
     THEME_VIEW_COLORS,
     THEME_VIEW_PICKER,
 )
@@ -42,6 +41,7 @@ class TouchBrowserInputMixin:
             Screen.BRIGHTNESS_MODAL,
             Screen.WIFI_MODAL,
             Screen.MIDI_SYNC_MODAL,
+            Screen.MIDI_ROUTING_MODAL,
             Screen.FX_EFFECT_MODAL,
         }
     )
@@ -80,6 +80,8 @@ class TouchBrowserInputMixin:
             self._close_wifi_modal()
         elif state == Screen.MIDI_SYNC_MODAL:
             self._close_midi_sync_modal()
+        elif state == Screen.MIDI_ROUTING_MODAL:
+            self._close_midi_routing_modal()
         elif state == Screen.FX_EFFECT_MODAL:
             self._close_fx_effect_modal()
 
@@ -106,12 +108,20 @@ class TouchBrowserInputMixin:
             Screen.BRIGHTNESS_MODAL,
             Screen.WIFI_MODAL,
             Screen.MIDI_SYNC_MODAL,
+            Screen.MIDI_ROUTING_MODAL,
         )
-        overlay_modal = self.screen_state in (
+        # The routing sheet sits over whichever screen opened it.
+        over_browser = self.screen_state == Screen.MIDI_ROUTING_MODAL and getattr(
+            self, "_midi_routing_origin", Screen.SETTINGS
+        ) == Screen.BROWSER
+        modal = modal and not over_browser
+        overlay_modal = over_browser or self.screen_state in (
             Screen.CONTEXT_MENU,
+            Screen.EMPTY_CONFIRM,
             Screen.NAME_PROMPT,
             Screen.LOOPER_CONFIRM,
             Screen.LOOPER_NAME,
+            Screen.SCENE_NAME,
             Screen.FX_EFFECT_MODAL,
         )
         panel_visible = self.screen_state == Screen.SETTINGS or self._settings_slide > 0.004
@@ -152,18 +162,31 @@ class TouchBrowserInputMixin:
                 self._draw_wifi_modal()
             elif self.screen_state == Screen.MIDI_SYNC_MODAL:
                 self._draw_midi_sync_modal()
+            elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
+                self._draw_midi_routing_modal()
         elif overlay_modal:
-            self._draw_browser()
+            if self._scenes_beneath():
+                self._draw_scenes_screen()  # its long-press menu, rename and delete sit over the list
+            else:
+                self._draw_browser()
             if self.screen_state == Screen.CONTEXT_MENU:
                 self._draw_context_menu()
+            elif self.screen_state == Screen.EMPTY_CONFIRM:
+                self._draw_empty_confirm()
             elif self.screen_state == Screen.NAME_PROMPT:
                 self._draw_name_prompt()
             elif self.screen_state == Screen.LOOPER_CONFIRM:
                 self._draw_looper_confirm_modal()
             elif self.screen_state == Screen.LOOPER_NAME:
                 self._draw_looper_name_modal()
+            elif self.screen_state == Screen.SCENE_NAME:
+                self._draw_scene_name_modal()
             elif self.screen_state == Screen.FX_EFFECT_MODAL:
                 self._draw_fx_effect_modal()
+            elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
+                self._draw_midi_routing_modal()
+        elif self.screen_state == Screen.SCENES:
+            self._draw_scenes_screen()
         else:
             self._draw_browser()
         if getattr(self, "_audio_profile_switching", False):
@@ -189,8 +212,42 @@ class TouchBrowserInputMixin:
             pygame.FINGERUP,
             pygame.FINGERMOTION,
         )
+    def _note_press_origin(self, pos: tuple[int, int]) -> None:
+        self._tap_press_origin = pos
+
+    def _browser_release(self, pos: tuple[int, int]) -> None:
+        """A lift that no list or strip took: a tap, unless the press was a drag."""
+        if self._press_may_tap(pos):
+            self._handle_browser_tap(pos)
+        else:
+            self._touch_press.clear()  # the pressed highlight still ends with the finger
+
+    def _press_may_tap(self, pos: tuple[int, int]) -> bool:
+        """A button acts only if the press also began on it. A press that began
+        in the navigator list is a scroll or a row tap, never a tap elsewhere,
+        and a press that travelled past a finger's wobble is a drag, not a tap
+        on whatever it was lifted over."""
+        origin = getattr(self, "_tap_press_origin", None)
+        if origin is None:
+            return True
+        if (
+            self._patch_view_up()
+            and not self.left_nav_collapsed
+            and self.nav_list.rect.contains(*origin)
+        ):
+            return False
+        return (
+            abs(pos[0] - origin[0]) <= 2 * TAP_MOVE_THRESHOLD_PX
+            and abs(pos[1] - origin[1]) <= 2 * TAP_MOVE_THRESHOLD_PX
+        )
+
     def _handle_browser_tap(self, pos: tuple[int, int]) -> None:
-        if self.audio_profile_badge_rect.contains(*pos):
+        if str(self._touch_press.active_id).startswith("header:"):
+            self._touch_press.clear()  # the lift ends a header item's pressed look
+        if self.vol_chip_rect.w > 0 and self.vol_chip_rect.contains(*pos):
+            self._toggle_vol_popover()
+            return
+        if self.audio_profile_badge_rect.w > 0 and self.audio_profile_badge_rect.contains(*pos):
             self._open_settings_panel(focus="audio_profile")
             return
 
@@ -198,7 +255,32 @@ class TouchBrowserInputMixin:
             self._open_settings_panel()
             return
 
-        if self.detail_patch and self.normalize_btn.contains(*pos):
+        if self.rack_home_on and self._looper_tab_on() and self.looper_hud_rect.w > 0 and self.looper_hud_rect.contains(*pos):
+            self._looper_tab_tap()  # the Looper tab; with the Looper off there is no rect
+            return
+
+        if self._rack_view_up() and self.scenes_btn_rect.w > 0 and self.scenes_btn_rect.contains(*pos):
+            self._open_scenes_screen()  # the Rack bar's top left
+            return
+
+        if not self._patch_view_up():
+            if self._rack_view_up():
+                self._rack_tap(pos)
+            return  # the Rack has the top bar and its cards, nothing under them
+
+        if self.rack_back_btn.w > 0 and self.rack_back_btn.contains(*pos):
+            self._show_rack_view()
+            return
+
+        if self.patch_controller_rect.w > 0 and self.patch_controller_rect.contains(*pos):
+            self._touch_press.clear()
+            self._open_midi_routing_modal(from_browser=True)  # the routing chip; Done comes back here
+            return
+
+        if self._engine_slot_tap(pos):
+            return
+
+        if self._normalize_toggle_shown() and self.normalize_btn.contains(*pos):
             self._toggle_normalization()
             return
 
@@ -317,6 +399,11 @@ class TouchBrowserInputMixin:
 
         if self._settings_rect_hit(self.settings_audio_drill_rect, local_pos):
             return "audio_drill"
+        if self._settings_rect_hit(self.midi_routing_row_rect, local_pos):
+            return "midi_routing"
+        for engine, rect in self.engine_toggle_rects.items():
+            if self._settings_rect_hit(rect, local_pos):
+                return f"engine:{engine}"
         wheel_rect = getattr(self, "mod_wheel_row_rect", None)
         if wheel_rect is not None and self._settings_rect_hit(wheel_rect, local_pos):
             return "mod_wheel"
@@ -385,6 +472,10 @@ class TouchBrowserInputMixin:
                 self, "_surge_audio_switching", False
             ):
                 self._open_audio_output_modal()
+        elif hit == "midi_routing":
+            self._open_midi_routing_modal()
+        elif hit.startswith("engine:"):
+            self._toggle_engine(hit.removeprefix("engine:"))
         elif hit == "wifi":
             if not getattr(self, "_wifi_busy", False):
                 self._open_wifi_modal()
@@ -560,13 +651,19 @@ class TouchBrowserInputMixin:
             return "cancel"
         return None
 
-    def _apply_picker_slider_channel(self, channel: str, pos: tuple[int, int]) -> None:
+    def _apply_picker_slider_channel(self, channel: str, pos: tuple[float, int]) -> None:
+        """Set one colour channel for a grab's effective x (the press position
+        is the channel's value at the press, exactly)."""
         sliders = getattr(self, "_picker_slider_rects", {})
         rect = sliders.get(channel)
         if rect is None:
             return
         current = getattr(self, "_picker_rgb", self._theme_draft().accent_rgb)
-        value = self._picker_channel_from_x(pos[0], rect)
+        grab = getattr(self, "_picker_grab", None)
+        if grab is not None and grab.is_press(pos[0]):
+            value = grab.value
+        else:
+            value = self._picker_channel_from_x(pos[0], rect)
         if channel == "r":
             self._set_picker_rgb((value, current[1], current[2]))
         elif channel == "g":
@@ -601,10 +698,12 @@ class TouchBrowserInputMixin:
                 if color.color_id == color_id:
                     self._set_theme_accent_rgb(color.rgb)
                     break
-        elif hit == "base:0":
-            self._set_theme_base_mode(THEME_MODE_STANDARD)
-        elif hit == "base:1":
-            self._set_theme_base_mode(THEME_MODE_OLED_BLACK)
+        elif hit.startswith("base:"):
+            from patch_browser.touch_browser_draw import THEME_BASE_OPTIONS
+
+            index = int(hit.split(":", 1)[1])
+            if 0 <= index < len(THEME_BASE_OPTIONS):
+                self._set_theme_base_mode(THEME_BASE_OPTIONS[index][0])
         elif hit == "style:0":
             self._set_theme_accent_style(ACCENT_STYLE_MONOCHROME)
         elif hit == "style:1":
@@ -626,8 +725,14 @@ class TouchBrowserInputMixin:
         if hit is None:
             return
         if hit.startswith("picker_slider:"):
+            # Grab, never jump: the press leaves the colour alone.
             self._picker_slider_channel = hit.split(":", 1)[1]
-            self._apply_picker_slider_channel(self._picker_slider_channel, pos)
+            rect = getattr(self, "_picker_slider_rects", {}).get(self._picker_slider_channel)
+            current = getattr(self, "_picker_rgb", self._theme_draft().accent_rgb)
+            value = current["rgb".index(self._picker_slider_channel)]
+            handle = pos[0] if rect is None else rect.x + rect.w * value / 255.0
+            self._picker_grab = Grab(pos[0], handle, value)
+            lift_tracker(self, "_picker_lift").start(handle, touch_time(self))
         self._modal_press_hit(pos, hit)
 
     def _handle_theme_modal_pointer_up(self, pos: tuple[int, int]) -> None:
@@ -741,6 +846,9 @@ class TouchBrowserInputMixin:
             self._running = False
             return
 
+        if event.type == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 1) == 1:
+            self._finish_stale_drags()  # a press with no up before it (a dropped release)
+
         if event.type == pygame.KEYDOWN:
             if self._handle_keydown(event):
                 return
@@ -759,6 +867,9 @@ class TouchBrowserInputMixin:
                     {"pos": pos, "rel": (0, 0), "buttons": (1, 0, 0)},
                 )
 
+        if event.type == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 1) == 1:
+            self._note_press_origin(event.pos)
+
         pointer_kind = {
             pygame.MOUSEBUTTONDOWN: "down",
             pygame.MOUSEBUTTONUP: "up",
@@ -772,7 +883,28 @@ class TouchBrowserInputMixin:
             return
 
         if (
-            self.screen_state == Screen.BROWSER
+            pointer_kind is not None
+            and getattr(event, "button", 1) == 1
+            and self._vol_popover_intercept(pointer_kind, event.pos)
+        ):
+            return
+
+        if self.screen_state == Screen.SCENES:
+            if pointer_kind is not None and getattr(event, "button", 1) == 1:
+                self._scenes_pointer(pointer_kind, event.pos)
+            return  # the Scenes screen is full-screen: nothing under it takes a touch
+
+        if (self._patch_view_up() or self._rack_view_up()) and getattr(event, "button", 1) == 1:
+            # The Patch screen's tabs, or the Rack's name blocks: one press logic.
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                self._engine_slot_pointer_down(event.pos)
+            elif event.type == pygame.MOUSEMOTION:
+                self._engine_slot_pointer_move(event.pos)
+            elif event.type == pygame.MOUSEBUTTONUP:
+                self._engine_slot_pointer_up()
+
+        if (
+            self._patch_view_up()
             and not self.left_nav_collapsed
             and event.type
             in (
@@ -815,6 +947,9 @@ class TouchBrowserInputMixin:
             return
 
         if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            if self.screen_state == Screen.EMPTY_CONFIRM:
+                self._empty_confirm_pointer_up(event.pos)
+                return
             if self.screen_state == Screen.NAME_PROMPT:
                 self._handle_name_prompt_pointer_up(event.pos)
                 return
@@ -824,8 +959,14 @@ class TouchBrowserInputMixin:
             if self.screen_state == Screen.LOOPER_NAME:
                 self._handle_looper_name_pointer_up(event.pos)
                 return
+            if self.screen_state == Screen.SCENE_NAME:
+                self._handle_scene_name_pointer_up(event.pos)
+                return
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if self.screen_state == Screen.EMPTY_CONFIRM:
+                self._empty_confirm_pointer_down(event.pos)
+                return
             if self.screen_state == Screen.NAME_PROMPT:
                 self._handle_name_prompt_pointer_down(event.pos)
                 return
@@ -834,6 +975,9 @@ class TouchBrowserInputMixin:
                 return
             if self.screen_state == Screen.LOOPER_NAME:
                 self._handle_looper_name_pointer_down(event.pos)
+                return
+            if self.screen_state == Screen.SCENE_NAME:
+                self._handle_scene_name_pointer_down(event.pos)
                 return
             if self.screen_state == Screen.SETTINGS:
                 self._handle_settings_pointer_down(event.pos)
@@ -859,17 +1003,22 @@ class TouchBrowserInputMixin:
                 self._handle_wifi_modal_pointer_down(event.pos)
             elif self.screen_state == Screen.MIDI_SYNC_MODAL:
                 self._handle_midi_sync_modal_pointer_down(event.pos)
+            elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
+                self._handle_midi_routing_modal_pointer_down(event.pos)
             elif self.screen_state == Screen.FX_EFFECT_MODAL:
                 self._handle_fx_effect_modal_pointer_down(event.pos)
-            elif self.screen_state == Screen.BROWSER:
+            elif self._patch_view_up():
                 if self._handle_az_rail_touch("down", event.pos):
                     pass
                 elif self._handle_jump_strip_touch("down", event.pos):
                     pass
                 elif self.left_nav_mode != LeftNavMode.ALL_PATCHES:
                     self._handle_mixer_down(event.pos)
+            elif self._rack_view_up():
+                self._handle_mixer_down(event.pos)  # the Rack's own faders
         elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-            was_mixer = self._dragging_mixer_id is not None
+            was_mixer = self._dragging_mixer_id is not None or self._mixer_press_taken
+            self._mixer_press_taken = False
             if was_mixer:
                 if self._mixer_drag_moved:
                     self._mixer_last_tap_id = None
@@ -878,7 +1027,13 @@ class TouchBrowserInputMixin:
             self._mixer_drag_origin = None
             self._mixer_drag_moved = False
             if self._picker_slider_channel and self.screen_state == Screen.THEME:
+                # Undo the lift's jitter: the colour the settled finger held.
+                grab = getattr(self, "_picker_grab", None)
+                rollback_x = lift_tracker(self, "_picker_lift").release(t=touch_time(self))
+                if rollback_x is not None and grab is not None and grab.live:
+                    self._apply_picker_slider_channel(self._picker_slider_channel, (rollback_x, event.pos[1]))
                 self._picker_slider_channel = None
+                self._picker_grab = None
             if self._try_dismiss_modal_backdrop(event.pos):
                 pass
             elif self.screen_state == Screen.SETTINGS:
@@ -905,27 +1060,38 @@ class TouchBrowserInputMixin:
                 self._handle_wifi_modal_pointer_up(event.pos)
             elif self.screen_state == Screen.MIDI_SYNC_MODAL:
                 self._handle_midi_sync_modal_pointer_up(event.pos)
+            elif self.screen_state == Screen.MIDI_ROUTING_MODAL:
+                self._handle_midi_routing_modal_pointer_up(event.pos)
             elif self.screen_state == Screen.FX_EFFECT_MODAL:
                 self._handle_fx_effect_modal_pointer_up(event.pos)
             elif self.screen_state == Screen.BROWSER:
-                if self._handle_az_rail_touch("up", event.pos):
-                    return
-                if self._handle_jump_strip_touch("up", event.pos):
-                    return
+                # Home, either view: the top bar takes taps on both. The
+                # list and strip handlers below are the Patch screen's own.
+                if self._patch_view_up():
+                    if self._handle_az_rail_touch("up", event.pos):
+                        return
+                    if self._handle_jump_strip_touch("up", event.pos):
+                        return
                 if self.screen_state != Screen.BROWSER:
                     return
-                idx = self.nav_list.take_tap_index()
-                if idx is not None and self.screen_state == Screen.BROWSER:
+                idx = self.nav_list.take_tap_index() if self._patch_view_up() else None
+                if idx is not None and self._patch_view_up():
                     self._select_nav_index(idx)
                 elif not was_mixer:
-                    self._handle_browser_tap(event.pos)
+                    self._browser_release(event.pos)
         elif event.type == pygame.MOUSEMOTION:
             if self._handle_az_rail_touch("motion", event.pos):
                 pass
             elif self._handle_jump_strip_touch("motion", event.pos):
                 pass
             elif self._picker_slider_channel and self.screen_state == Screen.THEME:
-                self._apply_picker_slider_channel(self._picker_slider_channel, event.pos)
+                grab = getattr(self, "_picker_grab", None)
+                if grab is not None:
+                    rect = getattr(self, "_picker_slider_rects", {}).get(self._picker_slider_channel)
+                    effective = grab.track(event.pos[0], None if rect is None else (rect.x, rect.x + rect.w))
+                    if grab.live:
+                        self._apply_picker_slider_channel(self._picker_slider_channel, (effective, event.pos[1]))
+                    lift_tracker(self, "_picker_lift").note(effective, touch_time(self))
             elif (
                 self.screen_state == Screen.THEME
                 and self._theme_view() == THEME_VIEW_COLORS

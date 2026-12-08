@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from patch_browser import engine_switch  # noqa: E402
 from patch_browser.audio_engine import (  # noqa: E402
     jack_reachable_via_meter,
     looper_client_via_meter,
@@ -462,6 +463,10 @@ def capture_wedge_diagnostics() -> dict:
 
 CURRENT_METRICS: dict = {}
 
+#: Whether the looper should run, from the authority (engine_switch). One stat of
+#: the owner's file per cycle, re-read only when its mtime moves: no fork.
+LOOPER_SWITCH = engine_switch.CachedDecision(engine_switch.ENGINE_LOOPER)
+
 
 def write_alarm(state: str, detail: dict) -> None:
     # Metrics ride on EVERY write, including "ok". A rate you can only see when
@@ -508,6 +513,16 @@ def main(argv: list[str] | None = None) -> int:
         CURRENT_METRICS["xruns_per_min"] = rate
         CURRENT_METRICS["xruns_last_cycle"] = new_xruns
         CURRENT_METRICS["governor"] = governor
+        # This watchdog always runs: it also supervises Surge's live path and the
+        # CPU governor, which nothing else does. With the looper switched off it
+        # skips every check about the looper (engine down, orphan, OSC, common_out)
+        # and says so in the alarm file, rather than alarming about an engine the
+        # owner stopped on purpose.
+        looper_decision = LOOPER_SWITCH.decision()
+        looper_off = looper_decision is not engine_switch.Decision.RUN
+        # The authority's own word (off-owner, off-default, off-unprovisioned):
+        # the alarm says why the looper is off in the same vocabulary as status.
+        CURRENT_METRICS["looper"] = looper_decision.value if looper_off else "on"
         if xrun_err:
             CURRENT_METRICS["xrun_source"] = xrun_err
             problems.append(f"xrun counter blind: {xrun_err}")
@@ -559,7 +574,7 @@ def main(argv: list[str] | None = None) -> int:
         # alarm below asserts a live process, and asserting it unverified is the
         # failure mode this whole file exists to avoid. Alarm anyway — loud on
         # the control path — but say which of the two we actually established.
-        running = None if snap.jack_reachable is None else engine_running()
+        running = None if (snap.jack_reachable is None or looper_off) else engine_running()
         if snap.jack_reachable is None:
             jackd = jackd_running()
             if jackd is True:
@@ -570,6 +585,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 problems.append(
                     "JACK/meter state unknown (meter stale and jackd proc scan failed)")
+        elif looper_off:
+            pass  # switched off by the owner: no looper check applies
         elif snap.looper_client is False and running is False:
             # Not a fault. Nothing to repair, nothing to alarm — but say so
             # every cycle, because "watchdog up, engine deliberately down" and
@@ -600,7 +617,7 @@ def main(argv: list[str] | None = None) -> int:
 
         # --- audio path: safe to repair -------------------------------------
         # Pointless while orphaned: the ports being connected do not exist.
-        if snap.jack_reachable and not orphan and not stopped:
+        if snap.jack_reachable and not orphan and not stopped and not looper_off:
             playback_ok = snap.looper_playback is True
             if snap.looper_playback is False:
                 problems.append("common_out not connected to system:playback")
@@ -669,8 +686,8 @@ def main(argv: list[str] | None = None) -> int:
         # Skipped while orphaned: it would report WEDGED, which is true but
         # names the wrong cause and sends the next debugging session into the
         # engine internals instead of at the JACK graph.
-        state = None if (orphan or stopped) else osc.get("state")
-        if orphan or stopped:
+        state = None if (orphan or stopped or looper_off) else osc.get("state")
+        if orphan or stopped or looper_off:
             pass
         elif state is None:
             problems.append("engine not answering OSC")
@@ -716,8 +733,15 @@ def main(argv: list[str] | None = None) -> int:
         elif not alarm_written:
             # `alarm_written` is already true in the engine-down case; writing
             # "ok" over it would report a running looper on an appliance that
-            # has none.
-            write_alarm("ok", {})
+            # has none. Looper switched off: say that, not "ok" (which would read
+            # as a healthy looper) and not "engine-down" (which is a fault).
+            if looper_off:
+                write_alarm(looper_decision.value, {
+                    "detail": "looper not running by the engine switch: looper checks skipped; "
+                              "CPU governor and Surge live-path supervision still run",
+                })
+            else:
+                write_alarm("ok", {})
 
         if args.once:
             return 1 if problems else 0

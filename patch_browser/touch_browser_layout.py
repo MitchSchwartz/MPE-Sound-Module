@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from patch_browser.geometry import Rect
-from patch_browser.mixer import MixerChannel
+from patch_browser.mixer import MixerChannel, row_columns
 from patch_browser.patch_identity import patch_browse_subtitle
 from patch_browser.jump_strip import thumb_height
 from patch_browser.scroll_widgets import ScrollList
@@ -36,6 +36,7 @@ from patch_browser.touch_ui_constants import (
     LEFT_NAV_WIDTH,
     MIXER_BOTTOM_GAP,
     MIXER_LABEL_H,
+    MOD_WHEEL_LABEL_GAP,
     MOD_WHEEL_SWITCH_W,
     JUMP_STRIP_GAP,
     JUMP_STRIP_THUMB_MIN_H,
@@ -53,12 +54,37 @@ from patch_browser.touch_ui_constants import (
     SETTINGS_TOGGLE_W,
     STATUS_BAR_ITEM_GAP,
     STATUS_SETTINGS_BTN_W,
+    HEADER_ITEM_H,
+    HEADER_ITEM_INSET,
 )
 from patch_browser.audio_profile import header_badge_label
+from patch_browser.rack_home import (
+    CARD_PAD,
+    RACK_BACK_GAP,
+    RACK_BACK_LABEL,
+    RACK_BACK_PAD_X,
+    MIN_TARGET,
+    RACK_GAP,
+    VIEW_PATCH,
+    VIEW_RACK,
+)
 from patch_browser.audio_engine import engine_hud_label, engine_hud_should_show
 from patch_browser.all_patches_index import AZ_RAIL_LETTERS
 from patch_browser.touch_ui_enums import LeftNavMode, Screen, audio_profile_display
 from patch_browser.ui_text import text_block_height, wrap_text_lines, wrapped_row_height
+
+
+LOOPER_TAB_MIN_W = 76
+#: Soft: the gap from the header's items to the cards is the gap between cards.
+SOFT_HEADER_GAP = RACK_GAP
+#: Room the Soft patch card's raise (`soft_skin.CARD_RAISE`, wider than it is
+#: offset) needs on its left and top, so its light falls on empty page instead
+#: of the nav's scrollbar and the patch title. Measured by
+#: tests/test_soft_card_room.py.
+SOFT_CARD_ROOM_X = RACK_GAP + 4
+SOFT_CARD_ROOM_Y = RACK_GAP + 4
+#: The routing chip's width on the Patch screen (plug, controller names, caret).
+PATCH_CHIP_W = 150
 
 
 class TouchBrowserLayoutMixin:
@@ -99,6 +125,20 @@ class TouchBrowserLayoutMixin:
         _label_w, label_h = self._peak_meter_text_size()
         return label_h
 
+    def _audio_badge_shown(self) -> bool:
+        """The audio badge ("Analog") is in the top bar except on the Rack's
+        Patch screen, where the slot tabs take its width (Mitch, 2026-12-06).
+        The Rack and release 1 keep it."""
+        return not (self.rack_home_on and self.home_view != VIEW_RACK)
+
+    def _content_top(self) -> int:
+        """Where the content under the header starts. Soft: the header's
+        items are the bar's height less their inset, and the cards sit one card
+        gap below them. Flat: below the bar."""
+        if self.theme.soft:
+            return self.status_rect.y + HEADER_ITEM_INSET + HEADER_ITEM_H + SOFT_HEADER_GAP
+        return self.status_rect.bottom + 10
+
     def _audio_badge_width(self) -> int:
         label_w = self.font_sm.size(header_badge_label())[0]
         return label_w + AUDIO_BADGE_PAD_X * 2
@@ -130,6 +170,13 @@ class TouchBrowserLayoutMixin:
 
         self.status_rect = Rect(margin, margin, self.width - margin * 2, status_h)
         self.status_title_x = self.status_rect.x + 12
+        self.rack_back_btn = Rect(0, 0, 0, 0)
+        if self.rack_home_on and self.home_view == VIEW_PATCH:
+            # "‹ Rack" opens the Patch screen's bar; the slot tabs start after it.
+            # One line, so as wide as its text (the tabs need the room) and no wider.
+            back_w = max(MIN_TARGET, self.font_sm.size(RACK_BACK_LABEL)[0] + 2 * RACK_BACK_PAD_X)
+            self.rack_back_btn = Rect(self.status_rect.x + 4, self.status_rect.y + HEADER_ITEM_INSET, back_w, HEADER_ITEM_H)
+            self.status_title_x = self.rack_back_btn.right + RACK_BACK_GAP
         self.system_settings_btn = Rect(
             self.status_rect.right - STATUS_SETTINGS_BTN_W,
             self.status_rect.y,
@@ -150,7 +197,17 @@ class TouchBrowserLayoutMixin:
             right_cursor -= STATUS_BAR_ITEM_GAP
         else:
             self.cpu_meter_rect = Rect(right_cursor, self.status_rect.y + 6, 0, 0)
-        if self.show_peak_meter:
+        self.vol_chip_rect = Rect(0, 0, 0, 0)
+        if self.rack_home_on:
+            # The OUT meter is the master Vol's chip (`vol_chip`): same slot in
+            # the bar, same height as the slot tabs, and it stays when the meter
+            # bar is hidden, because the chip is how Vol is reached on the Rack.
+            chip_w = self._vol_chip_width()
+            right_cursor -= chip_w
+            self.vol_chip_rect = Rect(right_cursor, self.status_rect.y + HEADER_ITEM_INSET, chip_w, HEADER_ITEM_H)
+            self.peak_meter_rect = self._vol_chip_bar_rect()
+            right_cursor -= STATUS_BAR_ITEM_GAP
+        elif self.show_peak_meter:
             meter_w = self._peak_meter_width()
             right_cursor -= meter_w
             meter_h = self._peak_meter_height()
@@ -163,16 +220,24 @@ class TouchBrowserLayoutMixin:
             right_cursor -= STATUS_BAR_ITEM_GAP
         else:
             self.peak_meter_rect = Rect(right_cursor, self.status_rect.y + 6, 0, 0)
-        audio_badge_w = self._audio_badge_width()
-        right_cursor -= audio_badge_w
-        self.audio_profile_badge_rect = Rect(
-            right_cursor,
-            self.status_rect.y + 10,
-            audio_badge_w,
-            24,
-        )
-        right_cursor -= STATUS_BAR_ITEM_GAP
-        if getattr(self, "show_looper_hud", True):
+        if self._audio_badge_shown():
+            audio_badge_w = self._audio_badge_width()
+            right_cursor -= audio_badge_w
+            badge_y, badge_h = (
+                (self.status_rect.y + HEADER_ITEM_INSET, HEADER_ITEM_H) if self.theme.soft else (self.status_rect.y + 10, 24)
+            )
+            self.audio_profile_badge_rect = Rect(right_cursor, badge_y, audio_badge_w, badge_h)
+            right_cursor -= STATUS_BAR_ITEM_GAP
+        else:
+            self.audio_profile_badge_rect = Rect(right_cursor, self.status_rect.y + 10, 0, 0)
+        slots_right = self._layout_engine_slots(right_cursor)
+        self.scenes_btn_rect = Rect(0, 0, 0, 0)
+        if self.home_view == VIEW_RACK:
+            # Release 3's Scenes button: the bar's left edge, as tall as the tabs.
+            self.scenes_btn_rect = Rect(self.status_rect.x + 4, self.status_rect.y + HEADER_ITEM_INSET,
+                                          self._scenes_button_natural_w(), HEADER_ITEM_H)
+            self._scenes_btn_laid_w = self.scenes_btn_rect.w
+        if self._looper_tab_on():
             # Elastic: the sweep takes everything between the patch title and
             # the badge to its right. More pixels is strictly better here — the
             # leading edge has more room to move, which is the whole reason
@@ -184,11 +249,20 @@ class TouchBrowserLayoutMixin:
             )
             title_w = min(title_w, int(self.status_rect.w * LOOPER_HUD_TITLE_MAX_FRAC))
             hud_left = self.status_title_x + title_w + LOOPER_HUD_TITLE_GAP
+            if self.home_view == VIEW_RACK:
+                # The Rack's top left is the Scenes button; the tab starts after it.
+                hud_left = self.scenes_btn_rect.right + STATUS_BAR_ITEM_GAP
+            elif slots_right is not None:
+                # Engine slots replace the title block; the sweep takes the rest.
+                hud_left = slots_right + LOOPER_HUD_TITLE_GAP
             looper_w = max(0, right_cursor - hud_left)
-            if looper_w < LOOPER_HUD_MIN_W:
+            min_w = LOOPER_TAB_MIN_W if self.rack_home_on else LOOPER_HUD_MIN_W
+            if looper_w < min_w:
                 # Long title: fall back to the reserved minimum and let the
-                # title truncate instead of starving the sweep.
-                looper_w = LOOPER_HUD_MIN_W
+                # title truncate instead of starving the sweep. The Rack's
+                # tab is a glyph and a short sweep, so three slot tabs and
+                # the tab fit side by side on the Patch screen.
+                looper_w = min_w
                 hud_left = right_cursor - looper_w
             self.looper_hud_rect = Rect(
                 hud_left,
@@ -196,14 +270,26 @@ class TouchBrowserLayoutMixin:
                 looper_w,
                 LOOPER_HUD_H,
             )
+            if self.rack_home_on:
+                # The HUD is a tab: as tall as the slot tabs, and it takes taps.
+                self.looper_hud_rect = Rect(hud_left, self.status_rect.y + HEADER_ITEM_INSET, looper_w, HEADER_ITEM_H)
             right_cursor = hud_left - STATUS_BAR_ITEM_GAP
         else:
             self.looper_hud_rect = Rect(right_cursor, self.status_rect.y + 10, 0, 0)
+        if self.home_view == VIEW_RACK and self.scenes_btn_rect.right + STATUS_BAR_ITEM_GAP > (
+            self.looper_hud_rect.x if self.looper_hud_rect.w > 0 else right_cursor + STATUS_BAR_ITEM_GAP
+        ):
+            # The Looper tab keeps its minimum: the Scenes button gives up the width.
+            limit = self.looper_hud_rect.x if self.looper_hud_rect.w > 0 else right_cursor + STATUS_BAR_ITEM_GAP
+            self.scenes_btn_rect = Rect(
+                self.scenes_btn_rect.x, self.scenes_btn_rect.y,
+                max(MIN_TARGET, limit - STATUS_BAR_ITEM_GAP - self.scenes_btn_rect.x), self.scenes_btn_rect.h,
+            )
         right_cursor -= STATUS_BAR_ITEM_GAP
         # Engine HUD retired: it read "JACK" permanently, which is not news, and
         # it occupied the space left of Analog where the beat counter belongs.
         self.engine_hud_rect = Rect(right_cursor, self.status_rect.y + 10, 0, 0)
-        content_top = self.status_rect.y + self.status_rect.h + gap
+        content_top = self._content_top()
         content_bottom = self.height - BROWSER_BOTTOM_MARGIN
         left_w = self._left_nav_width()
 
@@ -245,9 +331,36 @@ class TouchBrowserLayoutMixin:
                 main_x = margin + left_w + gap + rail_w
                 main_w = self.width - margin * 2 - left_w - gap - rail_w
                 self.main_rect = Rect(main_x, content_top, main_w, content_bottom - content_top)
+        if self.theme.soft and self.main_rect.w > 0:
+            # The card's raise spills left of its edge: leave it room (see SOFT_CARD_ROOM_X).
+            self.main_rect = Rect(self.main_rect.x + SOFT_CARD_ROOM_X, self.main_rect.y,
+                                  self.main_rect.w - SOFT_CARD_ROOM_X, self.main_rect.h)
+        self._layout_detail_panel()
+
+        self._layout_nav_buttons()
+
+        panel_w = min(SETTINGS_PANEL_W, self.width - margin)
+        self.settings_panel_rect = Rect(self.width - panel_w, margin, panel_w, self.height - margin * 2)
+        self._layout_settings_content()
+        self._layout_vol_popover()
+        if self.home_view == VIEW_RACK:
+            self._layout_rack()
+    def _layout_detail_panel(self) -> None:
+        """The fader pane's layout, everything that follows `main_rect`: the
+        the fader strip, the favourite star, Norm., the
+        mod-knob switch. The Patch screen calls it with its own `main_rect`; the
+        Rack's expanded slot calls it with `main_rect` set to the card's panel."""
         action_row_h = max(NORM_ROW_H, FAVORITES_BTN_SIZE)
         bottom_row_y = self._detail_bottom_row_y()
         self._layout_mixer_strip()
+        # The control section's card: under the title on the Patch screen; the
+        # whole pane in the open Rack card (its header has the name).
+        header_h = self._detail_header_height() + (0 if self._detail_title_hidden() else 4)
+        if self.theme.soft and not self._detail_title_hidden():
+            header_h += SOFT_CARD_ROOM_Y
+        self.control_card_rect = Rect(
+            self.main_rect.x, self.main_rect.y + header_h, self.main_rect.w, self.main_rect.h - header_h
+        )
         self.favorites_btn = Rect(
             self.main_rect.right - FAVORITES_BTN_SIZE - 8,
             bottom_row_y + (action_row_h - FAVORITES_BTN_SIZE) // 2,
@@ -260,28 +373,47 @@ class TouchBrowserLayoutMixin:
             NORM_ROW_W,
             NORM_ROW_H,
         )
+        # The routing chip: the Rack card's controller control, at the control
+        # card's bottom left. Patch screen with the Rack on only; the open Rack
+        # card has its own (the card's), and release 1 keeps the tab's line.
+        self.patch_controller_rect = Rect(0, 0, 0, 0)
+        lone = getattr(self, "rack_single", False) and self.home_view == VIEW_RACK and self.rack_expanded_card is not None
+        if self.rack_home_on and ((self.home_view == VIEW_PATCH and not self._detail_title_hidden()) or lone):
+            chip_w = max(0, min(PATCH_CHIP_W, self.favorites_btn.x - self.main_rect.x - CARD_PAD * 2))
+            self.patch_controller_rect = Rect(self.main_rect.x + CARD_PAD, bottom_row_y, chip_w, action_row_h)
         self._layout_mod_wheel_row(bottom_row_y, action_row_h)
 
-        self._layout_nav_buttons()
-
-        panel_w = min(SETTINGS_PANEL_W, self.width - margin)
-        self.settings_panel_rect = Rect(self.width - panel_w, margin, panel_w, self.height - margin * 2)
-        self._layout_settings_content()
-    def _layout_mod_wheel_row(self, bottom_row_y: int, action_row_h: int) -> None:
-        """Mod-knob switch left of Norm. Only with MPE_FX_HOST on."""
-        policy = getattr(self, "fx_policy", None)
+    def _layout_mod_wheel_row(self, bottom_row_y: int | None = None, action_row_h: int | None = None) -> None:
+        """Mod-knob switch left of Norm. Only with MPE_FX_HOST on. The label is
+        chosen against the full-width slot (`mod_wheel_slot_rect`), then the row
+        shrinks to the label and its switch with a normal gap between them, so
+        the touch target (`mod_wheel_switch_rect`) is the label and the switch."""
+        if bottom_row_y is None:
+            bottom_row_y, action_row_h = self._mod_row_args
+        self._mod_row_args = (bottom_row_y, action_row_h)
+        policy = getattr(self, "fx_model", None)
         left = self.main_rect.x + DETAIL_TITLE_PAD_X
+        chip = getattr(self, "patch_controller_rect", None)
+        if chip is not None and chip.w > 0:
+            left = chip.right + 10  # the routing chip holds the row's left end
         right = self.normalize_btn.x - 10
         width = min(MOD_WHEEL_SWITCH_W, right - left)
+        self.mod_wheel_switch_rect = Rect(0, 0, 0, 0)
+        self.mod_wheel_slot_rect = self.mod_wheel_switch_rect
+        self._mod_wheel_label_w = 0
         if policy is None or not policy.enabled or width <= 0:
-            self.mod_wheel_switch_rect = Rect(0, 0, 0, 0)
             return
-        self.mod_wheel_switch_rect = Rect(
-            right - width,
-            bottom_row_y + (action_row_h - NORM_ROW_H) // 2,
-            width,
-            NORM_ROW_H,
-        )
+        slot = Rect(right - width, bottom_row_y + (action_row_h - NORM_ROW_H) // 2, width, NORM_ROW_H)
+        self.mod_wheel_slot_rect = self.mod_wheel_switch_rect = slot
+        compact = slot.w < 180
+        font, budget = self._toggle_label_budget(slot)
+        label_w = min(budget, self._text_px(font, self._mod_knob_switch_label()))
+        toggle = self._toggle_switch_rect(slot, compact=compact)
+        pad_l = 12 if compact else 16
+        pad_r = slot.right - toggle.right
+        row_w = min(slot.w, pad_l + label_w + MOD_WHEEL_LABEL_GAP + toggle.w + pad_r)
+        self._mod_wheel_label_w = label_w
+        self.mod_wheel_switch_rect = Rect(slot.right - row_w, slot.y, row_w, slot.h)
     def _settings_panel_x(self) -> int:
         """Animated X offset — panel slides in from the right edge."""
         hidden_x = self.width
@@ -309,6 +441,14 @@ class TouchBrowserLayoutMixin:
     def _close_settings_panel(self) -> None:
         self._reset_settings_navigation()
         self.screen_state = Screen.BROWSER
+        self._relayout_if_looper_tab_moved()  # Settings > Looper may have switched it
+
+    def _relayout_if_looper_tab_moved(self) -> None:
+        """The Looper tab's rect is laid out only in `_layout`: when the switch
+        (or Show tempo bar) no longer agrees with it, lay out again, so an
+        invisible tab takes no tap and a shown one has a target."""
+        if (self.looper_hud_rect.w > 0) != self._looper_tab_on():
+            self._layout()
     def _panel_local_to_screen(self, rect: Rect, *, scrolled: bool = False) -> Rect:
         px = self._settings_panel_x()
         py = self.settings_panel_rect.y
@@ -348,8 +488,7 @@ class TouchBrowserLayoutMixin:
         nav_x: int | None = None,
     ) -> None:
         if content_top is None:
-            gap = 10
-            content_top = self.status_rect.y + self.status_rect.h + gap
+            content_top = self._content_top()
             content_bottom = self.height - BROWSER_BOTTOM_MARGIN
         if nav_x is None:
             nav_x = (
@@ -480,7 +619,10 @@ class TouchBrowserLayoutMixin:
             self.nav_collapse_btn = Rect(self.nav_header_rect.right - 38, y, 32, btn_h)
             if self._browse_carousel_active():
                 self.browse_filter_open_btn = Rect(self.nav_header_rect.right - 76, y, 32, btn_h)
-                self.browse_looper_open_btn = Rect(self.nav_header_rect.right - 114, y, 32, btn_h)
+                if not self.rack_home_on:
+                    # With the Rack on the Looper tab in the top bar replaces this
+                    # icon: its 38 px stay empty.
+                    self.browse_looper_open_btn = Rect(self.nav_header_rect.right - 114, y, 32, btn_h)
         else:
             self.nav_collapse_btn = Rect(0, 0, 0, 0)
 
@@ -509,7 +651,11 @@ class TouchBrowserLayoutMixin:
         return defs
 
     def _detail_title_block(self) -> tuple[list[str], list[str], int, int, int]:
-        """Patch name/category lines and y positions (name_y, cat_y, header_bottom)."""
+        """Patch name/category lines and y positions (name_y, cat_y, header_bottom).
+        Empty while a Rack card is open: its header already carries the name."""
+        if self._detail_title_hidden():
+            y = self.main_rect.y
+            return [], [], y, y, y
         text_w = max(1, self.main_rect.w - DETAIL_TITLE_PAD_X * 2)
         name_y = self.main_rect.y + DETAIL_TITLE_PAD_TOP
         if not getattr(self, "detail_patch", None):
@@ -536,7 +682,14 @@ class TouchBrowserLayoutMixin:
         header_bottom = cat_y + cat_block_h
         return name_lines, cat_lines, name_y, cat_y, header_bottom
 
+    def _detail_title_hidden(self) -> bool:
+        """The open Rack card's header holds the patch name, so the pane under it
+        has no title of its own (the Patch screen's pane does)."""
+        return self._rack_view_up() and getattr(self, "rack_expanded_card", None) is not None
+
     def _detail_header_height(self) -> int:
+        if self._detail_title_hidden():
+            return 0
         _, _, _name_y, _, header_bottom = self._detail_title_block()
         return max(DETAIL_HEADER_MIN_H, header_bottom - self.main_rect.y)
 
@@ -546,8 +699,8 @@ class TouchBrowserLayoutMixin:
 
     def _layout_mixer_strip(self) -> None:
         defs = self._mixer_channel_defs()
-        count = len(defs)
-        if count <= 0:
+        self._pane_octave_laid = self._pane_octave_sig()
+        if not defs:
             self.mixer_channels = []
             return
 
@@ -557,13 +710,11 @@ class TouchBrowserLayoutMixin:
         track_h = max(FADER_TRACK_H, available - MIXER_LABEL_H)
         pad_x = DETAIL_TITLE_PAD_X
         inner_w = max(FADER_COLUMN_W, self.main_rect.w - pad_x * 2)
-        columns_w = count * FADER_COLUMN_W
-        gap = max(16, (inner_w - columns_w) // (count + 1))
         strip_x = self.main_rect.x + pad_x
+        xs = row_columns(strip_x, inner_w, [FADER_COLUMN_W] * len(defs))
 
         self.mixer_channels = []
-        for i, spec in enumerate(defs):
-            col_x = strip_x + gap + i * (FADER_COLUMN_W + gap)
+        for col_x, spec in zip(xs, defs):
             track_x = col_x + (FADER_COLUMN_W - FADER_TRACK_W) // 2
             column_rect = Rect(col_x, strip_top, FADER_COLUMN_W, track_h + MIXER_LABEL_H)
             track_rect = Rect(track_x, strip_top, FADER_TRACK_W, track_h)

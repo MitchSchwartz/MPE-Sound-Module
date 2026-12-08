@@ -4,6 +4,7 @@ to patch mapping, the restored selection, and the jump strip (2026-10-13)."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import tempfile
 import unittest
@@ -74,7 +75,7 @@ class FavoriteGroupAuthority(unittest.TestCase):
         self.assertEqual(section_label("bass"), "Bass")
 
     def test_one_decision_site(self) -> None:
-        """Only favorites_sections decides a group; only the scanner asks it.
+        """Only favorites_sections decides a group; only the favourites mixin asks it.
         (The order's guard is in test_instrument_order.)"""
         definers, callers = [], []
         for path in sorted((REPO / "patch_browser").rglob("*.py")):
@@ -85,7 +86,7 @@ class FavoriteGroupAuthority(unittest.TestCase):
             if re.search(r"(?<!def )\bfavorite_group\(", text):
                 callers.append(rel)
         self.assertEqual(definers, ["patch_browser/favorites_sections.py"])
-        self.assertEqual(callers, ["patch_browser/patch_scanner.py"])
+        self.assertEqual(callers, ["patch_browser/catalog_favorites.py"])
 
 
 def _entry(name: str) -> dict:
@@ -291,6 +292,10 @@ class HeaderRows(unittest.TestCase):
 
 class _BrowserCase(unittest.TestCase):
     def setUp(self) -> None:
+        # Release 1's UI is what these cases test; the Rack is the default now.
+        env_patch = mock.patch.dict(os.environ, {"MPE_RACK_HOME": "0"})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         self.library = _Library()
         self.addCleanup(self.library.close)
         loader = mock.Mock()
@@ -329,6 +334,7 @@ class _BrowserCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.browser = TouchPatchBrowser()
+        self.addCleanup(self.browser.stop_monitors)
         self.browser._apply_scan_results()
         self.selected: list[dict] = []
         self.browser._select_patch = self.selected.append  # record, do not load

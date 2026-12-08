@@ -35,6 +35,7 @@ def _handle_y(min_value: float, max_value: float, track: _Track, value: float) -
 class _FakeBrowser:
     def __init__(self) -> None:
         self.detail_patch = {"name": "Fake Ethno", "category": "Quick Select"}
+        self.surge_session = self  # Surge's controls read Surge's own session
         self.loaded_patch_info = None
         self.loader = mock.Mock()
         self.loader.osc_enabled = False

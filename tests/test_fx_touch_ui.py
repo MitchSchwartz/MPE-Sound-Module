@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,7 +26,7 @@ from patch_browser.fx_policy import (  # noqa: E402
     mod_knob_label,
     mod_knob_labels,
 )
-from patch_browser import fx_host_protocol  # noqa: E402
+from patch_browser import fx_host_protocol, ui_theme  # noqa: E402
 from patch_browser.geometry import Rect  # noqa: E402
 from patch_browser.touch_browser_app import TouchPatchBrowser  # noqa: E402
 from patch_browser.touch_ui_constants import (  # noqa: E402
@@ -43,6 +44,7 @@ from patch_browser.touch_ui_enums import Screen  # noqa: E402
 from patch_browser.touch_browser_fx_effect_modal import (  # noqa: E402
     EFFECT_CARET_GAP_PX,
     EFFECT_CARET_W,
+    EFFECT_LABEL_GAP_PX,
 )
 
 SCREEN_W, SCREEN_H = 800, 480
@@ -62,17 +64,20 @@ SCREEN_W, SCREEN_H = 800, 480
 _PX = json.loads((Path(__file__).resolve().parent / "fixtures" / "fx-label-px.json").read_text())
 LABEL_PX = {22: _PX["mod_knob_22"], 18: _PX["mod_knob_18"]}
 FADER_LABEL_PX_18 = _PX["fader_18"]
+#: The switch's label is the selection alone: the bare chain names, counts and
+#: "Patch mod", measured at the switch's font sizes.
+SWITCH_PX = {22: _PX["switch_22"], 18: _PX["fader_18"]}
 #: The smallest touch target the picker's controls may have.
 MIN_TARGET_PX = 44
 
 #: (switch setting, patch routes the mod wheel) -> what the label says.
 LABEL_TRUTH = [
-    (MOD_WHEEL_PATCH_FIRST, True, "Mod knob \u2192 Patch mod"),
-    (MOD_WHEEL_PATCH_FIRST, None, "Mod knob \u2192 Patch mod"),  # unreadable patch: Surge
-    (MOD_WHEEL_PATCH_FIRST, False, "Mod knob \u2192 No FX"),  # factory default: no effect
-    (MOD_WHEEL_EFFECT, True, "Mod knob \u2192 No FX"),
-    (MOD_WHEEL_EFFECT, False, "Mod knob \u2192 No FX"),
-    (MOD_WHEEL_EFFECT, None, "Mod knob \u2192 No FX"),
+    (MOD_WHEEL_PATCH_FIRST, True, "Patch mod"),
+    (MOD_WHEEL_PATCH_FIRST, None, "Patch mod"),  # unreadable patch: Surge
+    (MOD_WHEEL_PATCH_FIRST, False, "No FX"),  # factory default: no effect
+    (MOD_WHEEL_EFFECT, True, "No FX"),
+    (MOD_WHEEL_EFFECT, False, "No FX"),
+    (MOD_WHEEL_EFFECT, None, "No FX"),
 ]
 
 
@@ -99,27 +104,51 @@ def _inside(inner: Rect, outer: Rect) -> bool:
     )
 
 
+#: Sampler B's test files carry the suffix; A's keep their names.
+_B = {"sampler_b": "-b"}
+
+
 class _BrowserCase(unittest.TestCase):
     def setUp(self) -> None:
+        # Release 1's UI is what these cases test; the Rack is the default now.
+        env_patch = mock.patch.dict(os.environ, {"MPE_RACK_HOME": "0"})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         self._dir = tempfile.TemporaryDirectory()
         self.addCleanup(self._dir.cleanup)
         self.root = Path(self._dir.name)
         self.prefs = self.root / "ui.json"
+        # The Rack scenes store: never the real home.
+        scenes_patch = mock.patch.dict(os.environ, {"MPE_SCENES_FILE": str(self.root / "scenes.json"),
+                                                    # each slot's Level pins: this test's own
+                                                    "MPE_RACK_LEVELS_FILE": str(self.root / "rack-levels.json"),
+                                                    # and each slot's Oct
+                                                    "MPE_RACK_OCTAVE_FILE": str(self.root / "rack-octave.json")})
+        scenes_patch.start()
+        self.addCleanup(scenes_patch.stop)
         for target in ("patch_browser.ui_prefs.UI_STATE_FILE",):
             patcher = mock.patch(target, self.prefs)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # The Sampler's per-preset stores and effect files: never the real home or run dir.
+        for target, value in (
+            ("patch_browser.sampler_stores.fx_path", lambda: self.root / "sampler-preset-fx.json"),
+            ("patch_browser.sampler_stores.hold_path", lambda: self.root / "sampler-preset-hold.json"),
+            ("patch_browser.sampler_stores.norm_path", lambda: self.root / "sampler-preset-norm.json"),
+            ("patch_browser.sampler_calibration.default_path", lambda: self.root / "sampler-calibration.json"),
+            ("patch_browser.sampler_calibration.run_dir", lambda: self.root),
+            ("patch_browser.sampler_fx.fx_route_path", lambda slot="sampler_a": self.root / f"sampler-fx-route{_B.get(slot, '')}.json"),
+            ("patch_browser.sampler_fx.fx_levels_path", lambda slot="sampler_a": self.root / f"sampler-fx-levels{_B.get(slot, '')}.json"),
+            ("patch_browser.sampler_fx.voice_path", lambda slot="sampler_a": self.root / f"sampler-voice{_B.get(slot, '')}.json"),
+            ("patch_browser.engine_slots.CHOICE_FILE_B", self.root / "sampler-b-choice"),
+        ):
+            patcher = mock.patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
-    def _make_browser(self, *, fx_enabled: bool) -> TouchPatchBrowser:
-        scanner = mock.Mock()
-        scanner.load_last_patch.return_value = None
-        scanner.get_categories.return_value = []
-        scanner.get_subfolders.return_value = []
-        scanner.get_patches_in_folder.return_value = []
-        scanner.scan_complete.is_set.return_value = True
-        scanner.wait_for_scan.return_value = True
-        scanner.patches = {}
-
+    def _make_loader(self):
+        """The browser's PatchLoader: a mock with real numbers for the faders.
+        A case that needs the real stage overrides this."""
         loader = mock.Mock()
         loader.osc_enabled = False
         loader.normalization.is_globally_enabled.return_value = True
@@ -133,6 +162,19 @@ class _BrowserCase(unittest.TestCase):
         loader.hold.get_effective_hold_mult.return_value = 1.0
         loader.pressure.get_slider_default_floor.return_value = 0.0
         loader.pressure.get_user_touch_offset.return_value = 0.0
+        return loader
+
+    def _make_browser(self, *, fx_enabled: bool) -> TouchPatchBrowser:
+        scanner = mock.Mock()
+        scanner.load_last_patch.return_value = None
+        scanner.get_categories.return_value = []
+        scanner.get_subfolders.return_value = []
+        scanner.get_patches_in_folder.return_value = []
+        scanner.scan_complete.is_set.return_value = True
+        scanner.wait_for_scan.return_value = True
+        scanner.patches = {}
+
+        loader = self._make_loader()
 
         surge_monitor = mock.Mock()
         surge_monitor.get_status_summary.return_value = {"status": "Running", "details": "ok", "can_restart": False}
@@ -170,6 +212,12 @@ class _BrowserCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         browser = TouchPatchBrowser()
+        self.addCleanup(browser.stop_monitors)
+        # These suites pin the Flat skin's drawing; the Soft skin's own tests
+        # (test_soft_skin) set it themselves. Pinned so a developer's saved base
+        # theme, or the Soft default for a fresh prefs file, cannot change them.
+        browser.theme_mode = ui_theme.THEME_MODE_STANDARD
+        browser.theme = ui_theme.STANDARD_THEME
         browser.detail_patch = {
             "name": "A Patch With A Fairly Long Name",
             "category": "Keys",
@@ -182,9 +230,10 @@ class _BrowserCase(unittest.TestCase):
         """Measure text as the appliance's font does (the tables above)."""
 
         def px(font, text: str) -> int:
-            return (FADER_LABEL_PX_18 if font is browser.font_sm and text in FADER_LABEL_PX_18 else LABEL_PX[
-                18 if font is browser.font_sm else 22
-            ])[text]
+            size = 18 if font is browser.font_sm else 22
+            if text in SWITCH_PX[size]:
+                return SWITCH_PX[size][text]
+            return (FADER_LABEL_PX_18 if font is browser.font_sm and text in FADER_LABEL_PX_18 else LABEL_PX[size])[text]
 
         patcher = mock.patch.object(browser, "_text_px", side_effect=px)
         patcher.start()
@@ -202,7 +251,7 @@ class PlayScreenLayoutTests(_BrowserCase):
     def test_six_faders_and_the_switch_fit_without_overlap(self) -> None:
         browser = self._make_browser(fx_enabled=True)
         ids = [c.channel_id for c in browser.mixer_channels]
-        self.assertEqual(ids, ["volume", "tail", "touch", "norm", "patch_mod", "effect"])
+        self.assertEqual(ids, ["level", "patch_mod", "effect", "tail", "touch", "norm"])
         screen = Rect(0, 0, SCREEN_W, SCREEN_H)
         main = browser.main_rect
         self.assertTrue(_inside(main, screen), main)
@@ -269,8 +318,9 @@ class PlayScreenLayoutTests(_BrowserCase):
             self._measure(browser)
             browser.left_nav_collapsed = collapsed
             browser._layout()
-            rect = browser.mod_wheel_switch_rect
+            rect = browser.mod_wheel_slot_rect  # the width the label is chosen against
             self.assertTrue(_inside(rect, browser.main_rect), rect)
+            self.assertTrue(_inside(browser.mod_wheel_switch_rect, rect), "the row hugs inside its slot")
             for other in [browser.normalize_btn, browser.favorites_btn] + [c.column_rect for c in browser.mixer_channels]:
                 self.assertFalse(_overlaps(rect, other), (rect, other))
             # The same budget `_draw_normalize_toggle` gives its label.
@@ -284,28 +334,42 @@ class PlayScreenLayoutTests(_BrowserCase):
                     self.policy.target = target
                     self.policy.set_mask(mask)
                     label = browser._mod_knob_switch_label()
-                    self.assertLessEqual(LABEL_PX[size][label], budget, (rect, size, label))
+                    self.assertLessEqual(SWITCH_PX[size][label], budget, (rect, size, label))
                     if target == MOD_WHEEL_PATCH_FIRST:
-                        self.assertEqual(label, "Mod knob \u2192 Patch mod")
+                        self.assertEqual(label, "Patch mod")
                         continue
-                    names = "Mod knob \u2192 " + chain_names(mask)
-                    want = names if LABEL_PX[size][names] <= budget else "Mod knob \u2192 " + chain_count(mask)
+                    names = chain_names(mask)
+                    want = names if SWITCH_PX[size][names] <= budget else chain_count(mask)
                     self.assertEqual(label, want)
 
-    def test_switch_names_one_effect_and_counts_two_or_more(self) -> None:
+    def test_the_switch_label_is_the_selection_alone_with_no_prefix(self) -> None:
+        browser = self._make_browser(fx_enabled=True)
+        self._measure(browser)
+        self.policy.uses_mod_wheel = True
+        self.policy.target = MOD_WHEEL_PATCH_FIRST
+        self.assertEqual(browser._mod_knob_switch_label(), "Patch mod")
+        self.policy.target = MOD_WHEEL_EFFECT
+        for mask in ALL_MASKS:
+            self.policy.set_mask(mask)
+            self.assertNotIn("Mod knob", browser._mod_knob_switch_label())
+            self.assertNotIn("\u2192", browser._mod_knob_switch_label())
+
+    def test_switch_names_effects_while_they_fit_and_counts_when_they_do_not(self) -> None:
         """What the measured budget comes to on the 800x480 screen today."""
         browser = self._make_browser(fx_enabled=True)
         self._measure(browser)
         self.policy.target = MOD_WHEEL_EFFECT
-        for mask, want in ((0, "No FX"), (T, "Tremolo"), (C | D, "2 FX"), (C | D | P | T, "4 FX")):
+        for mask, want in ((0, "No FX"), (T, "Tremolo"), (C | D, "Tube+Chorus"), (C | D | P | T, "4 FX")):
             with self.subTest(mask=mask):
                 self.policy.set_mask(mask)
-                self.assertEqual(browser._mod_knob_switch_label(), "Mod knob \u2192 " + want)
+                self.assertEqual(browser._mod_knob_switch_label(), want)
 
     def test_measured_widths_cover_every_label(self) -> None:
         for size, widths in LABEL_PX.items():
             self.assertEqual(set(widths), set(mod_knob_labels()), size)
-        self.assertEqual(set(FADER_LABEL_PX_18), {"Patch mod"} | set(chain_labels()))
+        # The Effect label's neighbours on the Patch screen: Mod left, Oct or Tail right.
+        self.assertEqual(set(FADER_LABEL_PX_18), {"Mod", "Oct", "Tail"} | set(chain_labels()))
+        self.assertEqual(set(SWITCH_PX[22]), {"Patch mod"} | set(chain_labels()))
 
     def test_draw_does_not_raise(self) -> None:
         for enabled in (True, False):
@@ -360,29 +424,30 @@ class PlayScreenSwitchTests(_BrowserCase):
                 self.assertEqual(on, target == MOD_WHEEL_EFFECT)
 
     def test_label_names_the_faders_it_means(self) -> None:
-        """The switch names the Patch mod fader, or the same chain the Effect
-        fader names (in full, or counted where the switch has less room)."""
+        """The switch names the Patch mod fader ("Patch mod" for the fader
+        labelled "Mod"), or the same chain the Effect fader names (in full,
+        or counted where the switch has less room)."""
         browser = self._make_browser(fx_enabled=True)
         self._measure(browser)
         browser.left_nav_collapsed = True
         browser._layout()
         names = {c.channel_id: browser._mixer_channel_label(c) for c in browser.mixer_channels}
-        self.assertTrue(mod_knob_label(CC1_TO_SURGE).endswith(names["patch_mod"]))
+        self.assertTrue(mod_knob_label(CC1_TO_SURGE).lower().endswith(names["patch_mod"].lower()))
         self.policy.target = MOD_WHEEL_EFFECT
         for mask in ALL_MASKS:
             with self.subTest(mask=mask):
                 self.policy.set_mask(mask)
                 fader = browser._mixer_channel_label(next(c for c in browser.mixer_channels if c.channel_id == "effect"))
                 self.assertIn(fader, (chain_names(mask), chain_count(mask)))
-                tail = browser._mod_knob_switch_label().removeprefix("Mod knob \u2192 ")
+                tail = browser._mod_knob_switch_label()
                 self.assertIn(tail, (chain_names(mask), chain_count(mask)))
 
     def test_tap_relabels_the_switch(self) -> None:
         browser = self._make_browser(fx_enabled=True)
         self.policy.uses_mod_wheel = True
-        self.assertEqual(self._drawn_switch(browser)[1], "Mod knob \u2192 Patch mod")
+        self.assertEqual(self._drawn_switch(browser)[1], "Patch mod")
         browser._handle_browser_tap(_center(browser.mod_wheel_switch_rect))
-        self.assertEqual(self._drawn_switch(browser)[1], "Mod knob \u2192 No FX")
+        self.assertEqual(self._drawn_switch(browser)[1], "No FX")
 
     def test_no_explanation_text_on_the_play_screen(self) -> None:
         """The readout under the faders is gone, with FX on or off."""
@@ -516,8 +581,9 @@ class EffectFaderTests(_BrowserCase):
         top = channel.track_rect.y
         x = channel.column_rect.centerx
         browser._handle_mixer_down((x, channel.track_rect.bottom))
-        self.assertTrue(self.policy.dragging_depth)
+        self.assertTrue(self.policy.dragging_depth, "a finger on it holds it from the press")
         browser._handle_mixer_motion((x, top + channel.track_rect.h // 2))
+        self.assertTrue(self.policy.dragging_depth)
         browser._handle_mixer_motion((x, top))
         browser._persist_mixer_drag()
         self.assertFalse(self.policy.dragging_depth)
@@ -614,18 +680,23 @@ class EffectPickerTests(_BrowserCase):
 
     def test_fader_label_in_every_state_and_both_navs(self) -> None:
         """Names in run order where they fit under the fader, else the count,
-        "No FX" with none: each clears Patch mod's label and the pane edge."""
+        "No FX" with none: each clears Mod's label on the left, and with its
+        caret the next fader (its column and label) and the pane edge."""
         for collapsed in (False, True):
             browser = self._browser(collapsed=collapsed)
             self._measure(browser)
             effect = self._effect_channel(browser)
             patch_mod = next(c for c in browser.mixer_channels if c.channel_id == "patch_mod")
-            pm_right = patch_mod.column_rect.x + (patch_mod.column_rect.w + FADER_LABEL_PX_18["Patch mod"]) // 2
+            pm_right = patch_mod.column_rect.x + (patch_mod.column_rect.w + FADER_LABEL_PX_18["Mod"]) // 2
+            after = browser.mixer_channels[browser.mixer_channels.index(effect) + 1]
+            after_w = FADER_LABEL_PX_18[browser._mixer_channel_label(after)]
+            right_limit = min(browser.main_rect.right, after.column_rect.x,
+                              after.column_rect.x + (after.column_rect.w - after_w) // 2 - EFFECT_LABEL_GAP_PX)
 
             def clears(text: str) -> bool:
                 w = FADER_LABEL_PX_18[text]
                 left = effect.column_rect.x + (effect.column_rect.w - w) // 2
-                return pm_right < left and left + w <= browser.main_rect.right
+                return pm_right < left and left + w + EFFECT_CARET_GAP_PX + EFFECT_CARET_W <= right_limit
 
             for mask in ALL_MASKS:
                 with self.subTest(collapsed=collapsed, mask=mask):
@@ -747,7 +818,9 @@ class EffectPickerTests(_BrowserCase):
         browser = self._browser()
         self.policy.set_mask(1 << self.DRIVE)
         channel = self._effect_channel(browser)
-        browser._handle_mixer_down((channel.column_rect.centerx, channel.track_rect.bottom - 1))
+        x = channel.column_rect.centerx
+        browser._handle_mixer_down((x, channel.track_rect.bottom - 1))
+        browser._handle_mixer_motion((x, channel.track_rect.bottom - 30))
         self.assertTrue(self.policy.dragging_depth)
         browser._persist_mixer_drag()
         self.assertEqual(browser.screen_state, Screen.BROWSER)
@@ -842,8 +915,9 @@ class EffectPickerTests(_BrowserCase):
         names = [fx_host_protocol.EFFECT_NAMES[eid] for _r, eid in options]
         self.assertEqual(names, ["Tube drive", "Auto-wah", "Phaser", "Flanger", "Chorus", "Rotary", "Tremolo"])
         self.assertTrue(_inside(panel, Rect(0, 0, SCREEN_W, SCREEN_H)), panel)
-        self.assertGreaterEqual(panel.y, 16)
-        self.assertLessEqual(panel.bottom, SCREEN_H - 16)
+        # Surge's picker also holds the bass slider's row, so 10 px is left above and below.
+        self.assertGreaterEqual(panel.y, 10)
+        self.assertLessEqual(panel.bottom, SCREEN_H - 10)
         self.assertTrue(all(r.h >= MIN_TARGET_PX for r, _ in options))
         for (a, _), (b, _) in zip(options, options[1:]):
             self.assertGreaterEqual(b.y - a.bottom, 6)
@@ -947,7 +1021,8 @@ class EffectLevelSliderTests(_BrowserCase):
                 browser = self._open(mask=C | D)
                 level, track = self._slider(browser, self.CHORUS)
                 y = level.y + level.h // 2
-                # Press: the level jumps to the finger and is written at once.
+                self.policy.set_level(self.CHORUS, 0.8, final=True)
+                # Press: the level holds (faders grab, never jump).
                 self._event(path, browser, "down", (self._x_for(track, 0.8), y))
                 self.assertEqual(self.policy.level(self.CHORUS), 0.8)
                 self.assertEqual(self._route_levels()[self.CHORUS], 0.8)
@@ -1062,6 +1137,7 @@ class EffectLevelSliderTests(_BrowserCase):
         for path in self.PATHS:
             with self.subTest(path=path):
                 browser = self._open(mask=C)
+                self.policy.set_level(self.CHORUS, 0.5, final=True)
                 level, track = self._slider(browser, self.CHORUS)
                 y = level.y + level.h // 2
                 self._event(path, browser, "down", (self._x_for(track, 0.5), y))
@@ -1097,6 +1173,7 @@ class EffectLevelSliderTests(_BrowserCase):
         browser = self._open(mask=C)
         level, track = self._slider(browser, self.CHORUS)
         y = level.y + level.h // 2
+        self.policy.set_level(self.CHORUS, 0.9, final=True)
         self._event("pygame", browser, "down", (self._x_for(track, 0.9), y))
         self.now += 0.01
         self._event("pygame", browser, "motion", (self._x_for(track, 0.3), y))
@@ -1121,7 +1198,8 @@ class EffectLevelSliderTests(_BrowserCase):
         self.policy.set_mask(C | D)
         level, track = self._slider(browser, self.DRIVE)
         y = level.y + level.h // 2
-        self._event("pygame", browser, "down", (self._x_for(track, 0.25), y))
+        self._event("pygame", browser, "down", (self._x_for(track, 1.0), y))
+        self._event("pygame", browser, "motion", (self._x_for(track, 0.25), y))
         self._event("pygame", browser, "up", (self._x_for(track, 0.25), y))
         self.policy.on_patch_loaded(pad, patch_name="Pad", stable_key="factory:Test/Pad")
         self.assertEqual(self.policy.levels, (1.0,) * len(fx_host_protocol.EFFECT_IDS))
@@ -1162,7 +1240,7 @@ class BassSliderTests(_BrowserCase):
 
         return bass_x(track, hz)
 
-    def test_it_sits_in_the_header_between_the_title_and_done(self) -> None:
+    def test_it_has_its_own_row_under_the_header_and_the_panel_fits_the_screen(self) -> None:
         for collapsed in (False, True):
             with self.subTest(collapsed=collapsed):
                 browser = self._open(mask=C, collapsed=collapsed)
@@ -1170,12 +1248,13 @@ class BassSliderTests(_BrowserCase):
                     panel, options, done = browser._fx_effect_modal_layout()
                     slider, track = browser._fx_bass_layout()
                     rows = browser._fx_effect_level_layout()
-                # Right of the title ("Effects", 68 px at 22), left of Done, in the header row.
-                self.assertGreaterEqual(slider.x, panel.x + 24 + 68 + 8)
-                self.assertLess(slider.right, done.x)
-                self.assertEqual((slider.y, slider.h), (done.y, done.h))
-                self.assertGreaterEqual(slider.h, MIN_TARGET_PX)
-                self.assertLess(slider.bottom, options[0][0].y)
+                # Its own row: under the header (title and Done), above the effect rows.
+                self.assertGreaterEqual(slider.y, done.bottom)
+                self.assertGreaterEqual(slider.h, 40)
+                self.assertLessEqual(slider.bottom, options[0][0].y)
+                self.assertGreaterEqual(slider.x, panel.x + 24)
+                self.assertGreaterEqual(panel.y, 0)
+                self.assertLessEqual(panel.bottom, browser.height)
                 for rect in [r for r, _ in options] + [level for level, _t, _e in rows] + [done]:
                     self.assertFalse(_overlaps(slider, rect), (slider, rect))
                 self.assertTrue(_inside(track, slider), (track, slider))
@@ -1214,6 +1293,7 @@ class BassSliderTests(_BrowserCase):
                 browser = self._open(mask=C | D)
                 slider, track = browser._fx_bass_layout()
                 y = slider.y + slider.h // 2
+                self.policy.set_bass(200.0, final=True)
                 self._event(path, browser, "down", (self._x_for(track, 200.0), y))
                 self.assertEqual(self.policy.bass_hz, 200.0)
                 self.assertEqual(self._route_bass(), 200.0)
@@ -1248,6 +1328,7 @@ class BassSliderTests(_BrowserCase):
         browser = self._open(mask=C)
         slider, track = browser._fx_bass_layout()
         y = slider.y + slider.h // 2
+        self.policy.set_bass(150.0, final=True)
         self._event("mouse", browser, "down", (self._x_for(track, 150.0), y))
         self.now += 0.01
         self._event("mouse", browser, "motion", (self._x_for(track, 250.0), y))
@@ -1293,7 +1374,9 @@ class PatchModFaderTests(_BrowserCase):
         browser = self._browser()
         channel = self._channel(browser)
         x = channel.column_rect.centerx
-        browser._handle_mixer_down((x, channel.track_rect.y))
+        held = round(browser._value_to_track_y(channel, self._read(browser)))
+        browser._handle_mixer_down((x, held))
+        browser._handle_mixer_motion((x, channel.track_rect.y))
         self.assertTrue(self.policy.dragging_patch_mod)
         self.assertEqual(self._read(browser), 127)
         # The knob moves while the finger is on the fader: the handle stays put.
@@ -1427,7 +1510,7 @@ class PatchModNoWheelTests(_BrowserCase):
         texts, rects, lines = self._draw_fader(browser)
         theme = browser.theme
         self.assertIn(("0", theme.muted), texts)
-        self.assertIn(("Patch mod", theme.muted), texts)
+        self.assertIn(("Mod", theme.muted), texts)  # the fader's short name, as on the Rack card
         self.assertNotIn(str(self.KEPT), [t for t, _c in texts])
         # The same greys as the locked switch: its knob and border make the
         # handle; the track is dimmed (a muted bar would read as full level).
@@ -1449,7 +1532,7 @@ class PatchModNoWheelTests(_BrowserCase):
         texts, rects, lines = self._draw_fader(browser)
         theme = browser.theme
         self.assertIn((str(self.KEPT), theme.muted), texts)
-        self.assertIn(("Patch mod", theme.text), texts)
+        self.assertIn(("Mod", theme.text), texts)
         colours = [c.args[1] for c in rects]
         self.assertEqual(colours[:3], [theme.surface_alt, theme.accent, theme.text])
         self.assertEqual(lines[-1].args[1], theme.bg)
@@ -1519,7 +1602,8 @@ class PatchModNoWheelTests(_BrowserCase):
         self.assertEqual(self._control().read(browser), float(self.KEPT))
         channel = self._channel(browser)
         x = channel.column_rect.centerx
-        self._touch("pygame", browser, (x, channel.track_rect.y))
+        held = round(browser._value_to_track_y(channel, self._control().read(browser)))
+        self._touch("pygame", browser, (x, held), end=(x, channel.track_rect.y))
         browser.loader.send_patch_mod.assert_called()
         self.assertEqual(self.policy.patch_mod, 127)
 
@@ -1678,14 +1762,14 @@ class EffectCaretTests(_BrowserCase):
                     self.assertEqual(browser.screen_state, Screen.FX_EFFECT_MODAL)
 
     def test_longest_label_fits_with_the_caret(self) -> None:
-        """Every label the fader can show, both navs: text clears Patch mod's
+        """Every label the fader can show, both navs: text clears Mod's
         label, the caret clears the pane edge, and the tap target stays in
         the pane and off every other control."""
         for collapsed in (False, True):
             browser = self._browser(collapsed=collapsed)
             effect = self._effect(browser)
             pm = next(c for c in browser.mixer_channels if c.channel_id == "patch_mod")
-            pm_right = pm.column_rect.x + (pm.column_rect.w + FADER_LABEL_PX_18["Patch mod"]) // 2
+            pm_right = pm.column_rect.x + (pm.column_rect.w + FADER_LABEL_PX_18["Mod"]) // 2
             widest = 0
             for mask in ALL_MASKS:
                 with self.subTest(collapsed=collapsed, mask=mask):
@@ -1705,8 +1789,9 @@ class EffectCaretTests(_BrowserCase):
                     for channel in browser.mixer_channels:
                         if channel is not effect:
                             self.assertFalse(_overlaps(target, channel.column_rect), channel.channel_id)
-            # The widest label each nav shows: Tremolo open, Tube+Flanger collapsed.
-            self.assertEqual(widest, FADER_LABEL_PX_18["Tremolo" if not collapsed else "Tube+Flanger"])
+            # The widest label each nav shows: Auto-wah open, Flanger+Rotary
+            # collapsed (more room since the left neighbour reads "Mod").
+            self.assertEqual(widest, FADER_LABEL_PX_18["Auto-wah" if not collapsed else "Flanger+Rotary"])
 
     def test_no_caret_without_the_fx_host(self) -> None:
         browser = self._make_browser(fx_enabled=False)
@@ -1851,10 +1936,10 @@ class ModSwitchGoneLayoutTests(_BrowserCase):
                 browser.left_nav_collapsed = collapsed
                 self.policy.uses_mod_wheel = True
                 browser._layout()
-                shown = (browser.normalize_btn, browser.favorites_btn, browser.mod_wheel_switch_rect)
+                shown = (browser.normalize_btn, browser.favorites_btn, browser.mod_wheel_slot_rect)
                 self.policy.uses_mod_wheel = False
                 browser._layout()
-                self.assertEqual((browser.normalize_btn, browser.favorites_btn, browser.mod_wheel_switch_rect), shown)
+                self.assertEqual((browser.normalize_btn, browser.favorites_btn, browser.mod_wheel_slot_rect), shown)
                 self.assertFalse(browser._mod_wheel_switch_shown())
                 # A tap where it was reaches no control: nothing toggles.
                 with mock.patch.object(browser, "_toggle_normalization") as norm, \

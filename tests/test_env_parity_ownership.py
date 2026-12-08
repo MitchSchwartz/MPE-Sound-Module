@@ -114,6 +114,51 @@ class BootstrapIsTheAuthorityTests(unittest.TestCase):
         self.assertFalse(has_a_reader("MPE_SL_A_KEY_THAT_IS_NOT_REAL"))
 
 
+class OperatorChoicesTests(unittest.TestCase):
+
+    def test_no_parity_file_pins_the_rack_home_switch(self) -> None:
+        """`MPE_RACK_HOME` is the operator's: a parity apply that wrote `=1` would
+        overwrite their `=0` (release 1's UI). The code defaults on without it."""
+        files = parity_files()
+        self.assertTrue(files, "positive control: the scan found the board files")
+        pinned = [p.name for p in files if "MPE_RACK_HOME" in keys_set_in(p)]
+        self.assertEqual(pinned, [])
+
+    def _apply_dry_run(self, mpe_env: str, board: str) -> str:
+        """The parity apply's output for `mpe_env`, with `--dry-run` against a
+        temp copy of the file: the real `/etc/mpe/mpe.env` is never read."""
+        import shutil
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "scripts" / "lib").mkdir(parents=True)
+            (work / "config" / "platform").mkdir(parents=True)
+            shutil.copy(REPO / "scripts" / "lib" / "detect-pi-platform.sh", work / "scripts" / "lib")
+            shutil.copy(PARITY_DIR / f"player-env-parity.{board}.env", work / "config" / "platform")
+            target = work / "mpe.env"
+            target.write_text(mpe_env)
+            script = (REPO / "scripts" / "apply-player-env-parity.sh").read_text()
+            script, n = re.subn(r"^TARGET=.*$", f'TARGET="{target}"', script, count=1, flags=re.MULTILINE)
+            self.assertEqual(n, 1, "positive control: the target line was redirected")
+            (work / "scripts" / "apply.sh").write_text(script)
+            return subprocess.run(
+                ["bash", str(work / "scripts" / "apply.sh"), "--dry-run", "--platform", board],
+                capture_output=True, text=True, check=True,
+            ).stdout
+
+    def test_the_parity_apply_preserves_the_rack_home_switch_but_never_forces_it(self) -> None:
+        """Preserved, not forced: an operator's `MPE_RACK_HOME=0` survives a parity
+        apply, and a file without the key gets none (the code's default holds)."""
+        for board in ("pi4", "pi5"):
+            with self.subTest(board=board):
+                kept = self._apply_dry_run("MPE_HOME=/home/pi\nMPE_RACK_HOME=0\n", board)
+                self.assertIn("MPE_HOME=/home/pi", kept, "positive control: the path key carried")
+                self.assertEqual(re.findall(r"^MPE_RACK_HOME=.*$", kept, re.MULTILINE), ["MPE_RACK_HOME=0"])
+                absent = self._apply_dry_run("MPE_HOME=/home/pi\n", board)
+                self.assertNotIn("MPE_RACK_HOME", absent)
+
+
 class LoopCountTests(unittest.TestCase):
 
     def test_no_parity_file_asks_for_more_loops_than_exist(self) -> None:

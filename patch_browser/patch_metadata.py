@@ -27,6 +27,7 @@ INSTRUMENT_VOCAB: tuple[str, ...] = (
     "synth",
     "sequencer",
     "percussion",
+    "kits",
     "fx",
     "other",
 )

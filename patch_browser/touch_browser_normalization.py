@@ -23,12 +23,14 @@ from patch_browser.draw_primitives import draw_toggle_switch
 from patch_browser.touch_ui_constants import (
     COMPACT_TOGGLE_H,
     COMPACT_TOGGLE_W,
+    MOD_WHEEL_LABEL_GAP,
     SETTINGS_TOGGLE_H,
     SETTINGS_TOGGLE_W,
 )
 from patch_browser.patch_scanner import favorites_display_name
 from patch_browser.touch_ui_enums import CalibrateMode
 from patch_browser.ui_text import blit_text_block, text_block_height, wrap_text_lines
+from patch_browser.ui_theme import INSTRUMENT, soft_tone
 
 CALIBRATION_EXECV_FAILURE_REPORT = Path("/tmp/touch-browser-calibration-execv-failure.json")
 
@@ -53,6 +55,12 @@ class TouchBrowserNormalizationMixin:
 
     def _detail_sidecar_kw(self) -> dict[str, str | None]:
         return sidecar_kwargs_from_patch(self.detail_patch)
+
+    def _normalize_toggle_shown(self) -> bool:
+        """The Norm on/off button switches Surge's calibrated normalization, so
+        only a provider that has that store shows it (`has_normalize_toggle`):
+        on any other tab a tap would write Surge's store under that engine's key."""
+        return bool(self.detail_patch) and self.provider.has_normalize_toggle
 
     def _normalization_enabled_for_detail(self) -> bool:
         if not self.detail_patch:
@@ -122,10 +130,10 @@ class TouchBrowserNormalizationMixin:
         pad = (row.h - th) // 2
         return Rect(row.right - pad - tw, row.y + pad, tw, th)
 
-    def _toggle_label_budget(self, rect: Rect) -> tuple:
+    def _toggle_label_budget(self, rect: Rect, *, compact: bool | None = None) -> tuple:
         """(font, max width in px) for a toggle row's label: the one budget the
         draw wraps to and a label chooser measures against."""
-        compact = rect.w < 180
+        compact = rect.w < 180 if compact is None else compact
         toggle = self._toggle_switch_rect(rect, compact=compact)
         return (self.font_sm if compact else self.font_md), max(1, rect.w - toggle.w - 28)
 
@@ -137,22 +145,35 @@ class TouchBrowserNormalizationMixin:
         has_gain: bool,
         disabled: bool = False,
         label: str = "Norm.",
+        compact: bool | None = None,
+        label_max_w: int | None = None,
     ) -> None:
-        compact = rect.w < 180
+        """`compact` and `label_max_w` are for a row sized to its label (the mod
+        switch): the row is narrower than its label budget, so both come from
+        the layout instead of from `rect`."""
+        compact = rect.w < 180 if compact is None else compact
         toggle = self._toggle_switch_rect(rect, compact=compact)
         row_bg = self.theme.surface if disabled else self.theme.surface
-        pygame.draw.rect(self.screen, row_bg, rect.pygame_rect, border_radius=10)
+        if self.theme.soft:
+            pass  # a toggle is the switch: the label sits on the page, no face
+        else:
+            pygame.draw.rect(self.screen, row_bg, rect.pygame_rect, border_radius=10)
 
         text_color = self.theme.muted if disabled else self.theme.text
-        label_font, label_max_w = self._toggle_label_budget(rect)
-        lines = wrap_text_lines(label_font, label, label_max_w, max_lines=2)
+        label_font, budget_w = self._toggle_label_budget(rect, compact=compact)
+        lines = wrap_text_lines(label_font, label, label_max_w or budget_w, max_lines=2)
         block_h = text_block_height(label_font, len(lines), line_spacing=2)
         start_y = rect.y + max(0, (rect.h - block_h) // 2)
+        text_x = rect.x + 16 if not compact else rect.x + 12
+        if self.theme.soft and compact:
+            # No face to hold them together: the label sits by its switch.
+            widest = max((label_font.size(line)[0] for line in lines), default=0)
+            text_x = max(text_x, toggle.x - MOD_WHEEL_LABEL_GAP - widest)
         blit_text_block(
             self.screen,
             label_font,
             lines,
-            rect.x + 16 if not compact else rect.x + 12,
+            text_x,
             start_y,
             text_color,
             line_spacing=2,
@@ -178,6 +199,18 @@ class TouchBrowserNormalizationMixin:
             track_off = self.theme.surface_alt
             knob_color = self.theme.text
             border_color = self.theme.muted
+        if self.theme.soft:  # the track is a recessed slot, as a fader's
+            track_off = INSTRUMENT.slot
+            if knob_color == self.theme.text:
+                knob_color = soft_tone("icon")
+        if self.theme.soft:
+            # Imported here, not at the top: engine code imports this module
+            # without drawing, and soft_skin must bind the pygame that draws.
+            from patch_browser import soft_skin
+
+            track = track_on if enabled else track_off
+            soft_skin.draw_toggle(self.screen, toggle, on=enabled, track=track, knob=knob_color)
+            return
         draw_toggle_switch(
             self.screen,
             toggle,
@@ -188,10 +221,11 @@ class TouchBrowserNormalizationMixin:
             border_color=border_color,
         )
     def _favorites_scope_patches(self) -> list[dict]:
-        """Quick Select patches (root + nested subfolders) for cal scope hints."""
+        """Quick Select patches (root + nested subfolders) for cal scope hints.
+        Surge's calibration, whichever tab is up."""
         label = favorites_display_name()
         with self._scan_lock:
-            return [p for p in self.scanner.patches.get(label, []) if not p.get("missing")]
+            return [p for p in self.surge_scanner.patches.get(label, []) if not p.get("missing")]
 
     def _calibration_scope_stats(self, mode: CalibrateMode) -> tuple[int, int]:
         """Return (target_count, total_in_scope) for confirm modal duration hints."""

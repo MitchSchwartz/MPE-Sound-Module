@@ -22,6 +22,16 @@ def draw_chevron(
     pygame.draw.lines(surface, color, False, points, 3)
 
 
+#: Half the width of a bare X (14 px across: the Rack's expand icon's size).
+X_HALF = 7
+
+
+def draw_x(surface: pygame.Surface, cx: int, cy: int, color: tuple[int, int, int], *, half: int = X_HALF) -> None:
+    """A bare X, two 2 px strokes (no font glyph to depend on)."""
+    pygame.draw.line(surface, color, (cx - half, cy - half), (cx + half, cy + half), 2)
+    pygame.draw.line(surface, color, (cx - half, cy + half), (cx + half, cy - half), 2)
+
+
 def draw_current_patch_icon(
     surface: pygame.Surface,
     rect: Rect,
