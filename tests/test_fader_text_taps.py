@@ -59,13 +59,16 @@ class RackCards(_TextTaps):
     def test_a_tap_on_a_cards_fader_text_moves_nothing(self):
         self.assert_text_taps_inert(self.rack_surge_active, lambda b: b.rack_channels)
 
-    def test_a_press_on_the_track_still_sets_the_level(self):
+    def test_a_drag_on_the_track_still_sets_the_level(self):
+        # (A bare press only grabs; the value follows the finger's move.)
         for path in PATHS:
             b = self.rack_surge_active()
             for engine in ENGINES:
                 c = next(c for c in b.rack_channels if c.engine == engine and c.channel_id == "patch_mod")
                 before = b._mixer_value(c)
-                self.touch(path, b, (c.column_rect.centerx, c.track_rect.y + 2))
+                x = c.column_rect.centerx
+                held = round(b._value_to_track_y(c, before))
+                self.touch(path, b, (x, held), end=(x, c.track_rect.y + 2))
                 with self.subTest(path=path, engine=engine):
                     self.assertNotEqual(b._mixer_value(c), before)
 

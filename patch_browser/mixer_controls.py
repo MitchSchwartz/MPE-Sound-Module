@@ -562,6 +562,9 @@ class PatchModControl:
     def format(self, value: float) -> str:
         return str(int(round(value)))
 
+    def grab(self, browser) -> None:
+        browser.fx_model.hold_patch_mod()
+
     def persist(self, browser) -> None:
         browser.fx_model.finish_patch_mod()
 
@@ -612,6 +615,9 @@ class EffectControl:
 
     def format(self, value: float) -> str:
         return f"{round(max(0.0, min(1.0, value)) * 100)}%"
+
+    def grab(self, browser) -> None:
+        browser.fx_model.hold_depth()
 
     def persist(self, browser) -> None:
         browser.fx_model.finish_depth()
