@@ -252,6 +252,11 @@ class TouchPatchBrowser(
         self._mixer_press_taken = False
         self._octave_press = None  # (engine, ±1 or 0, where) of a press on an Oct stepper
         self._mixer_levels: dict[str, float] = {}
+        #: Where the fader drag took hold (lift_rollback.Grab), None between drags.
+        self._mixer_grab = None
+        #: Monotonic time the evdev reader stamped on the touch report now being
+        #: handled; None for SDL pointer events (handled when they arrive).
+        self._touch_report_t: float | None = None
         self._mixer_last_tap_id: tuple[str | None, str] | None = None
         self._mixer_last_tap_time = 0.0
         self._mixer_drag_origin: tuple[int, int] | None = None
@@ -319,7 +324,7 @@ class TouchPatchBrowser(
         self._wifi_key_flash_until = 0.0
         self._profile_switch_reload_active = False
         self._profile_switch_sent_once = False
-        self._evdev_touch_queue: queue.SimpleQueue[tuple[str, tuple[int, int]]] = queue.SimpleQueue()
+        self._evdev_touch_queue: queue.SimpleQueue[tuple[str, tuple[int, int], float]] = queue.SimpleQueue()
         self._evdev_bridge: TouchEvdevBridge | None = None
         self._touch_list_capture = False
         self._az_rail_capture = False
@@ -617,7 +622,7 @@ class TouchPatchBrowser(
                 self._scan_dirty = False
                 self._apply_scan_results()
             self._retry_pending_load()
-            self._drain_evdev_touch_queue()
+            touched = self._drain_evdev_touch_queue()
             self._poll_audio_profile_switch()
             self._poll_surge_audio_switch()
             self._poll_device_volume()
@@ -633,7 +638,9 @@ class TouchPatchBrowser(
             self._poll_wifi_work()
             self._poll_looper_song_results()
             self._handle_screen_recorder_signals()
-            busy = bool(terminal_dirty)
+            # A touch report from the evdev bridge is input as much as an SDL
+            # event is: without it an evdev drag ran at the idle frame rate.
+            busy = bool(terminal_dirty) or touched
             for event in pygame.event.get():
                 if self._ignore_sdl_pointer_event(event):
                     continue

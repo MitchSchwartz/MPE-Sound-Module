@@ -108,6 +108,18 @@ SCROLL_FLING_BOOST_MAX = 2.5
 LONG_PRESS_S = 0.6
 MIXER_DOUBLE_TAP_MS = 800
 MIXER_DRAG_THRESHOLD_PX = 10
+# Lift-off rollback for faders and sliders (patch_browser/lift_rollback.py).
+# The panel reports only when the position changes and sends no position at
+# the lift; the contact's centre drifts 1-2 px in the last ~50 ms before the
+# up. So on release, the reports newer than LIFT_WINDOW_S are undone (the
+# position goes back to the last report at or before the window) when they all
+# stay within LIFT_JITTER_MAX_PX of it and none reaches a track end. Time, not
+# a count: a still finger sends nothing, so a hold protects what came before
+# it, and a move older than the window always stands. The same cap is the
+# grab's dead zone: nothing is written until the finger has moved more than
+# LIFT_JITTER_MAX_PX from the press.
+LIFT_WINDOW_S = 0.080
+LIFT_JITTER_MAX_PX = 4
 DEFAULT_VOLUME = 1.0
 DEFAULT_BRIGHTNESS_PERCENT = 100
 CPU_METER_LABEL_GAP = 5
