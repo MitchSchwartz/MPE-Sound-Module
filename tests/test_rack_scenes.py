@@ -140,16 +140,18 @@ class Store(_FileCase):
 
 
 class Names(unittest.TestCase):
-    def test_auto_name_is_what_plays_in_slot_order(self):
-        self.assertEqual(rs.auto_name(state()), "Bass Ocarina + Jazz Kit")
-        self.assertEqual(rs.auto_name(state(b=PIANO)), "Bass Ocarina + Jazz Kit + Grand Piano")
+    def test_auto_name_is_the_first_of_what_plays_and_a_count(self):
+        self.assertEqual(rs.auto_name(state()), "Bass Ocarina +1")
+        self.assertEqual(rs.auto_name(state(b=PIANO)), "Bass Ocarina +2")
+        self.assertEqual(rs.auto_name(state(surge=None, b=PIANO)), "Jazz Kit +1", "slot order: A before B")
         self.assertEqual(rs.auto_name(state(sampler_on=False)), "Bass Ocarina", "the Sampler off adds nothing")
         self.assertEqual(rs.auto_name(state(surge=None, a=None)), rs.FALLBACK_NAME)
 
     def test_a_taken_name_gets_a_number(self):
         self.assertEqual(rs.unique_name("Bass", []), "Bass")
-        self.assertEqual(rs.unique_name("Bass", ["Bass"]), "Bass 2")
-        self.assertEqual(rs.unique_name("Bass", ["Bass", "Bass 2"]), "Bass 3")
+        self.assertEqual(rs.unique_name("Bass", ["Bass"]), "Bass (2)")
+        self.assertEqual(rs.unique_name("Bass", ["Bass", "Bass (2)"]), "Bass (3)")
+        self.assertEqual(rs.unique_name("Bass +2", ["Bass +2"]), "Bass +2 (2)")
 
     def test_mru_sorts_by_use_highest_first(self):
         scenes = [scene(id="a", used=2), scene(id="b", used=9), scene(id="c", used=5)]

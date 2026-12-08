@@ -93,7 +93,7 @@ A scene is a saved Rack: the Surge patch, whether the Sampler is on, Sampler A's
 
 **The Scenes screen** (the bar's Scenes button) is a grid of 250×196 tiles, three across, scrolled by dragging; **✓** at the top right closes it. A finger that lands while the list still coasts only stops it (no load, no menu), and a press belongs to the tile it went down on even if the tiles shift under it.
 
-- The first tile, always, **+ Save current as scene**, saves the Rack as a new scene, named from its contents (**Kick + Grand + Grand**, made unique with a number), and makes it the loaded scene.
+- The first tile, always, **+ Save current as scene**, saves the Rack as a new scene, named from its contents: the first patch and how many more play (**Kick +2**; the tile lists them all), made unique with a number in brackets (**Kick +2 (2)**), and makes it the loaded scene.
 - The scenes follow, most recently used first. A tap loads one and returns to the Rack.
 - Tapping the loaded scene while it has changed (the dot) asks first: **Revert to <name>?** Revert reloads the saved version; Cancel keeps the changes. Any other scene loads without asking.
 - To save over a scene, long-press it and pick **Overwrite with current**. There is no tile for it, so a stray tap cannot replace a saved scene.

@@ -13,7 +13,7 @@ The store is one JSON file, read once at UI start and kept in memory; the UI is
 the only writer, so nothing polls it. Version 1:
 
     {"version": 1, "current": "s7", "next_use": 12, "scenes": [
-        {"id": "s7", "name": "Bass Ocarina + Jazz Kit", "auto_name": true, "used": 11,
+        {"id": "s7", "name": "Bass Ocarina +1", "auto_name": true, "used": 11,
          "surge": {"path": ..., "stable_key": ..., "name": ..., "category": ..., "level_db": -3.5, "octave": -1},
          "sampler": {"on": true, "a": {"font": ..., "bank": 128, "program": 25, "name": ...,
                                        "level_db": null},
@@ -53,7 +53,6 @@ from patch_browser.rack_octave import clamp_octave
 
 VERSION = 1
 SCENES_FILE_ENV = "MPE_SCENES_FILE"
-NAME_JOIN = " + "
 #: The name of a scene whose Rack plays nothing nameable (no Surge patch, no preset).
 FALLBACK_NAME = "Scene"
 
@@ -181,7 +180,9 @@ class SceneStore:
 # --- names -------------------------------------------------------------------------
 
 def auto_name(state: SceneState) -> str:
-    """The names of what plays, in slot order (Surge, A, B), joined with " + ".
+    """The first of what plays, in slot order (Surge, A, B), and how many more:
+    "Bass Ocarina +2". The Rack cards and the scene tile list the rest, so the
+    name stays short (Mitch 2026-12-08: a name of every layer was clutter).
     An empty slot or a Sampler that is off adds nothing."""
     names = []
     if state.surge is not None and state.surge.name:
@@ -190,18 +191,21 @@ def auto_name(state: SceneState) -> str:
         for slot in (state.a, state.b):
             if slot is not None and slot.name:
                 names.append(slot.name)
-    return NAME_JOIN.join(names) or FALLBACK_NAME
+    if not names:
+        return FALLBACK_NAME
+    return names[0] if len(names) == 1 else f"{names[0]} +{len(names) - 1}"
 
 
 def unique_name(name: str, taken: Iterable[str]) -> str:
-    """`name`, or `name 2`, `name 3`, ... when it is taken."""
+    """`name`, or `name (2)`, `name (3)`, ... when it is taken (in brackets, so
+    a short name's count, "+2", never runs into the number)."""
     taken = set(taken)
     if name not in taken:
         return name
     n = 2
-    while f"{name} {n}" in taken:
+    while f"{name} ({n})" in taken:
         n += 1
-    return f"{name} {n}"
+    return f"{name} ({n})"
 
 
 def mru(scenes: Iterable[RackScene]) -> list[RackScene]:
