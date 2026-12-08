@@ -317,6 +317,49 @@ class PinMark(SamplerCase):
 class SceneLevels(_DotCase):
     """A4 and A5: Level is part of the scene."""
 
+    def double_tap_level(self, b, engine):
+        from patch_browser.mixer_controls import SlotView, mixer_control_by_id
+
+        view = SlotView(b, engine)
+        mixer_control_by_id(view, "level").reset(view)
+
+    def test_a_double_tap_goes_back_to_the_scenes_pin_and_the_dot_clears(self):
+        b, scene = self.loaded()
+        b.providers["surge"].pin_level(-5.0)
+        b._overwrite_scene(b.scene_store.get(scene.id))  # the scene pins Surge at -5
+        b.providers["surge"].pin_level(-1.0)
+        self.settle(b)
+        self.assertTrue(b.scene_modified)
+        self.double_tap_level(b, "surge")
+        self.assertAlmostEqual(b.providers["surge"].level_pin(), -5.0, places=3)
+        self.assertFalse(b.scene_modified, "nothing else differs: the dot goes")
+        self.assertEqual(b.toast_message, "Level back to scene")
+
+    def test_a_double_tap_unpins_when_the_scene_follows_norm(self):
+        b, _scene = self.loaded()
+        b.providers["surge"].pin_level(-3.0)
+        self.double_tap_level(b, "surge")
+        self.assertIsNone(b.providers["surge"].level_pin())
+        self.assertEqual(b.toast_message, "Level back to scene")
+
+    def test_with_no_scene_loaded_a_double_tap_follows_norm(self):
+        b = self.browser()
+        self.settle(b)
+        b.providers["surge"].pin_level(-3.0)
+        self.double_tap_level(b, "surge")
+        self.assertIsNone(b.providers["surge"].level_pin())
+        self.assertEqual(b.toast_message, "Level follows Norm")
+
+    def test_a_slot_playing_another_patch_than_the_scenes_follows_norm(self):
+        b, scene = self.loaded()
+        b.providers["surge"].pin_level(-5.0)
+        b._overwrite_scene(b.scene_store.get(scene.id))
+        b._load_surge_patch(self.surge_row(self.kick))
+        self.settle(b)
+        b.providers["surge"].pin_level(-2.0)
+        self.double_tap_level(b, "surge")
+        self.assertIsNone(b.providers["surge"].level_pin())
+
     def test_moving_level_shows_the_dot_and_overwriting_clears_it_and_stores_it(self):
         b, scene = self.loaded()
         self.assertFalse(b.scene_modified)

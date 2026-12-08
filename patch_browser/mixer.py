@@ -12,6 +12,22 @@ FADER_VALUE_DY = 6
 #: (`touch_browser_fx_effect_modal`) both place text from these.
 FADER_NAME_DY = 24
 
+#: The Oct fader's id (`mixer_controls.OctaveControl`).
+OCTAVE_CHANNEL_ID = "octave"
+#: The least gap between a fader row's columns.
+FADER_MIN_GAP = 4
+
+
+def row_columns(x: int, width: int, widths: list[int], min_gap: int = FADER_MIN_GAP) -> list[int]:
+    """Each column's left edge, the columns spread evenly across `width`, at
+    least `min_gap` apart."""
+    gap = max(min_gap, (width - sum(widths)) // (len(widths) + 1))
+    out, at = [], x + gap
+    for w in widths:
+        out.append(at)
+        at += w + gap
+    return out
+
 
 @dataclass
 class MixerChannel:

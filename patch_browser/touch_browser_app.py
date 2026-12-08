@@ -250,7 +250,6 @@ class TouchPatchBrowser(
         #: The press now down landed on a fader (see _handle_mixer_down);
         #: its release must not also act as a tap on what lies under it.
         self._mixer_press_taken = False
-        self._octave_press = None  # (engine, ±1 or 0, where) of a press on an Oct stepper
         self._mixer_levels: dict[str, float] = {}
         #: Where the fader drag took hold (lift_rollback.Grab), None between drags.
         self._mixer_grab = None

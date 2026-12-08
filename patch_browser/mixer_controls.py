@@ -1,4 +1,9 @@
-"""Reusable mixer fader bindings — one control per column (Level / Tail / Touch / Norm / Patch mod / Effect).
+"""Reusable mixer fader bindings — one control per column (Level / Patch mod / Effect / Oct / Tail / Touch / Norm).
+
+Column order: the faders a Rack card shows come first, in the card's order
+(`RACK_FADERS`), then Oct, then the rest in each provider's order
+(`panel_order`). The card keeps the ones played often; the ones set less
+often are only on the Patch screen and the open card.
 
 Vol is the global master: the top bar's chip owns it on every screen, never a
 slot's panel (`mixer_control_by_id` still answers for it).
@@ -8,6 +13,7 @@ Fader semantics: docs/TOUCH_PATCH_BROWSER.md §Mixer faders (Tail ≠ Touch ≠ 
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -33,6 +39,8 @@ from patch_browser.patch_pressure import (
 )
 from patch_browser.patch_sidecar_key import sidecar_kwargs_from_patch
 from patch_browser.patch_identity import is_surge_patch
+from patch_browser import rack_octave
+from patch_browser.mixer import OCTAVE_CHANNEL_ID
 from patch_browser.rack_levels import LEVEL_MAX_DB, LEVEL_MIN_DB
 from patch_browser.touch_ui_constants import DEFAULT_VOLUME, VOLUME_MAX, VOLUME_MIN
 
@@ -120,6 +128,21 @@ def _format_touch_display(value: float) -> str:
     if pts > 0:
         return f"+{pts}"
     return str(pts)
+
+
+def _scene_saved_slot(browser):
+    """The loaded scene's entry for the control's slot, or None (no scene, or
+    it does not hold the slot as it plays now). Level and Oct are the only
+    faders a scene saves, so only their double-tap asks."""
+    saved_slot = getattr(browser, "_scene_saved_slot", None)
+    return saved_slot(browser.provider.engine) if saved_slot is not None else None
+
+
+def _scene_dot_refresh(browser) -> None:
+    """Recompute the scene dot now (the slot refresh compares Level and Oct)."""
+    refresh = getattr(browser, "_refresh_engine_slots", None)
+    if refresh is not None:
+        refresh(force=True)
 
 
 class VolumeControl:
@@ -224,11 +247,15 @@ class LevelControl:
         provider.pin_level(float(base) + rel, persist=persist)
 
     def reset(self, browser) -> None:
+        """Back to the loaded scene's Level for this slot when the scene holds
+        it (its pin, or following Norm), else unpinned (follows Norm)."""
         provider = browser.provider
         if provider.level_base_db() is None:
             return
-        provider.pin_level(None)
-        browser._toast("Level follows Norm", 1.5)
+        saved = _scene_saved_slot(browser)
+        provider.pin_level(None if saved is None else saved.level_db)
+        _scene_dot_refresh(browser)
+        browser._toast("Level follows Norm" if saved is None else "Level back to scene", 1.5)
 
     def format(self, value: float) -> str:
         return f"{value:+.1f}"
@@ -623,23 +650,117 @@ class EffectControl:
         browser.fx_model.finish_depth()
 
 
+class OctaveControl:
+    """A slot's Oct (`rack_octave`) as a stepped fader: whole octaves, the
+    handle always on a step.
+
+    A drag moves it in whole octaves: the value is the nearest step to where
+    the finger has taken the handle (grab, lift rollback and double-tap are
+    every fader's). Each step is written at once, file included: the MIDI
+    router follows the file, so the next note-on plays at the new Oct. Hidden
+    while the slot has no patch, and on the Rack's collapsed cards (set less
+    often than Level, Mod and FX). Engine-agnostic: the slot is the provider's.
+    """
+
+    spec = MixerControlSpec(OCTAVE_CHANNEL_ID, "Oct", rack_octave.OCTAVE_MIN, rack_octave.OCTAVE_MAX)
+
+    @staticmethod
+    def _slot(browser) -> tuple[str | None, str | None]:
+        """(engine, patch id) of the slot, or (None, None) with no patch in it."""
+        provider = browser.provider
+        patch_id = getattr(provider, "level_patch_id", None)
+        patch = patch_id() if patch_id is not None else None
+        return (provider.engine, patch) if patch is not None else (None, None)
+
+    def visible(self, browser) -> bool:
+        return self._slot(browser)[0] is not None
+
+    def steps(self, browser) -> range:
+        """The values the handle rests on (each drawn as a notch)."""
+        return range(rack_octave.OCTAVE_MIN, rack_octave.OCTAVE_MAX + 1)
+
+    def to_ratio(self, browser, value: float) -> float:
+        lo, hi = self.spec.min_value, self.spec.max_value
+        return (float(value) - lo) / (hi - lo)
+
+    def from_ratio(self, browser, ratio: float) -> int:
+        """The nearest step (halves go up)."""
+        lo, hi = self.spec.min_value, self.spec.max_value
+        return rack_octave.clamp_octave(int(math.floor(lo + ratio * (hi - lo) + 0.5)))
+
+    def read(self, browser) -> float:
+        engine, _patch = self._slot(browser)
+        octaves = getattr(browser, "slot_octaves", None)
+        return 0 if engine is None or octaves is None else octaves.get(engine)
+
+    def default(self, browser) -> float:
+        return 0
+
+    def write(self, browser, value: float, *, persist: bool) -> None:
+        """Every step change goes to the file, mid-drag too (`persist` is
+        ignored): the router reads nothing else."""
+        engine, patch = self._slot(browser)
+        octaves = getattr(browser, "slot_octaves", None)
+        if engine is None or octaves is None:
+            return
+        octaves.set(engine, int(math.floor(float(value) + 0.5)), patch)
+
+    def reset(self, browser) -> None:
+        """Back to the loaded scene's Oct for this slot when the scene holds
+        it, else 0."""
+        if not self.visible(browser):
+            return
+        saved = _scene_saved_slot(browser)
+        self.write(browser, 0 if saved is None else saved.octave, persist=True)
+        _scene_dot_refresh(browser)
+        browser._toast("Oct reset to 0" if saved is None else "Oct back to scene", 1.2)
+
+    def format(self, value: float) -> str:
+        return rack_octave.format_octave(int(math.floor(float(value) + 0.5)))
+
+    def persist(self, browser) -> None:
+        """The release: the file already holds the value; the scene dot compares Oct."""
+        refresh = getattr(browser, "_refresh_engine_slots", None)
+        if refresh is not None:
+            refresh()
+
+
+#: The faders a Rack card shows, left to right: the control's id and the
+#: card's fixed label. The Patch screen puts these first, in this order, and
+#: the rest after (`panel_order`), so the two screens read in one sequence.
+RACK_FADERS = (("level", "Level"), ("patch_mod", "Mod"), ("effect", "FX"))
+#: Of the faders the Rack hides, these lead, in this order.
+HIDDEN_FIRST = (OCTAVE_CHANNEL_ID,)
+
+
+def panel_order(controls: list) -> list:
+    """`controls` in the Patch screen's column order: the Rack's faders first
+    (`RACK_FADERS`' order), then `HIDDEN_FIRST`, then the others in their own
+    relative order."""
+    lead = [channel_id for channel_id, _label in RACK_FADERS] + list(HIDDEN_FIRST)
+    rank = {channel_id: i for i, channel_id in enumerate(lead)}
+    return sorted(controls, key=lambda c: rank.get(c.spec.channel_id, len(rank)))
+
+
 #: Surge's right panel, in column order. The provider hands it out
 #: (`SurgeProvider.mixer_controls`); every engine's provider hands out its own.
-_MIXER_CONTROLS: list[MixerControl] = [
+_MIXER_CONTROLS: list[MixerControl] = panel_order([
     LevelControl(),
+    PatchModControl(),
+    EffectControl(),
+    OctaveControl(),
     TailControl(),
     TouchControl(),
     NormControl(),
-    PatchModControl(),
-    EffectControl(),
-]
+])
 
 #: The global master Vol (the top bar's chip), on no slot's panel.
 MASTER_VOLUME = VolumeControl()
 
 
 def mixer_controls_for_browser(browser) -> list[MixerControl]:
-    return browser.provider.mixer_controls()
+    """The active tab's panel, in column order whatever order its provider keeps."""
+    return panel_order(browser.provider.mixer_controls())
 
 
 class SlotView:

@@ -123,7 +123,6 @@ class TouchBrowserEvdevMixin:
             self._engine_slot_pointer_up()
             was_mixer = self._dragging_mixer_id is not None or self._mixer_press_taken
             self._mixer_press_taken = False
-            self._octave_stepper_up(pos)
             if was_mixer:
                 if self._mixer_drag_moved:
                     self._mixer_last_tap_id = None

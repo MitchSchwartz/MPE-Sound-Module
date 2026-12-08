@@ -250,7 +250,7 @@ class PlayScreenLayoutTests(_BrowserCase):
     def test_six_faders_and_the_switch_fit_without_overlap(self) -> None:
         browser = self._make_browser(fx_enabled=True)
         ids = [c.channel_id for c in browser.mixer_channels]
-        self.assertEqual(ids, ["level", "tail", "touch", "norm", "patch_mod", "effect"])
+        self.assertEqual(ids, ["level", "patch_mod", "effect", "tail", "touch", "norm"])
         screen = Rect(0, 0, SCREEN_W, SCREEN_H)
         main = browser.main_rect
         self.assertTrue(_inside(main, screen), main)

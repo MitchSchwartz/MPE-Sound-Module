@@ -185,6 +185,23 @@ class TouchBrowserRackScenesMixin:
         current = self.scene_store.get(self.scene_store.current) if self.rack_home_on else None
         self.scene_modified = current is not None and not rs.matches(current, self._capture_scene_state())
 
+    def _scene_saved_slot(self, engine: str) -> rs.SurgePatch | rs.SlotPreset | None:
+        """The loaded scene's entry for `engine`'s slot (its Level pin and Oct),
+        when a scene is loaded, it holds that slot, and the slot still plays
+        the scene's patch there. None otherwise: a double-tap on Level or Oct
+        then goes back to the plain default (`mixer_controls`)."""
+        current = self.scene_store.get(self.scene_store.current) if self.rack_home_on else None
+        if current is None:
+            return None
+        want, have = current.state, self._capture_scene_state()
+        if engine == engine_switch.ENGINE_SURGE:
+            return want.surge if want.surge is not None and rs._same_surge_patch(want.surge, have.surge) else None
+        slot = {e: s for s, e in self._SLOT_ENGINES.items()}.get(engine)
+        if slot is None or not want.sampler_on:
+            return None
+        mine, theirs = (want.a, have.a) if slot == engine_slots.SLOT_A else (want.b, have.b)
+        return mine if mine is not None and theirs is not None and mine.key() == theirs.key() else None
+
     # --- bringing a scene back -------------------------------------------------------
 
     def _scene_load_busy(self) -> str | None:
