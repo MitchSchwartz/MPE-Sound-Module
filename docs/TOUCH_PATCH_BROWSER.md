@@ -73,15 +73,17 @@ Interaction model:
 
 ### Oct (slot octave)
 
-Each slot (Surge, Sampler A, Sampler B) has an **Oct** stepper: whole octaves, **−3** to **+3**, reading `0`, `+1`, `−2` and so on. It sits right after **Level** on each Rack card's fader row and on the Patch screen (and the open Rack card). It is a column as tall as the faders: **+** at the top, the value in the middle, **−** at the foot, and **Oct** on the fader names' line. A tap steps it at once; at **±3** the button in that direction is greyed and does nothing. An empty slot shows no Oct.
+Each slot (Surge, Sampler A, Sampler B) has an **Oct** stepper: whole octaves, **−3** to **+3**, reading `0`, `+1`, `−2` and so on. It sits right after **Level** on each Rack card's fader row and on the Patch screen (and the open Rack card). It is a column as tall as the faders: **+** at the top, the value in the middle, **−** at the foot, and **Oct** on the fader names' line. A tap steps it on the release (press and lift on the same button without sliding); at **±3** the button in that direction is greyed and does nothing. A press in the stepper's outer few pixels, next to a fader, goes to that fader, so a finger aimed at **Level** that lands slightly wide still moves Level. An empty slot shows no Oct.
+
+On the Patch screen the stepper takes its room from Level's side of the row: the faders after it keep their places, so the Effect label still names the chain where it did before. A Rack card is too narrow for that, so its columns are spread evenly with the stepper in the row.
 
 Use it to layer one keyboard across two slots at different octaves, for example a patch an octave down under another, without moving your hands.
 
 - **Where the shift happens.** The MIDI router (`scripts/mpe-pressure-remap.py`) shifts note numbers by 12 × Oct on each target's leg, so one controller layered on two slots plays each at its own Oct. Note-on, note-off and polyphonic aftertouch are shifted; bend, pressure, CCs, timbre and the MPE channel assignment are not. A note shifted outside 0–127 is not sent, and neither is its note-off or aftertouch.
-- **Held notes.** Every held note keeps the shift it started with: its note-off and aftertouch use that shift even if Oct, the route or the router's binding changes meanwhile, so no note sticks. The next note-on uses the new Oct.
+- **Held notes.** Every held note keeps the shift it started with: its note-off and aftertouch use that shift even if Oct, the route or the router's binding changes meanwhile, so no note sticks. The next note-on uses the new Oct. A key struck again while still held, after a step, first ends the note sounding at the old number. Two controllers on one slot keep separate records.
 - **A patch swap** in a slot puts its Oct back to 0 (by browse, by scene load, or any other path); reloading the same patch keeps it.
 - **Scenes.** Oct is part of the scene: a step marks the loaded scene modified (the dot), save and overwrite store it (`octave` per slot; absent is 0, so older scenes load at 0 with no dot), and loading a scene applies it.
-- **Live state.** `~/.patch_browser_rack_octave.json` (override: `MPE_RACK_OCTAVE_FILE`), `{"version": 1, "slots": {"surge": {"octave": 1, "patch": "/path/Lead.fxp"}}}`. The UI writes it on a step, a patch swap and a scene load; the router checks its mtime every 50 ms and reads it only when it moved. A value outside the range is brought back to it when read.
+- **Live state.** `~/.patch_browser_rack_octave.json` (override: `MPE_RACK_OCTAVE_FILE`), `{"version": 1, "slots": {"surge": {"octave": 1, "patch": "/path/Lead.fxp"}}}`. The UI writes it on a step, a patch swap and a scene load; the router checks it every 50 ms (mtime, inode and size, since each write replaces the file) and reads it only when it changed. A value outside the range is brought back to it when read.
 
 `patch_browser/rack_octave.py`, `patch_browser/touch_browser_octave.py`; tests `tests/test_slot_octave.py`, `tests/test_slot_octave_router.py`.
 

@@ -621,19 +621,21 @@ class PressureRemapDaemon:
         if self._octaves.refresh():
             print(f"Slot octaves: {self._octaves.octaves or 'all 0'}", flush=True)
 
-    def _shift_octave(self, binding: SourceBinding, message: list[int]) -> list[int] | None:
+    def _shift_octave(self, binding: SourceBinding, message: list[int]) -> list[list[int]]:
         """The leg's slot Oct, on the way in to the leg: everything the leg
         keeps (held notes, the swell, a translator's voices) is in the shifted
-        numbers, so its own releases end the notes that sound. None: not sent."""
+        numbers, so its own releases end the notes that sound. Empty: nothing
+        is sent; two: a retriggered note's off at its old number, then the on."""
         target = binding.target
         return self._octave_shift.apply(binding.port_name, target, message, self._octaves.get(target))
 
     def _emit_message(self, binding: SourceBinding, message: list[int]) -> None:
         if getattr(binding, "retired", False):
             return
-        message = self._shift_octave(binding, message)
-        if message is None:
-            return
+        for shifted in self._shift_octave(binding, message):
+            self._emit_shifted(binding, shifted)
+
+    def _emit_shifted(self, binding: SourceBinding, message: list[int]) -> None:
         if getattr(binding, "targets_sampler", False):
             self._emit_to_sampler(binding, message)
             return

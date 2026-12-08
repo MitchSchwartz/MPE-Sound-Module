@@ -6,10 +6,12 @@ the track's height, the value in the middle, − at the foot, and "Oct" on the
 fader names' line. Up is up an octave. At the range's end the button in that
 direction is greyed and does nothing. A slot with no patch shows no Oct.
 
-A tap acts on the press (like a fader's first touch) and the press is the
-stepper's, so nothing under it reacts on the release. The live value is
-written at once: the MIDI router follows the file, and the next note-on plays
-at the new Oct.
+A button acts on a tap: the press and the release both on it, the finger
+moving less than the tap threshold in between. A press in the stepper's
+outer edge, beside a fader, is the fader's (a finger aimed at Level's handle
+that lands a few pixels wide still moves Level and never steps Oct). The live
+value is written at the tap: the MIDI router follows the file, and the next
+note-on plays at the new Oct.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import pygame
 from patch_browser import rack_octave, soft_skin
 from patch_browser.geometry import Rect
 from patch_browser.mixer import FADER_NAME_DY
+from patch_browser.touch_ui_constants import FADER_COLUMN_W, TAP_MOVE_THRESHOLD_PX
 from patch_browser.ui_theme import INSTRUMENT, soft_tone
 
 OCTAVE_LABEL = "Oct"
@@ -34,6 +37,12 @@ OCTAVE_BUTTON_H = 44
 #: The least gap between a row's columns when the stepper is in it (a row
 #: without one keeps its own).
 OCTAVE_MIN_GAP = 4
+#: When the faders up to Level and the stepper fit in the room left of the
+#: next fader's own place (with at least this gap), they are packed there and
+#: every fader after the stepper keeps the place it has without one.
+OCTAVE_PACK_GAP = 8
+#: A press this close to the stepper's side, next to a fader, is that fader's.
+OCTAVE_EDGE_PX = 6
 OCTAVE_GLYPH_HALF = 7
 
 
@@ -54,6 +63,30 @@ def row_columns(x: int, width: int, widths: list[int], min_gap: int) -> list[int
         out.append(at)
         at += w + gap
     return out
+
+
+def octave_row(x: int, width: int, count: int, octave_at: int | None, base_gap: int) -> tuple[list[int], int | None]:
+    """The fader columns' left edges and the stepper's (None: no stepper).
+
+    The faders are first spread as they are with no stepper. When the faders
+    before the stepper and the stepper itself fit, at `OCTAVE_PACK_GAP` or
+    more, in the room left of the next fader's place, they are packed there:
+    the faders after it (Patch mod, Effect) keep their places, and their
+    labels the room they had. Otherwise every column is spread evenly at
+    `OCTAVE_MIN_GAP` or more."""
+    plain = row_columns(x, width, [FADER_COLUMN_W] * count, base_gap)
+    if octave_at is None:
+        return plain, None
+    end = plain[octave_at] if octave_at < count else x + width
+    packed_w = [FADER_COLUMN_W] * octave_at + [OCTAVE_COLUMN_W]
+    if (end - x - sum(packed_w)) // (len(packed_w) + 1) >= OCTAVE_PACK_GAP:
+        packed = row_columns(x, end - x, packed_w, 0)
+        return packed[:-1] + plain[octave_at:], packed[-1]
+    widths = [FADER_COLUMN_W] * count
+    widths.insert(octave_at, OCTAVE_COLUMN_W)
+    xs = row_columns(x, width, widths, OCTAVE_MIN_GAP)
+    stepper_x = xs.pop(octave_at)
+    return xs, stepper_x
 
 
 def octave_stepper(engine: str, column_rect: Rect, track_rect: Rect) -> OctaveStepper:
@@ -121,17 +154,67 @@ class TouchBrowserOctaveMixin:
         return True
 
     def _octave_stepper_down(self, pos: tuple[int, int]) -> bool:
-        """A press on a stepper: step it, and the press is the stepper's
-        (True) even on a greyed button."""
+        """A press on a stepper: the press is the stepper's (True), even on a
+        greyed button or between its buttons. Nothing steps until the release."""
+        self._octave_press = None
         for stepper in self._live_octave_steppers():
             if not stepper.column_rect.contains(*pos):
                 continue
-            if stepper.plus_rect.contains(*pos):
-                self._step_octave(stepper.engine, +1)
-            elif stepper.minus_rect.contains(*pos):
-                self._step_octave(stepper.engine, -1)
+            delta = +1 if stepper.plus_rect.contains(*pos) else -1 if stepper.minus_rect.contains(*pos) else 0
+            self._octave_press = (stepper.engine, delta, pos)
             return True
         return False
+
+    def _octave_press_moved(self, pos: tuple[int, int]) -> bool:
+        press = getattr(self, "_octave_press", None)
+        if press is None:
+            return True
+        dx, dy = pos[0] - press[2][0], pos[1] - press[2][1]
+        return (dx * dx + dy * dy) ** 0.5 > TAP_MOVE_THRESHOLD_PX
+
+    def _octave_stepper_motion(self, pos: tuple[int, int]) -> None:
+        """A press that travels is no longer a tap."""
+        if getattr(self, "_octave_press", None) is not None and self._octave_press_moved(pos):
+            self._octave_press = None
+
+    def _octave_stepper_up(self, pos: tuple[int, int]) -> bool:
+        """The release: a tap (pressed and released on the same button, not
+        moved) steps once. True when the press was the stepper's."""
+        press = getattr(self, "_octave_press", None)
+        if press is None:
+            return False
+        moved = self._octave_press_moved(pos)
+        self._octave_press = None
+        engine, delta, _origin = press
+        if delta == 0 or moved:
+            return True
+        for stepper in self._live_octave_steppers():
+            if stepper.engine == engine:
+                button = stepper.plus_rect if delta > 0 else stepper.minus_rect
+                if button.contains(*pos):
+                    self._step_octave(engine, delta)
+                break
+        return True
+
+    def _octave_edge_channel(self, pos: tuple[int, int], channels):
+        """The fader a press in a stepper's outer edge belongs to: the nearest
+        one beside that edge whose press area spans the press's height. None
+        for a press nearer the stepper's middle, or with no fader there."""
+        for stepper in self._live_octave_steppers():
+            column = stepper.column_rect
+            if not column.contains(*pos):
+                continue
+            if pos[0] < column.x + OCTAVE_EDGE_PX:
+                side = [c for c in channels if c.press_rect.right <= column.x]
+                key = lambda c: column.x - c.press_rect.right  # noqa: E731
+            elif pos[0] >= column.right - OCTAVE_EDGE_PX:
+                side = [c for c in channels if c.press_rect.x >= column.right]
+                key = lambda c: c.press_rect.x - column.right  # noqa: E731
+            else:
+                return None
+            side = [c for c in side if c.press_rect.y <= pos[1] < c.press_rect.bottom]
+            return min(side, key=key, default=None)
+        return None
 
     # --- draw ----------------------------------------------------------------------
 

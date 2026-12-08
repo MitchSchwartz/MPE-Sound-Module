@@ -17,7 +17,7 @@ Keys are engine ids (`engine_switch.ENGINE_SURGE`, `ENGINE_SAMPLER`,
 `ENGINE_SAMPLER_B`); a patch id is the one a Level pin carries
 (`rack_levels.surge_patch_id`, `sampler_patch_id`). A slot with no entry is at
 0. The UI is the only writer (on a step, a patch swap, a scene load); the
-router reads the file when its mtime moves (`OctaveFile`), one stat per poll.
+router reads the file when it changes (`OctaveFile`: mtime, inode, size), one stat per poll.
 
 The router's side is `OctaveShifter`: it moves note-on, note-off and poly
 aftertouch by 12 x Oct per leg, and remembers the shift each held note started
@@ -176,12 +176,12 @@ def target_octaves(path: Path | None = None) -> dict[str, int]:
 
 
 class OctaveFile:
-    """The router's view of the live file: re-read only when its mtime moves.
+    """The router's view of the live file: re-read only when its stat changes.
     `refresh` is one stat(); call it at most every poll interval."""
 
     def __init__(self, path: Path | None = None) -> None:
         self._path = path
-        self._stamp: int | None = None
+        self._stamp: tuple[int, int, int] | None = None
         self.octaves: dict[str, int] = {}
         self.refresh()
 
@@ -192,7 +192,10 @@ class OctaveFile:
     def refresh(self) -> bool:
         """True when the file changed and was read again."""
         try:
-            stamp = self.path.stat().st_mtime_ns
+            st = self.path.stat()
+            # The writer replaces the file (a new inode), so two writes in one
+            # coarse mtime tick still read as a change.
+            stamp = (st.st_mtime_ns, st.st_ino, st.st_size)
         except OSError:
             stamp = None
         if stamp == self._stamp:
@@ -210,9 +213,14 @@ class OctaveShifter:
 
     Held notes are keyed by (port, target, channel, note) as the controller sent
     them, not by the leg object, so a rebuilt leg on the same port and target
-    still ends a note with the shift it started with. The record of a note goes
-    at its note-off; one whose note-off never arrives (the leg was released,
-    which ended the note) is replaced by the key's next note-on."""
+    still ends a note with the shift it started with, and two controllers on one
+    slot keep separate records. The record of a note goes at its note-off; one
+    whose note-off never arrives (the leg was released, which ended the note)
+    is replaced by the key's next note-on.
+
+    A second note-on for a key that is still held, at a different shift (Oct
+    was stepped in between), first ends the note that is sounding at the old
+    number: one record per key can then never leave a note without its off."""
 
     def __init__(self) -> None:
         self._held: dict[tuple, int] = {}
@@ -220,27 +228,42 @@ class OctaveShifter:
     def held_count(self) -> int:
         return len(self._held)
 
-    def apply(self, port: str, target: str, message: list[int], octave: int) -> list[int] | None:
-        """The message as the leg should see it, or None when it must not be
-        sent (its note, shifted, is outside 0..127). Anything without a note
-        number passes unchanged."""
+    def apply(self, port: str, target: str, message: list[int], octave: int) -> list[list[int]]:
+        """The messages the leg should see, in order: usually the one message
+        (shifted), none when its note, shifted, is outside 0..127, and a note-off
+        ahead of a retriggered note-on whose shift changed. Anything without a
+        note number passes unchanged."""
         if len(message) < 3:
-            return message
+            return [message]
         status = message[0] & 0xF0
         if status not in (0x80, 0x90, 0xA0):
-            return message
+            return [message]
         key = (port, target, message[0] & 0x0F, message[1])
         current = SEMITONES * clamp_octave(octave)
+        out: list[list[int]] = []
         if status == 0x90 and message[2] > 0:
             shift = current
+            old = self._held.get(key)
+            if old is not None and old != shift:
+                ended = _shifted([0x80 | (message[0] & 0x0F), message[1], 0], old)
+                if ended is not None:
+                    out.append(ended)
             self._held[key] = shift
         elif status == 0xA0:
             shift = self._held.get(key, current)
         else:  # note-off, or note-on at velocity 0
             shift = self._held.pop(key, current)
-        if shift == 0:
-            return message
-        note = message[1] + shift
-        if not 0 <= note <= 127:
-            return None
-        return [message[0], note, *message[2:]]
+        shifted = _shifted(message, shift)
+        if shifted is not None:
+            out.append(shifted)
+        return out
+
+
+def _shifted(message: list[int], shift: int) -> list[int] | None:
+    """`message` with its note moved by `shift` semitones; None outside 0..127."""
+    if shift == 0:
+        return message
+    note = message[1] + shift
+    if not 0 <= note <= 127:
+        return None
+    return [message[0], note, *message[2:]]

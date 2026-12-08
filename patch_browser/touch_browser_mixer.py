@@ -173,13 +173,17 @@ class TouchBrowserMixerMixin:
         if not (self._rack_view_up() and self.rack_expanded_card is None or self._vol_popover_up()) \
                 and self._effect_label_pointer_down(pos):
             return False
-        if self._octave_stepper_down(pos):
-            # The Oct stepper's press: stepped now, and its release is its own.
-            self._mixer_press_taken = True
-            self._mixer_last_tap_id = None
-            return True
+        self._octave_press = None
         channel = self._mixer_channel_at(pos)
         if channel is None:
+            # The Oct stepper's outer edge, beside a fader, is the fader's.
+            channel = self._octave_edge_channel(pos, self._live_mixer_channels())
+        if channel is None:
+            if self._octave_stepper_down(pos):
+                # The Oct stepper's press: it steps on the release, if that is a tap.
+                self._mixer_press_taken = True
+                self._mixer_last_tap_id = None
+                return True
             return False
         # From here the press is the fader's, whatever it does (drag, reset or
         # nothing on a greyed-out one), and so is its release: one tap acts once.
@@ -217,6 +221,7 @@ class TouchBrowserMixerMixin:
         return True
 
     def _handle_mixer_motion(self, pos: tuple[int, int]) -> None:
+        self._octave_stepper_motion(pos)
         if self._mixer_drag_origin and not self._mixer_drag_moved:
             dx = pos[0] - self._mixer_drag_origin[0]
             dy = pos[1] - self._mixer_drag_origin[1]

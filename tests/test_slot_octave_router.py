@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import Counter
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -168,6 +169,30 @@ class SlotOctaveRouting(tmr.RoutingDaemon):
         self.sampler_out().sent.clear()
         self.play(KEYS, [0x80, 60, 0])
         self.assertEqual(offs(self.sampler_out().sent, channel=0), [72])
+
+    def test_a_retrigger_after_a_step_leaves_no_note_hanging(self):
+        """The same key struck again while held, with Oct stepped in between:
+        every sounding number gets as many offs as ons, on both engines."""
+        self.layered(("surge", "sampler_a"))
+        self.play(KEYS, [0x90, 60, 100])
+        self.set_octaves(surge=1, sampler=1)
+        self.play(KEYS, [0x90, 60, 100])
+        self.play(KEYS, [0x80, 60, 0])
+        self.play(KEYS, [0x80, 60, 0])
+        for name, sent in (("surge", self.surge), ("sampler", self.sampler_out().sent)):
+            started = Counter(notes(sent, 0x90))
+            ended = Counter(offs(sent))
+            self.assertEqual(set(started), {60, 72}, (name, sent))
+            for note, count in started.items():
+                self.assertGreaterEqual(ended[note], count, (name, note, sent))
+
+    def test_the_top_and_bottom_notes_are_sent(self):
+        self.layered(("surge", "sampler_a"))
+        self.set_octaves(surge=3, sampler=-3)
+        self.play(KEYS, [0x90, 91, 100])
+        self.play(KEYS, [0x90, 36, 100])
+        self.assertIn(127, notes(self.surge, 0x90))
+        self.assertIn(0, notes(self.sampler_out().sent, 0x90))
 
     def test_at_oct_zero_the_stream_is_untouched(self):
         self.layered(("surge", "sampler_a"))

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -69,38 +70,89 @@ class Range(unittest.TestCase):
             self.assertEqual(m.SlotOctaves(path).get("surge"), 0)
 
 
+class RouterFile(unittest.TestCase):
+    def test_a_second_write_in_the_same_mtime_tick_is_still_seen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "oct.json"
+            live = ro().SlotOctaves(path)
+            live.set("surge", 1, "/p/A.fxp")
+            tick = path.stat().st_mtime_ns
+            router = ro().OctaveFile(path)
+            self.assertEqual(router.get("surge"), 1)
+            live.clear_unless("surge", "/p/B.fxp")
+            os.utime(path, ns=(tick + 1000, tick + 1000))
+            self.assertTrue(router.refresh())
+            self.assertEqual(router.get("surge"), 0)
+            live.set("surge", 1, "/p/B.fxp")
+            os.utime(path, ns=(tick + 1000, tick + 1000))  # the same coarse tick
+            self.assertTrue(router.refresh())
+            self.assertEqual(router.get("surge"), 1)
+
+
 class Shifter(unittest.TestCase):
     """The router's bookkeeping alone: keyed by what the controller sent."""
 
     def test_note_off_and_aftertouch_use_the_note_ons_shift(self):
         s = ro().OctaveShifter()
-        self.assertEqual(s.apply("k", "surge", [0x90, 60, 100], 1), [0x90, 72, 100])
-        self.assertEqual(s.apply("k", "surge", [0xA0, 60, 40], -3), [0xA0, 72, 40])
-        self.assertEqual(s.apply("k", "surge", [0x80, 60, 0], -3), [0x80, 72, 0])
+        self.assertEqual(s.apply("k", "surge", [0x90, 60, 100], 1), [[0x90, 72, 100]])
+        self.assertEqual(s.apply("k", "surge", [0xA0, 60, 40], -3), [[0xA0, 72, 40]])
+        self.assertEqual(s.apply("k", "surge", [0x80, 60, 0], -3), [[0x80, 72, 0]])
         self.assertEqual(s.held_count(), 0)
-        self.assertEqual(s.apply("k", "surge", [0x90, 60, 100], -3), [0x90, 24, 100])
+        self.assertEqual(s.apply("k", "surge", [0x90, 60, 100], -3), [[0x90, 24, 100]])
 
     def test_each_target_and_channel_is_its_own_note(self):
         s = ro().OctaveShifter()
         s.apply("k", "surge", [0x90, 60, 100], 1)
         s.apply("k", "sampler_a", [0x90, 60, 100], 0)
         s.apply("k", "surge", [0x91, 60, 100], -1)
-        self.assertEqual(s.apply("k", "surge", [0x80, 60, 0], 0), [0x80, 72, 0])
-        self.assertEqual(s.apply("k", "sampler_a", [0x80, 60, 0], 2), [0x80, 60, 0])
-        self.assertEqual(s.apply("k", "surge", [0x81, 60, 0], 0), [0x81, 48, 0])
+        self.assertEqual(s.apply("k", "surge", [0x80, 60, 0], 0), [[0x80, 72, 0]])
+        self.assertEqual(s.apply("k", "sampler_a", [0x80, 60, 0], 2), [[0x80, 60, 0]])
+        self.assertEqual(s.apply("k", "surge", [0x81, 60, 0], 0), [[0x81, 48, 0]])
+
+    def test_two_devices_holding_one_note_keep_separate_records(self):
+        s = ro().OctaveShifter()
+        s.apply("Keys", "surge", [0x90, 60, 100], 0)
+        s.apply("Pads", "surge", [0x90, 60, 100], 1)
+        self.assertEqual(s.apply("Keys", "surge", [0x80, 60, 0], 2), [[0x80, 60, 0]])
+        self.assertEqual(s.apply("Pads", "surge", [0x80, 60, 0], 2), [[0x80, 72, 0]])
+
+    def test_a_retrigger_after_a_step_ends_the_old_note_first(self):
+        s = ro().OctaveShifter()
+        self.assertEqual(s.apply("k", "surge", [0x91, 60, 100], 0), [[0x91, 60, 100]])
+        self.assertEqual(s.apply("k", "surge", [0x91, 60, 90], 1), [[0x81, 60, 0], [0x91, 72, 90]])
+        self.assertEqual(s.apply("k", "surge", [0x81, 60, 0], 1), [[0x81, 72, 0]])
+        self.assertEqual(s.held_count(), 0)
+
+    def test_a_retrigger_at_the_same_shift_is_just_the_note_on(self):
+        s = ro().OctaveShifter()
+        s.apply("k", "surge", [0x90, 60, 100], 1)
+        self.assertEqual(s.apply("k", "surge", [0x90, 60, 100], 1), [[0x90, 72, 100]])
+
+    def test_a_retrigger_of_a_note_that_was_never_sent_sends_no_off(self):
+        s = ro().OctaveShifter()
+        self.assertEqual(s.apply("k", "surge", [0x90, 30, 100], -3), [])
+        self.assertEqual(s.apply("k", "surge", [0x90, 30, 100], 0), [[0x90, 30, 100]])
 
     def test_out_of_range_is_dropped_on_off_and_aftertouch(self):
         s = ro().OctaveShifter()
         for msg in ([0x90, 35, 100], [0xA0, 35, 9], [0x80, 35, 0]):
-            self.assertIsNone(s.apply("k", "sampler_b", msg, -3), msg)
+            self.assertEqual(s.apply("k", "sampler_b", msg, -3), [], msg)
         for msg in ([0x90, 92, 100], [0x80, 92, 0]):
-            self.assertIsNone(s.apply("k", "sampler_b", msg, 3), msg)
-        self.assertEqual(s.apply("k", "sampler_b", [0x90, 36, 1], -3), [0x90, 0, 1])
+            self.assertEqual(s.apply("k", "sampler_b", msg, 3), [], msg)
+
+    def test_the_range_ends_themselves_are_sent(self):
+        s = ro().OctaveShifter()
+        self.assertEqual(s.apply("k", "sampler_b", [0x90, 36, 1], -3), [[0x90, 0, 1]])
+        self.assertEqual(s.apply("k", "sampler_b", [0x80, 36, 0], 0), [[0x80, 0, 0]])
+        self.assertEqual(s.apply("k", "surge", [0x90, 91, 1], 3), [[0x90, 127, 1]])
+        self.assertEqual(s.apply("k", "surge", [0x80, 91, 0], 0), [[0x80, 127, 0]])
+        self.assertEqual(s.apply("k", "surge", [0x90, 115, 1], 1), [[0x90, 127, 1]])
+        self.assertEqual(s.apply("k", "surge", [0x90, 12, 1], -1), [[0x90, 0, 1]])
 
     def test_other_messages_pass_untouched(self):
         s = ro().OctaveShifter()
         for msg in ([0xE0, 0, 64], [0xD0, 50], [0xB0, 74, 3], [0xF8], [0xC0, 4]):
-            self.assertEqual(s.apply("k", "surge", list(msg), 3), msg)
+            self.assertEqual(s.apply("k", "surge", list(msg), 3), [msg])
 
 
 class SceneRecord(unittest.TestCase):
@@ -242,6 +294,24 @@ class SamplerSwap(tsc.Case):
         self.assertTrue(level.column_rect.right < stepper.column_rect.x)
         self.assertTrue(all(stepper.column_rect.right < c.column_rect.x for c in after), "beside Level")
 
+    def test_the_faders_after_the_stepper_keep_their_places_and_the_effect_its_names(self):
+        """Acceptance 9 on the Patch screen: the stepper takes its room from
+        Level's side, so Patch mod and Effect sit where they sit without it and
+        the Effect label still names the chain."""
+        b = self.on_sampler()
+        with_oct = {c.channel_id: c.column_rect.x for c in b.mixer_channels}
+        effect = self.channel(b, "effect")
+        label = b._mixer_channel_label(effect)
+        with mock.patch.object(b.providers["sampler"], "level_patch_id", return_value=None):
+            b._layout()
+            self.assertEqual(b.pane_steppers, [])
+            without = {c.channel_id: c.column_rect.x for c in b.mixer_channels}
+            self.assertEqual(b._mixer_channel_label(self.channel(b, "effect")), label)
+        for channel_id, x in without.items():
+            if channel_id != "level":
+                self.assertEqual(with_oct[channel_id], x, channel_id)
+        self.assertFalse(label.endswith(" FX"), label)
+
 
 class Stepper(trf._FadersCase):
     """Acceptance 8: the stepper on the Rack cards."""
@@ -272,6 +342,59 @@ class Stepper(trf._FadersCase):
                 if rect is not level:
                     self.assertTrue(stepper.column_rect.right <= rect.x, "right after Level")
                 self.assertTrue(rect.right <= card.rect.right)
+
+    def test_a_tap_steps_on_the_release_not_the_press(self):
+        import pygame
+
+        for path in ("pygame", "evdev"):
+            b = self.rack()
+            plus = center(self.stepper(b, "sampler").plus_rect)
+            if path == "pygame":
+                b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": plus, "button": 1}))
+            else:
+                b._evdev_touch_queue.put(("down", plus))
+                b._drain_evdev_touch_queue()
+            self.assertEqual(b._slot_octave("sampler"), 0, path)
+            if path == "pygame":
+                b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, {"pos": plus, "button": 1}))
+            else:
+                b._evdev_touch_queue.put(("up", plus))
+                b._drain_evdev_touch_queue()
+            self.assertEqual(b._slot_octave("sampler"), 1, path)
+            ro().SlotOctaves.default().set("sampler", 0, b.providers["sampler"].level_patch_id())
+
+    def test_a_press_that_slides_off_its_button_does_not_step(self):
+        for path in ("pygame", "evdev"):
+            b = self.rack()
+            stepper = self.stepper(b, "surge")
+            plus = center(stepper.plus_rect)
+            self.touch(path, b, plus, end=(plus[0], plus[1] + 30))
+            self.touch(path, b, plus, end=center(stepper.minus_rect))
+            self.assertEqual(b._slot_octave("surge"), 0, path)
+
+    def test_a_press_just_inside_the_stepper_beside_level_drags_level(self):
+        """A finger aimed at Level that lands 1-3 px into the stepper's column."""
+        for path in ("pygame", "evdev"):
+            for inset in (1, 2, 3):
+                b = self.rack()
+                for engine in trf.ENGINES:
+                    stepper = self.stepper(b, engine)
+                    level = self.channel(b, engine, "level")
+                    track = level.track_rect
+                    x = stepper.column_rect.x + inset - 1
+                    start = (x, stepper.plus_rect.centery)
+                    before = b._mixer_value(level)
+                    self.touch(path, b, start, end=(x, track.bottom - 2))
+                    self.assertEqual(b._slot_octave(engine), 0, (path, inset, engine))
+                    self.assertNotEqual(b._mixer_value(self.channel(b, engine, "level")), before,
+                                        (path, inset, engine))
+
+    def test_a_clean_tap_in_the_buttons_middle_still_steps(self):
+        b = self.rack()
+        stepper = self.stepper(b, "sampler_b")
+        x, y = center(stepper.minus_rect)
+        self.touch("pygame", b, (x, y), end=(x + 5, y + 5))
+        self.assertEqual(b._slot_octave("sampler_b"), -1)
 
     def test_the_button_greys_at_three_and_does_nothing(self):
         b = self.rack()

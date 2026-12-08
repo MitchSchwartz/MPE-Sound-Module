@@ -20,10 +20,9 @@ from patch_browser.mixer import MixerChannel
 from patch_browser.mixer_controls import SlotView
 from patch_browser.touch_browser_octave import (
     OCTAVE_COLUMN_W,
-    OCTAVE_MIN_GAP,
     OctaveStepper,
+    octave_row,
     octave_stepper,
-    row_columns,
 )
 from patch_browser.rack_home import (
     CARD_PAD,
@@ -222,12 +221,8 @@ class TouchBrowserRackMixin:
             if count == 0 or area.h <= MIXER_LABEL_H + 40:
                 continue
             track_h = max(FADER_TRACK_H // 2, area.h - MIXER_LABEL_H)
-            widths = [FADER_COLUMN_W] * len(defs)
-            if octave_at is not None:
-                widths.insert(octave_at, OCTAVE_COLUMN_W)
-            xs = row_columns(area.x, area.w, widths, 8 if octave_at is None else OCTAVE_MIN_GAP)
-            if octave_at is not None:
-                col_x = xs.pop(octave_at)
+            xs, col_x = octave_row(area.x, area.w, len(defs), octave_at, 8)
+            if col_x is not None:
                 steppers.append(octave_stepper(engine, Rect(col_x, area.y, OCTAVE_COLUMN_W, track_h + MIXER_LABEL_H),
                                                Rect(col_x, area.y, OCTAVE_COLUMN_W, track_h)))
             for i, (channel_id, label, lo, hi) in enumerate(defs):

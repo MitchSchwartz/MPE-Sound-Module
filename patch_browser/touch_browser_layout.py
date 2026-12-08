@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from patch_browser.touch_browser_octave import OCTAVE_COLUMN_W, OCTAVE_MIN_GAP, octave_stepper, row_columns
+from patch_browser.touch_browser_octave import OCTAVE_COLUMN_W, octave_row, octave_stepper
 from patch_browser.geometry import Rect
 from patch_browser.mixer import MixerChannel
 from patch_browser.patch_identity import patch_browse_subtitle
@@ -715,14 +715,10 @@ class TouchBrowserLayoutMixin:
         pad_x = DETAIL_TITLE_PAD_X
         inner_w = max(FADER_COLUMN_W, self.main_rect.w - pad_x * 2)
         strip_x = self.main_rect.x + pad_x
-        widths = [FADER_COLUMN_W] * len(defs)
-        if octave_at is not None:
-            widths.insert(octave_at, OCTAVE_COLUMN_W)
-        xs = row_columns(strip_x, inner_w, widths, 16 if octave_at is None else OCTAVE_MIN_GAP)
+        xs, col_x = octave_row(strip_x, inner_w, len(defs), octave_at, 16)
 
         self.mixer_channels = []
-        if octave_at is not None:
-            col_x = xs.pop(octave_at)
+        if col_x is not None:
             self.pane_steppers = [octave_stepper(
                 self._pane_octave_engine(), Rect(col_x, strip_top, OCTAVE_COLUMN_W, track_h + MIXER_LABEL_H),
                 Rect(col_x, strip_top, OCTAVE_COLUMN_W, track_h))]
