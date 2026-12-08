@@ -1014,7 +1014,9 @@ class TouchBrowserInputMixin:
             self._mixer_drag_moved = False
             if self._picker_slider_channel and self.screen_state == Screen.THEME:
                 # Undo the lift's jitter: the colour the settled finger held.
-                rollback_x = lift_tracker(self, "_picker_lift").release()
+                rect = getattr(self, "_picker_slider_rects", {}).get(self._picker_slider_channel)
+                ends = None if rect is None else (rect.x, rect.x + rect.w)
+                rollback_x = lift_tracker(self, "_picker_lift").release(ends=ends)
                 if rollback_x is not None:
                     self._apply_picker_slider_channel(self._picker_slider_channel, (rollback_x, event.pos[1]))
                 self._picker_slider_channel = None

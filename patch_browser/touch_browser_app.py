@@ -613,7 +613,7 @@ class TouchPatchBrowser(
                 self._scan_dirty = False
                 self._apply_scan_results()
             self._retry_pending_load()
-            self._drain_evdev_touch_queue()
+            touched = self._drain_evdev_touch_queue()
             self._poll_audio_profile_switch()
             self._poll_surge_audio_switch()
             self._poll_device_volume()
@@ -629,7 +629,9 @@ class TouchPatchBrowser(
             self._poll_wifi_work()
             self._poll_looper_song_results()
             self._handle_screen_recorder_signals()
-            busy = bool(terminal_dirty)
+            # A touch report from the evdev bridge is input as much as an SDL
+            # event is: without it an evdev drag ran at the idle frame rate.
+            busy = bool(terminal_dirty) or touched
             for event in pygame.event.get():
                 if self._ignore_sdl_pointer_event(event):
                     continue

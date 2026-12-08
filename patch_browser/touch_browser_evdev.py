@@ -31,12 +31,16 @@ class TouchBrowserEvdevMixin:
         )
         if bridge.start():
             self._evdev_bridge = bridge
-    def _drain_evdev_touch_queue(self) -> None:
+    def _drain_evdev_touch_queue(self) -> bool:
+        """Handle every queued touch report. True when there was one (the
+        frame handled input, so the loop stays at the active frame rate)."""
+        touched = False
         while True:
             try:
                 kind, pos = self._evdev_touch_queue.get_nowait()
             except queue.Empty:
-                break
+                return touched
+            touched = True
             if self._vol_popover_intercept(kind, pos):
                 continue
             if self._patch_view_up():

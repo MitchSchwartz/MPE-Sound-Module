@@ -156,7 +156,9 @@ class TouchBrowserBrightnessModalMixin:
         if getattr(self, "_brightness_modal_dragging", False):
             self._brightness_modal_dragging = False
             # The lift's own position, unless it is the lift's jitter.
-            rollback_x = lift_tracker(self, "_brightness_lift").release(final=pos[0])
+            slider = getattr(self, "_brightness_modal_slider_rect", None)
+            ends = None if slider is None else (slider.x, slider.x + slider.w)
+            rollback_x = lift_tracker(self, "_brightness_lift").release(final=pos[0], ends=ends)
             self._apply_brightness_modal_x(pos[0] if rollback_x is None else rollback_x)
             self._clear_modal_pointer()
             return

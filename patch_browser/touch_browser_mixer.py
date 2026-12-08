@@ -100,6 +100,12 @@ class TouchBrowserMixerMixin:
         travel = channel.track_rect.h - FADER_HANDLE_H
         return int(channel.track_rect.y + travel * (1.0 - max(0.0, min(1.0, ratio))) + FADER_HANDLE_H // 2)
 
+    def _mixer_track_ends(self, channel: MixerChannel) -> tuple[int, int]:
+        """The screen y at and past which the value is at its max (first) and
+        its min (second): where `_value_from_track_y` clamps."""
+        top = channel.track_rect.y + FADER_HANDLE_H // 2
+        return top, top + max(1, channel.track_rect.h - FADER_HANDLE_H)
+
     def _value_from_track_y(self, channel: MixerChannel, y: int) -> float:
         travel = max(1, channel.track_rect.h - FADER_HANDLE_H)
         local = y - channel.track_rect.y - FADER_HANDLE_H // 2
@@ -127,14 +133,17 @@ class TouchBrowserMixerMixin:
         settled gets back the value it held just before the lift, and that is
         the value saved (see `lift_rollback`)."""
         key = self._dragging_mixer_id
-        rollback_y = lift_tracker(self, "_mixer_lift").release()
+        tracker = lift_tracker(self, "_mixer_lift")
         if key is None:
+            tracker.clear()
             return
-        if rollback_y is not None:
-            for channel in self._live_mixer_channels():
-                if channel.key == key and self._mixer_channel_enabled(channel):
-                    self._set_mixer_value(channel, self._value_from_track_y(channel, rollback_y), persist=False)
-                    break
+        channel = next((c for c in self._live_mixer_channels() if c.key == key), None)
+        if channel is None or not self._mixer_channel_enabled(channel):
+            tracker.clear()
+        else:
+            rollback_y = tracker.release(ends=self._mixer_track_ends(channel))
+            if rollback_y is not None:
+                self._set_mixer_value(channel, self._value_from_track_y(channel, rollback_y), persist=False)
         engine, channel_id = key
         target = self if engine is None else SlotView(self, engine)
         control = mixer_control_by_id(target, channel_id)

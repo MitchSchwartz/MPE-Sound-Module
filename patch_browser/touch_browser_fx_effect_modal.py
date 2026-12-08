@@ -628,7 +628,8 @@ class TouchBrowserFxEffectModalMixin:
         if getattr(self, "_fx_bass_dragging", False):
             self._fx_bass_dragging = False
             # The lift's own position, unless it is the lift's jitter.
-            rollback_x = lift_tracker(self, "_fx_slider_lift").release(final=pos[0])
+            _slider, track = self._fx_bass_layout()
+            rollback_x = lift_tracker(self, "_fx_slider_lift").release(final=pos[0], ends=(track.x, track.x + track.w))
             self._apply_fx_bass_x(pos[0] if rollback_x is None else rollback_x, final=True)
             self.fx_model.finish_bass()
             self._clear_modal_pointer()
@@ -636,7 +637,8 @@ class TouchBrowserFxEffectModalMixin:
         effect_id = getattr(self, "_fx_level_dragging", None)
         if effect_id is not None:
             self._fx_level_dragging = None
-            rollback_x = lift_tracker(self, "_fx_slider_lift").release(final=pos[0])
+            track = next(t for _l, t, eid in self._fx_effect_level_layout() if eid == effect_id)
+            rollback_x = lift_tracker(self, "_fx_slider_lift").release(final=pos[0], ends=(track.x, track.x + track.w))
             self._apply_fx_level_x(effect_id, pos[0] if rollback_x is None else rollback_x, final=True)
             self.fx_model.finish_level()
             self._clear_modal_pointer()
