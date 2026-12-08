@@ -154,9 +154,10 @@ class SlotOctaveRouting(tmr.RoutingDaemon):
         self.assertIn([0xE1, 0, 80], sent)
         self.assertIn([0xB1, 74, 33], sent)
 
-    def test_a_retired_and_rebuilt_leg_still_ends_with_the_note_ons_shift(self):
-        """The record is keyed by port and target, not by the leg object: a leg
-        that goes and comes back sends its key's release at the shifted number."""
+    def test_a_retired_leg_ends_its_note_and_drops_its_record(self):
+        """The leg's release ends the shifted note and drops its record: the
+        controller's own note-off, arriving later on the rebuilt leg, goes at
+        the current Oct (0: exactly as it came in), never at the old number."""
         self.layered(("surge", "sampler_a"))
         self.set_octaves(sampler=1)
         self.play(KEYS, [0x90, 60, 100])
@@ -168,7 +169,42 @@ class SlotOctaveRouting(tmr.RoutingDaemon):
         self.set_octaves(sampler=0)
         self.sampler_out().sent.clear()
         self.play(KEYS, [0x80, 60, 0])
-        self.assertEqual(offs(self.sampler_out().sent, channel=0), [72])
+        self.assertNotIn(72, offs(self.sampler_out().sent, channel=0))
+
+    def stale_record_case(self, end):
+        """C4 held at Oct 0, then `end` ends it without its note-off reaching
+        the shifter. Then at Oct +1 C3 is held (sounding 60) and C4 is struck:
+        no off may go out at 60, or it would cut the held C3."""
+        self.layered(("sampler_a",))
+        self.play(KEYS, [0x90, 60, 100])
+        end()
+        self.set_octaves(sampler=1)
+        self.play(KEYS, [0x90, 48, 100])
+        self.sampler_out().sent.clear()
+        self.play(KEYS, [0x90, 60, 100])
+        sent = self.sampler_out().sent
+        self.assertNotIn(60, offs(sent, channel=0), sent)
+        self.assertEqual(notes(sent, 0x90, channel=0), [72])
+
+    def test_closed_inputs_drop_the_records(self):
+        def unplug():
+            self.daemon._close_inputs()
+            self.ready()
+        self.stale_record_case(unplug)
+
+    def test_a_route_change_ends_the_legs_records(self):
+        def away_and_back():
+            self.route(KEYS_KEY, ["surge"])
+            self.tick()
+            self.route(KEYS_KEY, ["sampler_a"])
+            self.tick()
+        self.stale_record_case(away_and_back)
+
+    def test_all_notes_off_ends_the_channels_records(self):
+        self.stale_record_case(lambda: self.play(KEYS, [0xB0, 123, 0]))
+
+    def test_all_sound_off_ends_the_channels_records(self):
+        self.stale_record_case(lambda: self.play(KEYS, [0xB0, 120, 0]))
 
     def test_a_retrigger_after_a_step_leaves_no_note_hanging(self):
         """The same key struck again while held, with Oct stepped in between:

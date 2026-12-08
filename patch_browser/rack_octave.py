@@ -208,6 +208,10 @@ class OctaveFile:
         return self.octaves.get(target, 0)
 
 
+#: All sound off, all notes off: each ends the channel's notes.
+ALL_NOTES_OFF_CCS = (120, 123)
+
+
 class OctaveShifter:
     """Shifts one leg's notes by its slot's Oct, keeping each held note's shift.
 
@@ -220,22 +224,48 @@ class OctaveShifter:
 
     A second note-on for a key that is still held, at a different shift (Oct
     was stepped in between), first ends the note that is sounding at the old
-    number: one record per key can then never leave a note without its off."""
+    number: one record per key can then never leave a note without its off.
+
+    A record also goes when its note is ended some other way: the inputs close
+    (`clear`), its leg is released (`end_leg`), or the controller sends CC 123
+    or CC 120 on its channel. A stale record could otherwise send an off that
+    cuts a different held note. A late note-off for a dropped record is shifted
+    by the current Oct, so at Oct 0 the stream is exactly what came in."""
 
     def __init__(self) -> None:
+        #: key -> the shift its note-on had.
         self._held: dict[tuple, int] = {}
 
     def held_count(self) -> int:
         return len(self._held)
 
+    def clear(self) -> None:
+        """Every record goes: the inputs closed, and each leg's reset ended
+        what it held. A device still plugged in starts again at the current Oct."""
+        self._held.clear()
+
+    def end_leg(self, port: str, target: str) -> None:
+        """A released or retired leg: its release ended the notes it held."""
+        for key in [k for k in self._held if k[0] == port and k[1] == target]:
+            del self._held[key]
+
+    def end_channel(self, port: str, target: str, channel: int) -> None:
+        """All notes off (CC 123) or all sound off (CC 120) from the controller,
+        on one channel of one leg."""
+        for key in [k for k in self._held if k[:3] == (port, target, channel)]:
+            del self._held[key]
+
     def apply(self, port: str, target: str, message: list[int], octave: int) -> list[list[int]]:
         """The messages the leg should see, in order: usually the one message
-        (shifted), none when its note, shifted, is outside 0..127, and a note-off
-        ahead of a retriggered note-on whose shift changed. Anything without a
-        note number passes unchanged."""
+        (shifted), none when its note, shifted, is outside 0..127, and a note-off ahead of a retriggered note-on whose shift
+        changed. Anything without a note number passes unchanged (CC 120 and
+        CC 123 also end that channel's records)."""
         if len(message) < 3:
             return [message]
         status = message[0] & 0xF0
+        if status == 0xB0 and message[1] in ALL_NOTES_OFF_CCS:
+            self.end_channel(port, target, message[0] & 0x0F)
+            return [message]
         if status not in (0x80, 0x90, 0xA0):
             return [message]
         key = (port, target, message[0] & 0x0F, message[1])

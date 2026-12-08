@@ -800,6 +800,7 @@ class PressureRemapDaemon:
         self._sampler_cfg.swell_b.forget_owners()
         self._bindings = []
         self._legs = []
+        self._octave_shift.clear()  # each reset above ended what its leg held
         for midi_in in self._inputs:
             # close_port() does NOT free the ALSA sequencer client — that is
             # owned by the MidiIn object, and rtmidi's callback keeps a
@@ -1218,6 +1219,8 @@ class PressureRemapDaemon:
         """End whatever a device is holding on its OLD target, before its next
         message can go to the new one -- a note-off routed to the new target
         would never reach the voice that is still sounding."""
+        # The release ends the leg's notes: their Oct records with them.
+        self._octave_shift.end_leg(binding.port_name, binding.target)
         if binding.targets_sampler:
             # Only this device's notes: another controller on the sampler keeps
             # what it is holding, and so does its swell.

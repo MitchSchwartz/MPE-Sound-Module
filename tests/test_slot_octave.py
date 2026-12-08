@@ -35,6 +35,23 @@ def ro():
     return importlib.import_module("patch_browser.rack_octave")
 
 
+def tap_every_point_of_the_buttons(case, b, steppers, channels, touch):
+    """Tap across each drawn button (every 3 px, top, middle and bottom row):
+    each tap steps Oct by one or does nothing, and never moves a fader."""
+    import pygame
+
+    for stepper in steppers:
+        for rect, delta in ((stepper.plus_rect, 1), (stepper.minus_rect, -1)):
+            xs = list(range(rect.x, rect.right, 3)) + [rect.right - 1]
+            for x in xs:
+                for y in (rect.y, rect.centery, rect.bottom - 1):
+                    before = [b._mixer_value(c) for c in channels()]
+                    touch((x, y))
+                    case.assertEqual([b._mixer_value(c) for c in channels()], before, (stepper.engine, x, y))
+                    case.assertIn(b._slot_octave(stepper.engine), (0, delta), (stepper.engine, x, y))
+                    b.slot_octaves.set(stepper.engine, 0, b.providers[stepper.engine].level_patch_id())
+
+
 def octave_file() -> dict:
     path = ro().octave_path()
     return json.loads(path.read_text()) if path.exists() else {}
@@ -148,6 +165,42 @@ class Shifter(unittest.TestCase):
         self.assertEqual(s.apply("k", "surge", [0x80, 91, 0], 0), [[0x80, 127, 0]])
         self.assertEqual(s.apply("k", "surge", [0x90, 115, 1], 1), [[0x90, 127, 1]])
         self.assertEqual(s.apply("k", "surge", [0x90, 12, 1], -1), [[0x90, 0, 1]])
+
+    def stale_case(self, s, end):
+        s.apply("kbd", "surge", [0x90, 60, 100], 0)
+        end(s)
+        self.assertEqual(s.apply("kbd", "surge", [0x90, 48, 100], 1), [[0x90, 60, 100]])
+        self.assertEqual(s.apply("kbd", "surge", [0x90, 60, 100], 1), [[0x90, 72, 100]], "no off at 60")
+
+    def test_an_ended_record_sends_no_off_ahead_of_the_next_note(self):
+        cases = {
+            "clear": lambda s: s.clear(),
+            "end_leg": lambda s: s.end_leg("kbd", "surge"),
+            "cc123": lambda s: self.assertEqual(s.apply("kbd", "surge", [0xB0, 123, 0], 1), [[0xB0, 123, 0]]),
+            "cc120": lambda s: self.assertEqual(s.apply("kbd", "surge", [0xB0, 120, 0], 1), [[0xB0, 120, 0]]),
+        }
+        for name, end in cases.items():
+            with self.subTest(name):
+                self.stale_case(ro().OctaveShifter(), end)
+
+    def test_a_dropped_records_late_off_takes_the_current_oct(self):
+        s = ro().OctaveShifter()
+        s.apply("kbd", "surge", [0x90, 60, 100], 1)
+        s.end_leg("kbd", "surge")
+        self.assertEqual(s.held_count(), 0)
+        self.assertEqual(s.apply("kbd", "surge", [0x80, 60, 0], 0), [[0x80, 60, 0]], "Oct 0: as it came in")
+
+    def test_ending_touches_only_its_own_port_leg_and_channel(self):
+        s = ro().OctaveShifter()
+        for port, target, status in (("kbd", "surge", 0x90), ("kbd", "surge", 0x91),
+                                     ("kbd", "sampler_a", 0x90), ("pads", "surge", 0x90)):
+            s.apply(port, target, [status, 60, 100], 1)
+        s.apply("kbd", "surge", [0xB0, 123, 0], 0)  # channel 1 of kbd's Surge leg only
+        self.assertEqual(s.apply("kbd", "surge", [0x80, 60, 0], 0), [[0x80, 60, 0]], "dropped")
+        self.assertEqual(s.apply("kbd", "surge", [0x81, 60, 0], 0), [[0x81, 72, 0]])
+        s.end_leg("kbd", "sampler_a")
+        self.assertEqual(s.apply("kbd", "sampler_a", [0x80, 60, 0], 0), [[0x80, 60, 0]], "dropped")
+        self.assertEqual(s.apply("pads", "surge", [0x80, 60, 0], 0), [[0x80, 72, 0]])
 
     def test_other_messages_pass_untouched(self):
         s = ro().OctaveShifter()
@@ -294,6 +347,31 @@ class SamplerSwap(tsc.Case):
         self.assertTrue(level.column_rect.right < stepper.column_rect.x)
         self.assertTrue(all(stepper.column_rect.right < c.column_rect.x for c in after), "beside Level")
 
+    def test_a_tap_anywhere_on_a_patch_screen_button_never_moves_a_fader(self):
+        import pygame
+
+        b = self.on_sampler()
+
+        def touch(pos):
+            b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": pos, "button": 1}))
+            b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, {"pos": pos, "button": 1}))
+        tap_every_point_of_the_buttons(self, b, b.pane_steppers, lambda: b.mixer_channels, touch)
+
+    def test_a_press_in_the_stepper_edge_does_not_reach_a_fader_further_away(self):
+        """On the Patch screen the faders beside the stepper are 10-12 px off:
+        a press in its edge does nothing."""
+        import pygame
+
+        b = self.on_sampler()
+        stepper = b.pane_steppers[0]
+        before = [b._mixer_value(c) for c in b.mixer_channels]
+        for x in (stepper.column_rect.x + 1, stepper.column_rect.right - 2):
+            pos = (x, stepper.plus_rect.centery)
+            b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": pos, "button": 1}))
+            b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, {"pos": pos, "button": 1}))
+        self.assertEqual([b._mixer_value(c) for c in b.mixer_channels], before)
+        self.assertEqual(b._slot_octave("sampler"), 0)
+
     def test_the_faders_after_the_stepper_keep_their_places_and_the_effect_its_names(self):
         """Acceptance 9 on the Patch screen: the stepper takes its room from
         Level's side, so Patch mod and Effect sit where they sit without it and
@@ -388,6 +466,23 @@ class Stepper(trf._FadersCase):
                     self.assertEqual(b._slot_octave(engine), 0, (path, inset, engine))
                     self.assertNotEqual(b._mixer_value(self.channel(b, engine, "level")), before,
                                         (path, inset, engine))
+
+    def test_a_tap_anywhere_on_a_cards_button_never_moves_a_fader(self):
+        b = self.rack()
+        tap_every_point_of_the_buttons(self, b, b.rack_steppers, lambda: b.rack_channels,
+                                       lambda pos: self.touch("pygame", b, pos))
+
+    def test_the_drawn_button_is_its_tap_area(self):
+        import pygame
+
+        b = self.rack()
+        stepper = self.stepper(b, "surge")
+        rects = []
+        with mock.patch.object(pygame.draw, "rect", side_effect=lambda _s, _c, r, *a, **k: rects.append((r.x, r.y, r.w, r.h))):
+            b._draw_octave_stepper(stepper)
+        for button in (stepper.plus_rect, stepper.minus_rect):
+            self.assertIn((button.x, button.y, button.w, button.h), rects)
+            self.assertTrue(stepper.column_rect.x < button.x and button.right < stepper.column_rect.right)
 
     def test_a_clean_tap_in_the_buttons_middle_still_steps(self):
         b = self.rack()
