@@ -589,10 +589,10 @@ class SettingsClose(_FadersCase):
 
 class SoftPatchScreen(_AddRemove):
     """R7/R9: the Soft Patch screen draws (it never ran in a test before the
-    fake Rect had `centerx`), on the neutral card, with the open slot's tab
-    title in that slot's shade."""
+    fake Rect had `centerx`), with the open slot's tab title in that slot's
+    shade. Since 2026-12-08 (Mitch) the controls sit on the page: no card."""
 
-    def test_each_slots_patch_screen_draws_on_the_neutral_card_with_its_shade(self):
+    def test_each_slots_patch_screen_draws_with_no_control_card_and_its_shade(self):
         b = self.rack(3)
         b.theme_mode = ui_theme.THEME_MODE_SOFT
         b.theme = ui_theme.theme_for_mode(b.theme_mode)
@@ -604,14 +604,78 @@ class SoftPatchScreen(_AddRemove):
                 renders = _Renders(self, b)
                 with mock.patch.object(soft_skin, "draw_card", wraps=soft_skin.draw_card) as card:
                     b._draw_browser()
-                want_card = b.control_card_rect if b.detail_patch else b.main_rect
-                cards = [c for c in card.call_args_list if c.args[1] == want_card]
-                self.assertEqual(len(cards), 1, "the control card")
-                self.assertEqual(cards[0].kwargs.get("fill"), ui_theme.INSTRUMENT.card)
+                cards = [c for c in card.call_args_list if c.args[1] in (b.control_card_rect, b.main_rect)]
+                self.assertEqual(cards, [], "no control card on the Patch screen")
                 title = next(s.title for s in b._engine_tab_slots if s.engine == engine)
                 shade = ui_theme.accent_tones(ui_theme.slot_accent(accent, index)).text
                 self.assertIn(shade, renders.colours_of(title), (engine, title))
 
+
+
+class SoftMinimalPatchScreen(_AddRemove):
+    """Mitch 2026-12-08: a label is not a control (no well), a toggle is its
+    switch (no face; the relief is the track and knob, lit at 45 degrees), an
+    icon button or drop-down is bare at rest, and the list's scroll strip is a
+    quiet recessed slot."""
+
+    def soft_patch(self):
+        b = self.rack(3)
+        b.theme_mode = ui_theme.THEME_MODE_SOFT
+        b.theme = ui_theme.theme_for_mode(b.theme_mode)
+        b._layout()
+        b._open_patch_screen("surge")
+        return b
+
+    def test_the_folder_name_has_no_well(self):
+        b = self.soft_patch()
+        self.assertIsNotNone(b.nav_folder_title_rect)
+        with mock.patch.object(soft_skin, "draw_recessed", wraps=soft_skin.draw_recessed) as well:
+            b._draw_browser()
+        self.assertNotIn(b.nav_folder_title_rect, [c.args[1] for c in well.call_args_list])
+
+    def test_a_toggle_has_no_face_and_a_recessed_track(self):
+        b = self.soft_patch()
+        rect = b.normalize_btn
+        faces = []
+        real = b._draw_button_face
+        with mock.patch.object(b, "_draw_button_face", side_effect=lambda r, *a, **k: (faces.append(r), real(r, *a, **k))), \
+                mock.patch.object(soft_skin, "draw_recessed", wraps=soft_skin.draw_recessed) as well:
+            b._draw_normalize_toggle(rect, True, has_gain=True)
+        self.assertEqual(faces, [], "no face round a toggle")
+        toggle = b._toggle_switch_rect(rect, compact=rect.w < 180)
+        self.assertIn(toggle, [c.args[1] for c in well.call_args_list])
+
+    def test_an_icon_button_and_a_drop_down_have_no_face_at_rest(self):
+        b = self.soft_patch()
+        faces = []
+        with mock.patch.object(b, "_draw_button_face", side_effect=lambda r, *a, **k: faces.append(r)), \
+                mock.patch.object(soft_skin, "draw_raised") as raised:
+            b._draw_heart_icon(b.favorites_btn, True)
+            b._draw_soft_chip(b.patch_controller_rect, False)
+        self.assertEqual(faces, [], "the heart is its icon")
+        self.assertEqual(raised.call_args_list, [], "the routing chip is bare at rest")
+
+    def test_the_toggle_shadows_are_mirrored_at_45_degrees(self):
+        knob, track = soft_skin.TOGGLE_KNOB_RAISE, soft_skin.TOGGLE_TRACK_INSET
+        self.assertEqual(knob.light_offset, tuple(-v for v in knob.dark_offset))
+        self.assertEqual(knob.dark_offset[0], knob.dark_offset[1])
+        self.assertEqual(track.light_offset, tuple(-v for v in track.dark_offset))
+        self.assertEqual(track.dark_offset[0], track.dark_offset[1])
+
+    def test_the_scroll_strip_is_a_recessed_slot_with_a_neutral_thumb(self):
+        from patch_browser.geometry import Rect
+
+        b = self.soft_patch()
+        rect = b.jump_strip_rect = Rect(200, 120, 30, 300)
+        with mock.patch.object(b, "_jump_strip_sections", return_value=[]), \
+                mock.patch.object(b.nav_list, "max_scroll_pixels", return_value=400), \
+                mock.patch.object(b, "_jump_strip_thumb_h", return_value=80), \
+                mock.patch.object(soft_skin, "draw_recessed") as well, \
+                mock.patch.object(soft_skin, "draw_raised") as thumb:
+            b._draw_jump_strip()
+        self.assertEqual(len(thumb.call_args_list), 1, "one raised thumb")
+        self.assertTrue(any(c.args[1].h > rect.h // 2 for c in well.call_args_list), "a slot down the strip")
+        self.assertNotEqual(thumb.call_args.kwargs["fill"], b.theme.accent, "accent only while held")
 
 class BaseThemeRow(_FadersCase):
     def test_the_row_offers_soft_flat_and_black_and_a_tap_picks_one(self):

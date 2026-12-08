@@ -257,9 +257,10 @@ class SlotTabDividers(_HeaderCase):
 
 class Relief(unittest.TestCase):
     def test_body_buttons_are_softer_than_they_were(self):
-        self.assertLessEqual(soft_skin.BUTTON_RAISE.light_alpha, 60)
-        self.assertLessEqual(soft_skin.BUTTON_RAISE.dark_alpha, 75)
-        self.assertLessEqual(soft_skin.BUTTON_RAISE.dark_offset, (1, 2))
+        # Mitch 2026-12-08: softer again (was 60 / 75, offset (1, 2)).
+        self.assertLessEqual(soft_skin.BUTTON_RAISE.light_alpha, 40)
+        self.assertLessEqual(soft_skin.BUTTON_RAISE.dark_alpha, 50)
+        self.assertLessEqual(soft_skin.BUTTON_RAISE.dark_offset, (1, 1))
 
     def test_header_pills_are_about_half_a_button(self):
         h, b = soft_skin.HEADER_RAISE, soft_skin.BUTTON_RAISE

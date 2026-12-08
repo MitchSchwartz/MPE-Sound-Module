@@ -562,11 +562,11 @@ class TouchBrowserRackMixin:
         return accent_tones(self._slot_accent(engine)).text if pressed else soft_tone("chip_text")
 
     def _draw_soft_chip(self, rect: Rect, pressed: bool) -> None:
-        """A bottom-row chip: raised at rest, pressed in under a finger."""
+        """A bottom-row chip (a drop-down or a link): bare at rest, its icon,
+        text and caret on the surface; pressed in under a finger (Mitch
+        2026-12-08: a raised face read as out of place)."""
         if pressed:
             soft_skin.draw_recessed(self.screen, rect, fill=INSTRUMENT.chip, radius=14, style=soft_skin.WELL_INSET)
-        else:
-            soft_skin.draw_raised(self.screen, rect, fill=INSTRUMENT.chip, radius=14)
 
     def _draw_unload_button(self, rect: Rect) -> None:
         """The empty-slot control: a bare X drawn as two strokes (no glyph to

@@ -23,6 +23,7 @@ from patch_browser.draw_primitives import draw_toggle_switch
 from patch_browser.touch_ui_constants import (
     COMPACT_TOGGLE_H,
     COMPACT_TOGGLE_W,
+    MOD_WHEEL_LABEL_GAP,
     SETTINGS_TOGGLE_H,
     SETTINGS_TOGGLE_W,
 )
@@ -154,7 +155,7 @@ class TouchBrowserNormalizationMixin:
         toggle = self._toggle_switch_rect(rect, compact=compact)
         row_bg = self.theme.surface if disabled else self.theme.surface
         if self.theme.soft:
-            self._draw_button_face(rect, self.theme.surface_alt)
+            pass  # a toggle is the switch: the label sits on the page, no face
         else:
             pygame.draw.rect(self.screen, row_bg, rect.pygame_rect, border_radius=10)
 
@@ -163,11 +164,16 @@ class TouchBrowserNormalizationMixin:
         lines = wrap_text_lines(label_font, label, label_max_w or budget_w, max_lines=2)
         block_h = text_block_height(label_font, len(lines), line_spacing=2)
         start_y = rect.y + max(0, (rect.h - block_h) // 2)
+        text_x = rect.x + 16 if not compact else rect.x + 12
+        if self.theme.soft and compact:
+            # No face to hold them together: the label sits by its switch.
+            widest = max((label_font.size(line)[0] for line in lines), default=0)
+            text_x = max(text_x, toggle.x - MOD_WHEEL_LABEL_GAP - widest)
         blit_text_block(
             self.screen,
             label_font,
             lines,
-            rect.x + 16 if not compact else rect.x + 12,
+            text_x,
             start_y,
             text_color,
             line_spacing=2,
@@ -197,6 +203,21 @@ class TouchBrowserNormalizationMixin:
             track_off = INSTRUMENT.slot
             if knob_color == self.theme.text:
                 knob_color = soft_tone("icon")
+        if self.theme.soft:
+            # Imported here, not at the top: engine code imports this module
+            # without drawing, and soft_skin must bind the pygame that draws.
+            from patch_browser import soft_skin
+
+            # The relief belongs to the switch itself: a recessed track, a raised knob.
+            track = track_on if enabled else track_off
+            soft_skin.draw_recessed(self.screen, toggle, fill=track, radius=toggle.h // 2,
+                                    style=soft_skin.TOGGLE_TRACK_INSET)
+            pad = max(2, min(3, toggle.h // 8))
+            size = toggle.h - pad * 2
+            kx = toggle.right - pad - size if enabled else toggle.x + pad
+            soft_skin.draw_raised(self.screen, Rect(kx, toggle.y + pad, size, size), fill=knob_color,
+                                  radius=size // 2, style=soft_skin.TOGGLE_KNOB_RAISE)
+            return
         draw_toggle_switch(
             self.screen,
             toggle,
