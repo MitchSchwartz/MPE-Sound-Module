@@ -50,6 +50,8 @@ class TouchBrowserEvdevMixin:
             # handled at its drain time).
             self._touch_report_t = item[2] if len(item) > 2 else time.monotonic()
             try:
+                if kind == "down":
+                    self._finish_stale_drags()  # a press with no up before it (a dropped release)
                 if self._vol_popover_intercept(kind, pos):
                     continue
                 if self._patch_view_up():

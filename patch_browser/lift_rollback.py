@@ -129,10 +129,11 @@ class Grab:
     the grab has been re-anchored at an end (the press value no longer applies).
     """
 
-    __slots__ = ("press", "handle", "value", "live")
+    __slots__ = ("press", "handle", "value", "live", "origin")
 
     def __init__(self, press: float, handle: float, value) -> None:
         self.press = press
+        self.origin = press  # where the finger came down: the dead zone is measured from here, always
         self.handle = handle
         self.value = value
         self.live = False
@@ -145,9 +146,10 @@ class Grab:
     def track(self, coord: float, ends: tuple[float, float] | None = None) -> float:
         """The effective position for a move to `coord`. Past an end of the
         track the grab re-anchors there (so a reversal moves at once). Turns
-        `live` on once the finger has left the dead zone; the caller writes
-        only while it is on."""
-        if abs(coord - self.press) > LIFT_JITTER_MAX_PX:
+        `live` on once the finger has left the dead zone around where it came
+        down; the caller writes only while it is on.
+        Re-anchoring never resets the dead zone."""
+        if abs(coord - self.origin) > LIFT_JITTER_MAX_PX:
             self.live = True
         eff = self.at(coord)
         if ends is not None:

@@ -846,6 +846,9 @@ class TouchBrowserInputMixin:
             self._running = False
             return
 
+        if event.type == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 1) == 1:
+            self._finish_stale_drags()  # a press with no up before it (a dropped release)
+
         if event.type == pygame.KEYDOWN:
             if self._handle_keydown(event):
                 return

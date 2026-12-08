@@ -201,6 +201,22 @@ class TouchBrowserMixerMixin:
                 return channel
         return None
 
+    def _finish_stale_drags(self) -> None:
+        """A press arrives: any fader or slider drag still open lost its up
+        (a dropped release, a bridge restart). Finish it, so no control stays
+        held against the hardware knob."""
+        if self._dragging_mixer_id is not None:
+            self._persist_mixer_drag()
+            self._dragging_mixer_id = None
+            self._mixer_drag_origin = None
+            self._mixer_drag_moved = False
+        if getattr(self, "_fx_level_dragging", None) is not None or getattr(self, "_fx_bass_dragging", False):
+            self.fx_model.finish_level()
+            self.fx_model.finish_bass()
+            self._fx_level_dragging = None
+            self._fx_bass_dragging = False
+            self._fx_slider_grab = None
+
     def _handle_mixer_down(self, pos: tuple[int, int]) -> bool:
         if self._rack_view_up() and not self._vol_popover_up():
             self._rack_press_down(pos)  # the bottom row's pressed highlight
@@ -224,9 +240,7 @@ class TouchBrowserMixerMixin:
         # From here the press is the fader's, whatever it does (drag, reset or
         # nothing on a greyed-out one), and so is its release: one tap acts once.
         self._mixer_press_taken = True
-        if self._dragging_mixer_id is not None:
-            self._persist_mixer_drag()  # a press with no up before it (a dropped release): finish that drag
-            self._dragging_mixer_id = None
+        self._finish_stale_drags()
         if not self._mixer_channel_enabled(channel):
             # Greyed out: the touch is taken (nothing under it reacts) and
             # does nothing, double-tap reset included.

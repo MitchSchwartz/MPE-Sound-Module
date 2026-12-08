@@ -756,6 +756,71 @@ class SecondPressWithoutUpTests(_BrowserCase):
         self.assertEqual(self.policy.depth, 0.9, "the knob drives the Effect fader again")
 
 
+class StaleDragTests(SecondPressWithoutUpTests):
+    def test_a_press_anywhere_finishes_a_drag_whose_up_was_lost(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                clock = patch_clock(self)
+                b = self._make_browser(fx_enabled=True)
+                b.screen_state = Screen.BROWSER
+                b._layout()
+                self.policy.set_mask(D)
+                self.policy.set_depth(0.5, final=True)
+                eff = next(c for c in b.mixer_channels if c.channel_id == "effect")
+                send(path, b, clock, "down", (eff.column_rect.centerx, eff.track_rect.centery), 0.0)
+                self.assertTrue(self.policy.dragging_depth)
+                send(path, b, clock, "down", (3, 3), 1.0)  # not on a fader
+                self.assertFalse(self.policy.dragging_depth, "the stale drag is finished")
+                self.assertIsNone(b._dragging_mixer_id)
+
+    def test_a_press_elsewhere_finishes_an_effect_list_slider_drag(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                clock = patch_clock(self)
+                b = self._open(mask=C | D)
+                level, track = self._slider(b, self.CHORUS)
+                y = level.y + level.h // 2
+                send(path, b, clock, "down", (track.x + 10, y), 0.0)
+                send(path, b, clock, "motion", (track.x + 60, y), 0.1)
+                self.assertTrue(self.policy.dragging_level)
+                send(path, b, clock, "down", (3, 3), 1.0)
+                self.assertFalse(self.policy.dragging_level)
+
+    _browser = fx_ui.EffectPickerTests._browser
+    _open = fx_ui.EffectLevelSliderTests._open
+    _slider = fx_ui.EffectLevelSliderTests._slider
+    CHORUS = fx_ui.EffectLevelSliderTests.CHORUS
+
+
+class SlowPushTests(PatchScreenFaderTests):
+    def test_a_slow_push_past_the_top_from_within_4_px_lands_on_the_max(self):
+        for path in PATHS:
+            with self.subTest(path=path):
+                b, ch = self.make(depth=0.5)
+                top = b._mixer_track_ends(ch)[0]
+                self.policy.set_depth(b._value_from_track_y(ch, top + 3), final=True)
+                x, y0 = ch.column_rect.centerx, round(self.handle_y(b, ch))
+                send(path, b, self.clock, "down", (x, y0), 0.0)
+                t = 0.0
+                for k in range(1, 16):  # 15 reports, 2 px each, 30 px up
+                    t += 0.024
+                    send(path, b, self.clock, "motion", (x, y0 - 2 * k), t)
+                send(path, b, self.clock, "up", (x, y0 - 30), t + 0.5)
+                self.assertAlmostEqual(self.policy.depth, 1.0, places=6)
+
+    def test_the_dead_zone_is_measured_from_the_press_through_a_reanchor(self):
+        ends = (100.0, 400.0)
+        for step in (20.0, 2.0):
+            grab = lift_rollback.Grab(press=100.0, handle=100.0, value=1.0)
+            y = 100.0
+            while y > 80.0:
+                y -= step
+                grab.track(y, ends)
+            eff = grab.track(y + 3, ends)
+            self.assertTrue(grab.live, step)
+            self.assertEqual(eff, 103.0, f"no dead travel on the reversal (step {step})")
+
+
 # -- ends: re-anchoring, the control's real stop, bounded history ------------------------
 
 
