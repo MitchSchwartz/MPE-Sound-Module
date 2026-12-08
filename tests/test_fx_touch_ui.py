@@ -120,7 +120,9 @@ class _BrowserCase(unittest.TestCase):
         # The Rack scenes store: never the real home.
         scenes_patch = mock.patch.dict(os.environ, {"MPE_SCENES_FILE": str(self.root / "scenes.json"),
                                                     # each slot's Level pins: this test's own
-                                                    "MPE_RACK_LEVELS_FILE": str(self.root / "rack-levels.json")})
+                                                    "MPE_RACK_LEVELS_FILE": str(self.root / "rack-levels.json"),
+                                                    # and each slot's Oct
+                                                    "MPE_RACK_OCTAVE_FILE": str(self.root / "rack-octave.json")})
         scenes_patch.start()
         self.addCleanup(scenes_patch.stop)
         for target in ("patch_browser.ui_prefs.UI_STATE_FILE",):

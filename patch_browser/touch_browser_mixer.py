@@ -173,6 +173,11 @@ class TouchBrowserMixerMixin:
         if not (self._rack_view_up() and self.rack_expanded_card is None or self._vol_popover_up()) \
                 and self._effect_label_pointer_down(pos):
             return False
+        if self._octave_stepper_down(pos):
+            # The Oct stepper's press: stepped now, and its release is its own.
+            self._mixer_press_taken = True
+            self._mixer_last_tap_id = None
+            return True
         channel = self._mixer_channel_at(pos)
         if channel is None:
             return False

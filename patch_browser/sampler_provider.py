@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from patch_browser import (
-    engine_slots, engine_switch, font_memory, rack_levels, sampler_calibration, sampler_controls, sampler_fonts,
+    engine_slots, engine_switch, font_memory, rack_levels, rack_octave, sampler_calibration, sampler_controls, sampler_fonts,
     sampler_fx,
 )
 from patch_browser.engine_provider import Activation, LoadWatch, SettingsToggle, ToggleResult
@@ -70,8 +70,12 @@ class SamplerProvider:
 
     def __init__(self, catalog, stores: SamplerStores | None = None,
                  calibration: sampler_calibration.SamplerCalibration | None = None,
-                 level_pins: rack_levels.LevelPins | None = None) -> None:
+                 level_pins: rack_levels.LevelPins | None = None,
+                 octaves: rack_octave.SlotOctaves | None = None) -> None:
         self.catalog = catalog
+        #: The live Oct per slot (`rack_octave`), the browser's; in memory only
+        #: for a provider built outside the UI.
+        self.octaves = octaves if octaves is not None else rack_octave.SlotOctaves()
         #: The live Level pins (`rack_levels`), the browser's; in memory only
         #: for a provider built outside the UI.
         self.level_pins = level_pins if level_pins is not None else rack_levels.LevelPins()
@@ -127,7 +131,8 @@ class SamplerProvider:
 
     @classmethod
     def build(cls, host) -> "SamplerProvider":
-        provider = cls(SoundfontCatalog(), level_pins=getattr(host, "level_pins", None))
+        provider = cls(SoundfontCatalog(), level_pins=getattr(host, "level_pins", None),
+                       octaves=getattr(host, "slot_octaves", None))
         provider.normalization_enabled = lambda: bool(host.loader.normalization.is_globally_enabled())
         return provider
 
@@ -359,6 +364,8 @@ class SamplerProvider:
         pin = self.level_pins.get(self.engine)
         if pin is not None and (patch is None or not rack_levels.same_patch(pin.patch, _preset_key(patch))):
             self.level_pins.put(self.engine, None)
+        # Oct follows the same rule: another preset (or none) puts it back to 0.
+        self.octaves.clear_unless(self.engine, None if patch is None else _preset_key(patch))
 
     # --- the navigator ---------------------------------------------------------
 
@@ -589,7 +596,8 @@ class SamplerBProvider(SamplerProvider):
 
     def __init__(self, primary: SamplerProvider) -> None:
         self.primary = primary
-        super().__init__(primary.catalog, primary.stores, primary.calibration, level_pins=primary.level_pins)
+        super().__init__(primary.catalog, primary.stores, primary.calibration, level_pins=primary.level_pins,
+                         octaves=primary.octaves)
         self.normalization_enabled = lambda: primary.normalization_enabled()
 
     @classmethod

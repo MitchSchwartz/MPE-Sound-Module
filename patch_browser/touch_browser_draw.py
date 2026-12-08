@@ -658,8 +658,11 @@ class TouchBrowserDrawMixin:
         self._draw_effect_caret(channel, label_color)
 
     def _draw_mixer_strip(self) -> None:
+        if getattr(self, "_pane_octave_laid", None) != self._pane_octave_sig():
+            self._layout_mixer_strip()  # a patch came into (or left) the slot: Oct shows (or goes)
         for channel in self.mixer_channels:
             self._draw_vertical_fader(channel)
+        self._draw_octave_steppers(getattr(self, "pane_steppers", ()))
     def _draw_slider(self, rect: Rect, ratio: float, label: str) -> None:
         pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=10)
         fill_w = int(rect.w * max(0.0, min(1.0, ratio)))
