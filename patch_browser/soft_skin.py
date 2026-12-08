@@ -382,19 +382,30 @@ class Raise:
 #  - card: a flat surface with softly rounded, blended edges (wide, faint,
 #    little offset; no sheen);
 #  - button: pills, chips, modal buttons; softer still, subtle silicone, with
-#    the faintest sheen;
+#    the faintest sheen (Mitch 2026-12-08: softer again, they stood out too far);
 #  - cap: the controls, firmer and more defined so they stand off the card,
 #    with a light sheen.
 # Each is lit from the top left (LIGHT_SIDE): the light layer shows only on
 # the top-left edges, the dark only on the bottom-right.
 CARD_RAISE = Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-2, -3), 18, (3, 5), 18, 170, 220, 0)
-BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -1), 14, (1, 2), 14, 60, 75, 3)
+BUTTON_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -1), 10, (1, 1), 10, 36, 45, 3)
 #: The header's pills: about half of a body button's relief, so they sit on the
 #: page and read as controls without competing with the cards.
-HEADER_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -1), 8, (1, 1), 8, 30, 38, 2)
+HEADER_RAISE = Raise((0x36, 0x37, 0x3C), (0x0A, 0x0A, 0x0C), (-1, -1), 8, (1, 1), 8, 20, 26, 2)
 #: Which header treatment the Soft theme draws: "A" quiet pills on the page,
 #: "B" one recessed display strip with the items set in it.
 HEADER_VARIANT = "B"
+#: The standard two-shadow rule (the CSS neumorphism generators' formula):
+#: light and dark at equal and opposite 45-degree offsets of `distance`, each
+#: blurred twice that, so the light source reads the same on every size. Used
+#: for the toggle switch (Mitch 2026-12-08: its shadow's angle looked wrong).
+def neu_raise(distance: int, light_alpha: int, dark_alpha: int, *, dome: int = 0) -> "Raise":
+    d = max(1, int(distance))
+    return Raise(INSTRUMENT.shadow_light, INSTRUMENT.shadow_dark, (-d, -d), 2 * d, (d, d), 2 * d,
+                 light_alpha, dark_alpha, dome)
+
+
+TOGGLE_KNOB_RAISE = neu_raise(2, 110, 200, dome=6)
 CAP_RAISE = Raise((0x3C, 0x3D, 0x43), INSTRUMENT.cap_dark, (-1, -1), 3, (1, 3), 5, 230, 255, 12)
 
 
@@ -542,6 +553,8 @@ SLOT_INSET = Inset(INSTRUMENT.slot_dark, (0x34, 0x35, 0x3A), (2, 3), 4, (-1, -2)
 LCD_INSET = Inset(BLACK, (0x2C, 0x2D, 0x32), (1, 2), 3, (-1, -1), 2, 230, 150)
 WELL_INSET = Inset(INSTRUMENT.slot_dark, (0x34, 0x35, 0x3A), (2, 3), 5, (-1, -2), 3, 230, 160)
 #: Variant B's header strip: a shallow well, shallower than the faders' slots.
+#: The toggle's track: the inverse of `neu_raise` (equal, opposite offsets).
+TOGGLE_TRACK_INSET = Inset(INSTRUMENT.slot_dark, (0x30, 0x31, 0x36), (2, 2), 3, (-2, -2), 3, 220, 140)
 STRIP_INSET = Inset(INSTRUMENT.slot_dark, (0x2C, 0x2D, 0x32), (1, 2), 4, (-1, -1), 3, 150, 100)
 
 
@@ -683,3 +696,15 @@ def draw_fader_cap(target: Any, centre_x: int, top_y: int, accent: RGB, *, w: in
     glow = TINTS.get(("glow", bar_rect.w, bar_rect.h, bar), lambda: _cap_glow_pieces(bar_rect.w, bar_rect.h, bar))
     _blit_pieces(target, glow, bar_rect.x, bar_rect.y)
     pygame.draw.rect(target, bar, bar_rect, border_radius=2)
+
+
+def draw_toggle(target: Any, rect: Any, *, on: bool, track: RGB, knob: RGB) -> None:
+    """A switch whose relief is the switch itself: a recessed track and a
+    raised knob, at the end its state names (Mitch, 2026-12-08). Every Soft
+    toggle draws through here so they cannot drift apart."""
+    draw_recessed(target, rect, fill=track, radius=rect.h // 2, style=TOGGLE_TRACK_INSET)
+    pad = max(2, min(3, rect.h // 8))
+    size = rect.h - pad * 2
+    kx = rect.right - pad - size if on else rect.x + pad
+    knob_rect = type(rect)(kx, rect.y + pad, size, size)
+    draw_raised(target, knob_rect, fill=knob, radius=size // 2, style=TOGGLE_KNOB_RAISE)

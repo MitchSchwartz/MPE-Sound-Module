@@ -898,7 +898,8 @@ class TouchBrowserRackScenesMixin:
         press = self._scenes_press
         done_pressed = press is not None and press["target"] == "done"
         if theme.soft:
-            self._draw_soft_button_face(done, INSTRUMENT.button, pressed=done_pressed)
+            if done_pressed:  # bare at rest, an icon button; pressed in under a finger
+                self._draw_soft_button_face(done, INSTRUMENT.button, pressed=True)
             self._draw_check(done, accent_tones(theme.accent).text if done_pressed else soft_tone("pill_text"))
         else:
             pygame.draw.rect(self.screen, theme.accent if done_pressed else theme.surface_alt, done.pygame_rect,

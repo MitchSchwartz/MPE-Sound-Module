@@ -236,10 +236,15 @@ class TouchBrowserDrawMixin:
         return self.theme.text if active else self.theme.muted
 
     def _draw_heart_icon(self, rect: Rect, filled: bool) -> None:
-        self._draw_button_face(rect, self.theme.surface_alt)
+        font = self.font_lg
+        if self.theme.soft:
+            # An icon button is the icon: no face (Mitch 2026-12-08).
+            font = self.font_md
+        else:
+            self._draw_button_face(rect, self.theme.surface_alt)
         symbol = "♥" if filled else "♡"
         color = self.theme.accent if filled else self.theme.muted
-        text = self.font_lg.render(symbol, True, color)
+        text = font.render(symbol, True, color)
         tx = rect.x + (rect.w - text.get_width()) // 2
         ty = rect.y + (rect.h - text.get_height()) // 2
         self.screen.blit(text, (tx, ty))
@@ -271,6 +276,8 @@ class TouchBrowserDrawMixin:
             # Pressed in, the icon in the accent's light tone.
             self._draw_soft_button_face(rect, INSTRUMENT.button, pressed=True)
             icon_color = accent_tones(self.theme.accent).text
+        elif self.theme.soft:
+            pass  # an icon button is its icon: no face at rest (Mitch, 2026-12-08)
         else:
             self._draw_button_face(rect, color)
         if icon == "back":
@@ -429,7 +436,7 @@ class TouchBrowserDrawMixin:
             return
         rect = self.nav_folder_title_rect
         if self.theme.soft:
-            soft_skin.draw_recessed(self.screen, rect, fill=INSTRUMENT.slot, radius=8, style=soft_skin.WELL_INSET)
+            pass  # a label, not a control: no well (a well reads as touchable)
         else:
             pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=8)
             pygame.draw.line(
@@ -1207,9 +1214,10 @@ class TouchBrowserDrawMixin:
         rect = self.jump_strip_rect
         if rect.w <= 0:
             return
-        pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=8)
         sections = self._jump_strip_sections()
         capturing = getattr(self, "_jump_strip_capture", False)
+        if sections or not self.theme.soft:  # Soft's plain scroll slot needs no panel behind it
+            pygame.draw.rect(self.screen, self.theme.surface_alt, rect.pygame_rect, border_radius=8)
         if sections:
             top_index = self.nav_list.index_at_content_y(self.nav_list.scroll_pixels) or 0
             current = 0
@@ -1239,6 +1247,19 @@ class TouchBrowserDrawMixin:
         max_scroll = nav.max_scroll_pixels()
         fraction = nav.scroll_pixels / max_scroll if max_scroll > 0 else 0.0
         track_x = rect.centerx
+        if self.theme.soft:
+            # A quiet recessed slot and a small raised thumb, like a fader's:
+            # neutral at rest, the accent only while a finger holds it.
+            slot_w = 6
+            slot = Rect(track_x - slot_w // 2, rect.y + 8, slot_w, max(1, rect.h - 16))
+            soft_skin.draw_recessed(self.screen, slot, fill=INSTRUMENT.slot, radius=slot_w // 2,
+                                    style=soft_skin.STRIP_INSET)
+            ty = thumb_top(fraction, rect.y, rect.h, thumb_h)
+            thumb_w = min(12, max(6, rect.w - 16))
+            fill = self.theme.accent if capturing else (0x3E, 0x3F, 0x45)  # quiet grey, a step above a cap
+            soft_skin.draw_raised(self.screen, Rect(track_x - thumb_w // 2, ty, thumb_w, thumb_h), fill=fill,
+                                  radius=thumb_w // 2, style=soft_skin.BUTTON_RAISE)
+            return
         pygame.draw.line(
             self.screen,
             self.theme.muted,
@@ -1331,12 +1352,11 @@ class TouchBrowserDrawMixin:
             card = self.main_rect
         else:
             card = self.control_card_rect
-        if self.theme.soft and not self._detail_title_hidden():
-            # The control card, the Rack card's neutral grey (no slot shade).
-            fill = self._main_detail_fill()
-            soft_skin.draw_card(self.screen, card, fill=fill, radius=14)
-        elif self.theme.soft:
-            pass  # inside the open Rack card, which is already drawn
+        if self.theme.soft:
+            # No card: on the Patch screen the controls sit on the page itself
+            # (Mitch 2026-12-08: minimal, and the faders no longer overhang a
+            # card edge); inside the open Rack card they sit on that card.
+            pass
         else:
             pygame.draw.rect(self.screen, self._main_detail_fill(), card.pygame_rect, border_radius=10)
         self._draw_patch_controller_chip()
