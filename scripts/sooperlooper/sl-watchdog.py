@@ -48,6 +48,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from patch_browser import engine_switch  # noqa: E402
+from patch_browser.mpe_run_dir import run_dir  # noqa: E402
 from patch_browser.audio_engine import (  # noqa: E402
     jack_reachable_via_meter,
     looper_client_via_meter,
@@ -68,8 +69,10 @@ SL_PORT = int(os.environ.get("MPE_SL_OSC_PORT", "9951"))
 LISTEN_PORT = int(os.environ.get("MPE_SL_WATCHDOG_PORT", "9961"))
 JACK_CLIENT = os.environ.get("MPE_SL_JACK_CLIENT", "mpe-looper")
 INTERVAL_S = float(os.environ.get("MPE_SL_WATCHDOG_INTERVAL_S", "10"))
+# Rewritten every cycle and read back by nothing in this process: runtime data.
+# Was ~/.mpe_sl_watchdog.json, rewritten every 10 s on the SD card.
 ALARM_FILE = Path(os.environ.get(
-    "MPE_SL_WATCHDOG_ALARM_FILE", str(Path.home() / ".mpe_sl_watchdog.json")))
+    "MPE_SL_WATCHDOG_ALARM_FILE", str(run_dir() / "sl-watchdog.json")))
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # --- CPU governor -----------------------------------------------------------

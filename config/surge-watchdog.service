@@ -9,7 +9,8 @@ After=surge-xt-cli.service
 Type=simple
 User=@MPE_PI_USER@
 EnvironmentFile=-/etc/mpe/mpe.env
-RuntimeDirectory=mpe
+# mpe/log: runtime logs (scripts/lib/paths.sh MPE_LOG_DIR), created with the same owner.
+RuntimeDirectory=mpe mpe/log
 RuntimeDirectoryPreserve=yes
 ExecStart=@MPE_SCRIPTS_DIR@/surge-watchdog.sh
 TimeoutStopSec=10

@@ -16,7 +16,7 @@ source "$SCRIPT_DIR/lib/engine-switch-check.sh"
 
 SURGE_SERVICE="surge-xt-cli.service"
 USER_DEFAULTS="$MPE_SURGE_USER_DEFAULTS"
-LOG_FILE="${MPE_WATCHDOG_LOG:-$HOME/surge-watchdog.log}"
+LOG_FILE="$(mpe_prepare_log "${MPE_WATCHDOG_LOG:-$MPE_LOG_DIR/surge-watchdog.log}")"
 RECONCILE_BUDGET="${MPE_RECONCILE_BUDGET_SEC:-15}"
 
 log() {

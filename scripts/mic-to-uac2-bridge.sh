@@ -9,7 +9,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=lib/paths.sh
 source "$SCRIPT_DIR/lib/paths.sh"
 
-LOG="${MPE_MIC_BRIDGE_LOG:-$HOME/mic-to-uac2-bridge.log}"
+LOG="$(mpe_prepare_log "${MPE_MIC_BRIDGE_LOG:-$MPE_LOG_DIR/mic-to-uac2-bridge.log}")"
 RATE="${MPE_SURGE_SAMPLE_RATE:-48000}"
 BUF="${MPE_MIC_BRIDGE_BUFFER_SIZE:-512}"
 

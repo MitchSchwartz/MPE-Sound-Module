@@ -167,6 +167,13 @@ MPE_AUDIO_PROFILE MPE_JACK_BUFFER MPE_SURGE_BUFFER_SIZE MPE_SURGE_SAMPLE_RATE MP
     if [ -n "$_preserved_audio_profile" ]; then
         MPE_AUDIO_PROFILE="$_preserved_audio_profile"
     fi
+    # Logs moved from $HOME to /run/mpe/log (scripts/lib/paths.sh). An env file
+    # written before then pins the old default; nobody chose it, so it follows
+    # the move. Any other value was a choice and is kept.
+    case "$LOG_FILE" in
+        "$HOME/surge-cli.log" | "${MPE_HOME:-$HOME}/surge-cli.log")
+            LOG_FILE="$MPE_LOG_DIR/surge-cli.log" ;;
+    esac
     if [ "$FORCE" = true ] || [ ! -f /etc/mpe/mpe.env ]; then
         echo "Writing /etc/mpe/mpe.env ..."
         {

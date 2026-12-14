@@ -1,7 +1,13 @@
 """Persistent shutdown trace events (JSONL) for post-reboot measurement.
 
-Writes under ``$MPE_MODULE_REPO/logs/shutdown-trace.jsonl`` so events survive
-reboot (unlike ``/tmp/mpe-shutdown-splash.log`` on tmpfs-only images).
+Writes ``$MPE_STATE_DIR/logs/shutdown-trace.jsonl`` (default
+``~/.mpe/state/logs/``) so events survive reboot, unlike
+``/tmp/mpe-shutdown-splash.log`` on tmpfs-only images. It used to be written
+into the code tree (``$REPO/logs/``), which an image mounts read-only.
+
+Size-capped: past ``MPE_SHUTDOWN_TRACE_MAX_BYTES`` (default 1 MiB) the file is
+renamed to ``.1`` (replacing the previous one) and a new one started, so two
+files at most. One stat per event, and events only happen around a shutdown.
 """
 
 from __future__ import annotations
@@ -12,13 +18,29 @@ import time
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from patch_browser.mpe_state_dir import state_dir
+
 TRACE_PATH = Path(
-    os.environ.get(
-        "MPE_SHUTDOWN_TRACE_PATH",
-        str(REPO_ROOT / "logs" / "shutdown-trace.jsonl"),
-    )
-)
+    os.environ.get("MPE_SHUTDOWN_TRACE_PATH", "").strip()
+    or state_dir() / "logs" / "shutdown-trace.jsonl"
+).expanduser()
+MARKER_PATH = TRACE_PATH.with_name("shutdown-test-marker.json")
+
+
+def _max_bytes() -> int:
+    try:
+        return max(4096, int(os.environ.get("MPE_SHUTDOWN_TRACE_MAX_BYTES", "1048576")))
+    except ValueError:
+        return 1048576
+
+
+def _rotate_if_full(path: Path) -> None:
+    try:
+        if path.stat().st_size >= _max_bytes():
+            os.replace(path, path.with_name(path.name + ".1"))
+    except OSError:
+        pass
+
 
 _session_t0: float | None = None
 
@@ -60,6 +82,7 @@ def log_shutdown_event(event: str, **fields: Any) -> None:
     payload.update(fields)
     try:
         TRACE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _rotate_if_full(TRACE_PATH)
         with TRACE_PATH.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(payload, separators=(",", ":")) + "\n")
     except OSError:

@@ -19,7 +19,7 @@ On the pedal: **MENU → SYNC → MIDI** or **AUTO** so it **sends** clock when 
 | `midi-clock-in.py` | Listen to RC-5 clock (**default**) | `midi-clock-in.service` |
 | `midi-clock-out.py` | Send clock from Pi (optional) | `midi-clock-out.service` |
 
-Clock state is written to `~/.mpe_midi_clock_state.json`. The touch browser reads it for the **Looper tempo** badge in the header (● + BPM when the pedal is running).
+Clock state is written to `/run/mpe/midi-clock.json` (runtime data; `MPE_MIDI_CLOCK_STATE_FILE` overrides). The touch browser reads it for the **Looper tempo** badge in the header (● + BPM when the pedal is running).
 
 ### One-time install (Pi)
 
@@ -47,7 +47,7 @@ MPE_MIDI_CLOCK_IN_PORT=RC-5
 ```bash
 ./scripts/midi-clock-in.py --list-ports
 ./scripts/midi-clock-in.py   # Ctrl+C to stop; watch RC-5 play → BPM in state file
-cat ~/.mpe_midi_clock_state.json
+cat /run/mpe/midi-clock.json
 ```
 
 Start/stop a loop on the RC-5 — header badge should show **● 120** (example) while clock is running.

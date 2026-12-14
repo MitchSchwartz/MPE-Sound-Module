@@ -1,6 +1,11 @@
 #!/bin/bash
 # shellcheck source=appliance-user.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/appliance-user.sh"
+# The poly state PatchLoader writes on every load: runtime data under the run dir
+# (patch_browser/surge_playback.py POLY_STATE_FILE, same override).
+mpe_poly_state_file() {
+    printf '%s' "${MPE_POLY_STATE_FILE:-${MPE_RUN_DIR:-/run/mpe}/poly-state.json}"
+}
 # PatchLoader reads MPE_POLY_* from child process env (not /etc/mpe/mpe.env).
 mpe_as_user_init() {
     if [ -z "${MPE_RUN_AS_USER:-}" ]; then
@@ -24,7 +29,8 @@ mpe_load_patch_osc() {
     mpe_as_user python3 "${script_dir}/load-patch-osc.py" "$patch_path"
 }
 mpe_assert_poly_state_after_load() {
-    local state_file="${MPE_RUN_AS_USER_HOME}/.patch_browser_poly_state.json"
+    local state_file
+    state_file="$(mpe_poly_state_file)"
     local native effective ceiling
     mpe_as_user_init
     if [ ! -f "$state_file" ]; then

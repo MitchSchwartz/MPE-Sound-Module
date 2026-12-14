@@ -75,7 +75,7 @@ _classify() {
 .patch_browser_metadata.json|.patch_browser_normalization.json|.patch_browser_pressure.json|\
 .patch_browser_sampler_favorites.json|.patch_browser_sampler_metadata.json|\
 .patch_browser_sampler_preset_fx.json|.patch_browser_sampler_preset_hold.json|.patch_browser_sampler_preset_norm.json|\
-.patch_browser_ui.json|.patch_browser_volume.json|.patch_browser_rack_levels.json|.mpe_sl_hud_state.json)
+.patch_browser_ui.json|.patch_browser_volume.json|.patch_browser_rack_levels.json)
             KIND=synced NAME="${1#.}" ;;
         ".local/share/Surge XT")
             KIND=synced NAME=SurgeXTUserDefaults.xml LIVE="$1/SurgeXTUserDefaults.xml" ;;

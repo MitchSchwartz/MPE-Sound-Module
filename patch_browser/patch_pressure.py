@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from patch_browser.json_store import atomic_write_json, read_json_dict
+from patch_browser.mpe_run_dir import run_dir
 from patch_browser.patch_sidecar_store import SidecarKeyMixin
 
 # Floor at zero pressure: mult(0)=floor, mult(1)=1.0 always.
@@ -47,7 +48,13 @@ FLOOR_DB_PER_UNIT = 18.0
 EXPRESSION_GAP_DB_THRESHOLD = 12.0
 GAP_FLOOR_DB_PER_UNIT = 24.0
 
-LIVE_STATE_FILE = Path.home() / ".patch_browser_pressure_live.json"
+#: Runtime handoff to the MIDI remapper (mpe-pressure-remap), rewritten on every
+#: patch load including the boot restore; until then the remapper uses the
+#: default floor. Was ``~/.patch_browser_pressure_live.json``.
+#: ``MPE_PRESSURE_LIVE_FILE`` overrides.
+LIVE_STATE_FILE = Path(
+    os.environ.get("MPE_PRESSURE_LIVE_FILE", "").strip() or run_dir() / "pressure-live.json"
+).expanduser()
 
 
 def default_pressure_path() -> Path:

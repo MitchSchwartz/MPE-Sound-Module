@@ -7,9 +7,20 @@ import os
 import time
 from pathlib import Path
 
-SL_HUD_STATE_FILE = Path(
-    os.environ.get("MPE_SL_HUD_STATE_FILE", str(Path.home() / ".mpe_sl_hud_state.json"))
-)
+from patch_browser.mpe_run_dir import run_dir
+
+
+def default_hud_state_path() -> Path:
+    """Runtime data: readers drop a snapshot older than a few seconds, so nothing
+    in it means anything after a restart. Was ``~/.mpe_sl_hud_state.json``,
+    rewritten up to every 0.5 s on the SD card. ``MPE_SL_HUD_STATE_FILE`` overrides."""
+    override = os.environ.get("MPE_SL_HUD_STATE_FILE", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return run_dir() / "sl-hud-state.json"
+
+
+SL_HUD_STATE_FILE = default_hud_state_path()
 STALE_AFTER_S = float(os.environ.get("MPE_SL_HUD_STALE_S", "2.0"))
 TRANSPORT_STALE_AFTER_S = float(os.environ.get("MPE_SL_HUD_TRANSPORT_STALE_S", "5.0"))
 

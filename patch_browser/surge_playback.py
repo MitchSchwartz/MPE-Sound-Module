@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from patch_browser.json_store import atomic_write_json, read_json_dict
+from patch_browser.mpe_run_dir import run_dir
 
 POLY_LIMIT_OSC = "/param/global/polyphony_limit"
 POLY_MIN = 2
@@ -19,7 +20,12 @@ POLY_MAX = 64
 ONE_VOICE_PER_KEY = 1
 NEW_VOICE_EVERY_NOTEON = 0
 
-POLY_STATE_FILE = Path.home() / ".patch_browser_poly_state.json"
+#: Runtime handoff to the poly governor, rewritten on every patch load (the boot
+#: restore of the last patch included), so nothing needs it across a reboot.
+#: Was ``~/.patch_browser_poly_state.json``. ``MPE_POLY_STATE_FILE`` overrides.
+POLY_STATE_FILE = Path(
+    os.environ.get("MPE_POLY_STATE_FILE", "").strip() or run_dir() / "poly-state.json"
+).expanduser()
 REUSE_SINGLE_CACHE_DIR = Path("/tmp/mpe-reuse-single")
 
 DEFAULT_POLY_CEILING = 12

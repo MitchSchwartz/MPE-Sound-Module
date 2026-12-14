@@ -51,7 +51,6 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         s = self.repo / "settings"
         self.assertTrue((s / "patch_browser_fx.json").is_file())
-        self.assertTrue((s / "mpe_sl_hud_state.json").is_file())
         self.assertTrue((s / "SurgeXTUserDefaults.xml").is_file())
         self.assertEqual((s / "device/dev1/patch_browser_device_volume.json").read_text(), '{"usb:1": -17}')
         self.assertTrue((s / "device/dev1/patch_browser_brightness.json").is_file())
@@ -59,6 +58,9 @@ class SnapshotTests(unittest.TestCase):
         names = {p.name for p in s.rglob("*") if p.is_file()}
         self.assertNotIn("patch_browser_poly_state.json", names)
         self.assertNotIn("patch_browser_pressure_live.json", names)
+        # Runtime (a snapshot readers drop after seconds; now in /run/mpe), so an
+        # old capture's copy is not a setting either.
+        self.assertNotIn("mpe_sl_hud_state.json", names)
         self.assertNotIn("song.wav", names)
         # regular files, never links: stores replace them with os.replace
         self.assertFalse(any(p.is_symlink() for p in s.rglob("*")))

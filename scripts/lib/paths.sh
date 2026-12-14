@@ -80,7 +80,14 @@ MPE_SURGE_RESOURCES="${MPE_SURGE_RESOURCES:-$MPE_SURGE_ROOT/resources/data}"
 SURGE_CLI="${SURGE_CLI:-$MPE_SURGE_ROOT/build/surge_xt_products/surge-xt-cli}"
 MPE_SURGE_DOCS="${MPE_SURGE_DOCS:-$HOME/Documents/Surge XT}"
 MPE_SURGE_USER_DEFAULTS="${MPE_SURGE_USER_DEFAULTS:-$HOME/.local/share/Surge XT/SurgeXTUserDefaults.xml}"
-LOG_FILE="${MPE_SURGE_LOG:-$HOME/surge-cli.log}"
+# Logs are runtime data: they live in /run/mpe/log (tmpfs, empty at every boot;
+# the journal keeps the history). They used to be appended to forever in $HOME
+# on the SD card. MPE_LOG_DIR moves them all; MPE_SURGE_LOG etc. move one.
+MPE_LOG_DIR="${MPE_LOG_DIR:-${MPE_RUN_DIR:-/run/mpe}/log}"
+LOG_FILE="${MPE_SURGE_LOG:-$MPE_LOG_DIR/surge-cli.log}"
+# Persistent appliance state that is not a user setting (shutdown trace, ...).
+# Never the code tree: that becomes read-only in an image.
+MPE_STATE_DIR="${MPE_STATE_DIR:-$HOME/.mpe/state}"
 
 PI_HOST="${PI_HOST:-raspberrypi2.local}"
 # No safe default: Raspberry Pi Imager requires a custom username per-device (no
@@ -107,6 +114,36 @@ else
     _default_programdata="/c/ProgramData/Surge XT"
 fi
 SURGE_PROGRAMDATA="${SURGE_PROGRAMDATA:-$_default_programdata}"
+
+# mpe_prepare_log FILE: make FILE's directory exist and print the path to append
+# to. /run/mpe is created by the units' RuntimeDirectory=mpe, owned by the
+# appliance user; a root caller (uac2-stall-watchdog) that has to create it hands
+# the new directories to MPE_PI_USER so the user's units can still write there.
+# Falls back to ${TMPDIR:-/tmp}/mpe/log, like mpe_run_dir, rather than losing it.
+mpe_prepare_log() {
+    local file="$1" dir missing="" d
+    dir="$(dirname "$file")"
+    if [ ! -d "$dir" ]; then
+        d="$dir"
+        while [ -n "$d" ] && [ "$d" != / ] && [ ! -d "$d" ]; do
+            missing="$d $missing"
+            d="$(dirname "$d")"
+        done
+        if mkdir -p "$dir" 2>/dev/null && [ "$(id -u)" = 0 ] && [ -n "${MPE_PI_USER:-}" ] \
+            && id "$MPE_PI_USER" >/dev/null 2>&1; then
+            # shellcheck disable=SC2086  # word-split on purpose: one path per word
+            chown "$MPE_PI_USER:" $missing 2>/dev/null || true
+        fi
+    fi
+    if [ -d "$dir" ] && [ -w "$dir" ]; then
+        printf '%s' "$file"
+        return 0
+    fi
+    local fallback="${TMPDIR:-/tmp}/mpe/log"
+    mkdir -p "$fallback" 2>/dev/null || true
+    echo "WARNING: $dir not writable — logging to $fallback" >&2
+    printf '%s/%s' "$fallback" "$(basename "$file")"
+}
 
 mpe_require_personal() {
     if [ -z "$MPE_PERSONAL_REPO" ] || [ ! -d "$MPE_ASSETS_DIR" ]; then

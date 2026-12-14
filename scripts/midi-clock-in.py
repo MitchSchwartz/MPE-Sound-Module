@@ -15,6 +15,8 @@ sys.path.insert(0, str(REPO_ROOT))
 from patch_browser.midi_clock import (  # noqa: E402
     MidiClockTracker,
     find_clock_input_port_index,
+    install_sigterm_stop,
+    sweep_stale_clock_tempfiles,
     write_clock_state,
 )
 
@@ -134,12 +136,20 @@ class MidiClockInDaemon:
             print("Error: python-rtmidi required for midi-clock-in", file=sys.stderr)
             return 1
 
+        # SIGTERM (systemd's stop) sets a flag checked between writes, so a
+        # stop never lands mid-write; the sleep below is the worst-case delay.
+        stop = install_sigterm_stop()
+        swept = sweep_stale_clock_tempfiles()
+        if swept:
+            print(f"Removed {swept} stale ~/.mpe_clock_*.json temp file(s)", flush=True)
+
         probe = rtmidi.MidiIn()
         try:
-            while True:
+            while not stop.is_set():
                 self._maybe_reconnect(probe)
                 self._publish_state()
                 time.sleep(0.05)
+            return 0
         except KeyboardInterrupt:
             return 0
         finally:

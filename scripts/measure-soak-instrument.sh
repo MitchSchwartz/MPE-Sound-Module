@@ -98,7 +98,7 @@ _run_loaded_preflight() {
     local state_effective
     echo "SENTINEL preflight-start" >>"$OUTPUT"
     mpe_assert_poly_state_after_load >>"$OUTPUT" 2>&1 || exit 1
-    state_effective="$(grep -o '"effective_poly"[[:space:]]*:[[:space:]]*[0-9]*' "${USER_HOME}/.patch_browser_poly_state.json" | grep -o '[0-9]*$' || true)"
+    state_effective="$(grep -o '"effective_poly"[[:space:]]*:[[:space:]]*[0-9]*' "$(mpe_poly_state_file)" | grep -o '[0-9]*$' || true)"
     mpe_assert_surge_polylimit_matches_state "$SCRIPT_DIR" "$state_effective" >>"$OUTPUT" 2>&1 || exit 1
     if [ "$VOICES" -gt 0 ]; then
         # P5 A/B 2026-08-23: 512 canonical ~33%; 50% preflight not justified (V12-PARITY-2026-08-23.md §A/B)
@@ -321,8 +321,8 @@ sleep 2
 
 STAGE=load-patch
 mpe_load_patch_osc "$PATCH_PATH" "$SCRIPT_DIR"
-if [ -f "${USER_HOME}/.patch_browser_poly_state.json" ]; then
-    echo "poly_state_after_load=$(tr -d '\n' <"${USER_HOME}/.patch_browser_poly_state.json")" >>"$OUTPUT"
+if [ -f "$(mpe_poly_state_file)" ]; then
+    echo "poly_state_after_load=$(tr -d '\n' <"$(mpe_poly_state_file)")" >>"$OUTPUT"
 fi
 sleep 1
 

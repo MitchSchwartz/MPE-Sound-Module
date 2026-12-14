@@ -152,7 +152,7 @@ When `/state` lands, these move off the mutable root (today scattered under `~`)
 | Today | File / directory |
 |-------|------------------|
 | Patch browser prefs | `~/.patch_browser_favorites.json`, `~/.patch_browser_normalization.json`, `~/.patch_browser_pressure.json`, `~/.patch_browser_ui.json`, `~/.patch_browser_last_patch.json` |
-| Looper HUD / clock | `~/.mpe_sl_hud_state.json`, `~/.mpe_midi_clock_state.json` |
+| Looper HUD / clock | `/run/mpe/sl-hud-state.json`, `/run/mpe/midi-clock.json` (runtime, not backed up) |
 | Surge | `~/.local/share/Surge XT/SurgeXTUserDefaults.xml` |
 | Calibration | `~/surge-cli-calibration.log`, `~/.patch_browser_calibration_backups/` |
 | Appliance config | `/etc/mpe/mpe.env` (may stay separate or join `/state` — TBD) |
