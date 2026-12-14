@@ -1,0 +1,645 @@
+#!/usr/bin/env python3
+"""The A/B image's shared values and the .mpeu container. Stdlib only.
+
+docs/IMAGE-LAYOUT.md is the contract; this module is its one copy in code. The
+release tooling (make-release.sh, make-flash-image.sh) calls the CLI below, and
+the installer that comes later can import it.
+
+Subcommands:
+  manifest  --release-json F --member NAME=PATH ... [--source NAME=PATH ...]
+            [--summary S] [--min-bootloader V] --out manifest.json
+  pack      --out FILE.mpeu --member NAME=PATH ... (in container order)
+  verify    FILE.mpeu                 offsets, sizes, sha256 and chunk hashes
+  extract   FILE.mpeu MEMBER OUT      one member, hash-checked
+  show      FILE.mpeu KEY             one top-level manifest field
+  autoboot  [--default 2] [--tryboot 3]          prints autoboot.txt (512 bytes)
+  cmdline-template CMDLINE.TXT        prints cmdline.txt.in
+  slot-cmdline --template F --slot a|b [--extra F]
+  slot-marker --slot a|b --manifest F
+  layout                              prints the partition table, one per line
+  sfdisk-script --size BYTES          prints the sfdisk input for a flash image
+  scan      --root DIR --regex RE [--exclude PATTERN ...] [--denylist F]
+            leak scan: prints each offending file, exit 1 if any, 2 if a file
+            could not be read (an unread file is never reported clean)
+  dpkg-packages ROOT                  installed packages: name, version, source
+  state-owners --squashfs F --prefix P --image EXT4 [--add REL:UID:GID:MODE ...]
+            give EXT4 (made with mke2fs -d from an unprivileged extraction of P)
+            the squashfs's real owners and modes, then read every inode back
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+MiB = 1024 * 1024
+GiB = 1024 * MiB
+SECTOR = 512
+ALIGN = 4 * MiB
+
+#: GitHub's per-asset limit. make-release refuses an output at or over it.
+#: MPE_RELEASE_MAX_BYTES overrides it (tests fake a small limit with it).
+ASSET_LIMIT = 2 * GiB
+
+#: Chunk size for resumable writes. MPE_RELEASE_CHUNK_BYTES overrides it (tests).
+CHUNK_SIZE = 32 * MiB
+
+#: Container member order. The payloads come first so their offsets do not
+#: depend on the manifest.
+MEMBERS = ("system.squashfs", "boot.tar", "manifest.json", "manifest.json.sig")
+PAYLOADS = MEMBERS[:2]
+
+FAT_TYPE = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"    # Microsoft basic data
+LINUX_TYPE = "0FC63DAF-8483-4772-8E79-3D69D8477DE4"  # Linux filesystem
+
+#: (number, PARTLABEL, size in bytes, type GUID, filesystem)
+PARTITIONS = (
+    (1, "mpe-autoboot", 64 * MiB, FAT_TYPE, "vfat16"),
+    (2, "mpe-boot-a", 256 * MiB, FAT_TYPE, "vfat32"),
+    (3, "mpe-boot-b", 256 * MiB, FAT_TYPE, "vfat32"),
+    (4, "mpe-system-a", 4 * GiB, LINUX_TYPE, "squashfs"),
+    (5, "mpe-system-b", 4 * GiB, LINUX_TYPE, "squashfs"),
+    (6, "mpe-state", 512 * MiB, LINUX_TYPE, "ext4"),
+)
+FIRST_OFFSET = 4 * MiB
+
+#: The smallest card sold as 16 GB is above this.
+MIN_CARD_BYTES = 15_000_000_000
+
+#: Room the backup GPT needs at the end of the disk (33 sectors), rounded up.
+GPT_TAIL = 1 * MiB
+
+HYGIENE_TOKENS = ("irqaffinity=0,1", "threadirqs", "video=HDMI-A-1:d", "video=HDMI-A-2:d")
+#: Token prefixes the image's cmdline.txt.in never carries.
+STRIP_PREFIXES = ("root=", "rootfstype=", "init=", "boot=", "mpe.", "systemd.run=",
+                  "systemd.run_success_action=", "systemd.unit=")
+AUTOBOOT_SIZE = 512
+
+
+class ReleaseError(Exception):
+    pass
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "")
+    return int(raw) if raw.strip() else default
+
+
+def asset_limit() -> int:
+    return _env_int("MPE_RELEASE_MAX_BYTES", ASSET_LIMIT)
+
+
+def chunk_size() -> int:
+    n = _env_int("MPE_RELEASE_CHUNK_BYTES", CHUNK_SIZE)
+    if n <= 0 or n % 4096:
+        raise ReleaseError(f"chunk size must be a positive multiple of 4096, got {n}")
+    return n
+
+
+# --------------------------------------------------------------------- layout
+
+def layout() -> list[dict]:
+    """The partition table: offsets in bytes, each aligned to 4 MiB."""
+    out, off = [], FIRST_OFFSET
+    for num, label, size, typ, fs in PARTITIONS:
+        assert off % ALIGN == 0 and size % ALIGN == 0
+        out.append({"number": num, "label": label, "offset": off, "size": size,
+                    "type": typ, "fs": fs})
+        off += size
+    return out
+
+
+def layout_end() -> int:
+    last = layout()[-1]
+    return last["offset"] + last["size"]
+
+
+def sfdisk_script(disk_bytes: int) -> str:
+    if disk_bytes < layout_end() + GPT_TAIL:
+        raise ReleaseError(f"disk of {disk_bytes} bytes cannot hold the layout "
+                           f"({layout_end() + GPT_TAIL} bytes)")
+    lines = ["label: gpt", "unit: sectors", "sector-size: 512", ""]
+    for p in layout():
+        lines.append(f"start={p['offset'] // SECTOR}, size={p['size'] // SECTOR}, "
+                     f"type={p['type']}, name=\"{p['label']}\"")
+    return "\n".join(lines) + "\n"
+
+
+# ------------------------------------------------------------- boot contents
+
+def autoboot_txt(default: int = 2, tryboot: int = 3) -> bytes:
+    """autoboot.txt, exactly 512 bytes: the content, then # padding lines."""
+    for n in (default, tryboot):
+        if n not in (2, 3):
+            raise ReleaseError(f"boot partition must be 2 or 3, got {n}")
+    if default == tryboot:
+        raise ReleaseError("default and tryboot partitions must differ")
+    body = (f"[all]\ntryboot_a_b=1\nboot_partition={default}\n"
+            f"[tryboot]\nboot_partition={tryboot}\n").encode()
+    note = b"# Exactly 512 bytes: rewritten in place, one sector. docs/IMAGE-LAYOUT.md\n"
+    out = body + note
+    while AUTOBOOT_SIZE - len(out) > 64:
+        out += b"#" * 63 + b"\n"
+    rest = AUTOBOOT_SIZE - len(out)
+    out += b"#" * (rest - 1) + b"\n"
+    assert len(out) == AUTOBOOT_SIZE
+    return out
+
+
+def cmdline_template(cmdline: str) -> str:
+    """cmdline.txt.in from a build device's cmdline.txt (one line)."""
+    tokens = [t for t in cmdline.split()
+              if not any(t == p.rstrip("=") or t.startswith(p) for p in STRIP_PREFIXES)]
+    for t in HYGIENE_TOKENS:
+        if t not in tokens:
+            if t.startswith("irqaffinity=") and any(x.startswith("irqaffinity=") for x in tokens):
+                raise ReleaseError(f"cmdline has a different irqaffinity= (expected {t})")
+            tokens.append(t)
+    return " ".join(tokens)
+
+
+def slot_tokens(slot: str) -> list[str]:
+    if slot not in ("a", "b"):
+        raise ReleaseError(f"slot must be a or b, got {slot!r}")
+    return ["boot=mpe", f"mpe.slot={slot}", f"mpe.system=PARTLABEL=mpe-system-{slot}",
+            f"mpe.boot=PARTLABEL=mpe-boot-{slot}"]
+
+
+def slot_cmdline(template: str, slot: str, extra: str = "") -> str:
+    base = template.split()
+    for t in base:
+        if any(t.startswith(p) for p in ("boot=", "mpe.", "root=")):
+            raise ReleaseError(f"cmdline.txt.in carries a slot token: {t}")
+    return " ".join(base + slot_tokens(slot) + extra.split()) + "\n"
+
+
+def slot_marker(slot: str, manifest: dict) -> str:
+    if slot not in ("a", "b"):
+        raise ReleaseError(f"slot must be a or b, got {slot!r}")
+    system = member_entry(manifest, "system.squashfs")
+    marker = {"slot": slot, "build": manifest["build"], "version": manifest["version"],
+              "system_sha256": system["sha256"]}
+    return json.dumps(marker, sort_keys=True) + "\n"
+
+
+# ------------------------------------------------------------------ manifest
+
+def _pad512(n: int) -> int:
+    return (n + 511) // 512 * 512
+
+
+def hash_file(path: Path, chunk: int) -> tuple[str, list[str], int]:
+    whole, chunks, size = hashlib.sha256(), [], 0
+    with open(path, "rb") as f:
+        while True:
+            block = f.read(chunk)
+            if not block:
+                break
+            whole.update(block)
+            chunks.append(hashlib.sha256(block).hexdigest())
+            size += len(block)
+    return whole.hexdigest(), chunks, size
+
+
+def payload_offsets(sizes: list[int]) -> list[int]:
+    """Data offsets of the leading ustar members, each after a 512-byte header."""
+    offsets, pos = [], 0
+    for size in sizes:
+        offsets.append(pos + 512)
+        pos += 512 + _pad512(size)
+    return offsets
+
+
+def build_manifest(release: dict, members: list[tuple[str, Path]],
+                   sources: list[tuple[str, Path]], summary: str,
+                   min_bootloader: str | None) -> dict:
+    names = [n for n, _p in members]
+    if tuple(names) != PAYLOADS:
+        raise ReleaseError(f"members must be {PAYLOADS}, got {tuple(names)}")
+    for key in ("version", "build", "git_sha"):
+        if key not in release or release[key] in ("", None):
+            raise ReleaseError(f"release.json has no {key}")
+    if not isinstance(release["build"], int):
+        raise ReleaseError("release.json build must be an integer")
+    chunk = chunk_size()
+    entries, sizes = [], []
+    for name, path in members:
+        digest, chunks, size = hash_file(path, chunk)
+        sizes.append(size)
+        entries.append({"name": name, "size": size, "sha256": digest, "chunks": chunks})
+    for entry, off in zip(entries, payload_offsets(sizes)):
+        entry["offset"] = off
+    src_entries = []
+    for name, path in sources:
+        digest, _c, size = hash_file(path, 1 << 20)
+        src_entries.append({"name": name, "size": size, "sha256": digest})
+    return {
+        "format": "mpeu-1",
+        "version": release["version"],
+        "build": release["build"],
+        "git_sha": release["git_sha"],
+        "summary": summary,
+        "min_bootloader": min_bootloader,
+        "surge": release.get("surge", {}),
+        "chunk_size": chunk,
+        "members": entries,
+        "sources": src_entries,
+    }
+
+
+def member_entry(manifest: dict, name: str) -> dict:
+    for m in manifest.get("members", []):
+        if m.get("name") == name:
+            return m
+    raise ReleaseError(f"manifest has no member {name}")
+
+
+# ----------------------------------------------------------------- container
+
+def pack(out: Path, members: list[tuple[str, Path]]) -> None:
+    names = tuple(n for n, _p in members)
+    if names != MEMBERS:
+        raise ReleaseError(f"container members must be {MEMBERS}, got {names}")
+    with tarfile.open(out, "w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, path in members:
+            info = tarfile.TarInfo(name)
+            info.size = path.stat().st_size
+            info.mode, info.uid, info.gid, info.mtime = 0o644, 0, 0, 0
+            info.uname = info.gname = "root"
+            with open(path, "rb") as f:
+                tar.addfile(info, f)
+
+
+def read_container(path: Path) -> tuple[dict, dict[str, tarfile.TarInfo]]:
+    with tarfile.open(path, "r:") as tar:
+        infos = tar.getmembers()
+        names = tuple(i.name for i in infos)
+        if names != MEMBERS:
+            raise ReleaseError(f"{path}: members are {names}, expected {MEMBERS}")
+        by_name = {i.name: i for i in infos}
+        f = tar.extractfile(by_name["manifest.json"])
+        assert f is not None
+        manifest = json.loads(f.read())
+    return manifest, by_name
+
+
+def verify(path: Path) -> dict:
+    """Check every payload against the manifest: offset, size, sha256, chunks."""
+    manifest, infos = read_container(path)
+    chunk = int(manifest["chunk_size"])
+    with open(path, "rb") as f:
+        for name in PAYLOADS:
+            entry = member_entry(manifest, name)
+            info = infos[name]
+            if info.offset_data != entry["offset"]:
+                raise ReleaseError(f"{name}: offset {info.offset_data} != manifest {entry['offset']}")
+            if info.size != entry["size"]:
+                raise ReleaseError(f"{name}: size {info.size} != manifest {entry['size']}")
+            f.seek(entry["offset"])
+            whole, left, i = hashlib.sha256(), entry["size"], 0
+            while left > 0:
+                block = f.read(min(chunk, left))
+                if not block:
+                    raise ReleaseError(f"{name}: truncated")
+                left -= len(block)
+                if i >= len(entry["chunks"]) or hashlib.sha256(block).hexdigest() != entry["chunks"][i]:
+                    raise ReleaseError(f"{name}: chunk {i} does not match the manifest")
+                whole.update(block)
+                i += 1
+            if i != len(entry["chunks"]):
+                raise ReleaseError(f"{name}: {i} chunks, manifest lists {len(entry['chunks'])}")
+            if whole.hexdigest() != entry["sha256"]:
+                raise ReleaseError(f"{name}: sha256 does not match the manifest")
+    return manifest
+
+
+def extract(path: Path, name: str, out: Path) -> None:
+    manifest = verify(path)
+    entry = member_entry(manifest, name)
+    with open(path, "rb") as src, open(out, "wb") as dst:
+        src.seek(entry["offset"])
+        left = entry["size"]
+        while left > 0:
+            block = src.read(min(8 * MiB, left))
+            if not block:
+                raise ReleaseError(f"{name}: truncated")
+            dst.write(block)
+            left -= len(block)
+    digest, _c, _s = hash_file(out, 8 * MiB)
+    if digest != entry["sha256"]:
+        raise ReleaseError(f"{name}: extracted copy does not match the manifest")
+
+
+# ------------------------------------------------------------------ leak scan
+
+def _excluded(rel: str, patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatchcase(rel, p) for p in patterns)
+
+
+def read_denylist(path: Path) -> list[bytes]:
+    out = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#"):
+            out.append(line.lower().encode())
+    return out
+
+
+def scan_tree(root: Path, regex: str, excludes: list[str],
+              deny: list[bytes]) -> tuple[list[str], list[str]]:
+    """(findings, errors). The regex runs on text files (no NUL in the first
+    8 KiB, as grep -I decides), case-insensitive like the capture scan; denylist
+    strings run on every regular file. Symlinks and special files are not read."""
+    pat = re.compile(regex.encode(), re.IGNORECASE)
+    findings, errors = [], []
+    overlap = 4096
+
+    def onerror(e: OSError) -> None:
+        errors.append(f"{e.filename}: {e.strerror}")
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
+        rel_dir = os.path.relpath(dirpath, root)
+        rel_dir = "" if rel_dir == "." else rel_dir
+        dirnames[:] = sorted(d for d in dirnames
+                             if not _excluded(os.path.join(rel_dir, d), excludes))
+        for name in sorted(filenames):
+            rel = os.path.join(rel_dir, name)
+            if _excluded(rel, excludes):
+                continue
+            full = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(full)
+                if not os.path.isfile(full) or os.path.islink(full):
+                    continue
+                if st.st_size == 0:
+                    continue
+                with open(full, "rb") as f:
+                    head = f.read(8192)
+                    text = b"\0" not in head
+                    tail, block, hit = b"", head, None
+                    while block:
+                        window = tail + block
+                        if text and pat.search(window):
+                            hit = "secret pattern"
+                        low = window.lower() if deny else b""
+                        for d in deny:
+                            if d in low:
+                                hit = "denylisted string"
+                                break
+                        if hit:
+                            break
+                        tail = window[-overlap:]
+                        block = f.read(4 * MiB)
+            except OSError as e:
+                errors.append(f"{rel}: {e.strerror}")
+                continue
+            if hit:
+                findings.append(f"{rel}: {hit}")
+    return findings, errors
+
+
+def dpkg_packages(root: Path) -> list[tuple[str, str, str]]:
+    status = root / "var/lib/dpkg/status"
+    out, cur = [], {}
+    for line in status.read_text(encoding="utf-8", errors="replace").splitlines() + [""]:
+        if not line.strip():
+            if cur.get("Status", "").endswith(" installed") and "Package" in cur:
+                src = cur.get("Source", cur["Package"]).split()[0]
+                ver = cur.get("Version", "")
+                m = re.search(r"\(([^)]*)\)", cur.get("Source", ""))
+                out.append((cur["Package"], ver, f"{src} {m.group(1) if m else ver}"))
+            cur = {}
+        elif not line[0].isspace() and ":" in line:
+            k, _sep, v = line.partition(":")
+            cur[k] = v.strip()
+    return sorted(out)
+
+
+# --------------------------------------------------- state partition owners
+
+_TYPE_BITS = {"d": 0o040000, "-": 0o100000, "l": 0o120000, "c": 0o020000,
+              "b": 0o060000, "p": 0o010000, "s": 0o140000}
+
+
+def mode_from_ls(text: str) -> int:
+    """'drwsr-xr-t' -> 0o45755 (type bits included)."""
+    if len(text) != 10 or text[0] not in _TYPE_BITS:
+        raise ReleaseError(f"unexpected mode string {text!r}")
+    mode = _TYPE_BITS[text[0]]
+    for i, (r, w, x) in enumerate(((1, 2, 3), (4, 5, 6), (7, 8, 9))):
+        shift = 6 - 3 * i
+        mode |= (text[r] == "r") << (shift + 2)
+        mode |= (text[w] == "w") << (shift + 1)
+        if text[x] in "xst":
+            mode |= 1 << shift
+    if text[3] in "sS":
+        mode |= 0o4000
+    if text[6] in "sS":
+        mode |= 0o2000
+    if text[9] in "tT":
+        mode |= 0o1000
+    return mode
+
+
+def squashfs_owners(squashfs: Path, prefix: str) -> list[tuple[str, int, int, int]]:
+    """(path relative to PREFIX, uid, gid, mode) for every entry below PREFIX."""
+    prefix = prefix.strip("/")
+    p = subprocess.run(["unsquashfs", "-lln", str(squashfs), prefix],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        raise ReleaseError(f"unsquashfs -lln failed: {p.stderr.strip()}")
+    base = f"squashfs-root/{prefix}/"
+    out = []
+    for line in p.stdout.splitlines():
+        parts = line.split(None, 5)
+        if len(parts) < 6 or "/" not in parts[1]:
+            continue
+        mode_s, owner, path = parts[0], parts[1], parts[5]
+        if mode_s.startswith("l") and " -> " in path:
+            path = path.split(" -> ", 1)[0]
+        if not path.startswith(base):
+            continue
+        uid, gid = (int(x) for x in owner.split("/"))
+        out.append((path[len(base):], uid, gid, mode_from_ls(mode_s)))
+    if not out:
+        raise ReleaseError(f"{prefix} is empty or missing in {squashfs}")
+    return out
+
+
+def _dq(path: str) -> str:
+    if '"' in path or "\n" in path:
+        raise ReleaseError(f"path not representable in a debugfs command: {path!r}")
+    return f'"/{path}"'
+
+
+def ext4_set_owners(image: Path, entries: list[tuple[str, int, int, int]]) -> None:
+    cmds = []
+    for rel, uid, gid, mode in entries:
+        if uid > 65535 or gid > 65535:
+            raise ReleaseError(f"{rel}: uid/gid above 65535 is not supported here")
+        q = _dq(rel)
+        cmds += [f"sif {q} uid {uid}", f"sif {q} gid {gid}", f"sif {q} mode 0{mode:o}"]
+    run = subprocess.run(["debugfs", "-w", "-f", "-", str(image)], input="\n".join(cmds) + "\n",
+                         capture_output=True, text=True)
+    if run.returncode != 0:
+        raise ReleaseError(f"debugfs failed: {run.stderr.strip()}")
+    # debugfs exits 0 when a command fails, so read every inode back.
+    stat = subprocess.run(["debugfs", "-f", "-", str(image)],
+                          input="\n".join(f"stat {_dq(r)}" for r, *_x in entries) + "\n",
+                          capture_output=True, text=True)
+    got = re.findall(r"Mode:\s+0?([0-7]+).*?\nUser:\s+(\d+)\s+Group:\s+(\d+)", stat.stdout, re.S)
+    if len(got) != len(entries):
+        raise ReleaseError(f"read back {len(got)} of {len(entries)} inodes: {stat.stderr.strip()}")
+    for (rel, uid, gid, mode), (m, u, g) in zip(entries, got):
+        if (int(u), int(g), int(m, 8)) != (uid, gid, mode & 0o7777):
+            raise ReleaseError(f"{rel}: owner {u}:{g} mode {m}, wanted {uid}:{gid} {mode & 0o7777:o}")
+
+
+# ----------------------------------------------------------------------- CLI
+
+def _pairs(values: list[str] | None) -> list[tuple[str, Path]]:
+    out = []
+    for v in values or []:
+        name, sep, path = v.partition("=")
+        if not sep or not name or not path:
+            raise ReleaseError(f"expected NAME=PATH, got {v!r}")
+        out.append((name, Path(path)))
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="mpe_release.py")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("manifest")
+    p.add_argument("--release-json", required=True)
+    p.add_argument("--member", action="append")
+    p.add_argument("--source", action="append")
+    p.add_argument("--summary", default="")
+    p.add_argument("--min-bootloader", default=None)
+    p.add_argument("--out", required=True)
+
+    p = sub.add_parser("pack")
+    p.add_argument("--out", required=True)
+    p.add_argument("--member", action="append")
+
+    p = sub.add_parser("verify")
+    p.add_argument("mpeu")
+
+    p = sub.add_parser("extract")
+    p.add_argument("mpeu")
+    p.add_argument("member")
+    p.add_argument("out")
+
+    p = sub.add_parser("show")
+    p.add_argument("mpeu")
+    p.add_argument("key")
+
+    p = sub.add_parser("autoboot")
+    p.add_argument("--default", type=int, default=2)
+    p.add_argument("--tryboot", type=int, default=3)
+
+    p = sub.add_parser("cmdline-template")
+    p.add_argument("cmdline")
+
+    p = sub.add_parser("slot-cmdline")
+    p.add_argument("--template", required=True)
+    p.add_argument("--slot", required=True)
+    p.add_argument("--extra", default="")
+
+    p = sub.add_parser("slot-marker")
+    p.add_argument("--slot", required=True)
+    p.add_argument("--manifest", required=True)
+
+    sub.add_parser("layout")
+
+    p = sub.add_parser("sfdisk-script")
+    p.add_argument("--size", type=int, required=True)
+
+    p = sub.add_parser("scan")
+    p.add_argument("--root", required=True)
+    p.add_argument("--regex", required=True)
+    p.add_argument("--exclude", action="append", default=[])
+    p.add_argument("--denylist", default="")
+
+    p = sub.add_parser("dpkg-packages")
+    p.add_argument("root")
+
+    p = sub.add_parser("state-owners")
+    p.add_argument("--squashfs", required=True)
+    p.add_argument("--prefix", required=True)
+    p.add_argument("--image", required=True)
+    p.add_argument("--add", action="append", default=[])
+
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "manifest":
+            release = json.loads(Path(a.release_json).read_text(encoding="utf-8"))
+            m = build_manifest(release, _pairs(a.member), _pairs(a.source), a.summary,
+                               a.min_bootloader or None)
+            Path(a.out).write_text(json.dumps(m, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        elif a.cmd == "pack":
+            pack(Path(a.out), _pairs(a.member))
+        elif a.cmd == "verify":
+            m = verify(Path(a.mpeu))
+            for e in m["members"]:
+                print(f"ok {e['name']} offset={e['offset']} size={e['size']} chunks={len(e['chunks'])}")
+        elif a.cmd == "extract":
+            extract(Path(a.mpeu), a.member, Path(a.out))
+        elif a.cmd == "show":
+            m, _i = read_container(Path(a.mpeu))
+            v = m.get(a.key, "")
+            print(json.dumps(v) if isinstance(v, (dict, list)) else v)
+        elif a.cmd == "autoboot":
+            sys.stdout.buffer.write(autoboot_txt(a.default, a.tryboot))
+        elif a.cmd == "cmdline-template":
+            print(cmdline_template(Path(a.cmdline).read_text(encoding="utf-8")))
+        elif a.cmd == "slot-cmdline":
+            extra = ""
+            if a.extra and Path(a.extra).is_file():
+                extra = Path(a.extra).read_text(encoding="utf-8")
+            sys.stdout.write(slot_cmdline(Path(a.template).read_text(encoding="utf-8"), a.slot, extra))
+        elif a.cmd == "slot-marker":
+            m = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
+            sys.stdout.write(slot_marker(a.slot, m))
+        elif a.cmd == "layout":
+            for p in layout():
+                print(p["number"], p["label"], p["offset"], p["size"], p["type"], p["fs"])
+        elif a.cmd == "sfdisk-script":
+            sys.stdout.write(sfdisk_script(a.size))
+        elif a.cmd == "scan":
+            deny = read_denylist(Path(a.denylist)) if a.denylist else []
+            findings, errors = scan_tree(Path(a.root), a.regex, a.exclude, deny)
+            for f in findings:
+                print(f)
+            for e in errors:
+                print(f"mpe_release: scan could not read {e}", file=sys.stderr)
+            if errors:
+                return 2
+            return 1 if findings else 0
+        elif a.cmd == "state-owners":
+            entries = squashfs_owners(Path(a.squashfs), a.prefix)
+            for item in a.add:
+                rel, uid, gid, mode = item.rsplit(":", 3)
+                entries.append((rel, int(uid), int(gid), int(mode, 8)))
+            ext4_set_owners(Path(a.image), entries)
+            print(f"owners and modes set and read back: {len(entries)} inodes")
+        elif a.cmd == "dpkg-packages":
+            for name, ver, src in dpkg_packages(Path(a.root)):
+                print(f"{name}\t{ver}\t{src}")
+    except (ReleaseError, OSError, ValueError, KeyError, tarfile.TarError) as e:
+        print(f"mpe_release: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

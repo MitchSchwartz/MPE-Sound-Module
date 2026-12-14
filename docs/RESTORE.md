@@ -50,9 +50,16 @@ Surge XT (see [`SURGE_ARM_BUILD.md`](SURGE_ARM_BUILD.md)) and sooperlooper 1.7.9
 
 **Shortcut: keep the built binary.** Of the 238 MB under `~/surge`, the hours of compilation produce exactly one artifact — `build/surge_xt_products/surge-xt-cli`, **25 MB**. The other 214 MB is `resources/` (wavetables, factory content), which is *data from the source checkout* and costs no build time. So a restore only needs the 25 MB binary plus an upstream source extract, turning hours into minutes.
 
-> **⚠️ Do not attach that binary to a public GitHub Release.** Surge XT is **GPL-3.0**. Publishing a compiled binary is redistribution and carries the corresponding-source obligation; bolting a GPL binary onto releases of this (differently licensed) repo is sloppy at best.
->
-> The goal here is *restore speed*, not distribution — so keep the artifact **private**: a copy on the laptop, an external drive, or the spare SD card. Same minutes-instead-of-hours benefit, no licensing question. Record its Surge version and build date alongside it, or you will not know what you are restoring.
+**Publishing the binary (decided 2026-12-14).** Surge XT is **GPL-3.0-or-later**, and a public release image necessarily contains the compiled binary. That is redistribution, and it is allowed on these terms, which every release carries:
+
+- the complete Surge source at the commit the binary was built from, plus `build-surge.sh` and the binary's provenance, as the release asset `mpe-<version>.surge-source.tar.gz`
+- a written source notice, `mpe-<version>.SOURCES.md`, covering Surge and the Raspberry Pi OS packages in the image, several of them GPL
+- inside the image, the GPL texts, the build script and the provenance (`/usr/share/doc/mpe/licenses/`, from `install-license-payload.sh`)
+- the own-key install path (GPL-3.0 §6 Installation Information), which comes with the installer
+
+`make-release.sh` produces the first two and refuses to build a release without the Surge source at the right commit. Images come only from a clean Workflow D build, sealed with `seal-appliance.sh` ([`PI4-GOLDEN-IMAGE.md`](PI4-GOLDEN-IMAGE.md) Workflow E), never from a live unit: nothing private, no other vendor's binary and no licence file may ride along.
+
+For restore speed alone, a private copy of the binary (laptop, external drive, spare SD card) still works, with its Surge version and build date recorded beside it.
 
 ### 4. Config
 
