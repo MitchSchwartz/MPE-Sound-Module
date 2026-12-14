@@ -92,7 +92,7 @@ mpe_enable_patch_browser_ui() {
 
 mpe_enable_usb_audio_gadget() {
     # shellcheck source=lib/gadget-persist.sh
-    source "$SCRIPT_DIR/lib/gadget-persist.sh"
+    source "${BASH_SOURCE[0]%/*}/gadget-persist.sh"
     # Host-route watcher starts after Surge via surge-xt-cli.service ExecStartPost
     # (start-uac2-watchdog-if-needed.sh). Never start it here — boot sync and profile
     # switches both run before Surge is listening.

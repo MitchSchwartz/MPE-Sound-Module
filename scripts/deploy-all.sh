@@ -101,8 +101,10 @@ echo ""
 
 echo "Step 7/7: Deploying user data..."
 if [ -f "$ASSETS/user-data/SurgeXTUserDefaults.xml" ]; then
-    scp -i "$SSH_KEY" "$ASSETS/user-data/SurgeXTUserDefaults.xml" \
-        "$PI_USER@$PI_HOST:.local/share/Surge\ XT/"
+    # Stream over ssh: scp's remote-path quoting differs between its SFTP and
+    # legacy modes, and the target directory does not exist on a fresh image.
+    mpe_pi_ssh 'mkdir -p "$HOME/.local/share/Surge XT" && cat > "$HOME/.local/share/Surge XT/SurgeXTUserDefaults.xml"' \
+        < "$ASSETS/user-data/SurgeXTUserDefaults.xml"
 fi
 if [ "$PATCH_DEPLOY" = 1 ] && [ -d "$ASSETS/user-data/Patches" ]; then
     cd "$ASSETS/user-data" && tar czf /tmp/user-patches.tar.gz Patches/

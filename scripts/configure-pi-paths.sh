@@ -262,7 +262,7 @@ EOF
     mpe_enable_core_services
     echo ""
     echo "Applying Phase 0 appliance hygiene (timers, services, IRQ, cmdline)..."
-    "$MPE_MODULE_REPO/scripts/apply-appliance-hygiene.sh" || true
+    sudo "$MPE_MODULE_REPO/scripts/apply-appliance-hygiene.sh" || true
     echo ""
     echo "Done. Restart: sudo systemctl restart surge-xt-cli $(mpe_patch_browser_unit)"
 }
