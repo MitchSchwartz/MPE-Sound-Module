@@ -27,6 +27,13 @@ Subcommands:
             leak scan: prints each offending file, exit 1 if any, 2 if a file
             could not be read (an unread file is never reported clean)
   dpkg-packages ROOT                  installed packages: name, version, source
+  credentials [--root R] [--boot B ...] [--files]
+            the build device's credentials still present (cloud-init seed and
+            state, netplan, Imager boot files, unlocked /etc/shadow hashes,
+            cloud-init not disabled): one line each, exit 1 if any. --files
+            prints only the paths the seal removes, exit 0
+  lock-shadow --root R [--dry-run]    every password hash in R's shadow files
+            becomes '*' (accounts kept); prints "/FILE: NAME" per entry
   state-owners --squashfs F --prefix P --image EXT4 [--add REL:UID:GID:MODE ...]
             give EXT4 (made with mke2fs -d from an unprivileged extraction of P)
             the squashfs's real owners and modes, then read every inode back
@@ -477,6 +484,143 @@ def scan_tree(root: Path, regex: str, excludes: list[str],
     return findings, errors
 
 
+# ------------------------------------------------- build device credentials
+# The build device is set up with Raspberry Pi Imager: on trixie that is a
+# cloud-init seed on the boot partition (Wi-Fi PSK, password hash, SSH keys),
+# before it userconf.txt / firstrun.sh / wpa_supplicant.conf. cloud-init then
+# copies the seed into its state, writes the Wi-Fi PSK into netplan, logs what
+# it did, and sets the login user's password hash in /etc/shadow. None of it
+# may reach a release. The seal step removes these (credential_files) and
+# locks the hashes (lock_shadow); make-release refuses a root or boot tree
+# where credential_problems still finds one.
+
+#: Top-level boot partition files a first-boot customisation leaves. FAT is
+#: case-insensitive, so names are compared lowercased.
+BOOT_CREDENTIAL_FILES = ("user-data", "network-config", "meta-data", "userconf.txt", "userconf",
+                         "firstrun.sh", "wpa_supplicant.conf", "ssh", "ssh.txt")
+#: cloud-init's documented off switch: its systemd generator checks it before
+#: any stage runs (the same one apply-appliance-hygiene.sh writes).
+CLOUD_INIT_DISABLED = "etc/cloud/cloud-init.disabled"
+#: Present when cloud-init is installed in the root.
+CLOUD_INIT_PRESENT = ("usr/bin/cloud-init", "etc/cloud/cloud.cfg")
+#: shadow-format files whose second field is a password hash.
+SHADOW_FILES = ("etc/shadow", "etc/shadow-", "etc/gshadow", "etc/gshadow-")
+#: A cloud-config key that carries a credential, at the start of a line (a
+#: list item's dash allowed). lock_passwd and ssh_pwauth are settings, not secrets.
+CLOUD_CFG_SECRET = re.compile(
+    rb"^[ \t]*(?:-[ \t]*)?(?:passwd|hashed_passwd|plain_text_passwd|password|chpasswd|"
+    rb"ssh_authorized_keys|ssh_keys|wifis|access-points|psk)[ \t]*:", re.MULTILINE)
+
+
+def boot_credential_files(boot: Path) -> list[Path]:
+    if not boot.is_dir():
+        return []
+    return sorted(p for p in boot.iterdir() if p.name.lower() in BOOT_CREDENTIAL_FILES)
+
+
+def _cloud_cfg_has_secret(path: Path) -> bool:
+    try:
+        return bool(CLOUD_CFG_SECRET.search(path.read_bytes()))
+    except OSError:
+        return True  # unread is never clean
+
+
+def root_credential_files(root: Path) -> list[tuple[Path, str]]:
+    """(path, why) for every file or directory in ROOT the seal removes."""
+    out: list[tuple[Path, str]] = []
+
+    def children(rel: str, pattern: str = "*") -> list[Path]:
+        d = root / rel
+        return sorted(d.glob(pattern)) if d.is_dir() else []
+
+    out += [(p, "cloud-init state (copies of the seed)") for p in children("var/lib/cloud")]
+    out += [(p, "netplan file (cloud-init writes the Wi-Fi PSK here)")
+            for p in children("etc/netplan", "*.yaml")]
+    out += [(p, "cloud-init log") for p in children("var/log", "cloud-init*")]
+    out += [(p, "Wi-Fi config") for p in children("etc/wpa_supplicant", "wpa_supplicant*.conf")]
+    out += [(p, "cloud-config with a credential key")
+            for p in children("etc/cloud/cloud.cfg.d")
+            if p.is_file() and not p.is_symlink() and _cloud_cfg_has_secret(p)]
+    return out
+
+
+def _locked(field: str) -> bool:
+    """A shadow password field that holds no password: only lock characters."""
+    return bool(field) and not field.strip("!*")
+
+
+def shadow_problems(root: Path) -> list[str]:
+    out = []
+    for rel in SHADOW_FILES:
+        path = root / rel
+        if not path.exists():
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as e:
+            out.append(f"/{rel}: cannot read ({e.strerror}; run with sudo)")
+            continue
+        for line in lines:
+            fields = line.split(":")
+            if len(fields) < 2 or _locked(fields[1]):
+                continue
+            what = "an empty password" if fields[1] == "" else "a password hash"
+            out.append(f"/{rel}: '{fields[0]}' has {what} (not locked)")
+    return out
+
+
+def lock_shadow(root: Path, dry: bool = False) -> list[str]:
+    """Replace every password field that is not only lock characters with '*'
+    (no password; SSH key logins still work, with or without PAM, where '!' is
+    "locked" to sshd without PAM). The accounts and the other fields stay.
+    Returns "/FILE: NAME" for each entry changed."""
+    changed = []
+    for rel in SHADOW_FILES:
+        path = root / rel
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        new_lines, here = [], []
+        for line in text.splitlines(keepends=True):
+            body = line.rstrip("\n")
+            fields = body.split(":")
+            if len(fields) >= 2 and not _locked(fields[1]):
+                fields[1] = "*"
+                here.append(f"/{rel}: {fields[0]}")
+                line = ":".join(fields) + line[len(body):]
+            new_lines.append(line)
+        changed += here
+        if dry or not here:
+            continue
+        st = path.stat()
+        tmp = path.with_name(f".{path.name}.mpe-seal")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, st.st_mode & 0o7777)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("".join(new_lines))
+        os.chmod(tmp, st.st_mode & 0o7777)
+        os.chown(tmp, st.st_uid, st.st_gid)
+        os.replace(tmp, path)
+    return changed
+
+
+def credential_problems(root: Path | None, boots: list[Path]) -> list[str]:
+    """Every build device credential still in ROOT or a BOOT tree, one line each."""
+    out = []
+    for boot in boots:
+        out += [f"{p}: first-boot seed or credential file on the boot partition"
+                for p in boot_credential_files(boot)]
+    if root is not None:
+        out += [f"/{p.relative_to(root)}: {why}" for p, why in root_credential_files(root)]
+        cfg = root / "etc/cloud/cloud.cfg"
+        if cfg.is_file() and _cloud_cfg_has_secret(cfg):
+            out.append("/etc/cloud/cloud.cfg: cloud-config with a credential key")
+        out += shadow_problems(root)
+        if any((root / rel).exists() for rel in CLOUD_INIT_PRESENT) \
+                and not (root / CLOUD_INIT_DISABLED).exists():
+            out.append(f"/{CLOUD_INIT_DISABLED} missing: cloud-init is installed and not disabled")
+    return out
+
+
 def dpkg_packages(root: Path) -> list[tuple[str, str, str]]:
     status = root / "var/lib/dpkg/status"
     out, cur = [], {}
@@ -651,6 +795,15 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("dpkg-packages")
     p.add_argument("root")
 
+    p = sub.add_parser("credentials")
+    p.add_argument("--root", default="")
+    p.add_argument("--boot", action="append", default=[])
+    p.add_argument("--files", action="store_true")
+
+    p = sub.add_parser("lock-shadow")
+    p.add_argument("--root", required=True)
+    p.add_argument("--dry-run", action="store_true")
+
     p = sub.add_parser("state-owners")
     p.add_argument("--squashfs", required=True)
     p.add_argument("--prefix", required=True)
@@ -716,6 +869,23 @@ def main(argv: list[str] | None = None) -> int:
                 entries.append((rel, int(uid), int(gid), int(mode, 8)))
             ext4_set_owners(Path(a.image), entries)
             print(f"owners and modes set and read back: {len(entries)} inodes")
+        elif a.cmd == "credentials":
+            root = Path(a.root) if a.root else None
+            boots = [Path(b) for b in a.boot]
+            if a.files:
+                paths = [p for b in boots for p in boot_credential_files(b)]
+                if root is not None:
+                    paths += [p for p, _why in root_credential_files(root)]
+                for p in paths:
+                    print(p)
+                return 0
+            problems = credential_problems(root, boots)
+            for line in problems:
+                print(line)
+            return 1 if problems else 0
+        elif a.cmd == "lock-shadow":
+            for entry in lock_shadow(Path(a.root), a.dry_run):
+                print(entry)
         elif a.cmd == "dpkg-packages":
             for name, ver, src in dpkg_packages(Path(a.root)):
                 print(f"{name}\t{ver}\t{src}")

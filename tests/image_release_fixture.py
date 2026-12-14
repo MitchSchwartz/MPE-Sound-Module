@@ -19,6 +19,22 @@ MPE_RELEASE = REPO / "scripts" / "image" / "mpe_release.py"
 # flag the test source itself.
 FAKE_PRIVATE_KEY = "-----BEGIN OPENSSH " + "PRIVATE KEY-----\n"
 FAKE_TSKEY = "tsk" + "ey-auth-kFAKE0000CNTRL-0000000000000000"
+# A yescrypt-shaped password hash and a Wi-Fi passphrase, fake, built the same way.
+FAKE_HASH = "$" + "y$" + "j9T$" + "FAKEsalt0000" + "$" + "F" * 43
+FAKE_PSK = "fake-" + "wifi-" + "passphrase"
+#: Shadow lines as a sealed root has them: every password field lock characters only.
+LOCKED_SHADOW = "root:*:20000:0:99999:7:::\npi:*:20000:0:99999:7:::\ndaemon:*:20000:0:99999:7:::\n"
+
+# What Raspberry Pi Imager (trixie: cloud-init) leaves on the boot partition.
+def imager_user_data() -> str:
+    return ("#cloud-config\nhostname: private-host\nusers:\n  - name: pi\n"
+            f"    passwd: {FAKE_HASH}\n    lock_passwd: false\n"
+            "    ssh_authorized_keys:\n      - ssh-ed25519 AAAAfake builder@laptop\n")
+
+
+def imager_network_config() -> str:
+    return ("network:\n  version: 2\n  wifis:\n    wlan0:\n      access-points:\n"
+            f"        \"PrivateNet\":\n          password: \"{FAKE_PSK}\"\n")
 
 VERSION = "2026.12.14"
 BUILD = 202612141530
@@ -97,6 +113,17 @@ def make_root(root: Path, surge_commit: str) -> None:
     (root / "state").mkdir()
     (root / "boot/firmware").mkdir(parents=True)
     w("etc/fstab", "proc /proc proc defaults 0 0\n")
+    # As the seal leaves them: hashes locked, cloud-init installed but off, its
+    # state and netplan empty. The package's own cloud.cfg has no credential key.
+    w("etc/shadow", LOCKED_SHADOW, 0o640)
+    w("etc/gshadow", "root:*::\nsudo:*::pi\n", 0o640)
+    w("etc/cloud/cloud.cfg", "users:\n  - default\nsystem_info:\n  default_user:\n"
+      "    name: pi\n    lock_passwd: true\nssh_pwauth: false\n")
+    w("etc/cloud/cloud.cfg.d/05_logging.cfg", "_log:\n  - level: info\n")
+    w("etc/cloud/cloud-init.disabled", "")
+    w("usr/bin/cloud-init", "#!fake\n", 0o755)
+    (root / "var/lib/cloud").mkdir(parents=True)
+    (root / "etc/netplan").mkdir(parents=True)
     w("var/lib/dpkg/status",
       "Package: jackd2\nStatus: install ok installed\nVersion: 1.9.22~dfsg-4\nSource: jack-audio-connection-kit (1.9.22~dfsg-4)\n\n"
       "Package: bash\nStatus: install ok installed\nVersion: 5.2.37-1\n\n"

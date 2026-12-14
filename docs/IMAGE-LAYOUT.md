@@ -117,6 +117,18 @@ Raspberry Pi OS's first-boot units are masked in the image (`FIRSTBOOT_UNITS` in
 
 Never in the squashfs: anything inside a home directory (the directories themselves stay, as mount points), SSH host keys, Tailscale state, NetworkManager profiles, `/var/log/*`, `/var/cache/apt/*`, `/tmp/*`, `/var/tmp/*`. `make-release.sh` refuses a root that still holds host keys, Tailscale state or network profiles: their presence means the root was not sealed.
 
+### The build device's credentials
+
+The build device is set up with Raspberry Pi Imager (trixie Lite: a cloud-init seed). The seed and what cloud-init made from it carry the builder's Wi-Fi passphrase, password hash and SSH keys. A release and a flash image never contain any of it:
+
+- on the boot partition (never in `boot.tar`): `user-data`, `network-config`, `meta-data`, and the older `userconf.txt`, `firstrun.sh`, `wpa_supplicant.conf`, `ssh`, `ssh.txt`, in any letter case
+- in the root: cloud-init's state (`/var/lib/cloud/*`), `/etc/netplan/*.yaml`, `/var/log/cloud-init*`, `/etc/wpa_supplicant/wpa_supplicant*.conf`, any `/etc/cloud/cloud.cfg.d/` file with a credential key (`passwd`, `password`, `chpasswd`, `ssh_authorized_keys`, `wifis`, ...)
+- a password: every entry in `/etc/shadow`, `/etc/shadow-`, `/etc/gshadow` and `/etc/gshadow-` has `*` (or another lock-only value) as its password. The accounts stay.
+
+cloud-init is off in the image: `/etc/cloud/cloud-init.disabled` exists. SSH on a flashed unit comes from `ssh.service`, host keys made on `/state`, and the key given to `make-flash-image.sh --authorized-keys`. Key login is the only login.
+
+`seal-appliance.sh` step 13 removes and locks these. `make-release.sh` refuses a root or boot partition that still holds one, and `make-flash-image.sh` refuses a `boot.tar` that does. The one list is `mpe_release.py credentials`.
+
 ### release.json
 
 ```json
