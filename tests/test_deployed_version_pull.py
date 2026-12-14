@@ -105,5 +105,22 @@ class LongRunningRepoUnits(unittest.TestCase):
             self.assertNotIn(unit, out)
 
 
+class SurgeIsRequired(unittest.TestCase):
+    def test_a_failed_surge_is_listed(self) -> None:
+        # systemctl says every unit is inactive: the running-units sweep adds
+        # nothing, so only the required list can carry Surge.
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp)
+            (bin_dir / "systemctl").write_text("#!/bin/sh\nexit 3\n")
+            (bin_dir / "systemctl").chmod(0o755)
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
+            env.pop("MPE_UNITS", None)
+            out = subprocess.run(
+                ["bash", "-c", f"source '{REPO}/scripts/lib/units-health.sh'; "
+                               f"mpe_units_health_units '{REPO}'"],
+                env=env, capture_output=True, text=True, check=True).stdout.split()
+            self.assertIn("surge-xt-cli", out)
+
+
 if __name__ == "__main__":
     unittest.main()
