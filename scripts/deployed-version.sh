@@ -12,7 +12,9 @@
 # Exit 0 = everything consistent. Exit 1 = something is stale or dirty.
 set -uo pipefail
 
-REPO="${MPE_MODULE_REPO:-/home/pi/MPE-Module}"
+# The checkout this script runs from, unless MPE_MODULE_REPO says otherwise: no
+# assumption about the user or where the code lives (/opt/mpe in an image).
+REPO="${MPE_MODULE_REPO:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)}"
 rc=0
 
 cd "$REPO" 2>/dev/null || { echo "deployed-version: FAIL — no repo at $REPO" >&2; exit 1; }

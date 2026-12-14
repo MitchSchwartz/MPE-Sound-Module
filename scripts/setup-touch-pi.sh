@@ -6,7 +6,7 @@
 # Usage:
 #   cd ~/MPE-Module
 #   git checkout feature/touch-patch-browser-ui   # until merged to main
-#   echo 'MPE_UI_MODE=touch' >> config/mpe.env    # or edit by hand
+#   export MPE_UI_MODE=touch      # or set MPE_UI_MODE="touch" in /etc/mpe/mpe.env
 #   ./scripts/setup-touch-pi.sh
 
 set -e
@@ -25,8 +25,8 @@ echo "  MPE_UI_MODE:  ${MPE_UI_MODE:-oled}"
 echo ""
 
 if [ "${MPE_UI_MODE:-oled}" != touch ]; then
-    echo "ERROR: Set MPE_UI_MODE=touch in config/mpe.env (or export it) before running."
-    echo "  echo 'MPE_UI_MODE=touch' >> config/mpe.env"
+    echo "ERROR: Set MPE_UI_MODE=touch in /etc/mpe/mpe.env (or export it) before running."
+    echo "  export MPE_UI_MODE=touch"
     exit 1
 fi
 

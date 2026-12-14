@@ -7,6 +7,8 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && 
 source "$SCRIPT_DIR/lib/paths.sh"
 # shellcheck source=lib/audio-engine.sh
 source "$SCRIPT_DIR/lib/audio-engine.sh"
+# shellcheck source=lib/native-bin.sh
+source "$SCRIPT_DIR/lib/native-bin.sh"
 
 case "${MPE_PEAK_METER:-0}" in
     1 | true | yes | on | TRUE | YES | ON)
@@ -18,13 +20,7 @@ case "${MPE_PEAK_METER:-0}" in
 esac
 
 BIN="$MPE_MODULE_REPO/native/mpe-peak-meter/mpe-peak-meter"
-if [ ! -x "$BIN" ]; then
-    "$MPE_MODULE_REPO/scripts/build-mpe-peak-meter.sh" --required
-fi
-if [ ! -x "$BIN" ]; then
-    echo "mpe-peak-meter: binary missing after build" >&2
-    exit 1
-fi
+mpe_native_require mpe-peak-meter "$BIN" "$MPE_MODULE_REPO/scripts/build-mpe-peak-meter.sh" || exit 1
 
 export MPE_RUN_DIR="$(mpe_run_dir)"
 exec "$BIN"

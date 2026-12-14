@@ -45,13 +45,9 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
 fi
 
 BIN="$MPE_MODULE_REPO/native/mpe-live-monitor/mpe-live-monitor"
-if [ ! -x "$BIN" ]; then
-    "$MPE_MODULE_REPO/scripts/build-mpe-live-monitor.sh" --required
-fi
-if [ ! -x "$BIN" ]; then
-    echo "mpe-live-monitor: binary missing after build" >&2
-    exit 1
-fi
+# shellcheck source=lib/native-bin.sh
+source "$SCRIPT_DIR/lib/native-bin.sh"
+mpe_native_require mpe-live-monitor "$BIN" "$MPE_MODULE_REPO/scripts/build-mpe-live-monitor.sh" || exit 1
 
 # The client publishes live-monitor.state here — the sensor sl-watchdog.py reads
 # to decide whether Surge still reaches playback. RuntimeDirectory=mpe in the
