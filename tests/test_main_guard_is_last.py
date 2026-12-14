@@ -30,7 +30,6 @@ KNOWN = frozenset(
         "test_looper_session.py",
         "test_looper_songs.py",
         "test_looper_timing.py",
-        "test_midi_clock.py",
         "test_midi_device.py",
         "test_midi_router.py",
         "test_multiclip_workflow.py",

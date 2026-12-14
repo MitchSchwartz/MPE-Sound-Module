@@ -166,7 +166,7 @@ Paths below use `$HOME` — your OS user home (Windows: Git Bash `$HOME` ≈ `~/
 | Surge CLI binary | `$HOME/surge/build/surge_xt_products/surge-xt-cli` |
 | Factory / 3rd-party | `$HOME/surge/resources/data/patches_*` (often symlinked to assets repo) |
 | Custom patches | `$HOME/Documents/Surge XT/Patches/` |
-| Surge log | `$HOME/surge-cli.log` |
+| Surge log | `/run/mpe/log/surge-cli.log` |
 
 ## Quick Reference
 

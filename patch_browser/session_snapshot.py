@@ -24,7 +24,7 @@ from patch_browser import engine_switch
 from patch_browser.apc_presence import apc_present
 from patch_browser.audio_engine import read_engine_state
 from patch_browser.mpe_run_dir import run_dir
-from patch_browser.sl_hud_state import read_sl_hud_state
+from patch_browser.sl_hud_state import default_hud_state_path, read_sl_hud_state
 
 SCHEMA_VERSION = 1
 STALE_THRESHOLD_S = 1.5
@@ -787,8 +787,7 @@ def build_snapshot(
     maintenance = maintenance_mode_active(run=base, now=now_ts)
     mode = derive_mode(engine_raw, maintenance=maintenance)
 
-    default_hud = Path(os.environ.get("MPE_SL_HUD_STATE_FILE", str(Path.home() / ".mpe_sl_hud_state.json")))
-    hud_file = hud_path or default_hud
+    hud_file = hud_path or default_hud_state_path()
     hud = read_sl_hud_state(path=hud_file, now=now_ts)
 
     if seq is None:

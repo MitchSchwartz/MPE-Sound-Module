@@ -105,7 +105,7 @@ The 4-tier fallback system automatically selects:
 3. **Tier 3**: Any "Front output" device
 4. **Tier 4**: First available audio device
 
-Logs are written to `~/surge-cli.log`
+Logs are written to `/run/mpe/log/surge-cli.log` (`MPE_SURGE_LOG`; empty after each boot, `journalctl` keeps history)
 
 ---
 

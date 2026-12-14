@@ -30,7 +30,8 @@ LimitMEMLOCK=infinity
 # /run/mpe holds engine + cooldown state, shared with Surge and the supervisor.
 # Preserved so it survives a jackd restart — the supervisor's rate limiting
 # depends on state outliving the process it supervises.
-RuntimeDirectory=mpe
+# mpe/log: runtime logs (scripts/lib/paths.sh MPE_LOG_DIR), created with the same owner.
+RuntimeDirectory=mpe mpe/log
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
 # Undo a settings change that never completed (SIGKILL mid-change, or a reboot

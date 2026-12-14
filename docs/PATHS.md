@@ -92,8 +92,23 @@ Written by jackd, Surge, and the supervisor. tmpfs — cleared on reboot (correc
 | `jack-device` | `jackd-prestart.sh` | Selected `JACK_DEVICE=hw:N` for this start |
 | `meter.state` | `mpe-peak-meter` | `peak_linear` and `clip` (post-FX: the fan-out source, FX host output while it carries; `clip=1` held 1.6 s after a sample ≥ 0.999), `wired` (Surge's outputs on the graph), `looper_client`, `looper_playback`, `surge_playback` (can you hear yourself play — Surge to playback, or the live monitor insert with Surge actually feeding it), `xruns`, `dsp_percent`, `updated` |
 | `live-monitor.state` | `mpe-live-monitor` | `carrying` (audio traverses the insert end to end), `detached` (the direct Surge → playback path has been removed), `gain`, `surge_client`, `updated`. **Its staleness is the alarm:** the file stops being written when the insert dies, and `detached=1` in a stale file is how `sl-watchdog.py` knows the fail-open path was taken away by a process that is no longer there to give it back. |
+| `midi-clock.json` | `midi-clock-in.py` | Pedal clock snapshot (`updated_at` is CLOCK_MONOTONIC). Was `~/.mpe_midi_clock_state.json`; `MPE_MIDI_CLOCK_STATE_FILE` overrides |
+| `sl-hud-state.json` | looper-session HUD thread / `sl_hud_monitor.py` | Looper bar/beat snapshot, dropped by readers after 2–5 s. Was `~/.mpe_sl_hud_state.json`; `MPE_SL_HUD_STATE_FILE` overrides |
+| `poly-state.json` | `PatchLoader` on every patch load | Native/ceiling/effective poly for the governor. Was `~/.patch_browser_poly_state.json`; `MPE_POLY_STATE_FILE` overrides |
+| `pressure-live.json` | touch browser on every patch load | Pressure floor for `mpe-pressure-remap`. Was `~/.patch_browser_pressure_live.json`; `MPE_PRESSURE_LIVE_FILE` overrides |
+| `sl-watchdog.json` | `sl-watchdog.py` every cycle | Alarm state and metrics. Was `~/.mpe_sl_watchdog.json`; `MPE_SL_WATCHDOG_ALARM_FILE` overrides |
+| `log/` | `start-surge-cli.sh`, `surge-watchdog.sh`, `uac2-stall-watchdog.sh`, `mic-to-uac2-bridge.sh` | `surge-cli.log`, `surge-watchdog.log`, `uac2-stall-watchdog.log`, `mic-to-uac2-bridge.log`. Were in `$HOME`. `MPE_LOG_DIR` moves them all; `MPE_SURGE_LOG`, `MPE_WATCHDOG_LOG`, `MPE_UAC2_WATCHDOG_LOG`, `MPE_MIC_BRIDGE_LOG` move one. Empty after every boot: use `journalctl` for history |
 
-Units declare `RuntimeDirectory=mpe` + `RuntimeDirectoryPreserve=yes` on `surge-xt-cli`, `mpe-jackd`, and `surge-watchdog` so sibling restarts do not wipe shared state.
+Every unit that writes or reads a file here declares `RuntimeDirectory=mpe` + `RuntimeDirectoryPreserve=yes`, so the directory exists, owned by the appliance user, before the process starts (otherwise `run_dir()` falls back to `/tmp/mpe` and writer and reader split), and sibling restarts do not wipe shared state. `mpe-jackd`, `surge-xt-cli`, `surge-watchdog` and `mic-to-uac2-bridge` also declare `mpe/log`.
+
+## Persistent non-setting state (`MPE_STATE_DIR`)
+
+Default `~/.mpe/state`. Never the code tree, which is read-only in an image.
+
+| File | Writer | Contents |
+|------|--------|----------|
+| `logs/shutdown-trace.jsonl` | `patch_browser/shutdown_trace.py` | Shutdown handoff timestamps; survives reboot. Capped at `MPE_SHUTDOWN_TRACE_MAX_BYTES` (1 MiB), one `.1` kept. Was `$MPE_MODULE_REPO/logs/` |
+| `logs/shutdown-test-marker.json` | `scripts/shutdown-mark-test.sh` | Marks a deliberate shutdown test. Was `$MPE_MODULE_REPO/logs/` |
 
 Touch HUD reads `engine.state` via `patch_browser/audio_engine.py`.
 

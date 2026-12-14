@@ -17,6 +17,11 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 User=@MPE_PI_USER@
+# /run/mpe holds the looper HUD state (sl-hud-state.json) the touch UI reads. Declared here so the directory exists, owned
+# by this user, before ExecStart: run_dir() would otherwise fall back to /tmp/mpe
+# and split writer from reader. Preserve: stopping this unit must not remove it.
+RuntimeDirectory=mpe
+RuntimeDirectoryPreserve=yes
 WorkingDirectory=@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 Environment=PYTHONUNBUFFERED=1

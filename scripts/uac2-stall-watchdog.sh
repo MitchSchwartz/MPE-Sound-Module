@@ -24,7 +24,7 @@ source "$SCRIPT_DIR/lib/audio-engine.sh"
 SURGE_SERVICE="surge-xt-cli.service"
 POLL_SECONDS="${MPE_UAC2_WATCHDOG_POLL:-1}"
 COOLDOWN_SECONDS="${MPE_UAC2_WATCHDOG_COOLDOWN:-3}"
-WATCHDOG_LOG="${MPE_UAC2_WATCHDOG_LOG:-$HOME/uac2-stall-watchdog.log}"
+WATCHDOG_LOG="$(mpe_prepare_log "${MPE_UAC2_WATCHDOG_LOG:-$MPE_LOG_DIR/uac2-stall-watchdog.log}")"
 
 log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S'): $1" >>"$WATCHDOG_LOG" 2>/dev/null

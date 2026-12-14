@@ -70,7 +70,6 @@ def specs_for_role(role: str) -> list[SourceSpec]:
     run = Path(os.environ.get("MPE_RUN_DIR", "/run/mpe"))
     meter = Path(os.environ.get("MPE_METER_STATE", str(run / "meter.state")))
     stale = float(os.environ.get("MPE_METER_STALE_AFTER_S", "3.0"))
-    hud = Path(os.environ.get("MPE_SL_HUD_STATE", str(Path.home() / ".mpe_sl_hud_state.json")))
 
     if role == "sl-watchdog":
         return [

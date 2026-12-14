@@ -248,7 +248,7 @@ there is audio in that loop** — see spec §L.
 **Transport (Shift + Stop All Clips):** quick release = stop all; hold **3 s** = clear all. Verify note numbers: `sooperlooper-apc-bench.py --dump-midi`.
 
 **Touch HUD:** `mpe-looper-session.service` (HUD thread) → bar/beat derived from the
-grid tempo and SL's reported loop position (`~/.mpe_sl_hud_state.json`). Its
+grid tempo and SL's reported loop position (`/run/mpe/sl-hud-state.json`). Its
 health readout holds one long-lived `jack_cpu_load` client
 (`patch_browser/looper_health.py`), so starting and stopping the session adds a
 client to the JACK graph and removes it again.

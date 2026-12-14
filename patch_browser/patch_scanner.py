@@ -69,9 +69,22 @@ def resolve_user_patches_dir() -> Path:
     return linux_default
 
 
+def resolve_surge_resources_dir(home: Path | None = None) -> Path:
+    """Surge's data dir, as scripts/lib/paths.sh resolves it: ``MPE_SURGE_RESOURCES``,
+    else ``$MPE_SURGE_ROOT/resources/data``, else ``~/surge/resources/data``.
+    Honouring MPE_SURGE_ROOT is what lets Surge live outside the home dir
+    (``/opt/mpe/surge`` in an image)."""
+    resources = os.environ.get("MPE_SURGE_RESOURCES", "").strip()
+    if resources:
+        return Path(resources)
+    root = os.environ.get("MPE_SURGE_ROOT", "").strip()
+    base = Path(root) if root else (home or Path.home()) / "surge"
+    return base / "resources" / "data"
+
+
 SURGE_PATCH_DIRS = [
-    Path.home() / "surge" / "resources" / "data" / "patches_factory",
-    Path.home() / "surge" / "resources" / "data" / "patches_3rdparty",
+    resolve_surge_resources_dir() / "patches_factory",
+    resolve_surge_resources_dir() / "patches_3rdparty",
     resolve_user_patches_dir(),
 ]
 

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
+import signal
+import threading
 import time
 from pathlib import Path
+
+from patch_browser.mpe_run_dir import run_dir
 
 # Standard MIDI clock: 24 pulses per quarter note.
 PPQN = 24
@@ -16,7 +19,22 @@ MIDI_START = 0xFA
 MIDI_CONTINUE = 0xFB
 MIDI_STOP = 0xFC
 
-CLOCK_STATE_FILE = Path.home() / ".mpe_midi_clock_state.json"
+#: Runtime data: ``updated_at`` is a CLOCK_MONOTONIC reading, meaningless after
+#: a reboot. It used to live at ``~/.mpe_midi_clock_state.json`` and was
+#: fsynced to the SD card about 6.7 times a second; every stop that landed
+#: mid-write left a ``~/.mpe_clock_*.json`` temp file behind (21 on the live
+#: unit). ``MPE_MIDI_CLOCK_STATE_FILE`` overrides the location.
+CLOCK_STATE_NAME = "midi-clock.json"
+#: Prefix of the temp files the old writer left in $HOME; swept at writer start.
+LEGACY_TEMP_PREFIX = ".mpe_clock_"
+
+
+def clock_state_path() -> Path:
+    """Where the clock state lives: the runtime dir unless overridden."""
+    override = os.environ.get("MPE_MIDI_CLOCK_STATE_FILE", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return run_dir() / CLOCK_STATE_NAME
 
 # Do not route clock through Surge or internal ALSA plumbing.
 SKIP_CLOCK_PORT_SUBSTRINGS = (
@@ -266,19 +284,54 @@ class MidiClockTracker:
 
 
 def write_clock_state(payload: dict, path: Path | None = None) -> None:
-    target = path or CLOCK_STATE_FILE
+    """Publish one snapshot: write a fixed temp name, then rename over the target.
+
+    No fsync: this is runtime data on tmpfs, and losing the last 0.15 s of it
+    to a power cut costs nothing. The temp name is fixed rather than random, so
+    a writer killed mid-write (SIGKILL, power loss) leaves at most one file,
+    which the next write overwrites, instead of one more per stop.
+    """
+    target = path or clock_state_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(payload, separators=(",", ":"))
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=".mpe_clock_", suffix=".json")
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(data, encoding="utf-8")
+    os.replace(tmp, target)
+
+
+def sweep_stale_clock_tempfiles(home: Path | None = None) -> int:
+    """Delete the ``.mpe_clock_*.json`` temp files the old writer leaked into $HOME."""
+    base = Path.home() if home is None else home
+    removed = 0
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, target)
-    finally:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
+        entries = list(base.glob(LEGACY_TEMP_PREFIX + "*.json"))
+    except OSError:
+        return 0
+    for entry in entries:
+        try:
+            if entry.is_file():
+                entry.unlink()
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def install_sigterm_stop() -> threading.Event:
+    """Turn SIGTERM into a stop request the writer loop checks between writes.
+
+    systemd stops the daemon with SIGTERM (then SIGKILL after TimeoutStopSec).
+    The default action killed it wherever it was, including between creating
+    its temp file and renaming it. Setting a flag instead means a write is
+    never interrupted and the loop exits through its normal cleanup.
+    """
+    stop = threading.Event()
+
+    def _handler(_signum, _frame) -> None:
+        stop.set()
+
+    signal.signal(signal.SIGTERM, _handler)
+    return stop
 
 
 def read_clock_state(
@@ -287,7 +340,7 @@ def read_clock_state(
     stale_after_s: float = 5.0,
     now: float | None = None,
 ) -> dict:
-    target = path or CLOCK_STATE_FILE
+    target = path or clock_state_path()
     now = time.monotonic() if now is None else now
     empty = {
         "connected": False,

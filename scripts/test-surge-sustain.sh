@@ -17,10 +17,11 @@ echo ""
 # Check Surge log for MIDI CC messages
 echo "Recent Surge MIDI activity (last 20 lines):"
 echo "---"
-if [ -f ~/surge-cli.log ]; then
-    tail -20 ~/surge-cli.log | grep -i "midi\|control\|cc\|sustain" || echo "No MIDI CC activity in log"
+SURGE_LOG="${MPE_SURGE_LOG:-${MPE_LOG_DIR:-${MPE_RUN_DIR:-/run/mpe}/log}/surge-cli.log}"
+if [ -f "$SURGE_LOG" ]; then
+    tail -20 "$SURGE_LOG" | grep -i "midi\|control\|cc\|sustain" || echo "No MIDI CC activity in log"
 else
-    echo "No Surge log file found at ~/surge-cli.log"
+    echo "No Surge log file found at $SURGE_LOG"
 fi
 
 echo ""

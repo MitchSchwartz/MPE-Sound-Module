@@ -169,8 +169,14 @@ fi
 
 echo ""
 echo "[5/10] Touch UI setup (MPE_UI_MODE=touch) ..."
+# The UI mode is an appliance setting: it goes in /etc/mpe/mpe.env, like every
+# other one, never in the repo's config/mpe.env (the code tree is read-only in
+# an image, and paths.sh sources that file last, over the appliance's own).
 _run_remote "cd '$repo_path' && \
-    grep -q '^MPE_UI_MODE=touch' config/mpe.env 2>/dev/null || echo 'MPE_UI_MODE=touch' >> config/mpe.env; \
+    sudo mkdir -p /etc/mpe && \
+    if sudo grep -q '^MPE_UI_MODE=' /etc/mpe/mpe.env 2>/dev/null; then \
+        sudo sed -i 's|^MPE_UI_MODE=.*|MPE_UI_MODE=\"touch\"|' /etc/mpe/mpe.env; \
+    else echo 'MPE_UI_MODE=\"touch\"' | sudo tee -a /etc/mpe/mpe.env >/dev/null; fi && \
     export MPE_UI_MODE=touch && ./scripts/setup-touch-pi.sh"
 
 echo ""

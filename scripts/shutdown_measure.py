@@ -17,8 +17,11 @@ from datetime import datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_TRACE = REPO_ROOT / "logs" / "shutdown-trace.jsonl"
-DEFAULT_MARKER = REPO_ROOT / "logs" / "shutdown-test-marker.json"
+sys.path.insert(0, str(REPO_ROOT))
+from patch_browser.shutdown_trace import MARKER_PATH, TRACE_PATH  # noqa: E402
+
+DEFAULT_TRACE = TRACE_PATH
+DEFAULT_MARKER = MARKER_PATH
 SPLASH_LOG = Path("/tmp/mpe-shutdown-splash.log")
 
 MPE_UNITS = [
@@ -199,7 +202,7 @@ def _print_milestones(lines: list[JournalLine]) -> None:
 
 def _print_trace(rows: list[dict], marker: dict | None) -> None:
     print("")
-    print("=== App trace (logs/shutdown-trace.jsonl) ===")
+    print(f"=== App trace ({DEFAULT_TRACE}) ===")
     if marker:
         print(
             f"Test marker: method={marker.get('method', '?')} "

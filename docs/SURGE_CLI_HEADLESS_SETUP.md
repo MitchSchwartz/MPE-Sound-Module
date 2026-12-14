@@ -13,7 +13,7 @@ Build and run **Surge XT CLI** on a Raspberry Pi: headless MPE synth, auto MIDI 
 
 ```bash
 ssh $PI_USER@$PI_HOST 'systemctl status surge-xt-cli'
-ssh $PI_USER@$PI_HOST 'tail -f ~/surge-cli.log'
+ssh $PI_USER@$PI_HOST 'tail -f /run/mpe/log/surge-cli.log'
 ssh $PI_USER@$PI_HOST 'sudo systemctl restart surge-xt-cli'
 ssh $PI_USER@$PI_HOST 'sudo systemctl stop surge-xt-cli'
 ```
@@ -398,7 +398,7 @@ AUDIO_DEVICE="0.22"
 **On the Pi (after configure-pi-paths.sh):**
 - `$MPE_MODULE_REPO/scripts/start-surge-cli.sh` — Surge startup script
 - `/etc/systemd/system/surge-xt-cli.service` — Auto-start service
-- `$MPE_SURGE_LOG` — Runtime log (default: `~/surge-cli.log`)
+- `$MPE_SURGE_LOG` — Runtime log (default: `/run/mpe/log/surge-cli.log`)
 
 ---
 

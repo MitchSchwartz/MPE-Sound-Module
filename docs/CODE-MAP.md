@@ -108,7 +108,7 @@ stateDiagram-v2
 | `jack-device` | `jackd-prestart.sh` | `JACK_DEVICE`, `JACK_CARD_ID`, `TIER` |
 | `planned-promote` | `mpe_promote_surge_planned()` | timestamp |
 
-**Python reader:** `patch_browser/audio_engine.py` (`read_engine_state`, HUD helpers). **Touch HUD looper file:** `~/.mpe_sl_hud_state.json` (from `mpe-looper-session` HUD thread).
+**Python reader:** `patch_browser/audio_engine.py` (`read_engine_state`, HUD helpers). **Touch HUD looper file:** `/run/mpe/sl-hud-state.json` (from `mpe-looper-session` HUD thread).
 
 ### 2.4 Engine state transitions
 
@@ -215,7 +215,7 @@ stateDiagram-v2
 | `acquire_browser_display()` | dsi_splash.py | `__init__` (fullscreen) | DRM/kmsdrm | Display handoff from boot anim |
 | `frame_rate_for()` | frame_pacing.py:26 | main loop | — | Adaptive FPS |
 | `read_engine_state()` | audio_engine.py:162 | draw/HUD | filesystem | `/run/mpe/engine.state` |
-| `read_sl_hud_state()` | sl_hud_state.py:17 | looper bar | `~/.mpe_sl_hud_state.json` | Transport/BPM |
+| `read_sl_hud_state()` | sl_hud_state.py:17 | looper bar | `/run/mpe/sl-hud-state.json` | Transport/BPM |
 
 #### Function table — patch pipeline
 
@@ -307,7 +307,7 @@ stateDiagram-v2
 |----------|---------|
 | JACK visibility first | Detect orphan after jackd restart |
 | Repair `common_out` → `system:playback` | Non-destructive |
-| Alarm on wedge / high xrun rate | Writes `~/.mpe_sl_watchdog.json` |
+| Alarm on wedge / high xrun rate | Writes `/run/mpe/sl-watchdog.json` |
 | Optional CPU governor repair | `systemctl restart mpe-cpu-governor` |
 
 ---
@@ -406,7 +406,7 @@ flowchart LR
     ENG --> JACK
     BENCH --> OSC
     HUD --> OSC
-    HUD --> FILE["~/.mpe_sl_hud_state.json"]
+    HUD --> FILE["/run/mpe/sl-hud-state.json"]
     FILE --> UI
     WDOG[sl-watchdog.py] --> JACK
     WDOG --> OSC

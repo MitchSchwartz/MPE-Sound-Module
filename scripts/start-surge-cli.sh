@@ -27,6 +27,10 @@ source "$SCRIPT_DIR/lib/paths.sh"
 # shellcheck source=lib/audio-engine.sh
 source "$SCRIPT_DIR/lib/audio-engine.sh"
 
+# The log lives in /run/mpe/log (paths.sh). Surge's own stdout goes to it too,
+# so the directory has to exist before the first append or Surge never starts.
+LOG_FILE="$(mpe_prepare_log "$LOG_FILE")"
+
 echo "$(date): Starting Surge XT CLI..." >> "$LOG_FILE"
 
 # Engine decisions must be visible in `journalctl -u surge-xt-cli`, not only in

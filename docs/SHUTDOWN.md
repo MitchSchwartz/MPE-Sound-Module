@@ -77,7 +77,7 @@ On the next boot:
 
 - **Per-unit stop durations** — `Stopping` → `Stopped` deltas from the previous boot journal
 - **Shutdown milestones** — `shutdown.target`, `systemd-poweroff.service`
-- **App trace** — `logs/shutdown-trace.jsonl` (UI handoff timestamps; survives reboot)
+- **App trace** — `$MPE_STATE_DIR/logs/shutdown-trace.jsonl`, default `~/.mpe/state/logs/` (UI handoff timestamps; survives reboot; size-capped)
 - **Splash log** — `/tmp/mpe-shutdown-splash.log` when present
 
 Run three labeled tests to isolate paths:

@@ -56,7 +56,7 @@ A full-card `dd` copies the **entire root filesystem** from the reference Pi. Th
 | Patch browser prefs | `~/.patch_browser_*.json`, `~/.patch_browser_*_backups/` |
 | Calibration | `~/surge-cli-calibration.log`, normalization / pressure maps |
 | Surge user defaults | `~/.local/share/Surge XT/` |
-| Looper HUD prefs | `~/.mpe_sl_hud_state.json`, `~/.mpe_midi_clock_state.json`, … |
+| Looper HUD / clock | none: runtime files in `/run/mpe`, rebuilt at start |
 | Code + units | `~/MPE-Module` @ **`main`**, systemd units, hygiene, cmdline |
 | Surge + patches | `~/surge/`, `~/MPE-Library/` (or symlinks) |
 | **SooperLooper binary** | **Only if** built on master at `~/src/sooperlooper-*` before `dd` — **not** in build-from-assets automation |

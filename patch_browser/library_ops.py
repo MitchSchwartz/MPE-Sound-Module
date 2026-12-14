@@ -588,7 +588,9 @@ def _device_home() -> Path:
 
 def default_scan_roots() -> list[Path]:
     home = _device_home()
-    resources = Path(os.environ.get("MPE_SURGE_RESOURCES") or home / "surge" / "resources" / "data")
+    from patch_browser.patch_scanner import resolve_surge_resources_dir
+
+    resources = resolve_surge_resources_dir(home)
     docs = Path(os.environ.get("MPE_SURGE_DOCS") or home / "Documents" / "Surge XT")
     return [resources / "patches_factory", resources / "patches_3rdparty", docs / "Patches"]
 

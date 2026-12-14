@@ -52,6 +52,59 @@ class ShutdownTraceTests(unittest.TestCase):
             self.assertFalse(shutdown_splash_disabled())
 
 
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _resolve_in_child(env: dict) -> dict:
+    """Import shutdown_trace fresh under ``env`` and report where it writes."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import json, sys; sys.path.insert(0, sys.argv[1]);"
+        "from patch_browser import shutdown_trace as t;"
+        "print(json.dumps({'trace': str(t.TRACE_PATH), 'marker': str(t.MARKER_PATH)}))"
+    )
+    base = {k: v for k, v in os.environ.items()
+            if k not in ("MPE_STATE_DIR", "MPE_SHUTDOWN_TRACE_PATH")}
+    out = subprocess.run([sys.executable, "-c", code, str(REPO)], env={**base, **env},
+                         capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(out.stdout)
+
+
+class ShutdownTraceLivesOutsideTheCodeTree(unittest.TestCase):
+    """It was ``$REPO/logs/shutdown-trace.jsonl``; an image mounts the code read-only."""
+
+    def test_default_is_the_state_dir_not_the_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            got = _resolve_in_child({"HOME": tmp})
+        trace = Path(got["trace"])
+        self.assertEqual(trace, Path(tmp) / ".mpe" / "state" / "logs" / "shutdown-trace.jsonl")
+        self.assertNotIn(str(REPO), got["trace"])
+        self.assertNotIn(str(REPO), got["marker"])
+        self.assertEqual(Path(got["marker"]).parent, trace.parent)
+
+    def test_mpe_state_dir_moves_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            got = _resolve_in_child({"MPE_STATE_DIR": f"{tmp}/st"})
+        self.assertEqual(got["trace"], f"{tmp}/st/logs/shutdown-trace.jsonl")
+
+    def test_size_cap_keeps_two_files_at_most(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trace.jsonl"
+            with mock.patch("patch_browser.shutdown_trace.TRACE_PATH", path), \
+                    mock.patch.dict("os.environ", {"MPE_SHUTDOWN_TRACE_MAX_BYTES": "4096"}):
+                reset_shutdown_session()
+                for i in range(200):
+                    log_shutdown_event("filler", n=i, pad="x" * 40)
+            names = sorted(p.name for p in Path(tmp).iterdir())
+            self.assertEqual(names, ["trace.jsonl", "trace.jsonl.1"])
+            self.assertLess(path.stat().st_size, 4096 + 200)
+            last = json.loads(path.read_text().splitlines()[-1])
+            self.assertEqual(last["n"], 199)
+
+
 class ShutdownMeasureParserTests(unittest.TestCase):
     def test_build_stop_spans_computes_duration(self) -> None:
         t0 = datetime(2026, 8, 2, 16, 0, 0)

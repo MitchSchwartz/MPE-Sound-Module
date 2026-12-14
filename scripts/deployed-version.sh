@@ -9,21 +9,49 @@
 #   2. Services kept running pre-checkout code, because `git checkout` does
 #      not reload a running Python process.
 #
+# On an installed image (no .git, but /usr/lib/mpe/release.json, or
+# $MPE_RELEASE_JSON) it reports the release's version and build instead, and a
+# unit is judged against boot time, since an image changes only across a reboot.
+# The unit check itself is scripts/lib/units-health.sh.
+#
 # Exit 0 = everything consistent. Exit 1 = something is stale or dirty.
 set -uo pipefail
 
-REPO="${MPE_MODULE_REPO:-/home/pi/MPE-Module}"
+# The checkout this script runs from, unless MPE_MODULE_REPO says otherwise: no
+# assumption about the user or where the code lives (/opt/mpe in an image).
+REPO="${MPE_MODULE_REPO:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)}"
 rc=0
+_DV_LIB="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/lib"
+# shellcheck source=lib/units-health.sh
+source "$_DV_LIB/units-health.sh"
 
 cd "$REPO" 2>/dev/null || { echo "deployed-version: FAIL — no repo at $REPO" >&2; exit 1; }
 
 # The engine units are the authority's list (patch_browser/engine_switch.py).
-if [ -z "${MPE_UNITS:-}" ]; then
-    # shellcheck source=lib/engine-switch-check.sh
-    source "$REPO/scripts/lib/engine-switch-check.sh"
-    UNITS="mpe-jackd $(mpe_engine_all_units | tr '\n' ' ')touch-patch-browser mpe-peak-meter"
-else
-    UNITS="$MPE_UNITS"
+UNITS="$(mpe_units_health_units "$REPO")"
+
+# Image mode: no git checkout, but an installed release that says what it is.
+# The image changes only across a reboot, so boot time is the reference a
+# service must not predate.
+release_json="$(mpe_release_json)"
+if [ ! -e .git ] && [ -f "$release_json" ]; then
+    version="$(mpe_release_field "$release_json" version)"
+    build="$(mpe_release_field "$release_json" build)"
+    boot_epoch="$(mpe_boot_epoch)"
+    echo "repo:    $REPO"
+    echo "version: ${version:-unknown}"
+    echo "build:   ${build:-unknown}"
+    echo "release: $release_json"
+    echo "booted:  $(date -d "@$boot_epoch" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo unknown)"
+    echo
+    mpe_units_health_table "$REPO" "$boot_epoch" "$UNITS" || rc=1
+    echo
+    if [ "$rc" = "0" ]; then
+        echo "OK — every unit is running release ${version:-unknown}."
+    else
+        echo "MISMATCH — the running code is not release ${version:-unknown} everywhere (see above)." >&2
+    fi
+    exit $rc
 fi
 
 head_sha=$(git rev-parse --short HEAD 2>/dev/null)
@@ -47,34 +75,7 @@ checkout_epoch=$(stat -c %Y .git/HEAD 2>/dev/null || echo 0)
 echo "checked out: $(date -d "@$checkout_epoch" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo unknown)"
 echo
 
-# Units of engines the authority says should not run (patch_browser/engine_switch.py),
-# with its reason for each: not running is correct for them, so they are not a
-# mismatch. The reason is the authority's text, shown as it comes.
-declare -A off_reason=()
-if [ -f "$REPO/patch_browser/engine_switch.py" ]; then
-    while IFS=$'\t' read -r off_unit off_why; do
-        [ -n "$off_unit" ] && off_reason[$off_unit]="$off_why"
-    done < <(python3 -I "$REPO/patch_browser/engine_switch.py" off-units 2>/dev/null)
-fi
-
-printf '%-24s %-9s %-21s %s\n' UNIT STATE STARTED CODE
-for u in $UNITS; do
-    state=$(systemctl is-active "$u" 2>/dev/null || true)
-    ts=$(systemctl show "$u" -p ActiveEnterTimestamp --value 2>/dev/null)
-    started_epoch=$(date -d "$ts" +%s 2>/dev/null || echo 0)
-    if [ "$state" != "active" ] && [ -n "${off_reason[$u]:-}" ]; then
-        verdict="(${off_reason[$u]})"
-    elif [ "$state" != "active" ]; then
-        verdict="(not active)"; rc=1
-    elif [ "$started_epoch" = "0" ] || [ "$checkout_epoch" = "0" ]; then
-        verdict="unknown"
-    elif [ "$started_epoch" -lt "$checkout_epoch" ]; then
-        verdict="STALE — predates checkout, restart it"; rc=1
-    else
-        verdict="current"
-    fi
-    printf '%-24s %-9s %-21s %s\n' "$u" "${state:-?}" "${ts:-?}" "$verdict"
-done
+mpe_units_health_table "$REPO" "$checkout_epoch" "$UNITS" || rc=1
 
 echo
 if [ "$rc" = "0" ]; then

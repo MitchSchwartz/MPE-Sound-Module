@@ -96,3 +96,42 @@ class MissingFileIsSilent(unittest.TestCase):
                 result = read_json_dict(bad, label="bad file")
         self.assertEqual(result, {})
         self.assertIn("bad file", buf.getvalue())
+
+
+class RuntimeHandoffFilesLiveInTheRunDir(unittest.TestCase):
+    """Handoff files rewritten at runtime and never needed across a reboot moved
+    from $HOME (the SD card) to the runtime dir. Resolved in a fresh interpreter,
+    since the module constants are computed at import."""
+
+    def test_handoffs_resolve_under_run_dir_not_home(self) -> None:
+        import json
+        import os
+        import subprocess
+        import sys
+
+        repo = Path(__file__).resolve().parents[1]
+        code = (
+            "import json, runpy, sys; sys.path.insert(0, sys.argv[1]);"
+            "from patch_browser import surge_playback, patch_pressure, sl_hud_state, midi_clock;"
+            "wd = runpy.run_path(sys.argv[1] + '/scripts/sooperlooper/sl-watchdog.py', run_name='x');"
+            "print(json.dumps({'poly': str(surge_playback.POLY_STATE_FILE),"
+            " 'pressure_live': str(patch_pressure.LIVE_STATE_FILE),"
+            " 'hud': str(sl_hud_state.SL_HUD_STATE_FILE),"
+            " 'clock': str(midi_clock.clock_state_path()),"
+            " 'sl_watchdog': str(wd['ALARM_FILE'])}))"
+        )
+        overrides = ("MPE_POLY_STATE_FILE", "MPE_PRESSURE_LIVE_FILE", "MPE_SL_HUD_STATE_FILE",
+                     "MPE_MIDI_CLOCK_STATE_FILE", "MPE_SL_WATCHDOG_ALARM_FILE")
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "run"
+            home = Path(tmp) / "home"
+            home.mkdir()
+            env = {k: v for k, v in os.environ.items() if k not in overrides}
+            env.update({"MPE_RUN_DIR": str(run), "HOME": str(home)})
+            out = subprocess.run([sys.executable, "-c", code, str(repo)], env=env,
+                                 capture_output=True, text=True, timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            got = json.loads(out.stdout.strip().splitlines()[-1])
+            for name, path in got.items():
+                self.assertEqual(Path(path).parent, run, name)
+            self.assertEqual(list(home.iterdir()), [], "nothing may be created in $HOME")
