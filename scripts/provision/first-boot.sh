@@ -59,7 +59,7 @@ echo "=== player env parity (board-specific tuning) ==="
 sudo -u "$APPLIANCE_USER" bash -lc "cd '$REPO_ROOT' && ./scripts/apply-player-env-parity.sh"
 
 echo "=== DSI config.txt (touch panel overlay) ==="
-if grep -q '^MPE_UI_MODE=touch' /etc/mpe/mpe.env 2>/dev/null; then
+if grep -Eq '^MPE_UI_MODE="?touch"?$' /etc/mpe/mpe.env 2>/dev/null; then
     "$REPO_ROOT/scripts/apply-dsi-config.sh"
     "$REPO_ROOT/scripts/apply-dsi-cmdline.sh" || true
 else
@@ -86,7 +86,7 @@ echo "=== enable core services ==="
 source "$SCRIPT_DIR/../lib/mpe-services.sh"
 mpe_enable_core_services
 
-if grep -q '^MPE_PEAK_METER=1' /etc/mpe/mpe.env 2>/dev/null; then
+if grep -Eq '^MPE_PEAK_METER="?1"?$' /etc/mpe/mpe.env 2>/dev/null; then
     systemctl enable mpe-peak-meter.service 2>/dev/null || true
 fi
 
