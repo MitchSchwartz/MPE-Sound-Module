@@ -10,7 +10,7 @@ User=@MPE_PI_USER@
 # and split writer from reader. Preserve: stopping this unit must not remove it.
 RuntimeDirectory=mpe
 RuntimeDirectoryPreserve=yes
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 Environment=PYTHONUNBUFFERED=1
 ExecStart=@MPE_MODULE_REPO@/scripts/midi-clock-in.py

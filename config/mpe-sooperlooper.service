@@ -16,7 +16,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 User=@MPE_PI_USER@
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 Environment=PYTHONUNBUFFERED=1
 # The engine is a JACK client; jackd assigns its audio thread priority. systemd

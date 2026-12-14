@@ -11,7 +11,7 @@ User=@MPE_PI_USER@
 # and split writer from reader. Preserve: stopping this unit must not remove it.
 RuntimeDirectory=mpe
 RuntimeDirectoryPreserve=yes
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 Environment=PYTHONUNBUFFERED=1
 # Measured 2026-08-19 on raspberrypi2: 0.39% of a core at 1 Hz, 0.53% at 2 Hz.
