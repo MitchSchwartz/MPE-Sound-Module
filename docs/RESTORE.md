@@ -4,7 +4,7 @@
 
 *Last updated: 2026-08-23 (America/Toronto).*
 
-> **⚠️ UNREHEARSED.** This procedure has been written from the live appliance's actual state but has **never been executed end to end**. An untested recovery path is an asserted one. Until someone reflashes and gets sound out, treat every time estimate below as a guess and the whole document as a draft.
+> **⚠️ PARTLY REHEARSED.** The build-from-assets path ([`PI4-GOLDEN-IMAGE.md`](PI4-GOLDEN-IMAGE.md) Workflow D) was run end to end on a Pi 5 on 2026-12-14 and produced sound after a cold boot (see the Rehearsal log). The rest of this procedure — SD clone, external state, Tailscale, Pi 4 — has **never been executed**. Treat those parts and every time estimate as a draft.
 
 ---
 
@@ -201,4 +201,4 @@ sudo ./scripts/install-units.sh --diff
 
 | Date | Outcome | Wall-clock | Notes |
 |---|---|---|---|
-| — | **never performed** | — | Until this row is filled in, "the appliance is expendable" is a hope |
+| 2026-12-14 | **Partial pass — Workflow D on Pi 5.** Fresh Pi OS Lite (Imager) on a USB stick booted in the player Pi 5; `build-appliance.sh --platform pi5 --library-repo …` to exit 0, then cold reboot: no failed units, `deployed-version.sh` OK, Surge sounds (peak 0.095 on a test note, 0 xruns), touch UI on DSI, sampler up, Patches linked to the personal library | ~5 min per re-run on a provisioned stick; first pass not timed | Twelve bugs found and fixed on the way (PR #236): git missing on Lite, RT-limit check, evdev PyPI name, remote sourcing of gadget-persist, hygiene without sudo, Surge user-defaults path, quoted `MPE_UI_MODE` grep, `irqaffinity=0,1` never written (JACK refused to start), gadget enabled with no UDC, sampler packages missing, packaged fluidsynth user unit grabbing audio on login, busy-binary deploy. **Not covered:** the SD-clone path, external state (`--state`), Tailscale, Pi 4. |

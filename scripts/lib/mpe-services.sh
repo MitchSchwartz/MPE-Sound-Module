@@ -92,7 +92,7 @@ mpe_enable_patch_browser_ui() {
 
 mpe_enable_usb_audio_gadget() {
     # shellcheck source=lib/gadget-persist.sh
-    source "$SCRIPT_DIR/lib/gadget-persist.sh"
+    source "${BASH_SOURCE[0]%/*}/gadget-persist.sh"
     # Host-route watcher starts after Surge via surge-xt-cli.service ExecStartPost
     # (start-uac2-watchdog-if-needed.sh). Never start it here — boot sync and profile
     # switches both run before Surge is listening.
@@ -106,7 +106,11 @@ mpe_enable_usb_audio_gadget() {
     else
         sudo systemctl disable --now uac2-stall-watchdog.service 2>/dev/null || true
         sudo systemctl disable --now mic-to-uac2-bridge.service 2>/dev/null || true
-        if mpe_gadget_persist_enabled; then
+        if mpe_gadget_persist_enabled && ! mpe_gadget_hw_configured; then
+            sudo systemctl disable --now usb-audio-gadget.service 2>/dev/null || true
+            sudo systemctl reset-failed usb-audio-gadget.service 2>/dev/null || true
+            echo "  USB audio gadget: not configured (no UDC, no dr_mode=peripheral) — run setup-pi5-usb-host.sh to enable"
+        elif mpe_gadget_persist_enabled; then
             sudo systemctl enable --now usb-audio-gadget.service 2>/dev/null || true
             echo "  USB audio gadget: kept bound (MPE_USB_GADGET_PERSIST=1; Surge on analog)"
         else

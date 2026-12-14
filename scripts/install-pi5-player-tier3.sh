@@ -24,7 +24,7 @@ fi
 echo "=== pip (requirements minus python-rtmidi) ==="
 grep -v '^python-rtmidi' "$REPO_ROOT/requirements.txt" | grep -v '^#' | grep -v '^$' > /tmp/mpe-requirements-no-rtmidi.txt || true
 if [ -s /tmp/mpe-requirements-no-rtmidi.txt ]; then
-    if pip3 install --break-system-packages -r /tmp/mpe-requirements-no-rtmidi.txt 2>/dev/null; then
+    if pip3 install --break-system-packages -r /tmp/mpe-requirements-no-rtmidi.txt; then
         :
     else
         pip3 install -r /tmp/mpe-requirements-no-rtmidi.txt
