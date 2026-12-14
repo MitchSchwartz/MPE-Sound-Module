@@ -50,9 +50,12 @@ echo ""
 
 echo "Step 3/7: Deploying Surge binary (24MB)..."
 if [ -f "$ASSETS/binaries/surge-xt-cli" ]; then
+    # Upload beside the target, then rename: writing over the binary while
+    # surge-xt-cli runs fails ("Text file busy"); a rename swaps it atomically
+    # and the running process keeps its old inode until the next restart.
     scp -i "$SSH_KEY" "$ASSETS/binaries/surge-xt-cli" \
-        "$PI_USER@$PI_HOST:~/surge/build/surge_xt_products/"
-    mpe_pi_ssh "chmod +x ~/surge/build/surge_xt_products/surge-xt-cli"
+        "$PI_USER@$PI_HOST:~/surge/build/surge_xt_products/surge-xt-cli.new"
+    mpe_pi_ssh "chmod +x ~/surge/build/surge_xt_products/surge-xt-cli.new && mv -f ~/surge/build/surge_xt_products/surge-xt-cli.new ~/surge/build/surge_xt_products/surge-xt-cli"
     echo "✓ Binary deployed"
 else
     echo "⚠️  Warning: Surge binary not found in $ASSETS/binaries/"
