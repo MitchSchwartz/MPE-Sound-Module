@@ -1,0 +1,7 @@
+# Tokens the image's cmdline.txt must carry for boot=mpe, besides the per-slot
+# boot=mpe mpe.slot= mpe.system= mpe.boot= written by the installer (task 2.2).
+# panic=10: an initramfs that cannot build the root reboots after 10 s instead of
+# halting; on a trial boot the firmware then brings up the committed slot.
+# Must NOT carry root=, init=/usr/lib/raspberrypi-sys-mods/firstboot, or any
+# resize token: the root is built by the initramfs and partition 2 is a boot slot.
+panic=10

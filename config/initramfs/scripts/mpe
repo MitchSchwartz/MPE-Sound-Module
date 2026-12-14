@@ -1,0 +1,55 @@
+# shellcheck shell=sh
+# initramfs-tools boot script for boot=mpe (update plan, task 2.2).
+#
+# /init sources /scripts/local, /scripts/nfs, then /scripts/${BOOT}, and calls
+# mount_top, mount_premount, mountroot, then mount_bottom. This file overrides
+# those four. mountroot builds the root at ${rootmnt}:
+#   squashfs (mpe.system=) read-only + overlay with a 256M tmpfs upper,
+#   /state (mpe-state, fsck'd) or a tmpfs fallback, the bind list,
+#   /boot/firmware (mpe.boot=) read-only.
+# Everything it does is in /scripts/mpe-functions; see docs/BOOT-MPE.md.
+#
+# A failure that leaves no root (bad cmdline, no system partition, squashfs or
+# overlay will not mount) calls panic. With panic=10 on the image cmdline that
+# reboots after 10 s; on a trial boot the firmware then falls back to the old slot.
+# Anything after the overlay (state, binds, /boot/firmware) degrades instead.
+#
+# /init moves /run into the new root after this, so /run/mpe (status) and
+# /run/mpe-overlay (the lower and upper mounts) are visible to the running system.
+# Installed by scripts/state/install-boot-mpe.sh into /etc/initramfs-tools/scripts/.
+
+mount_top() {
+    local_top
+}
+
+mount_premount() {
+    local_premount
+}
+
+mount_bottom() {
+    local_bottom
+}
+
+mountroot() {
+    # shellcheck source=config/initramfs/scripts/mpe-functions
+    . /scripts/mpe-functions
+    _mpe_saved_path="$PATH"
+    # The hook copies the util-linux/coreutils tools here (mount with overlay and
+    # bind support, e2fsck, find, cp, sed, od ...), so the script does not depend
+    # on whether busybox is in the initramfs.
+    PATH="/usr/lib/mpe-boot/bin:$PATH"
+    export PATH
+
+    for _m in squashfs overlay ext4 vfat nls_cp437 nls_ascii nls_iso8859-1; do
+        modprobe -q "$_m" 2>/dev/null || true
+    done
+    wait_for_udev 10
+
+    # shellcheck disable=SC2154
+    if ! mpe_boot_main "${rootmnt}" "$(cat /proc/cmdline)"; then
+        panic "mpe-boot: $MPE_FATAL"
+    fi
+
+    PATH="$_mpe_saved_path"
+    export PATH
+}

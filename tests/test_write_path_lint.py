@@ -20,8 +20,14 @@ import write_path_lint as wpl  # noqa: E402
 
 #: Writes into the code tree or an absolute path that are legitimate, each with
 #: its reason, keyed by (module, line text) so an edit elsewhere cannot rot it.
-#: Empty: after 0.1 nothing the appliance runs writes beside its code.
-ALLOWED: dict[tuple[str, str], str] = {}
+#: After 0.1 nothing the appliance runs writes beside its code; /state itself
+#: is the one absolute place a root boot helper may mark.
+ALLOWED: dict[tuple[str, str], str] = {
+    ("scripts/state/mpe_state_grow.py", "STAMP.parent.mkdir(parents=True, exist_ok=True)"):
+        "first-boot grow stamp on /state (root oneshot, task 2.2)",
+    ("scripts/state/mpe_state_grow.py", 'STAMP.write_text("ok\\n")'):
+        "first-boot grow stamp on /state (root oneshot, task 2.2)",
+}
 
 
 def _lint(src: str) -> list[tuple[int, str]]:

@@ -1,0 +1,46 @@
+#!/bin/sh
+# initramfs-tools hook for boot=mpe (update plan, task 2.2).
+# Runs at update-initramfs time on the build device; puts into the initramfs what
+# /scripts/mpe needs. The boot script and /scripts/mpe-functions themselves are
+# copied by mkinitramfs from /etc/initramfs-tools/scripts/.
+# Installed by scripts/state/install-boot-mpe.sh as /etc/initramfs-tools/hooks/mpe.
+
+PREREQ="udev"
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+# shellcheck source=/dev/null
+. /usr/share/initramfs-tools/hook-functions
+
+# Filesystems the boot script mounts. A built-in module is skipped quietly.
+manual_add_modules squashfs overlay ext4 vfat nls_cp437 nls_ascii nls_iso8859-1
+
+# Real tools in a private directory, first on PATH only inside mountroot:
+# busybox may or may not be in this initramfs, and klibc has no cp, find or sed.
+dest=/usr/lib/mpe-boot/bin/
+for tool in mount umount e2fsck find cp rm mkdir chown sed head tail tr wc od; do
+    path="$(command -v "$tool" 2>/dev/null || true)"
+    if [ -z "$path" ]; then
+        for d in /usr/sbin /sbin /usr/bin /bin; do
+            [ -x "$d/$tool" ] && { path="$d/$tool"; break; }
+        done
+    fi
+    if [ -z "$path" ]; then
+        echo "E: mpe hook: $tool not found; boot=mpe needs it" >&2
+        exit 1
+    fi
+    copy_exec "$path" "$dest"
+done
+
+# The Pi has no battery-backed clock: without this, e2fsck -p can stop on a
+# superblock time "in the future" and /state would fall back to tmpfs.
+conf=/usr/share/mpe/initramfs/e2fsck.conf
+if [ -f "$conf" ]; then
+    copy_file config "$conf" /etc/e2fsck.conf
+else
+    echo "W: mpe hook: $conf missing; e2fsck runs with its default clock checks" >&2
+fi
+
+exit 0

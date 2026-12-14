@@ -1,0 +1,56 @@
+{
+   "partitiontable": {
+      "label": "gpt",
+      "id": "C7313B95-6C13-4F28-B50E-A714F6CCF2E7",
+      "device": "/dev/mmcblk0",
+      "unit": "sectors",
+      "firstlba": 34,
+      "lastlba": 19021790,
+      "sectorsize": 512,
+      "partitions": [
+         {
+            "node": "/dev/mmcblk0p1",
+            "start": 8192,
+            "size": 131072,
+            "type": "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7",
+            "uuid": "1EB51784-C88E-45AC-A1D3-82C74225A548",
+            "name": "mpe-autoboot"
+         },{
+            "node": "/dev/mmcblk0p2",
+            "start": 139264,
+            "size": 524288,
+            "type": "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7",
+            "uuid": "CFB6C290-913E-4996-A005-A89C07683EA6",
+            "name": "mpe-boot-a"
+         },{
+            "node": "/dev/mmcblk0p3",
+            "start": 663552,
+            "size": 524288,
+            "type": "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7",
+            "uuid": "B4AAEB67-4105-48F3-81BC-2632E3239F94",
+            "name": "mpe-boot-b"
+         },{
+            "node": "/dev/mmcblk0p4",
+            "start": 1187840,
+            "size": 8388608,
+            "type": "0FC63DAF-8483-4772-8E79-3D69D8477DE4",
+            "uuid": "7A6CE43C-F03B-4F14-8AC1-FAA8609B4345",
+            "name": "mpe-system-a"
+         },{
+            "node": "/dev/mmcblk0p5",
+            "start": 9576448,
+            "size": 8388608,
+            "type": "0FC63DAF-8483-4772-8E79-3D69D8477DE4",
+            "uuid": "6BAAC356-9137-4DA3-90AD-C7A82839E8B2",
+            "name": "mpe-system-b"
+         },{
+            "node": "/dev/mmcblk0p6",
+            "start": 17965056,
+            "size": 1048576,
+            "type": "0FC63DAF-8483-4772-8E79-3D69D8477DE4",
+            "uuid": "7F0CBB3C-FFB3-48BF-BDCB-D75028CA41D1",
+            "name": "mpe-state"
+         }
+      ]
+   }
+}

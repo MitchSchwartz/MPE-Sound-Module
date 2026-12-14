@@ -156,8 +156,35 @@ mpe_boot_extract() {
     ' "$cfg" >"$out"
 }
 
-# Replace FILE with SRC atomically (temp file in the same directory, then rename).
-mpe_boot_install_file() {
+# mpe_boot_rw_run DIR CMD...: run CMD with DIR's filesystem writable.
+# On the A/B image /boot/firmware is mounted read-only (docs/BOOT-MPE.md). When
+# DIR sits on a read-only mount, remount it read-write, run CMD, then sync and
+# remount it read-only again from an EXIT trap, so it goes back to read-only even
+# when CMD fails. On any other mount (a mutable root, a rw boot partition, /state)
+# CMD just runs: no findmnt result, no remount. Returns CMD's status.
+# Test hooks: MPE_FINDMNT, MPE_MOUNT_CMD (default findmnt, mount).
+mpe_boot_rw_run() {
+    local dir="$1" target opts
+    shift
+    target="$("${MPE_FINDMNT:-findmnt}" -rn -o TARGET --target "$dir" 2>/dev/null | head -n 1 || true)"
+    opts="$("${MPE_FINDMNT:-findmnt}" -rn -o OPTIONS --target "$dir" 2>/dev/null | head -n 1 || true)"
+    case ",$opts," in
+        *,ro,*) ;;
+        *) "$@"; return ;;
+    esac
+    (
+        # shellcheck disable=SC2064  # expand target now
+        trap "sync; \"\${MPE_MOUNT_CMD:-mount}\" -o remount,ro '$target' \
+            || echo 'WARNING: could not remount $target read-only' >&2" EXIT
+        if ! "${MPE_MOUNT_CMD:-mount}" -o remount,rw "$target"; then
+            echo "ERROR: cannot remount $target read-write" >&2
+            exit 1
+        fi
+        "$@"
+    )
+}
+
+_mpe_boot_install_file_raw() {
     local src="$1" dst="$2" tmp
     mkdir -p "$(dirname "$dst")"
     tmp="$(mktemp "$(dirname "$dst")/.$(basename "$dst").XXXXXX")"
@@ -165,6 +192,15 @@ mpe_boot_install_file() {
     chmod 644 "$tmp" 2>/dev/null || true
     sync "$tmp" 2>/dev/null || true
     mv -f "$tmp" "$dst"
+}
+
+# Replace FILE with SRC atomically (temp file in the same directory, then rename),
+# remounting a read-only boot partition for the write (mpe_boot_rw_run).
+mpe_boot_install_file() {
+    local src="$1" dst="$2" dir
+    dir="$(dirname "$dst")"
+    [ -d "$dir" ] || mkdir -p "$dir"
+    mpe_boot_rw_run "$dir" _mpe_boot_install_file_raw "$src" "$dst"
 }
 
 # mpe_boot_fragment_commit NEWFILE: store a new fragment. With /state mounted the

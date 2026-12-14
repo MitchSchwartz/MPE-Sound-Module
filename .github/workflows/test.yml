@@ -150,6 +150,9 @@ jobs:
         run: |
           mapfile -t _sh < <(find scripts -name '*.sh' -type f | sort)
           shellcheck -S error -x "${_sh[@]}"
+          # boot=mpe initramfs files: POSIX sh, no .sh suffix (initramfs-tools naming)
+          shellcheck -S error -x -s sh config/initramfs/hooks/mpe \
+            config/initramfs/scripts/mpe config/initramfs/scripts/mpe-functions
       - name: Run shell tests
         timeout-minutes: 5
         run: |

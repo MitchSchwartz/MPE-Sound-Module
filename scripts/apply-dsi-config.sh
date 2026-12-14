@@ -162,7 +162,7 @@ if [ "$frag_changed" = true ]; then
     mpe_boot_fragment_commit "$work/frag.new"
 fi
 if [ "$cfg_changed" = true ]; then
-    cp "$CONFIG" "${CONFIG}.bak.$(date +%Y%m%d%H%M%S)"
+    mpe_boot_rw_run "$(dirname "$CONFIG")" cp "$CONFIG" "${CONFIG}.bak.$(date +%Y%m%d%H%M%S)"
     mpe_boot_install_file "$work/cfg.new" "$CONFIG"
     echo "Updated $CONFIG (backup saved alongside)"
 fi
