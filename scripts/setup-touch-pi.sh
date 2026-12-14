@@ -41,7 +41,7 @@ sudo apt install -y \
     python3-pip
 
 echo "[2/4] Installing Python dependencies (OSC, etc.)..."
-if pip3 install --break-system-packages -r "$MPE_MODULE_REPO/requirements.txt" 2>/dev/null; then
+if pip3 install --break-system-packages -r "$MPE_MODULE_REPO/requirements.txt"; then
     :
 elif pip3 install -r "$MPE_MODULE_REPO/requirements.txt"; then
     :

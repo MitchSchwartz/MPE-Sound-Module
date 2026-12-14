@@ -11,7 +11,7 @@ luma.oled>=3.12.0
 pillow>=10.0.0
 
 # Encoder input handling
-python-evdev>=1.6.0  # Kernel-level driver (best with hardware caps)
+evdev>=1.6.0  # PyPI name is "evdev" (python-evdev does not exist there). Kernel-level driver (best with hardware caps)
 pigpio>=1.78  # Hardware-timed GPIO sampling (best for noisy encoders)
 
 # OSC (for patch loading)
