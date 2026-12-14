@@ -8,7 +8,7 @@
 
 **Golden-image scripts** are board-neutral: [`capture-golden.sh`](../scripts/image/capture-golden.sh) and [`bake-golden.sh`](../scripts/image/bake-golden.sh) take `--platform {pi4|pi5|auto}`. Pi 4 wrappers (`capture-pi4-golden.sh`, `bake-pi4-golden.sh`) remain for back-compat.
 
-**Status:** scripts shipped; **first full rehearsal not done yet** — fill the row in [`RESTORE.md`](RESTORE.md) when complete.
+**Status:** Workflow D rehearsed on Pi 5, 2026-12-14 (fresh Lite → `build-appliance.sh` → cold boot → sound); see the row in [`RESTORE.md`](RESTORE.md). The SD-clone path and Pi 4 are still unrehearsed.
 
 Companion: [`STORAGE-ROBUSTNESS.md`](STORAGE-ROBUSTNESS.md) Phase 1 (future `/state` partition).
 
