@@ -109,6 +109,11 @@ _capture_boot_dsi_snippet() {
             {
                 echo "# source: $cfg"
                 grep -E 'dtoverlay=|display_auto_detect' "$cfg" 2>/dev/null || true
+                # Per-device overlays now live in the fragment config.txt includes.
+                if [ -f "$(dirname "$cfg")/mpe-device.txt" ]; then
+                    echo "# source: $(dirname "$cfg")/mpe-device.txt"
+                    cat "$(dirname "$cfg")/mpe-device.txt"
+                fi
             } >"$snip"
             echo "  captured boot DSI snippet from $cfg"
             return 0

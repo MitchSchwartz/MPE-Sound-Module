@@ -9,7 +9,7 @@ Description=MPE restart bench — restart the whole stack in order, without a re
 Type=oneshot
 # Runs as root: it restarts system units. The touch browser triggers it with
 # `sudo systemctl start --no-block`, the same way it already restarts Surge.
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 RuntimeDirectory=mpe
 RuntimeDirectoryPreserve=yes

@@ -8,7 +8,7 @@ StartLimitIntervalSec=300
 [Service]
 Type=forking
 User=@MPE_PI_USER@
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 # mpe/log: runtime logs (scripts/lib/paths.sh MPE_LOG_DIR), created with the same owner.
 RuntimeDirectory=mpe mpe/log

@@ -11,7 +11,7 @@ User=@MPE_PI_USER@
 # and split writer from reader. Preserve: stopping this unit must not remove it.
 RuntimeDirectory=mpe
 RuntimeDirectoryPreserve=yes
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 ExecStartPre=/bin/sleep 2
 ExecStart=@MPE_MODULE_REPO@/scripts/start-patch-browser.sh

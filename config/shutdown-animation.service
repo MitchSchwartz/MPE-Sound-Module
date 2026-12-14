@@ -6,7 +6,7 @@ Before=shutdown.target reboot.target halt.target
 [Service]
 Type=oneshot
 User=@MPE_PI_USER@
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 ExecStart=/usr/bin/python3 @MPE_MODULE_REPO@/shutdown_animation.py
 StandardOutput=journal

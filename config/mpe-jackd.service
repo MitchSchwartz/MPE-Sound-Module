@@ -17,7 +17,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 User=@MPE_PI_USER@
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 # PipeWire/pulse hold ALSA via the reservation plugin; without this jackd fails to
 # open the tier device under systemd even when nothing else is playing audio.

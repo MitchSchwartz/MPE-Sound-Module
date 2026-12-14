@@ -19,7 +19,7 @@ User=@MPE_PI_USER@
 # and split writer from reader. Preserve: stopping this unit must not remove it.
 RuntimeDirectory=mpe
 RuntimeDirectoryPreserve=yes
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 Environment=PYTHONUNBUFFERED=1
 # Binds UDP MPE_SL_WATCHDOG_PORT (default 9961) to receive OSC replies. Only one

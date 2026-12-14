@@ -6,8 +6,9 @@
 #   source scripts/lib/detect-pi-platform.sh
 #   mpe_detect_pi_platform   # prints: pi4 | pi5 | unknown
 
+# MPE_DT_MODEL_FILE: test hook (a fake device-tree model file).
 mpe_pi_model_string() {
-    tr -d '\0' < /proc/device-tree/model 2>/dev/null || true
+    tr -d '\0' < "${MPE_DT_MODEL_FILE:-/proc/device-tree/model}" 2>/dev/null || true
 }
 
 mpe_detect_pi_platform() {

@@ -78,4 +78,15 @@ for f in "${CONFIG}"/*.service; do
     require_not_in "$f" "engine-gate.sh" "only engine units may carry the engine gate"
 done
 
+# A plain WorkingDirectory= makes systemd add Requires= on the mount holding it.
+# With /state binding the home directory, a /state that fails to mount then
+# took jackd and Surge down with "dependency failed" (rehearsed on the Pi 5,
+# 2026-12-14), though the original files were there underneath. The '-' prefix
+# drops that hard requirement; the directory still has to exist to be used.
+for f in "${CONFIG}"/*.service; do
+    if grep -qE '^WorkingDirectory=[^-]' "$f"; then
+        fail "WorkingDirectory= needs the '-' prefix so a failed /state bind cannot block the unit ($(basename "$f"))"
+    fi
+done
+
 ok "unit invariants"
