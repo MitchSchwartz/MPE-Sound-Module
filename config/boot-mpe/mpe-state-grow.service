@@ -1,0 +1,21 @@
+# Grow the mpe-state partition and its ext4 to the end of the card, once.
+# Update plan §2 "Scaling", task 2.2. The flash image ships /state at 512 MiB.
+# Touches partition 6 only (see /usr/lib/mpe/mpe-state-grow). Writes the stamp
+# /state/.mpe-state/grown on success, so later boots skip it without a fork.
+# Skipped when /state is the tmpfs fallback (the tool also refuses non-ext4).
+# An ordinary service: the grow is online, so nothing waits for it.
+[Unit]
+Description=Grow /state to fill the card (first boot)
+After=local-fs.target
+ConditionPathIsMountPoint=/state
+ConditionPathExists=!/state/.mpe-state/grown
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/lib/mpe/mpe-state-grow
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target
