@@ -1,0 +1,578 @@
+# shellcheck shell=sh
+# shellcheck disable=SC2034  # the MPE_* results are read by the scripts that source this
+# Shared functions for the boot=mpe root (update plan, task 2.2).
+#
+# Sourced by three things, so it is plain POSIX sh (the initramfs shell is
+# busybox ash or klibc sh, the generator runs under dash):
+#   - the initramfs boot script, installed as /scripts/mpe-functions
+#   - the slot generator and reboot-if-trial, installed as /usr/lib/mpe/boot-functions.sh
+#   - the tests (tests/test_boot_mpe.py), with every path overridden
+# Sourcing defines functions and defaults only; nothing runs.
+#
+# What the initramfs does with these (docs/BOOT-MPE.md has the full story):
+#   1. parse mpe.slot= / mpe.system= / mpe.boot= / mpe.state= from the cmdline
+#   2. find the system partition, mount the squashfs read-only, put an overlay
+#      with a 256M tmpfs upper on top of it as the new root
+#   3. fsck and mount mpe-state at /state (same disk as the system partition);
+#      if that fails, a tmpfs /state seeded from the factory template, and a flag
+#   4. sweep stale temp files from /state/home (nothing is running yet)
+#   5. apply the bind list (early file binds first), then mount /boot/firmware ro
+#
+# Test hooks (every one has a real default):
+#   MPE_BOOT_DRYRUN=1   print each system command instead of running it
+#   MPE_RUN_DIR         status files (default /run/mpe)
+#   MPE_OVERLAY_DIR     overlay lower/upper mounts (default /run/mpe-overlay)
+#   MPE_DT_BOOTLOADER   firmware's /chosen/bootloader node
+#   MPE_BLKID MPE_FSCK MPE_MOUNT MPE_FIND   the tools
+
+MPE_RUN_DIR="${MPE_RUN_DIR:-/run/mpe}"
+# Not under /run/mpe: units with RuntimeDirectory=mpe chown that tree to the
+# appliance user, recursively. The upperdir must never be chowned.
+MPE_OVERLAY_DIR="${MPE_OVERLAY_DIR:-/run/mpe-overlay}"
+MPE_UPPER_SIZE="${MPE_UPPER_SIZE:-256M}"
+MPE_STATE_OPTS="noatime,errors=remount-ro,commit=5"
+MPE_BOOTFW_OPTS="ro,noatime,fmask=0022,dmask=0022"
+MPE_DT_BOOTLOADER="${MPE_DT_BOOTLOADER:-/proc/device-tree/chosen/bootloader}"
+MPE_BINDS_IN_ROOT="${MPE_BINDS_IN_ROOT:-/usr/share/mpe/state-binds.list}"
+MPE_TEMPLATE_IN_ROOT="${MPE_TEMPLATE_IN_ROOT:-/usr/share/mpe/state-template}"
+MPE_ENV_IMAGE_IN_ROOT="${MPE_ENV_IMAGE_IN_ROOT:-/usr/share/mpe/mpe.env.image}"
+MPE_BLKID="${MPE_BLKID:-blkid}"
+MPE_FSCK="${MPE_FSCK:-e2fsck}"
+MPE_MOUNT="${MPE_MOUNT:-mount}"
+MPE_FIND="${MPE_FIND:-find}"
+MPE_USER_TOKEN='@MPE_PI_USER@'
+
+# --- logging and command execution -----------------------------------------
+
+mpe_log() {
+    echo "mpe-boot: $*" >&2
+    if [ -d "$MPE_RUN_DIR" ]; then
+        echo "$*" >>"$MPE_RUN_DIR/boot.log" 2>/dev/null || true
+    fi
+}
+
+# Run a command that changes the system; with MPE_BOOT_DRYRUN=1 print it instead.
+mpe_x() {
+    if [ "${MPE_BOOT_DRYRUN:-0}" = 1 ]; then
+        echo "$*"
+        return 0
+    fi
+    "$@"
+}
+
+# --- kernel command line ------------------------------------------------------
+
+# A device spec we accept: PARTLABEL=name, PARTUUID=hex, or /dev/path.
+mpe_valid_devspec() {
+    case "$1" in
+        PARTLABEL=?*)
+            case "${1#PARTLABEL=}" in *[!A-Za-z0-9._-]*) return 1 ;; esac ;;
+        PARTUUID=?*)
+            case "${1#PARTUUID=}" in *[!0-9A-Fa-f-]*) return 1 ;; esac ;;
+        /dev/?*)
+            case "$1" in *[!A-Za-z0-9._/-]* | *..* | */) return 1 ;; esac ;;
+        *) return 1 ;;
+    esac
+    return 0
+}
+
+# _mpe_setonce VAR VALUE TOKEN: a repeated key must repeat the same value.
+_mpe_setonce() {
+    eval "_mpe_old=\${$1}"
+    # shellcheck disable=SC2154
+    if [ -n "$_mpe_old" ] && [ "$_mpe_old" != "$2" ]; then
+        MPE_PARSE_ERROR="conflicting values for ${3%%=*}: '$_mpe_old' and '$2'"
+        return 1
+    fi
+    eval "$1=\$2"
+}
+
+# mpe_parse_cmdline TEXT
+#   returns 0 and sets MPE_SLOT MPE_SYSTEM MPE_BOOT MPE_STATE MPE_NOREBOOT
+#   returns 2 when this is not a boot=mpe boot (the last boot= wins, as in /init)
+#   returns 1 and sets MPE_PARSE_ERROR when the mpe.* values are unusable
+mpe_parse_cmdline() {
+    MPE_SLOT=""; MPE_SYSTEM=""; MPE_BOOT=""; MPE_STATE=""; MPE_NOREBOOT=0
+    MPE_PARSE_ERROR=""
+    _mpe_bootarg=""
+    _mpe_had_state=0
+    set -f
+    # shellcheck disable=SC2086
+    set -- $1
+    set +f
+    for _mpe_tok in "$@"; do
+        case "$_mpe_tok" in
+            boot=*) _mpe_bootarg="${_mpe_tok#boot=}" ;;
+            mpe.slot=*) _mpe_setonce MPE_SLOT "${_mpe_tok#*=}" "$_mpe_tok" || return 1 ;;
+            mpe.system=*) _mpe_setonce MPE_SYSTEM "${_mpe_tok#*=}" "$_mpe_tok" || return 1 ;;
+            mpe.boot=*) _mpe_setonce MPE_BOOT "${_mpe_tok#*=}" "$_mpe_tok" || return 1 ;;
+            mpe.state=*) _mpe_had_state=1
+                _mpe_setonce MPE_STATE "${_mpe_tok#*=}" "$_mpe_tok" || return 1 ;;
+            mpe.noreboot | mpe.noreboot=1) MPE_NOREBOOT=1 ;;
+        esac
+    done
+    [ "$_mpe_bootarg" = mpe ] || return 2
+    case "$MPE_SLOT" in
+        a | b) ;;
+        "") MPE_PARSE_ERROR="mpe.slot= is missing"; return 1 ;;
+        *) MPE_PARSE_ERROR="mpe.slot must be a or b, got '$MPE_SLOT'"; return 1 ;;
+    esac
+    [ -n "$MPE_SYSTEM" ] || { MPE_PARSE_ERROR="mpe.system= is missing"; return 1; }
+    [ -n "$MPE_BOOT" ] || { MPE_PARSE_ERROR="mpe.boot= is missing"; return 1; }
+    if [ "$_mpe_had_state" = 0 ]; then
+        MPE_STATE="PARTLABEL=mpe-state"
+    fi
+    for _mpe_kv in "system:$MPE_SYSTEM:mpe-system-$MPE_SLOT" \
+                   "boot:$MPE_BOOT:mpe-boot-$MPE_SLOT" \
+                   "state:$MPE_STATE:mpe-state"; do
+        _mpe_k="${_mpe_kv%%:*}"; _mpe_rest="${_mpe_kv#*:}"
+        _mpe_v="${_mpe_rest%:*}"; _mpe_want="${_mpe_rest##*:}"
+        if ! mpe_valid_devspec "$_mpe_v"; then
+            MPE_PARSE_ERROR="mpe.$_mpe_k is not a PARTLABEL=, PARTUUID= or /dev/ spec: '$_mpe_v'"
+            return 1
+        fi
+        # A label must name this slot's partition: booting slot a's kernel on
+        # slot b's system would mix kernel and modules from two releases.
+        case "$_mpe_v" in PARTLABEL=*)
+            if [ "${_mpe_v#PARTLABEL=}" != "$_mpe_want" ]; then
+                MPE_PARSE_ERROR="mpe.$_mpe_k=$_mpe_v does not match mpe.slot=$MPE_SLOT (expected PARTLABEL=$_mpe_want)"
+                return 1
+            fi ;;
+        esac
+    done
+    if [ "$MPE_SYSTEM" = "$MPE_BOOT" ] || [ "$MPE_SYSTEM" = "$MPE_STATE" ] || [ "$MPE_BOOT" = "$MPE_STATE" ]; then
+        MPE_PARSE_ERROR="mpe.system, mpe.boot and mpe.state must be three different partitions"
+        return 1
+    fi
+    return 0
+}
+
+# --- devices --------------------------------------------------------------------
+
+# Every block device matching SPEC, one per line (blkid -t without -l lists all).
+mpe_find_devices() {
+    case "$1" in
+        /dev/*) [ -b "$1" ] && echo "$1" ;;
+        *) "$MPE_BLKID" -t "$1" -o device 2>/dev/null ;;
+    esac
+    return 0
+}
+
+# The whole-disk name of a partition: /dev/mmcblk0p6 -> mmcblk0, /dev/sda6 -> sda,
+# /dev/nvme0n1p6 -> nvme0n1.
+mpe_disk_of() {
+    _mpe_n="${1##*/}"
+    case "$_mpe_n" in
+        sd* | vd* | hd* | xvd*) echo "$_mpe_n" | sed 's/[0-9]*$//' ;;
+        *) echo "$_mpe_n" | sed 's/p[0-9]*$//' ;;
+    esac
+}
+
+# Read a big-endian u32 device-tree property; prints it in decimal.
+mpe_read_dt_u32() {
+    [ -r "$1" ] || return 1
+    _mpe_bytes="$(od -An -v -tu1 "$1" 2>/dev/null)" || return 1
+    set -f
+    # shellcheck disable=SC2086
+    set -- $_mpe_bytes
+    set +f
+    [ $# -eq 4 ] || return 1
+    echo $(( ($1 << 24) | ($2 << 16) | ($3 << 8) | $4 ))
+}
+
+# Device-name prefix for the firmware's boot-mode (BOOT_ORDER nibble values).
+mpe_boot_mode_class() {
+    case "$1" in
+        1) echo mmcblk ;;  # SD card / eMMC
+        4) echo sd ;;      # USB mass storage
+        6) echo nvme ;;    # NVMe
+        *) echo "" ;;
+    esac
+}
+
+# mpe_pick_device BOOT_MODE CANDIDATE...: the one device to use, or fail.
+# Two disks can carry the same labels (an MPE USB stick next to an MPE SD card),
+# so with more than one candidate, keep those of the kind the firmware booted
+# from. Still ambiguous: refuse rather than guess.
+mpe_pick_device() {
+    _mpe_mode="$1"; shift
+    if [ $# -eq 0 ]; then
+        MPE_PICK_ERROR="no matching device"
+        return 1
+    fi
+    if [ $# -eq 1 ]; then
+        echo "$1"
+        return 0
+    fi
+    _mpe_class="$(mpe_boot_mode_class "$_mpe_mode")"
+    _mpe_hit=""; _mpe_nhit=0
+    if [ -n "$_mpe_class" ]; then
+        for _mpe_d in "$@"; do
+            case "${_mpe_d##*/}" in "$_mpe_class"*)
+                _mpe_hit="$_mpe_d"; _mpe_nhit=$((_mpe_nhit + 1)) ;;
+            esac
+        done
+    fi
+    if [ "$_mpe_nhit" -eq 1 ]; then
+        echo "$_mpe_hit"
+        return 0
+    fi
+    MPE_PICK_ERROR="ambiguous: $* (boot-mode ${_mpe_mode:-unknown})"
+    return 1
+}
+
+# Keep only the candidates on DISK.
+mpe_filter_disk() {
+    _mpe_disk="$1"; shift
+    for _mpe_d in "$@"; do
+        [ "$(mpe_disk_of "$_mpe_d")" = "$_mpe_disk" ] && echo "$_mpe_d"
+    done
+    return 0
+}
+
+# --- /state ---------------------------------------------------------------------
+
+# mpe_state_decide FOUND FSCK_RC: what to do with /state after e2fsck -p.
+#   mount            clean, or errors fixed (rc 0-3)
+#   mount-unchecked  fsck could not run (rc 8 and up without bit 4, or 126/127):
+#                    let the kernel try; ext4 replays its journal on mount
+#   fallback missing     no mpe-state partition on the boot disk
+#   fallback fsck-failed errors left uncorrected (bit 4): do not mount, keep the
+#                        data untouched for recovery
+mpe_state_decide() {
+    if [ "$1" != 1 ]; then
+        echo "fallback missing"; return 0
+    fi
+    case "$2" in
+        '' | *[!0-9]*) echo "mount-unchecked"; return 0 ;;
+    esac
+    if [ "$2" -ge 126 ]; then
+        echo "mount-unchecked"; return 0
+    fi
+    if [ $(( $2 & 4 )) -ne 0 ]; then
+        echo "fallback fsck-failed"; return 0
+    fi
+    if [ "$2" -le 3 ]; then
+        echo "mount"; return 0
+    fi
+    echo "mount-unchecked"
+}
+
+# Delete the temp files that atomic writers leave when power is cut mid-write.
+# Nothing is running yet, so every one of them is stale. Patterns: *.tmp (mkstemp
+# writers, json_store), *.tmp.<pid> (session_snapshot), .mpe_clock_*.json (the
+# old midi_clock writer). Prints each path removed.
+mpe_sweep_stale() {
+    [ -d "$1" ] || return 0
+    if [ "${MPE_BOOT_DRYRUN:-0}" = 1 ]; then
+        "$MPE_FIND" "$1" -xdev -type f \( -name '*.tmp' -o -name '*.tmp.[0-9]*' \
+            -o -name '.mpe_clock_*.json' \) -print | sed 's/^/rm -f /'
+        return 0
+    fi
+    "$MPE_FIND" "$1" -xdev -type f \( -name '*.tmp' -o -name '*.tmp.[0-9]*' \
+        -o -name '.mpe_clock_*.json' \) -print -delete
+}
+
+# The appliance user: the image's owned env (authoritative), then /state's env.
+mpe_resolve_user() {
+    _mpe_root="$1"
+    for _mpe_f in "$_mpe_root$MPE_ENV_IMAGE_IN_ROOT" "$_mpe_root/state/etc/mpe/mpe.env"; do
+        [ -f "$_mpe_f" ] || continue
+        _mpe_u="$(sed -n 's/^MPE_PI_USER=//p' "$_mpe_f" | tail -n 1 | tr -d "\"'")"
+        case "$_mpe_u" in
+            '' | *[!a-z0-9_-]* | [!a-z_]*) continue ;;
+        esac
+        echo "$_mpe_u"
+        return 0
+    done
+    return 1
+}
+
+# --- the bind list -------------------------------------------------------------
+
+_mpe_subst_user() {
+    _mpe_s="$1"
+    [ -n "$2" ] || { echo "$_mpe_s"; return 0; }
+    while :; do
+        case "$_mpe_s" in
+            *"$MPE_USER_TOKEN"*) _mpe_s="${_mpe_s%%"$MPE_USER_TOKEN"*}$2${_mpe_s#*"$MPE_USER_TOKEN"}" ;;
+            *) break ;;
+        esac
+    done
+    echo "$_mpe_s"
+}
+
+# uid:gid of USER from ROOT/etc/passwd.
+mpe_user_ids() {
+    _mpe_ids="$(sed -n "s/^$2:[^:]*:\([0-9][0-9]*\):\([0-9][0-9]*\):.*/\1:\2/p" "$1/etc/passwd" 2>/dev/null | head -n 1)"
+    [ -n "$_mpe_ids" ] || return 1
+    echo "$_mpe_ids"
+}
+
+# mpe_binds_read LIST USER: "SOURCE TARGET TYPE WHEN" per entry, the same rules as
+# state_binds_read in scripts/state/setup-state-partition.sh. With USER empty the
+# token stays in place and the planner skips those entries.
+mpe_binds_read() {
+    _mpe_list="$1"; _mpe_user="$2"; _mpe_n=0
+    [ -f "$_mpe_list" ] || { echo "ERROR: bind list not found: $_mpe_list" >&2; return 1; }
+    while IFS= read -r _mpe_line || [ -n "$_mpe_line" ]; do
+        _mpe_n=$((_mpe_n + 1))
+        _mpe_line="${_mpe_line%%#*}"
+        set -f
+        # shellcheck disable=SC2086
+        set -- $_mpe_line
+        set +f
+        [ $# -eq 0 ] && continue
+        if [ $# -ne 4 ]; then
+            echo "ERROR: $_mpe_list:$_mpe_n: expected 4 fields: $_mpe_line" >&2; return 1
+        fi
+        case "$3" in dir | file | hostkeys) ;; *)
+            echo "ERROR: $_mpe_list:$_mpe_n: unknown TYPE '$3'" >&2; return 1 ;;
+        esac
+        case "$4" in boot | early) ;; *)
+            echo "ERROR: $_mpe_list:$_mpe_n: unknown WHEN '$4'" >&2; return 1 ;;
+        esac
+        case "$1" in /state/?*) ;; *)
+            echo "ERROR: $_mpe_list:$_mpe_n: SOURCE must be under /state/: $1" >&2; return 1 ;;
+        esac
+        case "$2" in /?*) ;; *)
+            echo "ERROR: $_mpe_list:$_mpe_n: TARGET must be absolute: $2" >&2; return 1 ;;
+        esac
+        case "$1 $2" in *..*)
+            echo "ERROR: $_mpe_list:$_mpe_n: '..' in a path: $1 $2" >&2; return 1 ;;
+        esac
+        echo "$(_mpe_subst_user "$1" "$_mpe_user") $(_mpe_subst_user "$2" "$_mpe_user") $3 $4"
+    done <"$_mpe_list"
+}
+
+# mpe_plan_binds LIST USER ROOT: the operations, one per line, all paths under ROOT.
+#   mkdir P | seed-dir FROM TO | seed-file FROM TO | create-file P | chown UID:GID P
+#   bind SRC TGT | skip TARGET REASON
+# Early entries come first (systemd reads machine-id and hostname as PID 1 starts),
+# then the rest in list order. A source missing from /state is seeded from the
+# factory template, else from what the image has at the target, else created
+# empty, so a fresh or fallback /state works. machine-id is never copied from the
+# image: an empty file makes systemd generate this unit's own ID, written through
+# the bind onto /state.
+mpe_plan_binds() {
+    _mpe_entries="$(mpe_binds_read "$1" "$2")" || return 1
+    _mpe_root="$3"
+    _mpe_puser="$2"
+    _mpe_tpl="$_mpe_root$MPE_TEMPLATE_IN_ROOT"
+    for _mpe_pass in early boot; do
+        echo "$_mpe_entries" | while read -r _src _tgt _typ _when; do
+            [ -n "$_src" ] || continue
+            [ "$_when" = "$_mpe_pass" ] || continue
+            case "$_src $_tgt" in *"$MPE_USER_TOKEN"*)
+                echo "skip $_tgt user-unknown"; continue ;;
+            esac
+            _S="$_mpe_root$_src"; _T="$_mpe_root$_tgt"; _P="$_mpe_tpl${_src#/state}"
+            case "$_typ" in
+                hostkeys)
+                    # No mount: sshd reads /state/etc/ssh first through the drop-in
+                    # (sshd_config.d/mpe-state.conf); mpe-state-hostkeys.service
+                    # generates any missing key there.
+                    [ -d "$_S" ] || echo "mkdir $_S"
+                    ;;
+                dir)
+                    if [ -e "$_S" ] && [ ! -d "$_S" ]; then
+                        echo "skip $_tgt source-not-a-directory"; continue
+                    fi
+                    if [ -e "$_T" ] && [ ! -d "$_T" ]; then
+                        echo "skip $_tgt target-not-a-directory"; continue
+                    fi
+                    if [ ! -d "$_S" ]; then
+                        if [ -d "$_P" ]; then echo "seed-dir $_P $_S"
+                        elif [ -d "$_T" ]; then echo "seed-dir $_T $_S"
+                        else
+                            echo "mkdir $_S"
+                            # A home made from nothing must belong to its user.
+                            if [ -n "$_mpe_puser" ] && [ "$_tgt" = "/home/$_mpe_puser" ]; then
+                                _mpe_ids="$(mpe_user_ids "$_mpe_root" "$_mpe_puser")" \
+                                    && echo "chown $_mpe_ids $_S"
+                            fi
+                        fi
+                    fi
+                    [ -d "$_T" ] || echo "mkdir $_T"
+                    echo "bind $_S $_T"
+                    ;;
+                file)
+                    if [ -e "$_S" ] && [ ! -f "$_S" ]; then
+                        echo "skip $_tgt source-not-a-file"; continue
+                    fi
+                    if [ -e "$_T" ] && [ ! -f "$_T" ]; then
+                        echo "skip $_tgt target-not-a-file"; continue
+                    fi
+                    if [ ! -f "$_S" ]; then
+                        if [ "$_tgt" = /etc/machine-id ]; then echo "create-file $_S"
+                        elif [ -f "$_P" ]; then echo "seed-file $_P $_S"
+                        elif [ -f "$_T" ]; then echo "seed-file $_T $_S"
+                        else echo "create-file $_S"; fi
+                    fi
+                    [ -f "$_T" ] || echo "create-file $_T"
+                    echo "bind $_S $_T"
+                    ;;
+            esac
+        done
+    done
+}
+
+# Run the plan from stdin. A failed step is logged and its bind skipped; the boot
+# goes on (the original under the target stays visible).
+mpe_apply_ops() {
+    _mpe_fail=0
+    while read -r _op _a _b; do
+        case "$_op" in
+            mkdir) mpe_x mkdir -p "$_a" || _mpe_fail=1 ;;
+            chown) mpe_x chown "$_a" "$_b" || _mpe_fail=1 ;;
+            seed-dir) { mpe_x mkdir -p "$_b" && mpe_x cp -a "$_a/." "$_b/"; } || _mpe_fail=1 ;;
+            seed-file) { mpe_x mkdir -p "${_b%/*}" && mpe_x cp -a "$_a" "$_b"; } || _mpe_fail=1 ;;
+            create-file)
+                if [ "${MPE_BOOT_DRYRUN:-0}" = 1 ]; then
+                    echo "mkdir -p ${_a%/*}"; echo "touch $_a"
+                else
+                    { mkdir -p "${_a%/*}" && : >>"$_a"; } || _mpe_fail=1
+                fi ;;
+            bind)
+                if ! mpe_x "$MPE_MOUNT" -o bind "$_a" "$_b"; then
+                    mpe_log "bind $_a -> $_b failed; the image's copy stays visible"
+                    _mpe_fail=1
+                fi ;;
+            skip) mpe_log "bind list: skipped $_a ($_b)" ;;
+            '') ;;
+            *) mpe_log "bind list: unknown operation '$_op'"; _mpe_fail=1 ;;
+        esac
+    done
+    return "$_mpe_fail"
+}
+
+# --- status files -------------------------------------------------------------
+
+mpe_write_status() {  # NAME VALUE
+    mkdir -p "$MPE_RUN_DIR" 2>/dev/null || return 0
+    printf '%s\n' "$2" >"$MPE_RUN_DIR/$1"
+}
+
+# --- the initramfs root mount (called from /scripts/mpe mountroot) -------------
+
+_mpe_wait_devices() {  # SPEC SECONDS -> device list on stdout
+    _mpe_t=0
+    while :; do
+        _mpe_found="$(mpe_find_devices "$1")"
+        if [ -n "$_mpe_found" ]; then
+            echo "$_mpe_found"; return 0
+        fi
+        [ "$_mpe_t" -ge "$2" ] && return 1
+        sleep 1
+        _mpe_t=$((_mpe_t + 1))
+    done
+}
+
+# Mount /state at ROOT/state, or fall back to a tmpfs. Sets MPE_STATE_STATUS to
+# mounted, mounted-unchecked or fallback; on fallback also writes the flag file
+# $MPE_RUN_DIR/state-fallback holding the reason (missing, fsck-failed, mount-failed).
+mpe_mount_state() {
+    _mpe_root="$1"; _mpe_disk="$2"; _mpe_mode="$3"
+    _mpe_sdev=""; _mpe_found=0; _mpe_rc=""
+    mkdir -p "$MPE_RUN_DIR" 2>/dev/null || true
+    # shellcheck disable=SC2046
+    _mpe_sdev="$(mpe_pick_device "$_mpe_mode" $(mpe_filter_disk "$_mpe_disk" $(mpe_find_devices "$MPE_STATE")))" \
+        && _mpe_found=1
+    if [ "$_mpe_found" = 1 ]; then
+        "$MPE_FSCK" -p "$_mpe_sdev" >"$MPE_RUN_DIR/state-fsck.log" 2>&1
+        _mpe_rc=$?
+        mpe_log "e2fsck -p $_mpe_sdev: exit $_mpe_rc"
+    fi
+    _mpe_verdict="$(mpe_state_decide "$_mpe_found" "$_mpe_rc")"
+    case "$_mpe_verdict" in
+        mount | mount-unchecked)
+            [ -d "$_mpe_root/state" ] || mpe_x mkdir -p "$_mpe_root/state"
+            if mpe_x "$MPE_MOUNT" -t ext4 -o "$MPE_STATE_OPTS" "$_mpe_sdev" "$_mpe_root/state"; then
+                MPE_STATE_STATUS="mounted"
+                [ "$_mpe_verdict" = mount ] || MPE_STATE_STATUS="mounted-unchecked"
+                MPE_STATE_DEV="$_mpe_sdev"
+                return 0
+            fi
+            _mpe_verdict="fallback mount-failed" ;;
+    esac
+    _mpe_reason="${_mpe_verdict#fallback }"
+    mpe_log "/state unavailable ($_mpe_reason); using a tmpfs seeded from the factory template"
+    MPE_STATE_STATUS="fallback"
+    MPE_STATE_DEV=""
+    [ -d "$_mpe_root/state" ] || mpe_x mkdir -p "$_mpe_root/state"
+    mpe_x "$MPE_MOUNT" -t tmpfs -o mode=0755,size=25% tmpfs "$_mpe_root/state" || true
+    if [ -d "$_mpe_root$MPE_TEMPLATE_IN_ROOT" ]; then
+        mpe_x cp -a "$_mpe_root$MPE_TEMPLATE_IN_ROOT/." "$_mpe_root/state/" || true
+    fi
+    mpe_write_status state-fallback "$_mpe_reason"
+    return 0
+}
+
+# The whole root setup. ROOT is ${rootmnt}. Returns non-zero (with MPE_FATAL set)
+# only when there is no root to boot; everything after the overlay degrades.
+mpe_boot_main() {
+    _mpe_root="$1"; _mpe_cmdline="$2"
+    MPE_FATAL=""
+    mkdir -p "$MPE_RUN_DIR" 2>/dev/null || true
+    mpe_parse_cmdline "$_mpe_cmdline"
+    case $? in
+        0) ;;
+        2) MPE_FATAL="boot=mpe is not on the command line"; return 1 ;;
+        *) MPE_FATAL="bad command line: $MPE_PARSE_ERROR"; return 1 ;;
+    esac
+    mpe_log "slot $MPE_SLOT: system $MPE_SYSTEM, boot $MPE_BOOT, state $MPE_STATE"
+    _mpe_bootmode="$(mpe_read_dt_u32 "$MPE_DT_BOOTLOADER/boot-mode" 2>/dev/null || echo "")"
+
+    _mpe_cands="$(_mpe_wait_devices "$MPE_SYSTEM" "${MPE_ROOTDELAY:-30}")" || {
+        MPE_FATAL="system partition $MPE_SYSTEM not found"; return 1; }
+    # shellcheck disable=SC2086
+    MPE_SYSTEM_DEV="$(mpe_pick_device "$_mpe_bootmode" $_mpe_cands)" || {
+        MPE_FATAL="system partition $MPE_SYSTEM: $MPE_PICK_ERROR"; return 1; }
+    _mpe_disk="$(mpe_disk_of "$MPE_SYSTEM_DEV")"
+
+    _mpe_ov="$MPE_OVERLAY_DIR"
+    mpe_x mkdir -p "$_mpe_ov/lower" "$_mpe_ov/rw"
+    mpe_x "$MPE_MOUNT" -t squashfs -o ro "$MPE_SYSTEM_DEV" "$_mpe_ov/lower" || {
+        MPE_FATAL="cannot mount squashfs from $MPE_SYSTEM_DEV"; return 1; }
+    mpe_x "$MPE_MOUNT" -t tmpfs -o "mode=0755,size=$MPE_UPPER_SIZE" tmpfs "$_mpe_ov/rw" || {
+        MPE_FATAL="cannot mount the overlay's tmpfs"; return 1; }
+    mpe_x mkdir -p "$_mpe_ov/rw/upper" "$_mpe_ov/rw/work"
+    mpe_x "$MPE_MOUNT" -t overlay \
+        -o "lowerdir=$_mpe_ov/lower,upperdir=$_mpe_ov/rw/upper,workdir=$_mpe_ov/rw/work" \
+        overlay "$_mpe_root" || { MPE_FATAL="cannot mount the overlay root"; return 1; }
+
+    mpe_mount_state "$_mpe_root" "$_mpe_disk" "$_mpe_bootmode"
+    mpe_write_status state-status "$MPE_STATE_STATUS"
+    if [ "$MPE_STATE_STATUS" != fallback ]; then
+        _mpe_swept="$(mpe_sweep_stale "$_mpe_root/state/home" | wc -l)"
+        mpe_log "stale temp files removed from /state/home: $_mpe_swept"
+    fi
+
+    _mpe_user="$(mpe_resolve_user "$_mpe_root")" || {
+        _mpe_user=""; mpe_log "appliance user unknown; home binds skipped"; }
+    if [ -f "$_mpe_root$MPE_BINDS_IN_ROOT" ]; then
+        mpe_plan_binds "$_mpe_root$MPE_BINDS_IN_ROOT" "$_mpe_user" "$_mpe_root" >"$MPE_RUN_DIR/binds.plan" \
+            || mpe_log "bind list unreadable; no binds"
+        mpe_apply_ops <"$MPE_RUN_DIR/binds.plan" || mpe_log "some binds failed (see above)"
+    else
+        mpe_log "no bind list at $MPE_BINDS_IN_ROOT; no binds"
+    fi
+
+    # shellcheck disable=SC2046
+    MPE_BOOT_DEV="$(mpe_pick_device "$_mpe_bootmode" $(mpe_filter_disk "$_mpe_disk" $(mpe_find_devices "$MPE_BOOT")))" || MPE_BOOT_DEV=""
+    if [ -n "$MPE_BOOT_DEV" ]; then
+        [ -d "$_mpe_root/boot/firmware" ] || mpe_x mkdir -p "$_mpe_root/boot/firmware"
+        mpe_x "$MPE_MOUNT" -t vfat -o "$MPE_BOOTFW_OPTS" "$MPE_BOOT_DEV" "$_mpe_root/boot/firmware" \
+            || mpe_log "cannot mount $MPE_BOOT_DEV on /boot/firmware"
+    else
+        mpe_log "boot partition $MPE_BOOT not found on $_mpe_disk; /boot/firmware not mounted"
+    fi
+
+    mpe_write_status boot.env "MPE_SLOT=$MPE_SLOT
+MPE_SYSTEM_DEV=$MPE_SYSTEM_DEV
+MPE_BOOT_DEV=$MPE_BOOT_DEV
+MPE_STATE_DEV=$MPE_STATE_DEV
+MPE_STATE_STATUS=$MPE_STATE_STATUS
+MPE_OVERLAY_UPPER=$_mpe_ov/rw/upper"
+    return 0
+}
