@@ -740,9 +740,6 @@ class SharedValuesTests(unittest.TestCase):
             self.assertIn('"$MPE_SECRET_REGEX"', text)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SealRealRootTests(unittest.TestCase):
     """On a real seal MPE_SEAL_ROOT is unset, so R is empty. Every test sets it,
@@ -754,3 +751,7 @@ class SealRealRootTests(unittest.TestCase):
         self.assertIn('R="${MPE_SEAL_ROOT:-}"', text, "positive control: R defaults to empty")
         bad = [ln.strip() for ln in text.splitlines() if "${R:?" in ln or "${R?" in ln]
         self.assertEqual(bad, [], "R is empty on a real seal; guard the path after it instead")
+
+
+if __name__ == "__main__":
+    unittest.main()
