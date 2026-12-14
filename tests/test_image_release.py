@@ -742,3 +742,15 @@ class SharedValuesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SealRealRootTests(unittest.TestCase):
+    """On a real seal MPE_SEAL_ROOT is unset, so R is empty. Every test sets it,
+    so a ${R:?} guard passes the suite and aborts the real run (step 14,
+    2026-12-14, after step 13 had already stripped the login)."""
+
+    def test_no_null_guard_on_the_root_prefix(self) -> None:
+        text = (Path(__file__).resolve().parents[1] / "scripts" / "image" / "seal-appliance.sh").read_text()
+        self.assertIn('R="${MPE_SEAL_ROOT:-}"', text, "positive control: R defaults to empty")
+        bad = [ln.strip() for ln in text.splitlines() if "${R:?" in ln or "${R?" in ln]
+        self.assertEqual(bad, [], "R is empty on a real seal; guard the path after it instead")
