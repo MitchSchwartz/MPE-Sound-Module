@@ -568,7 +568,8 @@ EOF
     if [ "$DRY" = true ]; then
         echo "  would seed $TEMPLATE_IN_SYSTEM from the bind list (home without: ${SEAL_HOME_EXCLUDES[*]})"
     else
-        rm -rf "${R:?}$TEMPLATE_IN_SYSTEM"
+        # R is empty on a real seal (the real /): guard the path, never R.
+        rm -rf -- "$R${TEMPLATE_IN_SYSTEM:?}"
         seal_seed_template "$R" "$R$TEMPLATE_IN_SYSTEM" "$user" "$HOSTNAME_NEW"
         cp "$env_file" "$R$TEMPLATE_IN_SYSTEM/etc/mpe/mpe.env"
         seal_mount_points "$R" "$user"
