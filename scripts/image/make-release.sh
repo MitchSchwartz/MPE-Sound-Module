@@ -122,19 +122,31 @@ _gpg() {
 # --------------------------------------------------------- what stays out
 # Contents of every bind target (they live on /state), plus runtime and caches.
 # Paths are relative to the root, mksquashfs -wildcards syntax (* stays in one
-# path component; a matched directory goes with everything under it).
-EXCLUDES=(home/'*' state/'*' root/.bash_history root/.cache 'lost+found'
-          var/log/'*' var/cache/apt/'*' tmp/'*' var/tmp/'*'
-          boot/firmware/'*' proc/'*' sys/'*' dev/'*' run/'*')
+# path component; a matched directory goes with everything under it). A * does
+# not match a leading dot there, so every "contents of DIR" exclusion carries a
+# .* twin. The directories themselves stay: they are the mount points.
+EXCLUDES=(root/.bash_history root/.cache 'lost+found')
+_exclude_contents() {  # DIR (relative): everything in it, dotfiles included
+    EXCLUDES+=("$1/*" "$1/.*")
+}
+# Every home's contents: the bind target home and any other user's alike.
+for d in 'home/*' state var/log var/cache/apt tmp var/tmp boot/firmware proc sys dev run; do
+    _exclude_contents "$d"
+done
+# The appliance user names the home bind; the template's mpe.env carries it.
+BIND_USER="$(sed -n 's/^MPE_PI_USER=//p' "$ROOT/usr/share/mpe/state-template/etc/mpe/mpe.env" 2>/dev/null \
+    | tail -n1 | tr -d "\"'")"
+case "$BIND_USER" in '' | *[!a-z0-9_-]*) BIND_USER='*' ;; esac
 # The bind list is read by the same parser as setup-state-partition.sh, in a
 # subshell: sourcing it here would overwrite this script's ROOT.
-BINDS_OUT="$(bash -c 'source "$1" && state_binds_read "$2" "*"' _ \
+BINDS_OUT="$(bash -c 'source "$1" && state_binds_read "$2" "$3"' _ \
     "$REPO_ROOT/scripts/state/setup-state-partition.sh" \
-    "$REPO_ROOT/config/platform/state-binds.list")" || die "cannot read config/platform/state-binds.list"
+    "$REPO_ROOT/config/platform/state-binds.list" "$BIND_USER")" || die "cannot read config/platform/state-binds.list"
+BIND_DIRS=()
 while read -r _src tgt typ _when; do
     rel="${tgt#/}"
     case "$typ" in
-        dir) EXCLUDES+=("$rel/*") ;;
+        dir) _exclude_contents "$rel"; BIND_DIRS+=("$rel") ;;
         hostkeys) EXCLUDES+=("$rel/ssh_host_*") ;;
         file) ;;  # kept as the bind's mount point (machine-id is checked empty below)
     esac
@@ -176,6 +188,23 @@ for f in "$ROOT"/etc/NetworkManager/system-connections/*; do problems+=("network
 for f in "$ROOT"/root/.ssh/authorized_key[s] "$ROOT"/root/.ssh/id_*; do problems+=("root SSH key file present: ${f#"$ROOT"}"); done
 shopt -u nullglob dotglob
 [ -s "$ROOT/etc/machine-id" ] && problems+=("/etc/machine-id is not empty")
+[ "$BIND_USER" = '*' ] && problems+=("no MPE_PI_USER in the state template's etc/mpe/mpe.env")
+# The boot side's reference lines (task 2.2, config/boot-mpe/), installed by
+# install-initramfs.sh: without them the boot files cannot be made for boot=mpe.
+REF="$ROOT/usr/share/mpe/boot"
+for f in cmdline.mpe config.txt.mpe; do
+    [ -f "$REF/$f" ] || problems+=("no ${REF#"$ROOT"}/$f (the boot side is not installed: install-initramfs.sh)")
+done
+# Pi OS first-boot units must be masked: host keys and the resize are /state's.
+while read -r unit; do
+    [ -n "$unit" ] || continue
+    [ "$(readlink "$ROOT/etc/systemd/system/$unit" 2>/dev/null)" = /dev/null ] && continue
+    for f in "$ROOT"/etc/systemd/system/*.wants/"$unit" "$ROOT"/lib/systemd/system/*.wants/"$unit" \
+             "$ROOT"/usr/lib/systemd/system/*.wants/"$unit"; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        problems+=("Pi OS first-boot unit enabled, not masked: ${f#"$ROOT"}")
+    done
+done < <(python3 -I "$PY" firstboot-units)
 if [ "${#problems[@]}" -gt 0 ]; then
     printf '  %s\n' "${problems[@]}" >&2
     die "the root is not sealed (${#problems[@]} problem(s) above)"
@@ -219,10 +248,17 @@ unsquashfs -l "$WORK/system.squashfs" >"$WORK/listing" 2>/dev/null \
     || die "unsquashfs cannot list the image it just made"
 grep -qx 'squashfs-root/usr/lib/mpe/release.json' "$WORK/listing" || die "release.json is not in the squashfs"
 grep -qx 'squashfs-root/usr/share/mpe/state-template' "$WORK/listing" || die "the state template is not in the squashfs"
-if grep -E '^squashfs-root/(home/[^/]+|etc/ssh/ssh_host_[^/]*|var/lib/tailscale/[^/]+|etc/NetworkManager/system-connections/[^/]+|state/[^/]+)$' \
+if grep -E '^squashfs-root/(home/[^/]+/.+|etc/ssh/ssh_host_[^/]*|var/lib/tailscale/[^/]+|etc/NetworkManager/system-connections/[^/]+|state/[^/]+)$' \
     "$WORK/listing" >&2; then
     die "an excluded path is inside the squashfs (listed above)"
 fi
+# Every bind directory is in the image, empty: the initramfs binds /state over it.
+for rel in "${BIND_DIRS[@]}"; do
+    grep -qxF "squashfs-root/$rel" "$WORK/listing" || die "bind target /$rel is not in the squashfs (no mount point)"
+    if grep -F "squashfs-root/$rel/" "$WORK/listing" >&2; then
+        die "bind target /$rel is not empty in the squashfs (listed above)"
+    fi
+done
 SQUASH_BYTES="$(stat -c %s "$WORK/system.squashfs")"
 [ "$SQUASH_BYTES" -le "$SLOT_BYTES" ] || die "the squashfs ($SQUASH_BYTES bytes) does not fit a 4 GiB system slot"
 chmod 644 "$WORK/system.squashfs"
@@ -235,9 +271,11 @@ mkdir "$WORK/boot"
 cp -r --preserve=timestamps "$BOOT"/. "$WORK/boot/"
 rm -f "$WORK/boot/cmdline.txt" "$WORK/boot/$MPE_BOOT_FRAGMENT_NAME" "$WORK/boot/mpe-slot.json" \
     "$WORK/boot/autoboot.txt" "$WORK/boot"/config.txt.bak* "$WORK/boot"/cmdline.txt.bak*
-mpe_boot_with_include "$BOOT/config.txt" >"$WORK/boot/config.txt"
-python3 -I "$PY" cmdline-template "$BOOT/cmdline.txt" >"$WORK/boot/cmdline.txt.in" \
-    || die "could not derive cmdline.txt.in from $BOOT/cmdline.txt"
+mpe_boot_with_include "$BOOT/config.txt" >"$WORK/config.with-include"
+python3 -I "$PY" config-txt --lines "$REF/config.txt.mpe" "$WORK/config.with-include" \
+    >"$WORK/boot/config.txt" || die "could not add the boot side's lines to config.txt"
+python3 -I "$PY" cmdline-template --require "$REF/cmdline.mpe" "$BOOT/cmdline.txt" \
+    >"$WORK/boot/cmdline.txt.in" || die "could not derive cmdline.txt.in from $BOOT/cmdline.txt"
 echo "  cmdline.txt.in: $(cat "$WORK/boot/cmdline.txt.in")"
 _scan "$WORK/boot"
 tar --format=gnu --owner=0 --group=0 --numeric-owner --sort=name \

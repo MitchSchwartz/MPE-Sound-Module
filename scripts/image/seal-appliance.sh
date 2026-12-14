@@ -108,6 +108,37 @@ seal_binds() {
         "${MPE_STATE_BINDS_LIST:-$SEAL_TOOLS/config/platform/state-binds.list}" "$1"
 }
 
+# seal_firstboot_units: Raspberry Pi OS first-boot units (one per line). Host keys
+# are mpe-state-hostkeys.service's job and the resize is mpe-state-grow's (2.2).
+seal_firstboot_units() {
+    python3 -I "$SEAL_TOOLS/scripts/image/mpe_release.py" firstboot-units
+}
+
+# seal_mask_firstboot SYSROOT: mask each first-boot unit (a /dev/null link in
+# /etc/systemd/system overrides any enablement) and drop its /etc wants links.
+seal_mask_firstboot() {
+    local sysroot="$1" unit
+    mkdir -p "$sysroot/etc/systemd/system"
+    while read -r unit; do
+        [ -n "$unit" ] || continue
+        rm -f "$sysroot"/etc/systemd/system/*.wants/"$unit"
+        ln -sfn /dev/null "$sysroot/etc/systemd/system/$unit"
+    done < <(seal_firstboot_units)
+}
+
+# seal_mount_points SYSROOT USER: every bind target exists in the root (empty
+# directory, or empty file for a file bind) so the image has its mount point.
+seal_mount_points() {
+    local sysroot="$1" user="$2" _src tgt typ _when
+    while read -r _src tgt typ _when; do
+        [ -n "$tgt" ] || continue
+        case "$typ" in
+            dir | hostkeys) mkdir -p "$sysroot$tgt" ;;
+            file) mkdir -p "$(dirname "$sysroot$tgt")"; [ -e "$sysroot$tgt" ] || : >"$sysroot$tgt" ;;
+        esac
+    done < <(seal_binds "$user")
+}
+
 # seal_copy_tree SRC DEST [tar exclude args...]: copy SRC's contents into DEST,
 # ownership, modes, links and xattrs kept.
 seal_copy_tree() {
@@ -438,10 +469,15 @@ PY
     fi
 
     # ---------------------------------------------------------------- 12
-    _step 12 "Image /etc/fstab and hostname $HOSTNAME_NEW"
+    _step 12 "Image /etc/fstab, hostname $HOSTNAME_NEW, Pi OS first-boot units off"
+    if [ "$DRY" = true ]; then
+        echo "  would mask: $(seal_firstboot_units | tr '\n' ' ')"
+    else
+        seal_mask_firstboot "$R"
+    fi
     _write "$R/etc/fstab" <<'EOF'
-# MPE A/B image. The initramfs (boot=mpe) mounts the root, /state and its binds;
-# the mpe-slot generator mounts /boot/firmware. Nothing else belongs here.
+# MPE A/B image. The initramfs (boot=mpe) mounts the root, /state and its binds,
+# and the slot's boot partition on /boot/firmware read-only. Nothing else belongs here.
 # Layout: docs/IMAGE-LAYOUT.md in MPE-Module.
 proc /proc proc defaults 0 0
 EOF
@@ -471,6 +507,7 @@ EOF
         rm -rf "${R:?}$TEMPLATE_IN_SYSTEM"
         seal_seed_template "$R" "$R$TEMPLATE_IN_SYSTEM" "$user" "$HOSTNAME_NEW"
         cp "$env_file" "$R$TEMPLATE_IN_SYSTEM/etc/mpe/mpe.env"
+        seal_mount_points "$R" "$user"
     fi
 
     # ---------------------------------------------------------------- 15
@@ -487,6 +524,12 @@ EOF
             ! command -v "$cc" >/dev/null 2>&1 || _die "$cc is still installed"
         done
         [ ! -e "$dest_repo/.git" ] || _die "$dest_repo/.git still exists"
+        local unit
+        while read -r unit; do
+            [ "$(readlink "$R/etc/systemd/system/$unit")" = /dev/null ] || _die "$unit is not masked"
+        done < <(seal_firstboot_units)
+        [ -f "$R/usr/share/mpe/boot/cmdline.mpe" ] && [ -f "$R/usr/share/mpe/boot/config.txt.mpe" ] \
+            || [ "$SKIP_INITRAMFS" = true ] || _die "no /usr/share/mpe/boot/{cmdline.mpe,config.txt.mpe} (boot side)"
         MPE_RELEASE_JSON="$R$RELEASE_IN_SYSTEM" bash -c \
             'source "$1"; v="$(mpe_release_field "$MPE_RELEASE_JSON" version)"; [ -n "$v" ]' _ \
             "$repo/scripts/lib/units-health.sh" || _die "release.json does not read back"

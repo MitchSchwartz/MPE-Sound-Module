@@ -322,6 +322,11 @@ class ReleaseToFlashImage(unittest.TestCase):
                 self.assertIn(b"dtoverlay=vc4-kms-dsi-7inch", fat_read(img, 2, "mpe-device.txt"))
                 marker = json.loads(fat_read(img, 2, "mpe-slot.json"))
                 self.assertEqual((marker["slot"], marker["build"]), ("a", fx.BUILD))
+                # The boot side's lines reach the card (config/boot-mpe/, via the sealed root).
+                tokens = fat_read(img, 2, "cmdline.txt").decode().split()
+                self.assertIn("panic=10", tokens)
+                self.assertEqual([t for t in tokens if t.startswith("boot=")], ["boot=mpe"])
+                self.assertIn(b"dtparam=watchdog=on", fat_read(img, 2, "config.txt"))
             finally:
                 f.close()
 

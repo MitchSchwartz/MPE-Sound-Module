@@ -74,12 +74,22 @@ def make_root(root: Path, surge_commit: str) -> None:
     (root / t / "etc/ssh").mkdir(parents=True)
     w(f"{t}/boot/mpe-device.txt", "# BEGIN dsi\ndtoverlay=vc4-kms-dsi-7inch\n# END dsi\n")
     w("usr/share/mpe/mpe.env.image", "MPE_MODULE_REPO=/opt/mpe/MPE-Module\n")
+    # The boot side's reference lines (config/boot-mpe/, installed by install-initramfs.sh).
+    w("usr/share/mpe/boot/cmdline.mpe", "# tokens boot=mpe needs\npanic=10\n")
+    w("usr/share/mpe/boot/config.txt.mpe", "# lines boot=mpe needs\n[all]\ndtparam=watchdog=on\nauto_initramfs=1\n")
+    # Pi OS first-boot unit, masked by the seal step.
+    (root / "etc/systemd/system").mkdir(parents=True)
+    (root / "etc/systemd/system/regenerate_ssh_host_keys.service").symlink_to("/dev/null")
     # Bind targets: present as mount points, their build-time contents excluded.
     w("etc/machine-id", "")
     w("etc/hostname", "mpe\n")
     w("etc/ssh/sshd_config", "# fake\n")
     w("etc/mpe/mpe.env", "MPE_PI_USER=pi\n")
+    w("etc/mpe/.mpe.env.swp", "editor leftovers\n")
     w("home/pi/.patch_browser_favorites.json", '{"live": true}\n')
+    w("home/pi/.bashrc", "# dotfile\n")
+    w("var/lib/mpe/.hidden-state", "per device\n")
+    (root / "var/lib/systemd/timesync").mkdir(parents=True)
     (root / "etc/NetworkManager/system-connections").mkdir(parents=True)
     (root / "var/lib/tailscale").mkdir(parents=True)
     w("var/log/syslog", "boot log\n")
@@ -98,7 +108,7 @@ def make_boot(boot: Path) -> None:
     (boot / "config.txt").write_text("[all]\narm_64bit=1\nauto_initramfs=1\n")
     (boot / "cmdline.txt").write_text(
         "console=serial0,115200 console=tty1 root=PARTUUID=1234abcd-02 rootfstype=ext4 "
-        "fsck.repair=yes rootwait quiet irqaffinity=0,1 threadirqs\n")
+        "fsck.repair=yes rootwait quiet irqaffinity=0,1 threadirqs panic=0\n")
     (boot / "kernel_2712.img").write_bytes(os.urandom(64 * 1024))
     (boot / "initramfs_2712").write_bytes(os.urandom(16 * 1024))
     (boot / "bcm2712-rpi-5-b.dtb").write_bytes(os.urandom(8 * 1024))

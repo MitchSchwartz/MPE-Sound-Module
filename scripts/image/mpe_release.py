@@ -13,8 +13,13 @@ Subcommands:
   extract   FILE.mpeu MEMBER OUT      one member, hash-checked
   show      FILE.mpeu KEY             one top-level manifest field
   autoboot  [--default 2] [--tryboot 3]          prints autoboot.txt (512 bytes)
-  cmdline-template CMDLINE.TXT        prints cmdline.txt.in
+  cmdline-template [--require F] CMDLINE.TXT     prints cmdline.txt.in
+            (F: the boot side's cmdline.mpe; its tokens replace same-key ones)
+  config-txt --lines F CONFIG.TXT     prints CONFIG with F's lines before the
+            final [all] + include mpe-device.txt (F: config.txt.mpe)
   slot-cmdline --template F --slot a|b [--extra F]
+            (boot=, root=, init= and mpe.* tokens in the extra file are dropped)
+  firstboot-units                     Pi OS first-boot units the seal masks
   slot-marker --slot a|b --manifest F
   layout                              prints the partition table, one per line
   sfdisk-script --size BYTES          prints the sfdisk input for a flash image
@@ -81,6 +86,18 @@ HYGIENE_TOKENS = ("irqaffinity=0,1", "threadirqs", "video=HDMI-A-1:d", "video=HD
 #: Token prefixes the image's cmdline.txt.in never carries.
 STRIP_PREFIXES = ("root=", "rootfstype=", "init=", "boot=", "mpe.", "systemd.run=",
                   "systemd.run_success_action=", "systemd.unit=")
+#: Tokens a cmdline.txt.extra may not carry: a later boot= overrides boot=mpe and
+#: the initramfs panics; root=/init= and mpe.* would redirect the boot the same way.
+EXTRA_FORBIDDEN_PREFIXES = ("boot=", "root=", "init=", "mpe.")
+#: Where the boot side (task 2.2) installs the lines the image's boot files must
+#: carry (config/boot-mpe/cmdline.mpe and config.txt.mpe in the repo). Read from
+#: the sealed root, so there is one copy of them.
+BOOT_REFERENCE_DIR = "usr/share/mpe/boot"
+#: Raspberry Pi OS first-boot units the seal step masks: host keys go to /state
+#: (mpe-state-hostkeys.service) and the resize is mpe-state-grow's. Names Pi OS
+#: has used across releases; masking an absent unit is harmless.
+FIRSTBOOT_UNITS = ("regenerate_ssh_host_keys.service", "rpi-resize.service",
+                   "resize2fs_once.service", "rpi-resize-swap-file.service")
 AUTOBOOT_SIZE = 512
 
 
@@ -154,10 +171,35 @@ def autoboot_txt(default: int = 2, tryboot: int = 3) -> bytes:
     return out
 
 
-def cmdline_template(cmdline: str) -> str:
-    """cmdline.txt.in from a build device's cmdline.txt (one line)."""
+def reference_lines(path: Path) -> list[str]:
+    """The non-blank, non-comment lines of a boot reference file."""
+    out = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#"):
+            out.append(line)
+    return out
+
+
+def _key(token: str) -> str:
+    return token.split("=", 1)[0]
+
+
+def cmdline_template(cmdline: str, required: list[str] | tuple[str, ...] = ()) -> str:
+    """cmdline.txt.in from a build device's cmdline.txt (one line).
+
+    REQUIRED are the boot side's tokens (cmdline.mpe); each replaces any token
+    with the same key, so the build device's panic=0 cannot survive panic=10.
+    """
+    required = [t for line in required for t in line.split()]
+    for t in required:
+        if any(t == p.rstrip("=") or t.startswith(p) for p in STRIP_PREFIXES):
+            raise ReleaseError(f"a required cmdline token is one the template strips: {t}")
+    req_keys = {_key(t) for t in required}
     tokens = [t for t in cmdline.split()
-              if not any(t == p.rstrip("=") or t.startswith(p) for p in STRIP_PREFIXES)]
+              if not any(t == p.rstrip("=") or t.startswith(p) for p in STRIP_PREFIXES)
+              and _key(t) not in req_keys]
+    tokens += required
     for t in HYGIENE_TOKENS:
         if t not in tokens:
             if t.startswith("irqaffinity=") and any(x.startswith("irqaffinity=") for x in tokens):
@@ -173,12 +215,41 @@ def slot_tokens(slot: str) -> list[str]:
             f"mpe.boot=PARTLABEL=mpe-boot-{slot}"]
 
 
+def extra_tokens(extra: str) -> tuple[list[str], list[str]]:
+    """(kept, dropped) tokens of /state/boot/cmdline.extra."""
+    kept, dropped = [], []
+    for t in extra.split():
+        (dropped if t.startswith(EXTRA_FORBIDDEN_PREFIXES) else kept).append(t)
+    return kept, dropped
+
+
 def slot_cmdline(template: str, slot: str, extra: str = "") -> str:
     base = template.split()
     for t in base:
-        if any(t.startswith(p) for p in ("boot=", "mpe.", "root=")):
+        if any(t.startswith(p) for p in ("boot=", "mpe.", "root=", "init=")):
             raise ReleaseError(f"cmdline.txt.in carries a slot token: {t}")
-    return " ".join(base + slot_tokens(slot) + extra.split()) + "\n"
+    kept, dropped = extra_tokens(extra)
+    for t in dropped:
+        print(f"mpe_release: dropped {t} from cmdline.extra (only the slot tokens may "
+              "set boot=, root=, init= or mpe.*)", file=sys.stderr)
+    return " ".join(base + slot_tokens(slot) + kept) + "\n"
+
+
+def config_txt(config: str, lines: list[str]) -> str:
+    """CONFIG with the boot side's LINES placed before the final [all] +
+    include mpe-device.txt, so they come after anything that could override
+    them and before the per-device fragment."""
+    out = config.splitlines()
+    idx = [i for i, ln in enumerate(out) if ln.strip() == "include mpe-device.txt"]
+    if not idx:
+        raise ReleaseError("config.txt has no include mpe-device.txt line")
+    at = idx[-1]
+    if at > 0 and out[at - 1].strip() == "[all]":
+        at -= 1
+    block = list(lines)
+    if not block or block[0] != "[all]":
+        block = ["[all]"] + block
+    return "\n".join(out[:at] + block + out[at:]) + "\n"
 
 
 def slot_marker(slot: str, manifest: dict) -> str:
@@ -548,7 +619,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tryboot", type=int, default=3)
 
     p = sub.add_parser("cmdline-template")
+    p.add_argument("--require", default="")
     p.add_argument("cmdline")
+
+    p = sub.add_parser("config-txt")
+    p.add_argument("--lines", required=True)
+    p.add_argument("config")
+
+    sub.add_parser("firstboot-units")
 
     p = sub.add_parser("slot-cmdline")
     p.add_argument("--template", required=True)
@@ -601,7 +679,13 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "autoboot":
             sys.stdout.buffer.write(autoboot_txt(a.default, a.tryboot))
         elif a.cmd == "cmdline-template":
-            print(cmdline_template(Path(a.cmdline).read_text(encoding="utf-8")))
+            req = reference_lines(Path(a.require)) if a.require else []
+            print(cmdline_template(Path(a.cmdline).read_text(encoding="utf-8"), req))
+        elif a.cmd == "config-txt":
+            sys.stdout.write(config_txt(Path(a.config).read_text(encoding="utf-8"),
+                                        reference_lines(Path(a.lines))))
+        elif a.cmd == "firstboot-units":
+            print("\n".join(FIRSTBOOT_UNITS))
         elif a.cmd == "slot-cmdline":
             extra = ""
             if a.extra and Path(a.extra).is_file():

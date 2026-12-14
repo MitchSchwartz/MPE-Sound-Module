@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -148,8 +149,21 @@ class ReleaseFromFakeRoot(unittest.TestCase):
                      "opt/mpe/MPE-Module/patch_browser/app.py", "etc/machine-id", "etc/mpe", "home", "state",
                      "var/log", "etc/NetworkManager/system-connections"):
             self.assertIn(keep, paths)
-        for gone in ("home/pi", "etc/mpe/mpe.env", "var/log/syslog", "var/cache/apt/pkgcache.bin"):
+        for gone in ("etc/mpe/mpe.env", "var/log/syslog", "var/cache/apt/pkgcache.bin",
+                     "home/pi/.patch_browser_favorites.json"):
             self.assertNotIn(gone, paths)
+
+    def test_bind_targets_are_empty_mount_points_dotfiles_included(self) -> None:
+        """A * in mksquashfs -wildcards skips dotfiles, and home/* took /home/pi itself."""
+        tmp = Path(self._tmp.name) / "sq2"
+        mpe_release.extract(self.mpeu, "system.squashfs", tmp)
+        paths = {p.removeprefix("squashfs-root/") for p in subprocess.run(
+            ["unsquashfs", "-l", str(tmp)], capture_output=True, text=True, check=True).stdout.splitlines()}
+        for target in ("home/pi", "etc/mpe", "etc/NetworkManager/system-connections", "var/lib/tailscale",
+                       "var/lib/systemd/timesync", "var/lib/mpe", "etc/ssh"):
+            self.assertIn(target, paths)
+        for target in ("home/pi", "etc/mpe", "var/lib/mpe"):
+            self.assertEqual([p for p in paths if p.startswith(target + "/")], [], target)
 
     def test_boot_tar_has_the_template_and_not_the_per_device_files(self) -> None:
         tmp = Path(self._tmp.name) / "boot.tar"
@@ -165,7 +179,11 @@ class ReleaseFromFakeRoot(unittest.TestCase):
         for token in mpe_release.HYGIENE_TOKENS:
             self.assertIn(token, cmdline)
         self.assertFalse([t for t in cmdline if t.startswith(("root=", "rootfstype=", "boot=", "mpe."))])
-        self.assertEqual(config.rstrip().splitlines()[-2:], ["[all]", "include mpe-device.txt"])
+        # The boot side's cmdline.mpe, read from the sealed root, replaces the device's panic=0.
+        self.assertEqual([t for t in cmdline if t.startswith("panic=")], ["panic=10"])
+        lines = config.rstrip().splitlines()
+        self.assertEqual(lines[-5:], ["[all]", "dtparam=watchdog=on", "auto_initramfs=1",
+                                      "[all]", "include mpe-device.txt"])
 
     def test_surge_source_is_the_built_commit_plus_the_build_script(self) -> None:
         commit = self.fx.surge_commit[:8]
@@ -221,6 +239,18 @@ class ReleaseRefusals(unittest.TestCase):
         """Control for the scan's excludes: /home is on /state, never in the image."""
         (self.fx.root / "home/pi/notes.txt").write_text(fx.FAKE_TSKEY + "\n")
         self.assertEqual(self.fx.make_release().returncode, 0)
+
+    def test_a_root_without_the_boot_side_refuses(self) -> None:
+        (self.fx.root / "usr/share/mpe/boot/cmdline.mpe").unlink()
+        self.assertRefused(self.fx.make_release(), "no /usr/share/mpe/boot/cmdline.mpe")
+
+    def test_an_enabled_firstboot_unit_refuses(self) -> None:
+        sysd = self.fx.root / "etc/systemd/system"
+        (sysd / "regenerate_ssh_host_keys.service").unlink()
+        wants = sysd / "multi-user.target.wants"
+        wants.mkdir()
+        (wants / "regenerate_ssh_host_keys.service").symlink_to("/lib/systemd/system/regenerate_ssh_host_keys.service")
+        self.assertRefused(self.fx.make_release(), "Pi OS first-boot unit enabled, not masked")
 
     def test_a_denylisted_string_refuses(self) -> None:
         (self.fx.root / "opt/mpe/MPE-Module/x.cfg").write_text("host = Private-Bench-Host\n")
@@ -322,6 +352,20 @@ class SealTemplateTests(unittest.TestCase):
             self.assertEqual(list((d / empty).iterdir()), [], empty)
         self.assertEqual((d / "etc/machine-id").read_text(), "")
         self.assertEqual((d / "etc/hostname").read_text(), "mpe-generic\n")
+
+    def test_firstboot_units_masked_and_bind_targets_made(self) -> None:
+        wants = self.sys / "etc/systemd/system/multi-user.target.wants"
+        wants.mkdir(parents=True)
+        (wants / "regenerate_ssh_host_keys.service").symlink_to("/lib/systemd/system/x.service")
+        shutil.rmtree(self.sys / "var/lib/tailscale")
+        p = subprocess.run(["bash", "-c", f'source "{SEAL}"; set +e; seal_mask_firstboot "$1" && '
+                            'seal_mount_points "$1" pi', "_", str(self.sys)], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        for unit in mpe_release.FIRSTBOOT_UNITS:
+            self.assertEqual(os.readlink(self.sys / "etc/systemd/system" / unit), "/dev/null", unit)
+        self.assertFalse((wants / "regenerate_ssh_host_keys.service").is_symlink())
+        for d in ("var/lib/tailscale", "var/lib/systemd/timesync", "etc/mpe", "home/pi"):
+            self.assertTrue((self.sys / d).is_dir(), d)
 
     def test_the_template_passes_the_release_leak_scan(self) -> None:
         """The scan that make-release runs finds nothing in a seeded template, and
@@ -428,6 +472,35 @@ class SharedValuesTests(unittest.TestCase):
             mpe_release.cmdline_template("irqaffinity=2,3 quiet")
         with self.assertRaises(mpe_release.ReleaseError):
             mpe_release.slot_cmdline("quiet boot=mpe", "a")
+
+    def test_required_tokens_replace_the_devices_own(self) -> None:
+        tpl = mpe_release.cmdline_template("console=tty1 panic=0 rootwait", ["panic=10"])
+        self.assertEqual(tpl.split().count("panic=10"), 1)
+        self.assertNotIn("panic=0", tpl.split())
+        with self.assertRaises(mpe_release.ReleaseError):
+            mpe_release.cmdline_template("quiet", ["init=/bin/sh"])
+
+    def test_cmdline_extra_cannot_redirect_the_boot(self) -> None:
+        """A later boot= overrides boot=mpe and the initramfs panics: the extra
+        file's boot=, root=, init= and mpe.* tokens are dropped."""
+        line = mpe_release.slot_cmdline(
+            "console=tty1 panic=10", "a",
+            "usbcore.autosuspend=-1 boot=local root=/dev/sda2 init=/bin/sh mpe.slot=b mpe.system=/dev/x\n")
+        tokens = line.split()
+        self.assertEqual([t for t in tokens if t.startswith("boot=")], ["boot=mpe"])
+        self.assertEqual([t for t in tokens if t.startswith("mpe.slot=")], ["mpe.slot=a"])
+        self.assertEqual([t for t in tokens if t.startswith("mpe.system=")],
+                         ["mpe.system=PARTLABEL=mpe-system-a"])
+        self.assertFalse([t for t in tokens if t.startswith(("root=", "init="))])
+        self.assertIn("usbcore.autosuspend=-1", tokens)
+
+    def test_config_txt_puts_the_boot_lines_before_the_device_include(self) -> None:
+        got = mpe_release.config_txt("arm_64bit=1\ndtparam=watchdog=off\n[all]\ninclude mpe-device.txt\n",
+                                     ["[all]", "dtparam=watchdog=on"])
+        self.assertEqual(got, "arm_64bit=1\ndtparam=watchdog=off\n[all]\ndtparam=watchdog=on\n"
+                              "[all]\ninclude mpe-device.txt\n")
+        with self.assertRaises(mpe_release.ReleaseError):
+            mpe_release.config_txt("arm_64bit=1\n", ["dtparam=watchdog=on"])
 
     def test_surge_provenance_json_survives_a_version_with_spaces(self) -> None:
         """release.json's surge block: the version and sha256 used to read "unknown"."""
