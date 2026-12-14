@@ -98,7 +98,7 @@ Run on the **new Pi** (SSH as its user).
 | C3 | `/boot/firmware/config.txt`: `dtoverlay=vc4-kms-dsi-7inch`; comment out `display_auto_detect=1` if Pi 4 uses explicit overlay | `kmsprint \| head` → DSI 800×480 connected |
 | C4 | **Reboot** | — |
 
-Without C1, `mpe-jackd` refuses to start (`boot-assert-cmdline: MISSING irqaffinity=0,1`).
+Without C1, `mpe-jackd` refuses to start (`boot-assert-cmdline: MISSING irqaffinity=0,1`). `apply-appliance-hygiene.sh` appends the C1 tokens (since 2026-12-14), so `build-appliance.sh` covers it; reboot once after.
 
 Without C7 graphics packages, `touch-patch-browser` dies with `EGL not initialized`.
 

@@ -157,12 +157,19 @@ if command -v nmcli >/dev/null 2>&1; then
     done < <(nmcli -t -f NAME,TYPE con show 2>/dev/null || true)
 fi
 
-echo "=== cmdline HDMI disable (requires reboot) ==="
+echo "=== cmdline: IRQ affinity + HDMI disable (requires reboot) ==="
 CMDLINE_FILE="/boot/firmware/cmdline.txt"
 [ -f "$CMDLINE_FILE" ] || CMDLINE_FILE="/boot/cmdline.txt"
 if [ -f "$CMDLINE_FILE" ]; then
-    ADD=(video=HDMI-A-1:d video=HDMI-A-2:d)
+    # irqaffinity=0,1 is asserted by mpe-jackd ExecStartPre (boot-assert-cmdline.sh):
+    # without it JACK refuses to start. threadirqs goes with it (PI5-PLAYER-SETUP-LOG C1).
+    ADD=(irqaffinity=0,1 threadirqs video=HDMI-A-1:d video=HDMI-A-2:d)
     content="$(cat "$CMDLINE_FILE")"
+    # A different irqaffinity= value is someone's deliberate choice: report it, don't stack a second.
+    if [[ " $content " =~ \ irqaffinity=([^ ]*)\  ]] && [ "${BASH_REMATCH[1]}" != "0,1" ]; then
+        echo "WARN: cmdline has irqaffinity=${BASH_REMATCH[1]} (expected 0,1) — left unchanged; mpe-jackd will refuse to start"
+        ADD=(threadirqs video=HDMI-A-1:d video=HDMI-A-2:d)
+    fi
     changed=0
     for token in "${ADD[@]}"; do
         case " $content " in
@@ -175,14 +182,14 @@ if [ -f "$CMDLINE_FILE" ]; then
     done
     if [ "$changed" -eq 1 ]; then
         if [ "$DRY" = true ]; then
-            echo "would append HDMI disable tokens to $CMDLINE_FILE"
+            echo "would append cmdline tokens (${ADD[*]}) to $CMDLINE_FILE"
         else
             cp -a "$CMDLINE_FILE" "${CMDLINE_FILE}.bak-hygiene-$(date +%Y%m%d-%H%M%S)"
             printf '%s\n' "$content" >"$CMDLINE_FILE"
-            echo "cmdline updated: HDMI-A-1/A-2 disabled — reboot required"
+            echo "cmdline updated (irqaffinity/threadirqs/HDMI off) — reboot required"
         fi
     else
-        echo "cmdline already has HDMI disable tokens"
+        echo "cmdline already has required tokens"
     fi
 fi
 
