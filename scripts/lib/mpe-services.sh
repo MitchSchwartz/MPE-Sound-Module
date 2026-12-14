@@ -153,8 +153,21 @@ mpe_enable_core_services() {
 }
 
 mpe_restart_core_services() {
-    local browser
+    local browser u
     browser="$(mpe_patch_browser_unit)"
+    # Every long-running repo unit that is running gets the new code, not only
+    # Surge and the UI (2026-12-14: a deploy left eight units on day-old code,
+    # and the remapper read live pressure from a path the new UI no longer wrote).
+    # jackd first: its PartOf clients come back with it. Units not running are
+    # left alone: an engine switched off or an opt-in unit stays as it is.
+    sudo systemctl restart mpe-jackd.service 2>/dev/null || true
+    # shellcheck source=units-health.sh
+    source "${BASH_SOURCE[0]%/*}/units-health.sh"
+    while IFS= read -r u; do
+        case "$u" in mpe-jackd|surge-xt-cli|patch-browser|touch-patch-browser|mpe-peak-meter) continue ;; esac
+        systemctl is-active --quiet "$u.service" 2>/dev/null || continue
+        sudo systemctl restart "$u.service" 2>/dev/null || true
+    done < <(mpe_repo_long_running_units "${MPE_MODULE_REPO:-${BASH_SOURCE[0]%/scripts/lib/*}}")
     sudo systemctl restart surge-xt-cli.service 2>/dev/null || true
     if [ "$(_mpe_ui_mode_normalized)" = oled ]; then
         sudo systemctl restart boot-animation.service 2>/dev/null || true

@@ -71,7 +71,16 @@ else
 fi
 
 # When did the working tree last change? A service started before this is stale.
-checkout_epoch=$(stat -c %Y .git/HEAD 2>/dev/null || echo 0)
+# When HEAD last moved. Not the mtime of .git/HEAD: a fast-forward `git pull`
+# on the same branch rewrites the branch ref, never .git/HEAD, so every unit
+# started since the last branch switch read "current" after a pull (found
+# 2026-12-14: eight units on day-old code, reported OK). The reflog records
+# every move of HEAD, pulls included; the file mtime stays as a fallback.
+checkout_epoch=$(git reflog show -1 --date=unix --format=%gd HEAD 2>/dev/null | sed -n 's/^HEAD@{\([0-9]*\)}$/\1/p')
+head_mtime=$(stat -c %Y "$(git rev-parse --git-path HEAD 2>/dev/null || echo .git/HEAD)" 2>/dev/null || echo 0)
+if [ -z "$checkout_epoch" ] || [ "$head_mtime" -gt "$checkout_epoch" ]; then
+    checkout_epoch=$head_mtime
+fi
 echo "checked out: $(date -d "@$checkout_epoch" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo unknown)"
 echo
 
