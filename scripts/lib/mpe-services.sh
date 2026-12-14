@@ -108,6 +108,7 @@ mpe_enable_usb_audio_gadget() {
         sudo systemctl disable --now mic-to-uac2-bridge.service 2>/dev/null || true
         if mpe_gadget_persist_enabled && ! mpe_gadget_hw_configured; then
             sudo systemctl disable --now usb-audio-gadget.service 2>/dev/null || true
+            sudo systemctl reset-failed usb-audio-gadget.service 2>/dev/null || true
             echo "  USB audio gadget: not configured (no UDC, no dr_mode=peripheral) — run setup-pi5-usb-host.sh to enable"
         elif mpe_gadget_persist_enabled; then
             sudo systemctl enable --now usb-audio-gadget.service 2>/dev/null || true
