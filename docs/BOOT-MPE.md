@@ -93,7 +93,7 @@ od -An -tu1 /proc/device-tree/chosen/bootloader/boot-mode   # 0 0 0 1 SD, 0 0 0 
 | `config/boot-mpe/journald-mpe.conf`, `system-watchdog.conf` | `journald.conf.d/mpe-volatile.conf`, `system.conf.d/mpe-watchdog.conf` |
 | `config/boot-mpe/config.txt.mpe`, `cmdline.mpe` | `/usr/share/mpe/boot/`: lines the release tooling must put in each slot's `config.txt` and `cmdline.txt` |
 
-`scripts/state/install-boot-mpe.sh` installs all of them. It also writes the sshd drop-in, and it removes the `/` and `/boot/firmware` lines from `/etc/fstab`, because the initramfs mounts both. The seal step runs `install-boot-mpe.sh --update-initramfs`; `--root DIR --dry-run` shows what it would do to a tree.
+`scripts/state/install-boot-mpe.sh` installs all of them. It also writes the sshd drop-in, and it removes the `/` and `/boot/firmware` lines from `/etc/fstab`, because the initramfs mounts both. The seal step calls it through `scripts/image/install-initramfs.sh`, the entry point named in `IMAGE-LAYOUT.md`, which adds `--update-initramfs`. `install-boot-mpe.sh --root DIR --dry-run` shows what it would do to a tree.
 
 ### What the image must provide (for the seal and release tooling)
 

@@ -76,7 +76,11 @@ put() {  # MODE SRC DEST(in-root)
         echo "unchanged  $3"
         return
     fi
-    _run install -D -m "$mode" "$src" "$dest"
+    if [ "$DRY" = true ]; then
+        echo "would install  $3 (mode $mode)"
+        return
+    fi
+    install -D -m "$mode" "$src" "$dest"
     echo "installed  $3"
 }
 
@@ -94,8 +98,12 @@ enable_unit() {  # UNIT TARGET
         echo "unchanged  enable $1"
         return
     fi
-    _run mkdir -p "$(dirname "$link")"
-    _run ln -sfn "/usr/lib/systemd/system/$1" "$link"
+    if [ "$DRY" = true ]; then
+        echo "would enable  $1 ($2)"
+        return
+    fi
+    mkdir -p "$(dirname "$link")"
+    ln -sfn "/usr/lib/systemd/system/$1" "$link"
     echo "enabled    $1 ($2)"
 }
 
@@ -129,7 +137,9 @@ clean_fstab() {
         echo "unchanged  /etc/fstab"
         return
     fi
-    awk '!/^[[:space:]]*#/ && NF >= 2 && ($2 == "/" || $2 == "/boot/firmware" || $2 == "/boot") { print "removed    fstab: " $0 }' "$f"
+    local verb=removed
+    [ "$DRY" = true ] && verb="would remove"
+    awk -v verb="$verb" '!/^[[:space:]]*#/ && NF >= 2 && ($2 == "/" || $2 == "/boot/firmware" || $2 == "/boot") { print verb "  fstab: " $0 }' "$f"
     if [ "$DRY" = false ]; then
         printf '%s\n' "$new" >"$f.mpe-new"
         mv -f "$f.mpe-new" "$f"
