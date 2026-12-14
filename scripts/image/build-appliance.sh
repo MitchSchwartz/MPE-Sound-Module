@@ -131,6 +131,9 @@ echo ""
 repo_path="$(mpe_pi_repo_path)"
 
 echo "[1/10] Clone or update MPE-Module on Pi ..."
+# Raspberry Pi OS Lite ships without git, and the day-0 apt step that would install it
+# lives in the repo this step clones. Found on the first rehearsal (2026-12-14).
+_run_remote "command -v git >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq git; }"
 if [ -n "$GIT_REF" ]; then
     _run_remote "if [ -d '$repo_path/.git' ]; then cd '$repo_path' && git fetch origin && git checkout '$GIT_REF' && git pull; \
         else git clone https://github.com/MitchSchwartz/MPE-Sound-Module.git '$repo_path' && cd '$repo_path' && git checkout '$GIT_REF'; fi"

@@ -21,7 +21,12 @@ else
     fail=1
 fi
 
-rt_limit="$(su - "$user" -c 'ulimit -r' 2>/dev/null || ulimit -r)"
+# Read the limit from a FRESH login: group membership and limits.d only apply at login,
+# so the calling session (e.g. the ssh session that just ran usermod) still reads 0.
+# Plain `su -` prompts for a password when not root and fell back to that stale
+# session, failing every first provisioning run (rehearsal 2026-12-14). `sudo -n su -`
+# opens a real login non-interactively; the last fallback stays the current session.
+rt_limit="$( (sudo -n su - "$user" -c 'ulimit -r' || su - "$user" -c 'ulimit -r' || ulimit -r) 2>/dev/null </dev/null | tail -1)"
 if [ "${rt_limit:-0}" -gt 0 ] 2>/dev/null; then
     echo "OK: ulimit -r = $rt_limit (for user $user)"
 else
