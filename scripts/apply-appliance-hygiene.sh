@@ -241,4 +241,25 @@ else
     echo "warn: missing $MANAGER_SRC" >&2
 fi
 
+echo "=== logind: keep the audio user's IPC (RemoveIPC=no) ==="
+LOGIND_SRC="$REPO_ROOT/config/systemd/logind-mpe-appliance.conf"
+LOGIND_DST="/etc/systemd/logind.conf.d/mpe-appliance.conf"
+if [ -f "$LOGIND_SRC" ]; then
+    if [ -f "$LOGIND_DST" ] && cmp -s "$LOGIND_SRC" "$LOGIND_DST"; then
+        echo "logind conf already current ($LOGIND_DST)"
+    elif [ "$DRY" = true ]; then
+        echo "would: install $LOGIND_SRC -> $LOGIND_DST and restart systemd-logind"
+    else
+        _run mkdir -p /etc/systemd/logind.conf.d
+        _run cp "$LOGIND_SRC" "$LOGIND_DST"
+        # logind reads its config only at start; a restart keeps existing
+        # sessions. Without it the setting waits for the next boot, and a
+        # logout before then can still wipe JACK's semaphores.
+        _run systemctl restart systemd-logind
+        echo "installed $LOGIND_DST (RemoveIPC=no)"
+    fi
+else
+    echo "warn: missing $LOGIND_SRC" >&2
+fi
+
 echo "apply-appliance-hygiene: done"

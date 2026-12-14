@@ -28,7 +28,7 @@ mpe_repo_long_running_units() {
 }
 
 # mpe_units_health_units REPO — the units to check: MPE_UNITS when set, else
-# jackd, every engine unit in start order, the touch UI and the peak meter, plus
+# jackd, Surge, every engine unit in start order, the touch UI and the peak meter, plus
 # every other long-running repo unit that is running now. Until 2026-12-14 the
 # list stopped at the first group, so a deploy that left the pressure remapper,
 # poly governor, clock input, FX host and watchdogs on old code read "OK".
@@ -40,7 +40,9 @@ mpe_units_health_units() {
     fi
     # shellcheck source=engine-switch-check.sh
     source "$repo/scripts/lib/engine-switch-check.sh"
-    listed="mpe-jackd $(mpe_engine_all_units | tr '\n' ' ')touch-patch-browser mpe-peak-meter"
+    # surge-xt-cli is required, not "checked when running": on 2026-12-14 a failed
+    # Surge dropped out of the running-units sweep and the check said OK.
+    listed="mpe-jackd surge-xt-cli $(mpe_engine_all_units | tr '\n' ' ')touch-patch-browser mpe-peak-meter"
     extra=""
     while IFS= read -r u; do
         case " $listed " in *" $u "*) continue ;; esac
