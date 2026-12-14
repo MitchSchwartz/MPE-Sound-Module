@@ -747,3 +747,80 @@ class DeployedVersionReadsTheAuthority(unittest.TestCase):
         p = self.run_script("looper=on\nsampler=on\n")
         self.assertEqual(p.returncode, 1)
         self.assertNotIn("(switched off by owner)", p.stdout)
+
+
+class DeployedVersionImageMode(unittest.TestCase):
+    """No git checkout but an installed release.json: report the release, and
+    judge staleness against boot time (it printed an empty commit before)."""
+
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.tree = self.dir / "opt" / "mpe" / "MPE-Module"
+        (self.tree / "scripts" / "lib").mkdir(parents=True)
+        for rel in ("scripts/deployed-version.sh", "scripts/lib/units-health.sh",
+                    "scripts/lib/engine-switch-check.sh"):
+            (self.tree / rel).write_text((REPO / rel).read_text())
+        (self.tree / "patch_browser").mkdir()
+        (self.tree / "patch_browser" / "engine_switch.py").write_text(
+            (REPO / "patch_browser" / "engine_switch.py").read_text())
+        self.release = self.dir / "release.json"
+        self.release.write_text('{"version": "2026.12.1", "build": "b42"}\n')
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.stat = self.dir / "stat"
+        self.stat.write_text("cpu  1 2 3\nbtime 1800000000\n")  # 2027-01-15
+
+    def _systemctl(self, inactive=(), started="Mon 2027-02-01 10:00:00 UTC"):
+        cases = " ".join(inactive) or "__none__"
+        (self.bin / "systemctl").write_text(
+            "#!/bin/sh\n"
+            f'case "$1" in is-active) case "$2" in {cases.replace(" ", "|")}) echo inactive; exit 3;; '
+            '*) echo active;; esac;;\n'
+            f'show) echo "{started}";; esac\nexit 0\n')
+        (self.bin / "systemctl").chmod(0o755)
+
+    def run_script(self, units="mpe-jackd surge-xt-cli"):
+        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "MPE_MODULE_REPO": str(self.tree),
+               "MPE_RELEASE_JSON": str(self.release), "MPE_PROC_STAT": str(self.stat),
+               "MPE_ENGINES_OFF_FILE": str(self.dir / "engines"), "MPE_UNITS": units,
+               "HOME": str(self.dir)}
+        return subprocess.run(["bash", str(self.tree / "scripts" / "deployed-version.sh")], env=env,
+                              capture_output=True, text=True, timeout=30)
+
+    def test_a_release_with_every_unit_current_is_ok(self):
+        self._systemctl()
+        p = self.run_script()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("version: 2026.12.1", p.stdout)
+        self.assertIn("build:   b42", p.stdout)
+        self.assertNotIn("commit:", p.stdout)
+        self.assertEqual(p.stdout.count(" current"), 2, p.stdout)
+        self.assertIn("OK — every unit is running release 2026.12.1.", p.stdout)
+
+    def test_a_unit_that_should_run_and_does_not_fails(self):
+        self._systemctl(inactive=("surge-xt-cli",))
+        p = self.run_script()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("(not active)", p.stdout)
+
+    def test_boot_time_is_the_reference(self):
+        self._systemctl(started="Mon 2026-01-05 10:00:00 UTC")  # before the fake boot
+        p = self.run_script()
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertEqual(p.stdout.count("STALE"), 2)
+
+    def test_an_engine_switched_off_is_not_a_mismatch(self):
+        (self.dir / "engines").write_text("looper=off\nsampler=off\n")
+        self._systemctl(inactive=("mpe-sooperlooper",))
+        p = self.run_script(units="mpe-jackd mpe-sooperlooper")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("(switched off by owner)", p.stdout)
+
+    def test_a_git_checkout_ignores_release_json(self):
+        self._systemctl()
+        subprocess.run(["git", "init", "-q", str(self.tree)], check=True)
+        subprocess.run(["git", "-C", str(self.tree), "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        p = self.run_script()
+        self.assertIn("commit:", p.stdout)
+        self.assertNotIn("version:", p.stdout)
