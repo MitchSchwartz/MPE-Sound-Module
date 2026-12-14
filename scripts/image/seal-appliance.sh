@@ -28,10 +28,14 @@
 #  10  purge the toolchain and -dev packages, apt clean
 #  11  the boot side's initramfs (scripts/image/install-initramfs.sh)
 #  12  image /etc/fstab (no root or boot line) and a generic hostname
-#  13  sanitize-for-clone.sh --strip-authorized-keys
+#  13  sanitize-for-clone.sh --strip-authorized-keys; the build device's
+#      credentials: the Imager/cloud-init seed on the boot partition, cloud-init
+#      state and logs, netplan and wpa_supplicant Wi-Fi files, cloud-config with a
+#      credential key, every /etc/shadow password hash locked to '*', cloud-init
+#      disabled (/etc/cloud/cloud-init.disabled)
 #  14  seed /usr/share/mpe/state-template from the bind list
 #  15  verify: sanitize-for-clone --verify, install-license-payload --verify, no
-#      compiler, no .git, release.json readable
+#      compiler, no .git, release.json readable, no build credential left
 #  16  sync and power off
 # Layout contract: docs/IMAGE-LAYOUT.md.
 #
@@ -202,6 +206,65 @@ seal_seed_template() {
     done
 }
 
+# seal_boot_dirs SYSROOT: the boot partition's mount point(s), as --boot arguments.
+seal_boot_dirs() {
+    if [ -d "$1/boot/firmware" ]; then printf -- '--boot\n%s\n' "$1/boot/firmware"; fi
+}
+
+# seal_credential_problems SYSROOT: every build device credential still present,
+# one line each (the same check make-release.sh refuses on). Exit 1 if any.
+seal_credential_problems() {
+    local sysroot="${1:-/}" boots=()
+    mapfile -t boots < <(seal_boot_dirs "$1")
+    python3 -I "$SEAL_TOOLS/scripts/image/mpe_release.py" credentials --root "$sysroot" "${boots[@]}"
+}
+
+# seal_strip_credentials SYSROOT USER: remove what Raspberry Pi Imager and
+# cloud-init left on the build device (Wi-Fi PSK, password hash, SSH keys, in the
+# boot seed, cloud-init's copies of it, netplan, logs), lock every password hash
+# in the shadow files, and switch cloud-init off. The list is mpe_release.py's
+# (credentials --files), the one make-release.sh checks.
+#
+# cloud-init is disabled with its marker file rather than purged: the generator
+# checks /etc/cloud/cloud-init.disabled before any stage runs (verified on a Pi 5
+# by apply-appliance-hygiene.sh, Documents/DECISIONS.md), it removes no package,
+# and it is one file make-release can check. Left on, cloud-init would find a new
+# instance on every boot of the read-only root and run its per-instance modules
+# again, host key regeneration included. The flashed unit's SSH access does not
+# come from cloud-init: ssh.service stays enabled in the root, host keys are made
+# on /state by mpe-state-hostkeys.service, and the operator's public key is put
+# on /state by make-flash-image.sh --authorized-keys. With every hash locked,
+# key login is the only login.
+seal_strip_credentials() {
+    local sysroot="${1:-/}" user="$2" f out boots=() files=()
+    mapfile -t boots < <(seal_boot_dirs "$1")
+    out="$(python3 -I "$SEAL_TOOLS/scripts/image/mpe_release.py" credentials --root "$sysroot" \
+        "${boots[@]}" --files)" || _die "could not list the build device's credentials"
+    [ -z "$out" ] || mapfile -t files <<<"$out"
+    for f in "${files[@]}"; do
+        _run rm -rf -- "$f"
+    done
+    [ "${#files[@]}" -gt 0 ] || echo "  no Imager seed, cloud-init state, netplan or Wi-Fi files"
+    if [ "$DRY" = true ]; then
+        out="$(python3 -I "$SEAL_TOOLS/scripts/image/mpe_release.py" lock-shadow --root "$sysroot" \
+            --dry-run 2>&1)" || out="(shadow files not readable: run as root to see them)"
+        [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/  would lock password: /'
+        echo "  would write /etc/cloud/cloud-init.disabled"
+    else
+        out="$(python3 -I "$SEAL_TOOLS/scripts/image/mpe_release.py" lock-shadow --root "$sysroot")" \
+            || _die "could not lock the password hashes in the shadow files"
+        [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/  password locked: /'
+        mkdir -p "$sysroot/etc/cloud"
+        : >"$sysroot/etc/cloud/cloud-init.disabled"
+        chmod 644 "$sysroot/etc/cloud/cloud-init.disabled"
+    fi
+    # Key login only from here on: without a NOPASSWD rule the operator cannot sudo.
+    if [ -n "$user" ] && ! grep -rqsE "^[[:space:]]*${user}[[:space:]].*NOPASSWD:[[:space:]]*ALL[[:space:]]*\$" \
+        "$sysroot/etc/sudoers" "$sysroot/etc/sudoers.d"; then
+        echo "  WARN: no '$user ... NOPASSWD: ALL' sudoers rule: with the password locked, $user cannot sudo"
+    fi
+}
+
 # seal_owned_env RENDERED_ENV: the owned-key block of a configure-pi-paths.sh
 # rendering (everything before the "Carried forward" section).
 seal_owned_env() {
@@ -261,7 +324,7 @@ _seal_main() {
             --surge-commit) SURGE_COMMIT_ARG="${2:?}"; shift 2 ;;
             --skip-initramfs) SKIP_INITRAMFS=true; shift ;;
             --no-poweroff) POWEROFF=false; shift ;;
-            -h | --help) sed -n '2,40p' "$0"; exit 0 ;;
+            -h | --help) sed -n '2,43p' "$0"; exit 0 ;;
             *) echo "Unknown option: $1" >&2; exit 2 ;;
         esac
     done
@@ -491,13 +554,14 @@ EOF
     fi
 
     # ---------------------------------------------------------------- 13
-    _step 13 "Strip per-device identity"
+    _step 13 "Strip per-device identity and the build device's credentials"
     if [ "$DRY" = true ]; then
         echo "  would run: sanitize-for-clone.sh --strip-authorized-keys (machine-id, SSH host keys,"
         echo "             authorized_keys, Tailscale, Wi-Fi profiles, shell history, first-boot stamp)"
     else
         "$repo/scripts/provision/sanitize-for-clone.sh" --strip-authorized-keys
     fi
+    seal_strip_credentials "$R" "$user"
 
     # ---------------------------------------------------------------- 14
     _step 14 "State template at $TEMPLATE_IN_SYSTEM"
@@ -514,7 +578,8 @@ EOF
     _step 15 "Verify"
     if [ "$DRY" = true ]; then
         echo "  would run: sanitize-for-clone.sh --verify, install-license-payload.sh --verify"
-        echo "  would check: no compiler, no .git in $OPT_IN_SYSTEM/MPE-Module, release.json readable"
+        echo "  would check: no compiler, no .git in $OPT_IN_SYSTEM/MPE-Module, release.json readable,"
+        echo "               no build device credential (mpe_release.py credentials)"
     else
         "$repo/scripts/provision/sanitize-for-clone.sh" --verify
         SURGE_CLI="$OPT_IN_SYSTEM/surge/build/surge_xt_products/surge-xt-cli" \
@@ -524,6 +589,8 @@ EOF
             ! command -v "$cc" >/dev/null 2>&1 || _die "$cc is still installed"
         done
         [ ! -e "$dest_repo/.git" ] || _die "$dest_repo/.git still exists"
+        local creds
+        creds="$(seal_credential_problems "$R")" || { echo "$creds" >&2; _die "build device credentials left (above)"; }
         local unit
         while read -r unit; do
             [ "$(readlink "$R/etc/systemd/system/$unit")" = /dev/null ] || _die "$unit is not masked"

@@ -93,8 +93,11 @@ def debugfs(img: Path, cmd: str) -> str:
     return subprocess.run(["debugfs", "-R", cmd, str(img)], capture_output=True, text=True).stdout
 
 
-def build_release(base: Path, gnupg: Path, key: str) -> tuple[Path, dict]:
-    """An .mpeu with a squashfs whose template has distinct owners."""
+def build_release(base: Path, gnupg: Path, key: str,
+                  boot_extra: tuple[tuple[str, bytes], ...] = ()) -> tuple[Path, dict]:
+    """An .mpeu with a squashfs whose template has distinct owners. BOOT_EXTRA
+    adds files to boot.tar (a release made before make-release refused them)."""
+    base.mkdir(parents=True, exist_ok=True)
     root = base / "rootfs"
 
     def w(rel: str, text: str, mode: int = 0o644) -> None:
@@ -129,7 +132,8 @@ def build_release(base: Path, gnupg: Path, key: str) -> tuple[Path, dict]:
                            ("./cmdline.txt.in", b"console=tty1 rootwait quiet irqaffinity=0,1 threadirqs "
                                                 b"video=HDMI-A-1:d video=HDMI-A-2:d"),
                            ("./kernel_2712.img", os.urandom(200_000)),
-                           ("./overlays/dwc2.dtbo", b"\xd0\x0d\xfe\xed" + os.urandom(500))):
+                           ("./overlays/dwc2.dtbo", b"\xd0\x0d\xfe\xed" + os.urandom(500)),
+                           *boot_extra):
             info = tarfile.TarInfo(name)
             info.size = len(data)
             t.addfile(info, io.BytesIO(data))
@@ -297,6 +301,16 @@ class FlashImageRefusals(unittest.TestCase):
             fx.kill_gpg_agent(other)
         out = self.base / "other.img"
         self.assertRefused(make_flash(self.mpeu, out, "--keyring", str(ring)), "signature does not verify", out)
+
+    def test_a_release_carrying_the_imager_seed_is_refused(self) -> None:
+        seeded, _m = build_release(self.base / "seeded", self.gnupg, self.key, (
+            ("./user-data", fx.imager_user_data().encode()),
+            ("./network-config", fx.imager_network_config().encode())))
+        out = self.base / "seeded.img"
+        proc = make_flash(seeded, out)
+        self.assertRefused(proc, "first-boot seed or credential files", out)
+        self.assertIn("user-data: first-boot seed", proc.stderr)
+        self.assertNotIn(fx.FAKE_PSK, proc.stdout + proc.stderr)
 
     def test_a_private_key_as_authorized_keys_is_refused(self) -> None:
         priv = self.base / "id_test"

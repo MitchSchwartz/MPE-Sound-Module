@@ -13,6 +13,8 @@
 #            not checked (the manifest hashes always are)
 # --authorized-keys  per-unit provisioning: put this public key file in the appliance
 #            user's ~/.ssh/authorized_keys on the state partition. Never in a release.
+#            It is the only thing this script adds that the release does not carry; it
+#            refuses a release whose boot.tar holds a first-boot seed (user-data etc.).
 #
 # Layout (docs/IMAGE-LAYOUT.md): GPT, mpe-autoboot (autoboot.txt), mpe-boot-a (the
 # release's boot files, cmdline.txt for slot A, mpe-device.txt from the state
@@ -38,7 +40,7 @@ AUTH_KEYS=""
 FORCE=false
 
 usage() {
-    sed -n '2,24p' "$0" >&2
+    sed -n '2,26p' "$0" >&2
     exit 2
 }
 
@@ -110,6 +112,10 @@ python3 -I "$PY" extract "$MPEU" boot.tar "$WORK/boot.tar"
 mkdir "$WORK/boot"
 tar -C "$WORK/boot" --no-same-owner -xf "$WORK/boot.tar"
 [ -f "$WORK/boot/cmdline.txt.in" ] || die "boot.tar has no cmdline.txt.in"
+# A release made before make-release.sh refused them could carry the build
+# device's Imager/cloud-init seed; it would land on the card's boot partition.
+python3 -I "$PY" credentials --boot "$WORK/boot" >&2 \
+    || die "boot.tar carries the build device's first-boot seed or credential files (above)"
 mkdir "$WORK/sq"
 unsquashfs -no-progress -no-xattrs -d "$WORK/sq/root" "$WORK/system.squashfs" "$TEMPLATE_PREFIX" \
     >"$WORK/unsquashfs.log" 2>&1 || { cat "$WORK/unsquashfs.log" >&2; die "cannot extract the state template"; }

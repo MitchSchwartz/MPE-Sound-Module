@@ -288,6 +288,87 @@ class ReleaseRefusals(unittest.TestCase):
         (self.fx.surge / "README.md").write_text("edited\n")
         self.assertRefused(self.fx.make_release(), "local changes")
 
+    # ---- the build device's credentials (Raspberry Pi Imager, cloud-init)
+
+    def assertCredentialRefused(self, *names: str) -> subprocess.CompletedProcess:
+        proc = self.fx.make_release()
+        self.assertRefused(proc, "build device credential")
+        for name in names:
+            self.assertIn(name, proc.stderr)
+        for secret in (fx.FAKE_HASH, fx.FAKE_PSK):
+            self.assertNotIn(secret, proc.stdout + proc.stderr, "a refusal names files, never their contents")
+        return proc
+
+    def test_the_imager_seed_on_the_boot_partition_refuses(self) -> None:
+        b = self.fx.boot
+        (b / "user-data").write_text(fx.imager_user_data())
+        (b / "network-config").write_text(fx.imager_network_config())
+        (b / "meta-data").write_text("instance-id: rpi-imager-1\n")
+        (b / "USERCONF.TXT").write_text(f"pi:{fx.FAKE_HASH}\n")  # FAT: any case
+        (b / "firstrun.sh").write_text(f"#!/bin/sh\necho '{fx.FAKE_PSK}'\n")
+        (b / "wpa_supplicant.conf").write_text(f'network={{\n psk="{fx.FAKE_PSK}"\n}}\n')
+        (b / "ssh").write_text("")
+        (b / "ssh.txt").write_text("")
+        self.assertCredentialRefused(*(f"{b}/{n}: first-boot seed" for n in (
+            "user-data", "network-config", "meta-data", "USERCONF.TXT", "firstrun.sh",
+            "wpa_supplicant.conf", "ssh", "ssh.txt")))
+
+    def test_cloud_init_state_refuses(self) -> None:
+        f = self.fx.root / "var/lib/cloud/instances/rpi-imager-1/user-data.txt"
+        f.parent.mkdir(parents=True)
+        f.write_text(fx.imager_user_data())
+        self.assertCredentialRefused("/var/lib/cloud/instances: cloud-init state")
+
+    def test_a_netplan_file_refuses(self) -> None:
+        (self.fx.root / "etc/netplan/50-cloud-init.yaml").write_text(fx.imager_network_config())
+        self.assertCredentialRefused("/etc/netplan/50-cloud-init.yaml: netplan file")
+
+    def test_cloud_init_logs_refuse(self) -> None:
+        for name in ("cloud-init.log", "cloud-init-output.log"):
+            (self.fx.root / "var/log" / name).write_text("set password for pi\n")
+        self.assertCredentialRefused("/var/log/cloud-init.log: cloud-init log",
+                                     "/var/log/cloud-init-output.log: cloud-init log")
+
+    def test_a_cloud_config_with_a_credential_key_refuses(self) -> None:
+        (self.fx.root / "etc/cloud/cloud.cfg.d/99_imager.cfg").write_text(
+            f"chpasswd:\n  expire: false\npassword: {fx.FAKE_PSK}\n")
+        self.assertCredentialRefused("/etc/cloud/cloud.cfg.d/99_imager.cfg: cloud-config with a credential key")
+
+    def test_a_wpa_supplicant_file_in_the_root_refuses(self) -> None:
+        f = self.fx.root / "etc/wpa_supplicant/wpa_supplicant.conf"
+        f.parent.mkdir(parents=True)
+        f.write_text(f'network={{\n psk="{fx.FAKE_PSK}"\n}}\n')
+        self.assertCredentialRefused("/etc/wpa_supplicant/wpa_supplicant.conf: Wi-Fi config")
+
+    def test_an_unlocked_password_refuses(self) -> None:
+        cases = {
+            "a hash": ("etc/shadow", f"pi:{fx.FAKE_HASH}:20000:0:99999:7:::\n",
+                       "/etc/shadow: 'pi' has a password hash"),
+            "usermod -L keeps the hash": ("etc/shadow", f"root:!{fx.FAKE_HASH}:20000:0:99999:7:::\n",
+                                          "/etc/shadow: 'root' has a password hash"),
+            "an empty password": ("etc/shadow", "pi::20000:0:99999:7:::\n",
+                                  "/etc/shadow: 'pi' has an empty password"),
+            "the backup copy": ("etc/shadow-", f"pi:{fx.FAKE_HASH}:19000:0:99999:7:::\n",
+                                "/etc/shadow-: 'pi' has a password hash"),
+            "a group password": ("etc/gshadow", f"sudo:{fx.FAKE_HASH}::pi\n",
+                                 "/etc/gshadow: 'sudo' has a password hash"),
+        }
+        for why, (rel, line, msg) in cases.items():
+            with self.subTest(why):
+                f = self.fx.root / rel
+                before = f.read_text() if f.exists() else None
+                f.write_text(fx.LOCKED_SHADOW + line)
+                try:
+                    self.assertCredentialRefused(msg)
+                finally:
+                    f.unlink()
+                    if before is not None:
+                        f.write_text(before)
+
+    def test_cloud_init_installed_and_not_disabled_refuses(self) -> None:
+        (self.fx.root / "etc/cloud/cloud-init.disabled").unlink()
+        self.assertCredentialRefused("/etc/cloud/cloud-init.disabled missing")
+
 
 class SealTemplateTests(unittest.TestCase):
     """seal_seed_template, sourced: what the factory /state is made of."""
@@ -379,6 +460,120 @@ class SealTemplateTests(unittest.TestCase):
         self.assertEqual(found, ["home/pi/leak: secret pattern"])
 
 
+def make_build_device(sysroot: Path) -> None:
+    """A build device as Raspberry Pi Imager and cloud-init left it, in miniature."""
+    def w(rel: str, text: str = "x\n", mode: int = 0o644) -> None:
+        p = sysroot / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+        p.chmod(mode)
+
+    bf = "boot/firmware"
+    w(f"{bf}/user-data", fx.imager_user_data())
+    w(f"{bf}/network-config", fx.imager_network_config())
+    w(f"{bf}/meta-data", "instance-id: rpi-imager-1\n")
+    w(f"{bf}/userconf.txt", f"pi:{fx.FAKE_HASH}\n")
+    w(f"{bf}/firstrun.sh", "#!/bin/sh\n")
+    w(f"{bf}/wpa_supplicant.conf", f'psk="{fx.FAKE_PSK}"\n')
+    w(f"{bf}/ssh", "")
+    w(f"{bf}/kernel_2712.img", "kernel\n")
+    w(f"{bf}/config.txt", "[all]\n")
+    w(f"{bf}/cmdline.txt", "console=tty1 root=PARTUUID=1-02\n")
+    w("var/lib/cloud/instances/rpi-imager-1/user-data.txt", fx.imager_user_data())
+    w("var/lib/cloud/seed/nocloud/user-data", fx.imager_user_data())
+    w("var/lib/cloud/data/status.json", "{}\n")
+    w("etc/netplan/50-cloud-init.yaml", fx.imager_network_config())
+    w("var/log/cloud-init.log", "log\n")
+    w("var/log/cloud-init-output.log", "log\n")
+    w("var/log/syslog", "other log\n")
+    w("etc/cloud/cloud.cfg", "users:\n  - default\nsystem_info:\n  default_user:\n    lock_passwd: true\n")
+    w("etc/cloud/cloud.cfg.d/05_logging.cfg", "_log:\n  - level: info\n")
+    w("etc/cloud/cloud.cfg.d/99_imager.cfg", "ssh_authorized_keys:\n  - ssh-ed25519 AAAAfake\n")
+    w("etc/wpa_supplicant/wpa_supplicant.conf", f'psk="{fx.FAKE_PSK}"\n')
+    w("usr/bin/cloud-init", "#!fake\n", 0o755)
+    w("etc/shadow", f"root:{fx.FAKE_HASH}:20000:0:99999:7:::\n"
+                    f"pi:{fx.FAKE_HASH}:20000:0:99999:7:::\n"
+                    "daemon:*:20000:0:99999:7:::\n"
+                    "nobody:!:20000::::::\n"
+                    "guest::20000:0:99999:7:::\n"
+                    f"old:!{fx.FAKE_HASH}:20000:0:99999:7:::\n", 0o640)
+    w("etc/shadow-", f"pi:{fx.FAKE_HASH}:19000:0:99999:7:::\n", 0o600)
+    w("etc/sudoers.d/90-cloud-init-users", "# Created by cloud-init\npi ALL=(ALL) NOPASSWD:ALL\n", 0o440)
+
+
+class SealCredentialTests(unittest.TestCase):
+    """seal_strip_credentials, sourced, on a fake build device."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.sys = Path(self._tmp.name) / "sys"
+        make_build_device(self.sys)
+
+    def strip(self) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", "-c", f'source "{SEAL}"; set +e; seal_strip_credentials "$1" pi',
+                               "_", str(self.sys)], capture_output=True, text=True)
+
+    def check(self) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-I", str(fx.MPE_RELEASE), "credentials", "--root", str(self.sys),
+                               "--boot", str(self.sys / "boot/firmware")], capture_output=True, text=True)
+
+    def test_the_release_check_sees_the_build_device_before(self) -> None:
+        """Control: the unsealed device fails the check make-release runs."""
+        p = self.check()
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("user-data: first-boot seed", p.stdout)
+        self.assertIn("/etc/shadow: 'pi' has a password hash", p.stdout)
+        self.assertIn("/etc/cloud/cloud-init.disabled missing", p.stdout)
+
+    def test_strip_removes_the_seed_state_netplan_and_logs(self) -> None:
+        p = self.strip()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        s = self.sys
+        for gone in ("boot/firmware/user-data", "boot/firmware/network-config", "boot/firmware/meta-data",
+                     "boot/firmware/userconf.txt", "boot/firmware/firstrun.sh",
+                     "boot/firmware/wpa_supplicant.conf", "boot/firmware/ssh",
+                     "etc/netplan/50-cloud-init.yaml", "var/log/cloud-init.log",
+                     "var/log/cloud-init-output.log", "etc/cloud/cloud.cfg.d/99_imager.cfg",
+                     "etc/wpa_supplicant/wpa_supplicant.conf"):
+            self.assertFalse((s / gone).exists(), gone)
+        self.assertEqual(list((s / "var/lib/cloud").iterdir()), [], "cloud-init state emptied")
+        for keep in ("boot/firmware/kernel_2712.img", "boot/firmware/config.txt", "boot/firmware/cmdline.txt",
+                     "var/log/syslog", "etc/cloud/cloud.cfg", "etc/cloud/cloud.cfg.d/05_logging.cfg"):
+            self.assertTrue((s / keep).is_file(), keep)
+        self.assertTrue((s / "etc/netplan").is_dir())
+
+    def test_strip_locks_every_password_and_keeps_the_accounts(self) -> None:
+        mode = (self.sys / "etc/shadow").stat().st_mode & 0o7777
+        p = self.strip()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual((self.sys / "etc/shadow").read_text(),
+                         "root:*:20000:0:99999:7:::\n"
+                         "pi:*:20000:0:99999:7:::\n"
+                         "daemon:*:20000:0:99999:7:::\n"
+                         "nobody:!:20000::::::\n"
+                         "guest:*:20000:0:99999:7:::\n"
+                         "old:*:20000:0:99999:7:::\n")
+        self.assertEqual((self.sys / "etc/shadow-").read_text(), "pi:*:19000:0:99999:7:::\n")
+        self.assertEqual((self.sys / "etc/shadow").stat().st_mode & 0o7777, mode)
+        self.assertIn("password locked: /etc/shadow: pi", p.stdout)
+        self.assertNotIn(fx.FAKE_HASH, p.stdout + p.stderr)
+
+    def test_strip_disables_cloud_init_and_passes_the_release_check(self) -> None:
+        p = self.strip()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue((self.sys / "etc/cloud/cloud-init.disabled").is_file())
+        self.assertNotIn("WARN", p.stdout)
+        c = self.check()
+        self.assertEqual((c.returncode, c.stdout), (0, ""), c.stderr)
+
+    def test_without_a_nopasswd_rule_it_warns(self) -> None:
+        (self.sys / "etc/sudoers.d/90-cloud-init-users").unlink()
+        p = self.strip()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("WARN: no 'pi ... NOPASSWD: ALL' sudoers rule", p.stdout)
+
+
 class SealDryRun(unittest.TestCase):
     """--dry-run against a fake system prints every step and changes nothing."""
 
@@ -399,6 +594,7 @@ class SealDryRun(unittest.TestCase):
         cli.chmod(0o755)
         (r / "etc/mpe").mkdir(parents=True)
         (r / "etc/mpe/mpe.env").write_text("MPE_PI_USER=pi\nMPE_HOME=/home/pi\n")
+        make_build_device(r)
 
     def snapshot(self) -> dict[str, bytes]:
         return {str(p.relative_to(self.root)): (p.read_bytes() if p.is_file() else b"")
@@ -421,6 +617,14 @@ class SealDryRun(unittest.TestCase):
                        "would: systemctl poweroff"):
             self.assertIn(action, p.stdout)
         self.assertNotIn("python-rtmidi", p.stdout.split("[5/16]")[0].split("[4/16]")[1])
+        step13 = p.stdout.split("[13/16]")[1].split("[14/16]")[0]
+        for action in (f"would: rm -rf -- {self.root}/boot/firmware/user-data",
+                       f"would: rm -rf -- {self.root}/var/lib/cloud/instances",
+                       f"would: rm -rf -- {self.root}/etc/netplan/50-cloud-init.yaml",
+                       "would lock password: /etc/shadow: pi", "would lock password: /etc/shadow-: pi",
+                       "would write /etc/cloud/cloud-init.disabled"):
+            self.assertIn(action, step13)
+        self.assertNotIn(fx.FAKE_HASH, p.stdout + p.stderr)
 
     def test_without_the_boot_side_it_refuses(self) -> None:
         p = self.run_seal("--dry-run")
@@ -516,6 +720,17 @@ class SharedValuesTests(unittest.TestCase):
             self.assertEqual(got["surge_version"], "Surge XT CLI 1.3.4.253f8d86")
             self.assertEqual(got["surge_commit"], "253f8d86")
             self.assertEqual(got["surge_sha256"], hashlib.sha256(cli.read_bytes()).hexdigest())
+
+    def test_boot_credential_files_any_case_top_level_only(self) -> None:
+        """The list make-release drops from boot.tar and the flash image refuses."""
+        with tempfile.TemporaryDirectory() as tmp:
+            b = Path(tmp)
+            for name in ("User-Data", "network-config", "SSH", "config.txt", "kernel_2712.img"):
+                (b / name).write_text("x\n")
+            (b / "overlays").mkdir()
+            (b / "overlays/user-data").write_text("not the seed\n")
+            self.assertEqual([p.name for p in mpe_release.boot_credential_files(b)],
+                             ["SSH", "User-Data", "network-config"])
 
     def test_secret_regex_is_shared_with_the_capture(self) -> None:
         capture = (fx.REPO / "scripts/provision/capture-external-state.sh").read_text()

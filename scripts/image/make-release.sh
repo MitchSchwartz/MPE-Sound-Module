@@ -18,9 +18,11 @@
 #          not appear anywhere in the release. Never commit it: it is refused if it
 #          lives inside this repo.
 #
-# Steps: refuse an unsealed root; leak-scan the root and the boot files; mksquashfs
-# (zstd) without the per-device paths; boot.tar with cmdline.txt.in; the Surge source
-# tarball and the SOURCES notice; manifest.json with per-member offsets, sizes,
+# Steps: refuse an unsealed root, or a root or boot partition that still holds the
+# build device's credentials (Imager/cloud-init seed, cloud-init state, netplan,
+# an unlocked /etc/shadow hash: mpe_release.py credentials); leak-scan the root and
+# the boot files; mksquashfs (zstd) without the per-device paths; boot.tar with
+# cmdline.txt.in; the Surge source tarball and the SOURCES notice; manifest.json with per-member offsets, sizes,
 # sha256 and 32 MiB chunk hashes; gpg --detach-sign; one ustar .mpeu
 # (system.squashfs, boot.tar, manifest.json, manifest.json.sig). Every output must
 # stay under 2 GiB (GitHub's per-asset limit) and the squashfs must fit its 4 GiB
@@ -205,11 +207,22 @@ while read -r unit; do
         problems+=("Pi OS first-boot unit enabled, not masked: ${f#"$ROOT"}")
     done
 done < <(python3 -I "$PY" firstboot-units)
+# The build device's credentials: Raspberry Pi Imager's cloud-init seed on the
+# boot partition (Wi-Fi PSK, password hash, SSH keys), cloud-init's copies of it,
+# netplan, logs, unlocked password hashes. seal-appliance.sh removes them; a
+# root or boot partition that still has one was not sealed.
+cred_rc=0
+cred_out="$(python3 -I "$PY" credentials --root "$ROOT" --boot "$BOOT")" || cred_rc=$?
+case "$cred_rc" in
+    0) ;;
+    1) while IFS= read -r line; do problems+=("build device credential: $line"); done <<<"$cred_out" ;;
+    *) die "the credential check could not run (mpe_release.py credentials, exit $cred_rc)" ;;
+esac
 if [ "${#problems[@]}" -gt 0 ]; then
     printf '  %s\n' "${problems[@]}" >&2
     die "the root is not sealed (${#problems[@]} problem(s) above)"
 fi
-echo "  sealed: code in /opt/mpe, no .git, no toolchain, no host keys or network identity"
+echo "  sealed: code in /opt/mpe, no .git, no toolchain, no host keys, network identity or build credentials"
 
 # ------------------------------------------------------------ 2. leak scan
 step 2/9 "Leak scan (secret shapes${DENYLIST:+ and the private denylist})"
@@ -271,6 +284,11 @@ mkdir "$WORK/boot"
 cp -r --preserve=timestamps "$BOOT"/. "$WORK/boot/"
 rm -f "$WORK/boot/cmdline.txt" "$WORK/boot/$MPE_BOOT_FRAGMENT_NAME" "$WORK/boot/mpe-slot.json" \
     "$WORK/boot/autoboot.txt" "$WORK/boot"/config.txt.bak* "$WORK/boot"/cmdline.txt.bak*
+# Never the Imager/cloud-init seed, whatever step 1 let through (FAT names, any case).
+while IFS= read -r f; do
+    [ -n "$f" ] && rm -rf -- "$f"
+done < <(python3 -I "$PY" credentials --boot "$WORK/boot" --files)
+python3 -I "$PY" credentials --boot "$WORK/boot" >&2 || die "boot.tar would carry a first-boot seed (above)"
 mpe_boot_with_include "$BOOT/config.txt" >"$WORK/config.with-include"
 python3 -I "$PY" config-txt --lines "$REF/config.txt.mpe" "$WORK/config.with-include" \
     >"$WORK/boot/config.txt" || die "could not add the boot side's lines to config.txt"
