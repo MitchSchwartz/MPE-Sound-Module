@@ -136,3 +136,21 @@ class EnvOnlyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_force_with_current_env_continues_past_the_write(self) -> None:
+        env = {
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "HOME": str(self.home),
+            "CALL_LOG": str(self.log),
+            "MPE_ENV_FILE": str(self.env_file),
+            "MPE_APPLIANCE_ENV_FILE": str(self.env_file),
+            "MPE_RUN_DIR": str(self.root / "run"),
+        }
+        # First write makes the file current; the --force run then finds it unchanged.
+        first = self.run_cfg()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        r = subprocess.run(["bash", str(SCRIPT), "--local", "--force"],
+                           capture_output=True, text=True, env=env)
+        self.assertIn("unchanged", r.stdout, "positive control: the env file was already current")
+        self.assertIn("Installing systemd units", r.stdout,
+                      "the run stopped at the unchanged env file instead of carrying on")
