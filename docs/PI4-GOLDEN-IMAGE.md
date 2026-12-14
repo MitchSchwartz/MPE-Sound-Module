@@ -69,7 +69,12 @@ Player tuning defaults (when not restoring a full capture): [`player-env-parity.
 
 # Pi 5 (uses appliance-git-ref.pi5 → main):
 ./scripts/image/build-appliance.sh --platform pi5 --state state/<pi5-host>-2026-08-23
+
+# Pi 5 with the personal library (since #174 Surge plays through links into it):
+./scripts/image/build-appliance.sh --platform pi5 --library-repo OWNER/NAME
 ```
+
+`--library-repo` pairs the device with the library repo (deploy key, needs `gh` with admin rights on it), then clones and links it on the device: the same steps [LIBRARY-MIGRATION.md](LIBRARY-MIGRATION.md) runs by hand. Without it, step 10 is skipped and the unit has only the patches `deploy-all.sh` put down.
 
 5. Add **your** SSH public key to the new Pi (`authorized_keys` — not copied from reference).
 6. WiFi / Tailscale if needed. Reboot. Play.
