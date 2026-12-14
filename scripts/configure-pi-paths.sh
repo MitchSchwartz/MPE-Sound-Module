@@ -276,7 +276,9 @@ _run_on_pi() {
     _ensure_library_upstream
     if [ "$FORCE" = true ] || [ ! -f "$APPLIANCE_ENV" ]; then
         echo "Writing $APPLIANCE_ENV ..."
-        _write_appliance_env
+        # Returns 1 when the file is already current; under set -e that must
+        # not end the run (a second --force on a built unit hit exactly this).
+        _write_appliance_env || true
     else
         echo "Keeping existing $APPLIANCE_ENV (use --force to rewrite paths; audio profile preserved on --force)"
     fi
