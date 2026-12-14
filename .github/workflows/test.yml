@@ -25,15 +25,16 @@ jobs:
       - name: Install test dependencies
         timeout-minutes: 3
         run: pip install python-osc numpy
-      # The release pipeline tests (tests/test_image_release.py) build a
-      # squashfs and sign with a throwaway gpg key, rootless. They skip without
+      # The release pipeline tests (tests/test_image_release.py,
+      # tests/test_flash_image.py) build a squashfs, sign with a throwaway gpg
+      # key and assemble a FAT/ext4 card image, all rootless. They skip without
       # these tools, so a missing package here would hide them: CI must run them.
       - name: Install image tools
         timeout-minutes: 3
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends squashfs-tools gnupg
-          for t in mksquashfs unsquashfs gpg gpgv; do
+          sudo apt-get install -y --no-install-recommends squashfs-tools gnupg mtools dosfstools e2fsprogs fdisk
+          for t in mksquashfs unsquashfs gpg gpgv mcopy mmd mkfs.vfat mke2fs debugfs sfdisk; do
             command -v "$t" >/dev/null || { echo "missing $t"; exit 1; }
           done
       - name: Run unit tests
