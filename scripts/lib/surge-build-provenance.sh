@@ -85,12 +85,29 @@ mpe_surge_installed_provenance() {
         "${arch:-unknown}" "${mcpu:-}" "${commit:-unknown}" "${ver:-unknown}" "${sha:-unknown}"
 }
 
+# _mpe_surge_provenance_vars CLI: set the caller's arch, mcpu, commit, ver and sha
+# (declare them local first) from mpe_surge_installed_provenance. Read line by line:
+# the version string has spaces ("Surge XT CLI ..."), which an eval of KEY=value lines
+# split into a failed `local`, and the keys version=/sha256= never reached ver/sha,
+# so both always read "unknown" until 2026-12-14.
+_mpe_surge_provenance_vars() {
+    local _k _v
+    while IFS='=' read -r _k _v; do
+        case "$_k" in
+            arch) arch="$_v" ;;
+            mcpu) mcpu="$_v" ;;
+            commit) commit="$_v" ;;
+            version) ver="$_v" ;;
+            sha256) sha="$_v" ;;
+        esac
+    done < <(mpe_surge_installed_provenance "$1")
+}
+
 mpe_surge_provenance_markdown() {
     local cli="${1:-${SURGE_CLI:-$HOME/surge/build/surge_xt_products/surge-xt-cli}}"
     local sidecar arch mcpu sha ver commit
     sidecar="$(mpe_surge_provenance_sidecar "$cli")"
-    # shellcheck disable=SC2034
-    eval "$(mpe_surge_installed_provenance "$cli" | sed 's/^/local /')"
+    _mpe_surge_provenance_vars "$cli"
     cat <<EOF
 | Surge build arch | ${arch:-unknown} |
 | Surge \`-mcpu\` | ${mcpu:-(none — generic/stock)} |
@@ -105,7 +122,7 @@ mpe_surge_provenance_json() {
     local cli="${1:-${SURGE_CLI:-$HOME/surge/build/surge_xt_products/surge-xt-cli}}"
     local sidecar arch mcpu sha ver commit has_sidecar
     sidecar="$(mpe_surge_provenance_sidecar "$cli")"
-    eval "$(mpe_surge_installed_provenance "$cli" | sed 's/^/local /')"
+    _mpe_surge_provenance_vars "$cli"
     has_sidecar=false
     [ -f "$sidecar" ] && has_sidecar=true
     printf '{"surge_arch":"%s","surge_mcpu":"%s","surge_commit":"%s","surge_version":"%s","surge_sha256":"%s","surge_provenance_sidecar":%s}\n' \

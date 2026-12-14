@@ -69,8 +69,11 @@ _is_never_capture() {
     return 1
 }
 
+# shellcheck source=../lib/secret-patterns.sh
+source "$SCRIPT_DIR/../lib/secret-patterns.sh"
+
 _credential_scan() {
-    if grep -rqiE 'ghp_|github_pat_|tskey-|tskey-auth|BEGIN .*PRIVATE KEY' "$1" 2>/dev/null; then
+    if grep -rqiE "$MPE_SECRET_REGEX" "$1" 2>/dev/null; then
         echo "ERROR: credential-shaped content in captured state — refusing to write." >&2
         echo "  (includes Tailscale auth keys and SSH/GitHub tokens)" >&2
         exit 1

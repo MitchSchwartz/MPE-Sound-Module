@@ -87,6 +87,18 @@ Capture reference state first (once):
 
 ---
 
+## Workflow E — sealed release image (A/B layout)
+
+A public release built from a clean Workflow D build: seal the device, capture its root on the laptop, then make a signed `.mpeu` and a flashable card image from it. Never from a played unit, and never after `--state` or `--library-repo`.
+
+1. On the device: `sudo ./scripts/image/seal-appliance.sh --yes` (one-way; it powers off).
+2. On the laptop, with the device's storage mounted read-only: `sudo ./scripts/image/make-release.sh --root … --boot … --surge-src … --key … --out …`.
+3. `./scripts/image/make-flash-image.sh --mpeu … --out …img [--size <card bytes>]`, then `dd` it to the card.
+
+The layout, the contract with the boot side and the release format: [`IMAGE-LAYOUT.md`](IMAGE-LAYOUT.md). Each script's header lists its options and checks.
+
+---
+
 ## Workflow A — bake golden image from reference Pi 4
 
 On **`raspberrypi2`** (certified unit):
@@ -220,6 +232,9 @@ Push to another bench unit:
 | [`bake-pi4-golden.sh`](../scripts/image/bake-pi4-golden.sh) | Laptop | Wrapper → `bake-golden.sh --platform pi4` |
 | [`bake-pi5-golden.sh`](../scripts/image/bake-pi5-golden.sh) | Laptop | Wrapper → `bake-golden.sh --platform pi5` |
 | [`flash-and-provision.sh`](../scripts/image/flash-and-provision.sh) | Laptop | SSH wait → first-boot → state |
+| [`seal-appliance.sh`](../scripts/image/seal-appliance.sh) | Pi (sudo) | Workflow E: turn a clean build into a release root, then power off |
+| [`make-release.sh`](../scripts/image/make-release.sh) | Laptop (sudo) | Workflow E: leak scan, squashfs, signed `.mpeu`, Surge source, SOURCES notice |
+| [`make-flash-image.sh`](../scripts/image/make-flash-image.sh) | Laptop | Workflow E: `.mpeu` → flashable A/B card image, rootless |
 
 Legacy: [`backup-appliance-state.sh`](../scripts/backup-appliance-state.sh) (calibration only) — use `capture-external-state.sh` instead.
 
