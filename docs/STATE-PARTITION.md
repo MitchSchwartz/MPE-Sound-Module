@@ -20,6 +20,7 @@ The list is [`config/platform/state-binds.list`](../config/platform/state-binds.
 | `var/lib/mpe` | first-boot stamp | directory bind |
 | `etc/ssh/ssh_host_*` | SSH host keys | sshd drop-in, no bind |
 | `etc/machine-id`, `etc/hostname` | same paths | copied now, bound by the initramfs in phase 2 |
+| `boot/mpe-device.txt` | `/boot/firmware/mpe-device.txt` | canonical copy of the per-device boot lines |
 | `.mpe-state/seeded/` | | which entries have a verified copy |
 
 The whole home directory moves, code checkouts included, because a directory bind hides everything underneath it. Moving code out of the home directory is phase 2.
@@ -27,6 +28,30 @@ The whole home directory moves, code checkouts included, because a directory bin
 machine-id and hostname are only copied in this phase. systemd reads both before it processes fstab, so an fstab bind would arrive too late.
 
 `tests/test_state_partition.py` checks that every path in [`external-state-paths.list`](../config/platform/external-state-paths.list) falls under a bound target.
+
+## Per-device boot lines
+
+`config.txt` ends with one `include mpe-device.txt`, after an `[all]` so no earlier section filter makes it conditional. The lines that differ per device live in `mpe-device.txt` in the same directory, one marked block per feature:
+
+- the USB gadget overlay, written by `scripts/apply-usb-gadget-config.sh` (`--remove` takes it out again)
+- the DSI panel overlay, written by `scripts/apply-dsi-config.sh`
+
+When `/state` is mounted, the scripts edit `/state/boot/mpe-device.txt` and copy it into the boot partition. Otherwise they edit the boot partition copy directly.
+
+The first run of either script moves its existing lines out of `config.txt` into the fragment and leaves the rest of `config.txt` byte-identical, apart from the include line. A `.bak.*` copy of `config.txt` is kept alongside.
+
+Some edits stay in `config.txt`, in place, because a later line cannot undo an earlier overlay:
+
+- `apply-dsi-config.sh` comments out `display_auto_detect=1` and other active `dtoverlay=` lines. It no longer touches the gadget's `dwc2` line, which it used to switch off.
+- `apply-usb-gadget-config.sh` comments out an active `dtoverlay=dwc2,dr_mode=host` line.
+
+In the A/B image these become part of the image's own `config.txt`.
+
+`scripts/lib/gadget-persist.sh` finds `dr_mode=peripheral` in either file. The fragment only counts when `config.txt` includes it.
+
+## mpe.env ownership
+
+`scripts/configure-pi-paths.sh --local --env-only` rewrites only the keys that script owns (paths, UI mode, audio profile, buffer sizes, DAC level) and carries every other key forward. It installs no units, compiles nothing and restarts nothing. The A/B installer will run it on the first boot of a new slot.
 
 ## Setting it up on a unit
 
