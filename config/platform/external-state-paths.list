@@ -40,6 +40,8 @@ surge-cli-calibration.log
 .patch_browser_sampler_b_soundfont
 .patch_browser_sampler_soundfont
 .patch_browser_scenes.json
+.patch_browser_rack_levels.json
+.patch_browser_rack_octave.json
 .patch_browser_ui.json
 .patch_browser_volume.json
 .patch_browser_calibration_backups
