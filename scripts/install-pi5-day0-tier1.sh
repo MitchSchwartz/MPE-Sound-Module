@@ -23,6 +23,11 @@ sudo apt install -y \
     libxrandr-dev libxinerama-dev libxcursor-dev \
     libasound2-dev libjack-jackd2-dev libfreetype6-dev libglu1-mesa-dev
 
+# mpe-sampler (MPE_SAMPLER=1 in player-env-parity.pi5.env) needs fluidsynth and the
+# default soundfont; without them it logs "soundfont not found" and stays inactive.
+# --no-install-recommends: fluidsynth recommends qsynth, a desktop GUI.
+sudo apt install -y --no-install-recommends fluidsynth fluid-soundfont-gm
+
 PI_USER="${MPE_PI_USER:-$(id -un)}"
 if ! id -nG "$PI_USER" 2>/dev/null | tr ' ' '\n' | grep -qx audio; then
     echo "Adding $PI_USER to group audio ..."
