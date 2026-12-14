@@ -1,0 +1,50 @@
+# What lives on the /state partition, and where it appears in the running system.
+# The single source for scripts/state/setup-state-partition.sh (fstab binds on
+# today's mutable root) and, later, the initramfs boot script of the A/B image.
+#
+# Format: one entry per line, four whitespace-separated fields. # comments and
+# blank lines are ignored. Paths never contain whitespace.
+#
+#   SOURCE        absolute path under /state (the copy that survives updates)
+#   TARGET        absolute path the system reads and writes
+#   TYPE          dir      bind-mount a directory
+#                 file     bind-mount a single file
+#                 hostkeys copy TARGET/ssh_host_* into SOURCE; no mount. sshd reads
+#                          them through the drop-in sshd_config.d/mpe-state.conf that
+#                          setup-state-partition.sh writes (/state first, TARGET as fallback)
+#   WHEN          boot     fstab bind now (phase 1), initramfs bind later
+#                 early    must be in place before systemd (PID 1) reads it, which is
+#                          before fstab is processed. Phase 1 only seeds the copy;
+#                          the initramfs (phase 2) does the bind
+#
+# @MPE_PI_USER@ is the appliance user, resolved at run time (MPE_PI_USER, else
+# MPE_PI_USER= in /etc/mpe/mpe.env). No username is committed: this repo is public.
+#
+# Why directory binds for /etc/mpe and friends, not file binds: the writers
+# replace files by rename (json_store, mpe.env via tee/mv, nmcli), and a rename
+# onto a bind-mounted file fails with EBUSY. machine-id and hostname are single
+# files in /etc, so they are file binds, and they are "early" because systemd
+# reads both before it processes fstab: an fstab bind would arrive after the
+# machine ID and hostname were already set. (hostnamectl replaces /etc/hostname
+# by rename, which fails on a bound file; changing the hostname then means
+# editing /state/etc/hostname. That is a phase 2 concern.)
+#
+# Ordering: setup-state-partition.sh gives every fstab line nofail plus
+# x-systemd.before=local-fs.target (nofail alone drops that ordering), and every
+# bind x-systemd.requires-mounts-for=/state. All MPE units, sshd, NetworkManager,
+# tailscaled and timesyncd are ordinary services (After=sysinit.target, which is
+# after local-fs.target), so they start after the binds without any unit naming
+# /state. If /state does not mount, the binds fail as a dependency and the
+# original directories underneath stay in place.
+#
+# Nesting: no TARGET may lie inside another TARGET (tests/test_state_partition.py).
+
+/state/home/@MPE_PI_USER@                    /home/@MPE_PI_USER@                    dir       boot
+/state/etc/mpe                               /etc/mpe                               dir       boot
+/state/etc/NetworkManager/system-connections /etc/NetworkManager/system-connections dir       boot
+/state/var/lib/tailscale                     /var/lib/tailscale                     dir       boot
+/state/var/lib/systemd/timesync              /var/lib/systemd/timesync              dir       boot
+/state/var/lib/mpe                           /var/lib/mpe                           dir       boot
+/state/etc/machine-id                        /etc/machine-id                        file      early
+/state/etc/hostname                          /etc/hostname                          file      early
+/state/etc/ssh                               /etc/ssh                               hostkeys  boot
