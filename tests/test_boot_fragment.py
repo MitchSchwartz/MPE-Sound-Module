@@ -76,9 +76,11 @@ class BootFragmentTestCase(unittest.TestCase):
         self.fragment = self.boot / "mpe-device.txt"
         self.canonical = self.state / "boot" / "mpe-device.txt"
 
-    def run_script(self, script: Path, *args: str, state_mounted: bool = False) -> subprocess.CompletedProcess:
+    def run_script(self, script: Path, *args: str, state_mounted: bool = False,
+                   extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
         env = {
             **os.environ,
+            **(extra_env or {}),
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "MPE_BOOT_DIR": str(self.boot),
             "MPE_STATE_ROOT": str(self.state),
@@ -208,6 +210,76 @@ class StateCopyTests(BootFragmentTestCase):
         again = subprocess.run(["bash", "-c", f'source "{LIB}"; mpe_boot_fragment_sync'],
                                capture_output=True, text=True, env=env)
         self.assertEqual(again.stdout, "", "a second sync had something to do")
+
+
+@unittest.skipIf(os.geteuid() == 0, "root ignores directory permissions, so the read-only stand-in cannot hold")
+class ReadOnlyBootTests(BootFragmentTestCase):
+    """On the A/B image /boot/firmware is mounted read-only (docs/BOOT-MPE.md).
+
+    No root here, so a read-only mount is stood in for by a mode-555 directory.
+    The fake `mount` flips the mode on remount,rw / remount,ro and logs each call;
+    the fake `findmnt` reports ro or rw from the mode and logs that it was asked.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.mount_log = self.bin.parent / "mount.log"
+        self.findmnt_log = self.bin.parent / "findmnt.log"
+        findmnt = self.bin / "fake-findmnt"
+        findmnt.write_text(f"""#!/usr/bin/env bash
+echo "$*" >>"{self.findmnt_log}"
+case "$*" in
+  *TARGET*) echo "{self.boot}" ;;
+  *OPTIONS*) if [ -w "{self.boot}" ]; then echo rw,relatime; else echo ro,relatime; fi ;;
+esac
+""")
+        mount = self.bin / "fake-mount"
+        mount.write_text(f"""#!/usr/bin/env bash
+echo "$*" >>"{self.mount_log}"
+case "$2" in
+  remount,rw) chmod 755 "$3" ;;
+  remount,ro) chmod 555 "$3" ;;
+esac
+""")
+        for f in (findmnt, mount):
+            f.chmod(0o755)
+        self.env = {"MPE_FINDMNT": str(findmnt), "MPE_MOUNT_CMD": str(mount)}
+        self.addCleanup(self.boot.chmod, 0o755)
+
+    def mounts(self) -> list[str]:
+        return self.mount_log.read_text().splitlines() if self.mount_log.exists() else []
+
+    def test_a_read_only_boot_partition_is_remounted_for_the_write_and_back(self) -> None:
+        self.config.write_text(STOCK + OLD_GADGET_BLOCK)
+        self.boot.chmod(0o555)
+        self.run_script(GADGET, extra_env=self.env)
+        self.assertEqual(self.config.read_text(), STOCK + INCLUDE_TRAILER)
+        self.assertIn("dr_mode=peripheral", self.fragment.read_text())
+        self.assertEqual(len(list(self.boot.glob("config.txt.bak.usb-gadget.*"))), 1)
+        log = self.mounts()
+        self.assertTrue(log, "the read-only partition was never remounted")
+        self.assertEqual(log, [f"-o remount,rw {self.boot}", f"-o remount,ro {self.boot}"] * (len(log) // 2))
+        self.assertEqual(stat.S_IMODE(self.boot.stat().st_mode), 0o555, "left read-write")
+
+    def test_it_goes_back_to_read_only_when_the_write_fails(self) -> None:
+        self.boot.chmod(0o555)
+        proc = subprocess.run(
+            ["bash", "-c", f'source "{LIB}"; mpe_boot_rw_run "{self.boot}" false; echo "rc=$?"'],
+            capture_output=True, text=True, env={**os.environ, **self.env})
+        self.assertIn("rc=1", proc.stdout, proc.stderr)
+        self.assertEqual(self.mounts(), [f"-o remount,rw {self.boot}", f"-o remount,ro {self.boot}"])
+        self.assertEqual(stat.S_IMODE(self.boot.stat().st_mode), 0o555)
+
+    def test_a_writable_boot_partition_is_written_as_before_without_a_remount(self) -> None:
+        self.config.write_text(STOCK + OLD_GADGET_BLOCK)
+        mode = stat.S_IMODE(self.boot.stat().st_mode)
+        self.run_script(GADGET, extra_env=self.env)
+        self.assertEqual(self.config.read_text(), STOCK + INCLUDE_TRAILER)
+        self.assertEqual(self.fragment.read_text(), (
+            "# BEGIN usb-gadget\n[pi5]\ndtoverlay=dwc2,dr_mode=peripheral\n[all]\n# END usb-gadget\n"))
+        self.assertTrue(self.findmnt_log.exists(), "the mount state was never checked")
+        self.assertEqual(self.mounts(), [])
+        self.assertEqual(stat.S_IMODE(self.boot.stat().st_mode), mode)
 
 
 if __name__ == "__main__":
