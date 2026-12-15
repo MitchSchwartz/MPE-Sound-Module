@@ -6,7 +6,7 @@ This is the one reference for the sealed release image. Every side of the A/B up
 
 - the release tooling (`scripts/image/seal-appliance.sh`, `scripts/image/make-release.sh`, `scripts/image/make-flash-image.sh`)
 - the boot side (initramfs `boot=mpe`, the slot generator, the overlay root, the `/state` binds)
-- the installer (`scripts/update/mpe_update.py install`) and the health check that comes later
+- the installer (`scripts/update/mpe_update.py install`) and the trial boot (`scripts/update/mpe_trial.py`, `mpe-update-health.sh`, `autoboot_writer.py`)
 
 If a value here and the code disagree, one of them is a bug. Change this file in the same commit as the code.
 
@@ -205,3 +205,76 @@ Release assets, all named `mpe-<version>.*`: the `.mpeu`, `manifest.json` and `.
 5. The boot partition is formatted (`MPE-BOOT-A` / `MPE-BOOT-B`) and filled from `boot.tar`, plus `cmdline.txt` for the slot (with `/state/boot/cmdline.extra`) and `mpe-device.txt` (`/state/boot/mpe-device.txt`, else the running slot's copy). `mpe-slot.json` is written last.
 
 It does not reboot or change `autoboot.txt`. Progress and the result are JSON lines on stdout; exit codes are the `EXIT_*` constants in the script.
+
+## Trial boot, commit and rollback
+
+`scripts/update/mpe_trial.py` runs the update after the slot is written; `scripts/update/autoboot_writer.py` rewrites `autoboot.txt`; `scripts/update/mpe-update-health.sh` is the health check. Three units carry them:
+
+| Unit | When | What |
+|---|---|---|
+| `mpe-update-install.service` | started by the UI (`sudo -n systemctl start --no-block mpe-update-install.service`), never at boot | `mpe_trial.py start` |
+| `mpe-update-rollback-restore.service` | every boot while `pending.json` exists, `Before=` every unit in `config/` | `mpe_trial.py boot` |
+| `mpe-update-health.service` | every boot while `pending.json` exists, after `multi-user.target` and `touch-patch-browser` | `mpe-update-health.sh`; `ExecStopPost` rolls back a trial the check left open |
+
+The two boot units have `ConditionPathExists=/state/mpe/update/pending.json`, so on any other boot they are skipped without starting a process.
+
+### Files
+
+All under `/state/mpe/update/`:
+
+- `pending.json`: `{"from_slot", "to_slot", "build", "started"}` while an update is open. The steps add `tryboot_at` (the trial reboot was issued), `trial_seen` (the trial slot reached userspace) and `commit_started` (the commit began).
+- `last-result.json`: `{"result": "ok", "build"}`, or `{"result": "rolled_back", "build", "reason", "check"}`, plus `"restored"` once the old slot put the settings back. The UI shows `Rolled back: <reason>`. A result whose `build` is not `pending.json`'s belongs to an earlier update and is ignored.
+- `pre-<build>/`: the settings snapshot, `manifest.json` plus copies.
+- `trial-<build>.log`: the trial boot's last 500 journal lines, written when the health check fails.
+- `test-fail`: if present, the next health check fails at once (and removes the file). `MPE_UPDATE_TEST_FAIL=1` in `/etc/mpe/mpe.env` does the same every time. For the hardware rehearsal.
+
+The UI's request is `/run/mpe/update-request.json`, `{"source": "<URL or file>"}`. Only `source` is read from it: an unsigned release is never accepted through it.
+
+### Sequence
+
+1. **Start** (`mpe_trial.py start`). Refuses on a trial boot. Checks USB (below). Snapshots the settings to `pre-<build>/`: the home-relative `.patch_browser_*` files of `config/platform/external-state-paths.list` (regular files only, so not the `*_backups` folders; not Surge user data, libraries or looper clips), all of `/etc/mpe`, and all of `/state/boot`. Runs `install` (above). Writes `pending.json`, deletes the previous `last-result.json`, then reboots with `systemctl --reboot-argument="0 tryboot" reboot`. If the install fails, the snapshot is deleted and nothing else is written.
+2. **Trial boot.** The firmware boots the `[tryboot]` partition once. `mpe-update-rollback-restore` adds `trial_seen`.
+3. **Health check.** First the slot identity, once: `mpe.slot` on `/proc/cmdline` is `to_slot`, the `tryboot` property is 1, and `/usr/lib/mpe/release.json`'s `build` is `pending.json`'s. A mismatch rolls back at once. Then the checks are sampled every 2 s until all pass in one round or 180 s run out: the test hook, Surge (the restart bench's `mpe_surge_on_jack_graph` and UDP port 53280 bound), audio (`mpe_meter_assert_live` with `wired=1`, `surge_playback=1`, and `updated` advancing; no note is played), the patch browser (`/run/mpe/browser-ready`, written once by the browser after its first frame and once no last-patch restore is pending, and `NRestarts=0`), `/state` (`state-status` is `mounted` or `mounted-unchecked`, and a file can be written), and the units (`scripts/lib/units-health.sh`, judged against boot time).
+4. **Commit** (all pass). `commit_started` is recorded, then `autoboot.txt` is rewritten so `boot_partition` is the new slot's and `[tryboot]` the old one's. Then `last-result.json` `{"result": "ok"}` is written and the snapshot and `pending.json` are deleted. The board keeps running; the next boot is a normal boot of the new slot.
+5. **Rollback** (a check still failing at the deadline, or identity). `last-result.json` gets the reason and the failing check, the journal goes to `trial-<build>.log`, and the board reboots plainly (`systemctl reboot`) into the old slot.
+6. **Restore**, on the old slot, before any MPE service. The snapshot is copied back (each file through a temp file and a rename, with its mode and owner; a listed settings file that did not exist at snapshot time is deleted; other files in `/etc/mpe` and `/state/boot` are left alone). The result records the reason, then the snapshot and `pending.json` are deleted.
+
+### What each boot does
+
+`mpe_trial.py decide` prints it. "Old slot" means the running slot is not `to_slot`.
+
+| Trial flag | Running | Result for this build | Action |
+|---|---|---|---|
+| 1 | `to_slot` | none | check, then commit or rollback |
+| 1 | `to_slot` | ok | commit (finish a commit cut off after it recorded) |
+| 1 | `to_slot` | rolled_back | rollback (the reboot did not happen) |
+| 1 | old slot | any | rollback: the trial started the wrong slot |
+| 0 | `to_slot` | any | commit: booted as the default, so `autoboot.txt` already names it |
+| unreadable | `to_slot` | any | nothing |
+| 0 | old slot | rolled_back | restore, with the recorded reason |
+| 0 | old slot | ok, or `commit_started` | interrupted (the commit's sector did not land): settings restored once, finish offered |
+| 0 | old slot | none, no `tryboot_at` | interrupted: no trial was started, finish offered |
+| 0 | old slot | none, `tryboot_at` and `trial_seen` | restore, "power lost during trial" |
+| 0 | old slot | none, `tryboot_at` only | restore, "did not finish starting" |
+
+No `pending.json`: nothing. **Interrupted** is what the UI shows as "Install interrupted. Tap to finish" (`mpe_trial.py status`). `mpe_trial.py finish` checks that the inactive slot's `mpe-slot.json` names `to_slot` and `pending.json`'s build, takes a fresh snapshot, and trial-boots again.
+
+### Power cuts
+
+| Cut | Next boot |
+|---|---|
+| during the slot write | the old slot; no `pending.json` yet; `install` again resumes (only missing chunks are written) |
+| after the write, before the reboot | the old slot; interrupted, finish offered |
+| during the trial or the health check | a cold boot clears the tryboot flag, so the old slot; restore, "power lost during trial" (or "did not finish starting" if the trial never reached userspace) |
+| during the commit's sector write | the old sector or the new one, both bootable. Old: interrupted, finish retries. New: the new slot as the default; commit finishes |
+| after the commit | nothing pending |
+
+A watchdog reset or panic during the trial looks the same as a power cut on the next boot: there is no reset cause to tell them apart, so both read "power lost during trial" once the trial reached userspace.
+
+### Rewriting autoboot.txt
+
+`autoboot.txt` is exactly 512 bytes, so it fills the first sector of its one cluster on partition 1. The writer reads the FAT boot sector and the root directory (FAT12/16 fixed root, or the FAT32 root cluster chain) to find that sector, refuses unless the directory says 512 bytes and the sector holds an MPE `autoboot.txt`, then overwrites those 512 bytes with `O_DIRECT|O_SYNC` (`dd conv=notrunc oflag=direct,sync`), `fsync`s and reads them back. The FAT, the directory entry and the cluster chain are never written. It writes only when the partition is not mounted (a mounted vfat would cache the old sector); partition 1 is never mounted on the appliance. The device is partition 1 of the boot disk named in `/run/mpe/boot.env`, checked to carry `PARTNAME=mpe-autoboot` in sysfs, not the by-partlabel link, which names either disk when two MPE disks are attached.
+
+### USB guard
+
+Before the snapshot and again before the trial reboot, `start` and `finish` refuse when a USB disk other than the boot disk carries a FAT filesystem (on the disk or a partition) and USB comes first among `BOOT_ORDER`'s storage modes, or this boot is itself from USB. `BOOT_ORDER` comes from `rpi-eeprom-config` (`MPE_UPDATE_BOOT_ORDER_CMD` overrides the command). If it cannot be read, USB counts as first. A refusal after the install leaves the update interrupted: unplug the disk and finish.

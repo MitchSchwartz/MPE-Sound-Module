@@ -1,0 +1,23 @@
+[Unit]
+Description=MPE update: health check of a trial boot, then commit or roll back
+Documentation=file:@MPE_MODULE_REPO@/docs/IMAGE-LAYOUT.md
+# Only while an update is open; on every other boot this unit is skipped without a fork.
+ConditionPathExists=/state/mpe/update/pending.json
+After=multi-user.target touch-patch-browser.service mpe-update-rollback-restore.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=-@MPE_MODULE_REPO@
+EnvironmentFile=-/etc/mpe/mpe.env
+ExecStart=@MPE_MODULE_REPO@/scripts/update/mpe-update-health.sh
+# If the check dies or is killed before deciding, the trial still ends: a trial
+# left open would sit on the new slot until the next reboot.
+ExecStopPost=/usr/bin/python3 -I @MPE_MODULE_REPO@/scripts/update/mpe_trial.py rollback --if-unresolved
+# The check's own deadline is 180 s; this is the backstop.
+TimeoutStartSec=300
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,24 @@
+[Unit]
+Description=MPE update: snapshot settings, install into the inactive slot, trial-boot it
+Documentation=file:@MPE_MODULE_REPO@/docs/IMAGE-LAYOUT.md
+# Started by the touch UI (`sudo -n systemctl start --no-block mpe-update-install.service`)
+# after it writes /run/mpe/update-request.json ({"source": URL or file}). Not
+# ordered after or bound to any MPE unit: a UI restart must not stop an install.
+
+[Service]
+Type=oneshot
+WorkingDirectory=-@MPE_MODULE_REPO@
+EnvironmentFile=-/etc/mpe/mpe.env
+ExecStart=/usr/bin/python3 -I @MPE_MODULE_REPO@/scripts/update/mpe_trial.py start
+# Writing 4 GiB must not take CPU or I/O from the audio cores (2-3).
+CPUAffinity=0 1
+Nice=10
+IOSchedulingClass=idle
+# A slow network install takes as long as it takes; a restart resumes it anyway.
+TimeoutStartSec=infinity
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+# No [Install] section: started on request only, never at boot (like
+# mpe-restart-bench). install-units.sh keeps it out of ENABLED and DISABLED.

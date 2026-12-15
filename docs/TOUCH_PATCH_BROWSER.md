@@ -259,6 +259,8 @@ Implementation: `patch_browser/dsi_splash.py`, `touch_boot_splash.py`, `touch_sh
 
 **Ready flag:** `/run/mpe-touch-browser-ready` is written after the browser's first full UI frame (post boot splash).
 
+**Update ready flag:** `/run/mpe/browser-ready` is written once per start, after the first full frame and once no last-patch restore is pending (`patch_browser/update_ready.py`). The update's health check waits for it (`docs/IMAGE-LAYOUT.md`, "Trial boot, commit and rollback").
+
 ## Config
 
 Same `/etc/mpe/mpe.env` as the encoder build:
