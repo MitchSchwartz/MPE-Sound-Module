@@ -27,9 +27,9 @@ sys.path.insert(0, str(fx.REPO / "scripts" / "image"))
 import mpe_release  # noqa: E402
 
 SEAL = fx.REPO / "scripts" / "image" / "seal-appliance.sh"
-TOOLS = ("mksquashfs", "unsquashfs", "gpg", "gpgv", "git")
+TOOLS = ("mksquashfs", "unsquashfs", "gpg", "gpgv", "git", "dpkg-query")
 MISSING = fx.missing_tools(*TOOLS)
-SKIP_WHY = f"release tests need {', '.join(MISSING)} (CI installs squashfs-tools and gnupg)"
+SKIP_WHY = f"release tests need {', '.join(MISSING)} (CI installs squashfs-tools and gnupg; dpkg-query is Debian's)"
 
 
 def sha256(data: bytes) -> str:
@@ -69,7 +69,8 @@ class ReleaseFromFakeRoot(unittest.TestCase):
         v = fx.VERSION
         self.assertEqual(names, sorted([f"mpe-{v}.mpeu", f"mpe-{v}.manifest.json",
                                         f"mpe-{v}.manifest.json.sig", f"mpe-{v}.surge-source.tar.gz",
-                                        f"mpe-{v}.SOURCES.md"]))
+                                        f"mpe-{v}.SOURCES.md", f"mpe-{v}.packages.txt",
+                                        f"mpe-{v}.base-files.txt"]))
         self.assertIn("Size report", self.proc.stdout)
         self.assertIn("slot 4096 MiB", self.proc.stdout)
 
@@ -252,7 +253,7 @@ class ReleaseRefusals(unittest.TestCase):
         sysd = self.fx.root / "etc/systemd/system"
         (sysd / "regenerate_ssh_host_keys.service").unlink()
         wants = sysd / "multi-user.target.wants"
-        wants.mkdir()
+        wants.mkdir(exist_ok=True)
         (wants / "regenerate_ssh_host_keys.service").symlink_to("/lib/systemd/system/regenerate_ssh_host_keys.service")
         self.assertRefused(self.fx.make_release(), "Pi OS first-boot unit enabled, not masked")
 
@@ -268,7 +269,15 @@ class ReleaseRefusals(unittest.TestCase):
         md5 = hashlib.md5(text.encode()).hexdigest()
         with open(info / f"{package}:arm64.md5sums", "a") as m:
             m.write(f"{md5}  {rel}\n")
+        self.dpkg_list(rel, package)
         return f
+
+    def dpkg_list(self, rel: str, package: str = "python3-pycryptodome") -> None:
+        """The package's file list names REL (so the allowlist accounts for it)."""
+        info = self.fx.root / "var/lib/dpkg/info"
+        info.mkdir(parents=True, exist_ok=True)
+        with open(info / f"{package}:arm64.list", "a") as m:
+            m.write(f"/{rel}\n")
 
     def set_git_sha(self, sha: str) -> None:
         rj = self.fx.root / "usr/lib/mpe/release.json"
@@ -294,6 +303,7 @@ class ReleaseRefusals(unittest.TestCase):
         f = self.fx.root / "usr/lib/python3/dist-packages/Cryptodome/leak.py"
         f.parent.mkdir(parents=True)
         f.write_text(fx.FAKE_PRIVATE_KEY)
+        self.dpkg_list("usr/lib/python3/dist-packages/Cryptodome/leak.py")
         self.assertRefused(self.fx.make_release(), "Cryptodome/leak.py: secret pattern")
 
     def test_repo_code_identical_to_the_sealed_commit_passes(self) -> None:
@@ -307,16 +317,23 @@ class ReleaseRefusals(unittest.TestCase):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(blob)
         self.set_git_sha(head)
-        p = self.fx.make_release()
+        # The commit is this repository's, so the base image pin is read here too.
+        pin = subprocess.run(["git", "-C", str(fx.REPO), "show", f"{head}:config/platform/base-image.pi5"],
+                             capture_output=True, text=True)
+        if pin.returncode != 0:
+            self.skipTest("HEAD has no config/platform/base-image.pi5 (commit it first)")
+        self.fx.set_release(base_image_sha256=mpe_release.read_base_pin(pin.stdout)["sha256"])
+        here = {"MPE_RELEASE_PIN_REPO": str(fx.REPO)}
+        p = self.fx.make_release(env=here)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn(f"opt/mpe/MPE-Module/{rel}: public: secret-shaped text, identical to", p.stdout)
         # Control: one byte added and it is no longer the public file.
         shutil.rmtree(self.fx.out)
         dest.write_bytes(blob + b"#\n")
-        self.assertRefused(self.fx.make_release(), f"opt/mpe/MPE-Module/{rel}: secret pattern")
+        self.assertRefused(self.fx.make_release(env=here), f"opt/mpe/MPE-Module/{rel}: secret pattern")
 
     def test_repo_code_with_an_unknown_commit_refuses(self) -> None:
-        """The fixture's git_sha is not in this repo: nothing can be cleared."""
+        """The fixture's git_sha (its pin repository's) is not in this repo: nothing can be cleared."""
         dest = self.fx.root / "opt/mpe/MPE-Module/scripts/lib/secret-patterns.sh"
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes((fx.REPO / "scripts/lib/secret-patterns.sh").read_bytes())
@@ -447,6 +464,403 @@ class ReleaseRefusals(unittest.TestCase):
     def test_cloud_init_installed_and_not_disabled_refuses(self) -> None:
         (self.fx.root / "etc/cloud/cloud-init.disabled").unlink()
         self.assertCredentialRefused("/etc/cloud/cloud-init.disabled missing")
+
+
+@unittest.skipIf(MISSING, SKIP_WHY)
+class AllowlistGuard(unittest.TestCase):
+    """Every path in the root comes from the base image, a package, the build or
+    config/image/ (spec offline-image-build, acceptance 4)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.fx = fx.Fixture(Path(self._tmp.name))
+        self.addCleanup(self.fx.close)
+
+    #: The fixture's bind-target contents, logs and caches, excluded as make-release.sh
+    #: excludes them from the squashfs (and so from the guard).
+    EXCLUDES = [x for d in ("etc/mpe", "var/lib/mpe", "home/*", "var/log", "var/cache/apt")
+                for x in ("--exclude", f"{d}/*", "--exclude", f"{d}/.*")]
+
+    def guard(self, *extra: str, generated: Path | None = None) -> subprocess.CompletedProcess:
+        return fx.run([sys.executable, str(fx.MPE_RELEASE), "allowlist", "--root", str(self.fx.root),
+                       "--base-list", str(self.fx.base_list),
+                       "--allowed-paths", str(fx.REPO / "config/image/allowed-paths.txt"),
+                       "--allowed-generated", str(generated or fx.REPO / "config/image/allowed-generated.txt"),
+                       "--units-from", str(fx.REPO / "config"), *self.EXCLUDES, *extra], check=False)
+
+    def test_control_the_clean_root_passes(self) -> None:
+        p = self.guard()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.stdout, "")
+
+    def test_an_extra_file_fails_and_stops_the_release(self) -> None:
+        f = self.fx.root / "var/lib/foo/state"
+        f.parent.mkdir(parents=True)
+        f.write_text("left by a running service\n")
+        p = self.guard()
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("/var/lib/foo/state (file): not from the base image, a package, the build or the allowlist",
+                      p.stdout)
+        self.assertIn("/var/lib/foo (directory): not from the base image", p.stdout)
+        r = self.fx.make_release()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("/var/lib/foo/state (file): not from the base image", r.stderr)
+        self.assertIn("REFUSED — paths in", r.stderr)
+        self.assertFalse(self.fx.out.exists() and any(not n.name.startswith(".") for n in self.fx.out.iterdir()))
+
+    def test_an_extra_empty_directory_fails(self) -> None:
+        d = self.fx.root / "var/lib/bluetooth/02:00:00:00:00:01"
+        d.mkdir(parents=True)
+        p = self.guard()
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("/var/lib/bluetooth/02:00:00:00:00:01 (directory): not from the base image, a package, "
+                      "the build or the allowlist", p.stdout)
+
+    def test_an_extra_symlink_fails(self) -> None:
+        (self.fx.root / "etc/systemd/system/multi-user.target.wants/stray.service").symlink_to(
+            "/usr/lib/systemd/system/stray.service")
+        p = self.guard()
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("/etc/systemd/system/multi-user.target.wants/stray.service (symlink)", p.stdout)
+
+    def test_a_packaged_path_and_its_directories_pass(self) -> None:
+        f = self.fx.root / "usr/share/foo/data/x.txt"
+        f.parent.mkdir(parents=True)
+        f.write_text("x\n")
+        self.assertEqual(self.guard().returncode, 1, "positive control: unlisted, it fails")
+        (self.fx.root / "var/lib/dpkg/info/foo:arm64.list").write_text("/usr/share/foo/data/x.txt\n")
+        p = self.guard()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_our_unit_and_its_wants_link_pass_by_name_only(self) -> None:
+        sysd = self.fx.root / "etc/systemd/system"
+        (sysd / "mpe-jackd.service").write_text("[Unit]\n")
+        (sysd / "multi-user.target.wants/mpe-jackd.service").symlink_to("/etc/systemd/system/mpe-jackd.service")
+        self.assertEqual(self.guard().returncode, 0, self.guard().stdout)
+        (sysd / "mpe-jackd2.service").write_text("[Unit]\n")
+        self.assertIn("/etc/systemd/system/mpe-jackd2.service (file)", self.guard().stdout)
+
+    def test_a_generated_path_passes_by_its_glob(self) -> None:
+        f = self.fx.root / "usr/lib/python3/dist-packages/foo/__pycache__/x.cpython-313.pyc"
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b"\0")
+        p = self.guard()
+        self.assertEqual(p.returncode, 1, "positive control: its directories are not accounted for")
+        self.assertNotIn("__pycache__/x.cpython-313.pyc", p.stdout)
+
+    def test_a_glob_without_a_reason_is_refused(self) -> None:
+        gen = Path(self._tmp.name) / "allowed-generated.txt"
+        gen.write_text("# header\netc/ld.so.cache  # ldconfig\nvar/lib/foo/**\n")
+        p = self.guard(generated=gen)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("'var/lib/foo/**' has no reason", p.stderr)
+        gen.write_text("var/lib/foo/**  #   \n")
+        self.assertIn("has no reason", self.guard(generated=gen).stderr)
+
+    def test_the_repo_lists_parse_and_every_glob_has_a_reason(self) -> None:
+        globs = mpe_release.read_allowed_generated(fx.REPO / "config/image/allowed-generated.txt")
+        self.assertGreater(len(globs), 10)
+        exact = mpe_release.read_allowed_paths(fx.REPO / "config/image/allowed-paths.txt")
+        self.assertIn("etc/cloud/cloud-init.disabled", exact)
+
+    def test_glob_semantics(self) -> None:
+        g = mpe_release.Glob("var/lib/dpkg/**")
+        self.assertTrue(g.match("var/lib/dpkg"))
+        self.assertTrue(g.match("var/lib/dpkg/info/x.list"))
+        self.assertFalse(g.match("var/lib/dpkgx"))
+        one = mpe_release.Glob("etc/ssl/certs/*")
+        self.assertTrue(one.match("etc/ssl/certs/.hidden"))
+        self.assertFalse(one.match("etc/ssl/certs/a/b"), "* stays in one component")
+        mid = mpe_release.Glob("**/__pycache__/**")
+        self.assertTrue(mid.match("__pycache__/x.pyc"))
+        self.assertTrue(mid.match("a/b/__pycache__"))
+        self.assertFalse(mid.match("a/b/pycache/x"))
+
+    def test_base_list_records_files_symlinks_and_directories(self) -> None:
+        lines = self.fx.base_list.read_text().splitlines()
+        for rel in ("etc", "etc/fstab", "var/lib/cloud", "etc/systemd/system/multi-user.target.wants"):
+            self.assertIn(rel, lines)
+        self.assertNotIn("opt/mpe", lines, "the base list is taken before the build")
+
+
+@unittest.skipIf(MISSING, SKIP_WHY)
+class ReleaseIdentity(unittest.TestCase):
+    """A root not built offline from the pinned image never becomes a release
+    (spec offline-image-build, acceptance 5)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.fx = fx.Fixture(Path(self._tmp.name))
+        self.addCleanup(self.fx.close)
+
+    def assertRefused(self, proc: subprocess.CompletedProcess, why: str) -> None:
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("REFUSED", proc.stderr)
+        self.assertIn(why, proc.stdout + proc.stderr)
+        left = [p.name for p in self.fx.out.iterdir() if not p.name.startswith(".")] if self.fx.out.exists() else []
+        self.assertEqual(left, [])
+
+    def test_control_the_fixture_identity_passes(self) -> None:
+        p = self.fx.make_release()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("built offline from base image", p.stdout)
+
+    def test_a_device_build_is_refused(self) -> None:
+        self.fx.set_release(built_by="device")
+        self.assertRefused(self.fx.make_release(), "built_by is 'device', not 'offline'")
+
+    def test_a_root_without_built_by_is_refused(self) -> None:
+        rj = self.fx.root / "usr/lib/mpe/release.json"
+        d = json.loads(rj.read_text())
+        del d["built_by"]
+        rj.write_text(json.dumps(d))
+        self.assertRefused(self.fx.make_release(), "built_by is None, not 'offline'")
+
+    def test_a_base_sha_that_is_not_the_pin_is_refused(self) -> None:
+        self.fx.set_release(base_image_sha256="0" * 64)
+        self.assertRefused(self.fx.make_release(), "does not match config/platform/base-image.pi5 at")
+
+    def test_the_pin_is_read_at_the_release_commit_not_the_working_tree(self) -> None:
+        """A later commit that moves the pin does not bless an old root."""
+        pin = self.fx.pins / "config/platform/base-image.pi5"
+        pin.write_text(f"url=https://example.invalid/x.img.xz\nsha256={'1' * 64}\n")
+        self.fx.set_release(base_image_sha256="1" * 64)
+        self.assertRefused(self.fx.make_release(), "does not match config/platform/base-image.pi5 at")
+
+    def test_a_commit_without_a_pin_is_refused(self) -> None:
+        self.fx.set_release(git_sha="b" * 40)
+        self.assertRefused(self.fx.make_release(), "base image pin: cannot read config/platform/base-image.pi5")
+
+    def test_a_package_list_that_does_not_match_its_hash_is_refused(self) -> None:
+        with open(self.fx.root / "usr/lib/mpe/packages.txt", "a") as f:
+            f.write("extra\tarm64\t1\tii\n")
+        self.assertRefused(self.fx.make_release(), "release.json package_list_sha256 is")
+
+    def test_a_package_list_that_is_not_the_roots_database_is_refused(self) -> None:
+        pl = self.fx.root / "usr/lib/mpe/packages.txt"
+        text = pl.read_text().replace("bash\tarm64\t5.2.37-1", "bash\tarm64\t5.2.37-9")
+        pl.write_text(text)
+        self.fx.set_release(package_list_sha256=hashlib.sha256(text.encode()).hexdigest())
+        self.assertRefused(self.fx.make_release(), "does not match the root's dpkg database")
+
+    def test_the_base_pin_format(self) -> None:
+        pin = mpe_release.read_base_pin((fx.REPO / "config/platform/base-image.pi5").read_text())
+        self.assertRegex(pin["sha256"], "^[0-9a-f]{64}$")
+        self.assertTrue(pin["url"].startswith("https://downloads.raspberrypi.com/"))
+        for bad in ("url=https://x\n", "sha256=" + "a" * 64 + "\n", "url=http://x\nsha256=" + "a" * 64,
+                    "url=https://x\nsha256=" + "A" * 64, "url=https://x\nurl=https://y\nsha256=" + "a" * 64):
+            with self.subTest(bad):
+                with self.assertRaises(mpe_release.ReleaseError):
+                    mpe_release.read_base_pin(bad)
+
+
+@unittest.skipIf(MISSING, SKIP_WHY)
+class UnsignedPartsAndSignRelease(unittest.TestCase):
+    """CI makes the parts unsigned (--no-sign); the laptop checks, signs and packs
+    them (sign-release.sh). Built once per test: the parts are tampered with."""
+
+    CHUNK = 4096
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.fx = fx.Fixture(Path(self._tmp.name))
+        self.addCleanup(self.fx.close)
+        self.parts = Path(self._tmp.name) / "parts"
+        self.env = {"MPE_RELEASE_CHUNK_BYTES": str(self.CHUNK)}
+        self.proc = self.fx.make_release(sign=False, out=self.parts, env=self.env)
+        self.assertEqual(self.proc.returncode, 0, self.proc.stdout + self.proc.stderr)
+        self.v = fx.VERSION
+
+    def part(self, name: str) -> Path:
+        return self.parts / f"mpe-{self.v}.{name}"
+
+    def test_no_sign_writes_the_parts_and_no_container_or_signature(self) -> None:
+        names = sorted(p.name for p in self.parts.iterdir())
+        self.assertEqual(names, sorted(f"mpe-{self.v}.{n}" for n in (
+            "system.squashfs", "boot.tar", "manifest.json", "surge-source.tar.gz", "SOURCES.md",
+            "packages.txt", "base-files.txt")))
+        self.assertNotIn(".mpeu", " ".join(names))
+        self.assertNotIn(".sig", " ".join(names))
+        self.assertIn("unsigned", self.proc.stdout)
+        m = json.loads(self.part("manifest.json").read_text())
+        self.assertEqual({s["name"] for s in m["sources"]},
+                         {f"mpe-{self.v}.{n}" for n in ("surge-source.tar.gz", "SOURCES.md", "packages.txt",
+                                                        "base-files.txt")})
+        self.assertEqual(self.part("packages.txt").read_bytes(),
+                         (self.fx.root / "usr/lib/mpe/packages.txt").read_bytes())
+
+    def test_no_sign_with_a_key_is_refused(self) -> None:
+        p = self.fx.make_release("--key", self.fx.key, sign=False, out=Path(self._tmp.name) / "o2")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("--key and --no-sign together", p.stderr)
+
+    def test_sign_release_packs_a_container_that_verifies(self) -> None:
+        p = self.fx.sign_release(self.parts)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("NOTE: no --attest-repo", p.stdout)
+        self.assertIn("allowlist: every path accounted for", p.stdout)
+        mpeu = self.part("mpeu")
+        m = mpe_release.verify(mpeu)
+        self.assertEqual((m["version"], m["build"]), (fx.VERSION, fx.BUILD))
+        with tarfile.open(mpeu, "r:") as t:
+            self.assertEqual([i.name for i in t.getmembers()], list(mpe_release.MEMBERS))
+            inner = t.extractfile("manifest.json").read()
+            sig = t.extractfile("manifest.json.sig").read()
+            squash = t.extractfile("system.squashfs").read()
+        self.assertEqual(inner, self.part("manifest.json").read_bytes())
+        self.assertEqual(sig, self.part("manifest.json.sig").read_bytes())
+        self.assertEqual(squash, self.part("system.squashfs").read_bytes())
+        ring = fx.export_keyring(self.fx.gnupg, Path(self._tmp.name) / "ring.gpg")
+        v = subprocess.run(["gpgv", "--keyring", str(ring), str(self.part("manifest.json.sig")),
+                            str(self.part("manifest.json"))], capture_output=True, text=True)
+        self.assertEqual(v.returncode, 0, v.stderr)
+        again = self.fx.sign_release(self.parts)
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn("already signed", again.stderr)
+
+    def assertSignRefused(self, proc: subprocess.CompletedProcess, why: str) -> None:
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("sign-release: REFUSED", proc.stderr)
+        self.assertIn(why, proc.stdout + proc.stderr)
+        self.assertFalse(self.part("mpeu").exists())
+        self.assertFalse(self.part("manifest.json.sig").exists())
+        self.assertEqual([p.name for p in self.parts.iterdir() if p.name.startswith(".sign-release")], [])
+
+    def test_a_tampered_squashfs_is_refused(self) -> None:
+        f = self.part("system.squashfs")
+        data = bytearray(f.read_bytes())
+        data[len(data) // 2] ^= 0xFF
+        f.write_bytes(bytes(data))
+        self.assertSignRefused(self.fx.sign_release(self.parts), "system.squashfs: chunk ")
+
+    def test_a_tampered_source_is_refused(self) -> None:
+        with open(self.part("base-files.txt"), "a") as f:
+            f.write("var/lib/foo/state\n")
+        self.assertSignRefused(self.fx.sign_release(self.parts), "base-files.txt: does not match the manifest")
+
+    def test_a_truncated_boot_tar_is_refused(self) -> None:
+        f = self.part("boot.tar")
+        f.write_bytes(f.read_bytes()[:-512])
+        self.assertSignRefused(self.fx.sign_release(self.parts), "boot.tar: size")
+
+    def test_the_laptop_denylist_runs_on_the_unpacked_image(self) -> None:
+        """CI never sees the denylist; the laptop's pass is what catches it."""
+        (self.fx.root / "opt/mpe/MPE-Module/x.cfg").write_text("host = Private-Bench-Host\n")
+        parts = Path(self._tmp.name) / "parts2"
+        self.assertEqual(self.fx.make_release(sign=False, out=parts).returncode, 0)
+        deny = Path(self._tmp.name) / "deny.txt"
+        deny.write_text("private-bench-host\n")
+        p = self.fx.sign_release(parts, "--denylist", str(deny))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("opt/mpe/MPE-Module/x.cfg: denylisted string", p.stdout)
+        self.assertFalse((parts / f"mpe-{self.v}.mpeu").exists())
+
+    def test_the_identity_is_checked_again_on_the_laptop(self) -> None:
+        """The laptop reads the pin from its own repository at the release's commit."""
+        other = Path(self._tmp.name) / "other-pins"
+        fx.make_pin_repo(other, "2" * 64)
+        p = self.fx.sign_release(self.parts, env={"MPE_RELEASE_PIN_REPO": str(other)})
+        self.assertSignRefused(p, "base image pin: cannot read config/platform/base-image.pi5")
+
+    def fake_gh(self, rc: int) -> dict:
+        bindir = Path(self._tmp.name) / "fakebin"
+        bindir.mkdir(exist_ok=True)
+        log = Path(self._tmp.name) / "gh.log"
+        gh = bindir / "gh"
+        gh.write_text(f'#!/bin/sh\necho "$*" >>"{log}"\nexit {rc}\n')
+        gh.chmod(0o755)
+        self.gh_log = log
+        return {"PATH": f"{bindir}:{os.environ['PATH']}"}
+
+    def test_attestation_is_verified_for_every_part(self) -> None:
+        p = self.fx.sign_release(self.parts, "--attest-repo", "owner/repo", env=self.fake_gh(0))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        calls = self.gh_log.read_text().splitlines()
+        self.assertEqual(len(calls), 7, calls)
+        self.assertTrue(all(c.startswith("attestation verify ") and c.endswith("--repo owner/repo")
+                            for c in calls), calls)
+
+    def test_a_part_without_an_attestation_is_refused(self) -> None:
+        p = self.fx.sign_release(self.parts, "--attest-repo", "owner/repo", env=self.fake_gh(1))
+        self.assertSignRefused(p, "has no valid build attestation from owner/repo")
+
+
+class SealReleaseIdentity(unittest.TestCase):
+    """The seal records how the root was built (release.json built_by and
+    base_image_sha256) and, after the purge, the package list."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        r = self.root = Path(self._tmp.name) / "sys"
+        repo = r / "home/pi/MPE-Module"
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "requirements.txt").write_text("python-osc>=1.9\n")
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "x"], check=True)
+        cli = r / "home/pi/surge/build/surge_xt_products/surge-xt-cli"
+        cli.parent.mkdir(parents=True)
+        cli.write_text("#!/bin/sh\necho 'Surge XT CLI 1.3.4.253f8d86'\n")
+        cli.chmod(0o755)
+        (r / "etc/mpe").mkdir(parents=True)
+        (r / "etc/mpe/mpe.env").write_text("MPE_PI_USER=pi\nMPE_HOME=/home/pi\n")
+        make_build_device(r)
+
+    def run_seal(self, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+        e = {k: v for k, v in os.environ.items() if k not in ("MPE_OFFLINE_BUILD", "MPE_BASE_IMAGE_SHA256")}
+        e.update({"MPE_SEAL_ROOT": str(self.root), "MPE_PI_USER": "pi", **(env or {})})
+        return subprocess.run(["bash", str(SEAL), "--dry-run", "--skip-initramfs", "--version", "2026.12.14",
+                               "--build", "7", *args], capture_output=True, text=True, env=e)
+
+    def test_a_device_build_records_device_and_no_base_image(self) -> None:
+        p = self.run_seal()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('"built_by": "device"', p.stdout)
+        self.assertIn('"base_image_sha256": ""', p.stdout)
+        self.assertIn("would write /usr/lib/mpe/packages.txt (dpkg-query)", p.stdout)
+
+    def test_an_offline_build_records_offline_and_the_base_image(self) -> None:
+        sha = "c" * 64
+        p = self.run_seal("--base-image-sha256", sha, env={"MPE_OFFLINE_BUILD": "1"})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('"built_by": "offline"', p.stdout)
+        self.assertIn(f'"base_image_sha256": "{sha}"', p.stdout)
+        p = self.run_seal(env={"MPE_OFFLINE_BUILD": "1", "MPE_BASE_IMAGE_SHA256": sha})
+        self.assertIn(f'"base_image_sha256": "{sha}"', p.stdout, "the environment carries it too")
+
+    def test_an_offline_build_without_a_base_image_sha_is_refused(self) -> None:
+        p = self.run_seal(env={"MPE_OFFLINE_BUILD": "1"})
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("an offline build needs --base-image-sha256", p.stderr)
+        p = self.run_seal("--base-image-sha256", "abc", env={"MPE_OFFLINE_BUILD": "1"})
+        self.assertNotEqual(p.returncode, 0)
+
+    def test_a_device_build_with_a_base_image_sha_is_refused(self) -> None:
+        p = self.run_seal("--base-image-sha256", "c" * 64)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("--base-image-sha256 is for offline builds", p.stderr)
+
+    @unittest.skipIf(shutil.which("dpkg-query") is None, "needs dpkg-query")
+    def test_the_package_list_and_its_hash_go_into_release_json(self) -> None:
+        sysroot = Path(self._tmp.name) / "pk"
+        (sysroot / "usr/lib/mpe").mkdir(parents=True)
+        (sysroot / "var/lib/dpkg").mkdir(parents=True)
+        (sysroot / "var/lib/dpkg/status").write_text(fx._status(fx.BASE_PACKAGES))
+        (sysroot / "usr/lib/mpe/release.json").write_text(json.dumps({"version": "x", "package_list_sha256": ""}))
+        p = subprocess.run(["bash", "-c", 'source "$1"; DRY=false; seal_record_packages "$2"', "_",
+                            str(SEAL), str(sysroot)], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        text = (sysroot / "usr/lib/mpe/packages.txt").read_text()
+        self.assertEqual(text, mpe_release.package_list(sysroot))
+        self.assertIn("bash\tarm64\t5.2.37-1\tii", text)
+        d = json.loads((sysroot / "usr/lib/mpe/release.json").read_text())
+        self.assertEqual(d["package_list_sha256"], hashlib.sha256(text.encode()).hexdigest())
+        self.assertEqual(d["version"], "x")
 
 
 class SealTemplateTests(unittest.TestCase):

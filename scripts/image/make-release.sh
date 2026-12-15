@@ -1,15 +1,28 @@
 #!/usr/bin/env bash
-# Build a signed release (.mpeu) from a sealed appliance root. Runs on the laptop.
+# Build a release from a sealed appliance root: signed (.mpeu) on the laptop, or
+# the unsigned loose parts with --no-sign (CI; scripts/image/sign-release.sh then
+# checks, signs and packs them on the laptop).
 #
 #   sudo ./scripts/image/make-release.sh \
-#       --root /mnt/mpe-root --boot /mnt/mpe-boot \
+#       --root /mnt/mpe-root --boot /mnt/mpe-boot --base-list base-files.txt \
 #       --surge-src ~/src/surge --key KEYID --out ~/mpe-releases \
 #       [--denylist ~/private/mpe-denylist.txt] [--summary "One or two sentences."] \
 #       [--min-bootloader VERSION] [--gnupghome DIR]
+#   sudo ./scripts/image/make-release.sh --no-sign --root R --boot B --base-list F \
+#       --surge-src S --out DIR [--summary ...] [--min-bootloader ...]
 #
-# --root   the sealed stick's root filesystem, mounted read-only
-#          (scripts/image/seal-appliance.sh ran on it, then it was powered off)
-# --boot   the same stick's boot partition, mounted read-only
+# --root   the sealed root filesystem, read-only (seal-appliance.sh ran on it).
+#          Its release.json must say built_by "offline", with the base image sha
+#          that config/platform/base-image.<platform> pins at the release's
+#          git_sha (read from this repository's history), and a package list
+#          that matches its hash and the root's dpkg database
+# --boot   the same build's boot partition, read-only
+# --base-list  the base image's recorded path list (mpe_release.py base-list,
+#          made from the pinned image before the build). Every path in the root
+#          must come from it, a package, the build, or config/image/allowed-*.txt
+# --no-sign  write the loose parts (squashfs, boot.tar, manifest.json, Surge
+#          source, SOURCES, package list, base list) and no signature, no .mpeu;
+#          --key is not needed
 # --surge-src  a Surge git checkout at exactly the commit in the root's
 #          release.json, submodules initialised and clean (GPL-3.0 corresponding source)
 # --key    the gpg key that signs manifest.json. Run with sudo and the key is used
@@ -18,7 +31,9 @@
 #          not appear anywhere in the release. Never commit it: it is refused if it
 #          lives inside this repo.
 #
-# Steps: refuse an unsealed root, or a root or boot partition that still holds the
+# Steps: refuse an unsealed root, a root not built offline from the pinned base
+# image (mpe_release.py identity), a root with a path the allowlist cannot
+# account for (mpe_release.py allowlist), or a root or boot partition that still holds the
 # build device's credentials (Imager/cloud-init seed, cloud-init state, netplan,
 # an unlocked /etc/shadow hash: mpe_release.py credentials); leak-scan the root and
 # the boot files (a secret-shaped hit in a file byte-identical to its Debian package
@@ -31,12 +46,17 @@
 #
 # Outputs in --out, all named mpe-<version>.*:
 #   .mpeu  .manifest.json  .manifest.json.sig  .surge-source.tar.gz  .SOURCES.md
+#   .packages.txt  .base-files.txt
+# With --no-sign: .system.squashfs  .boot.tar  .manifest.json  .surge-source.tar.gz
+#   .SOURCES.md  .packages.txt  .base-files.txt
 #
 # Run as root (sudo) on a real root: a non-root mksquashfs cannot read root-only
 # files, and the leak scan refuses a file it could not read. Tests run it unprivileged
 # against a fake tree.
 #
-# Test hooks: MPE_RELEASE_MAX_BYTES (the 2 GiB limit), MPE_RELEASE_CHUNK_BYTES.
+# Test hooks: MPE_RELEASE_MAX_BYTES (the 2 GiB limit), MPE_RELEASE_CHUNK_BYTES,
+# MPE_RELEASE_PIN_REPO (the git repository the base image pin is read from;
+# default this one: a test's fixture release names a commit of its own repo).
 
 set -euo pipefail
 
@@ -54,9 +74,11 @@ DENYLIST=""
 SUMMARY=""
 MIN_BOOTLOADER=""
 GNUPGHOME_ARG=""
+BASE_LIST=""
+SIGN=true
 
 usage() {
-    sed -n '2,20p' "$0" >&2
+    sed -n '2,35p' "$0" >&2
     exit 2
 }
 
@@ -71,6 +93,8 @@ while [ $# -gt 0 ]; do
         --summary) SUMMARY="${2:?}"; shift 2 ;;
         --min-bootloader) MIN_BOOTLOADER="${2:?}"; shift 2 ;;
         --gnupghome) GNUPGHOME_ARG="${2:?}"; shift 2 ;;
+        --base-list) BASE_LIST="${2:?}"; shift 2 ;;
+        --no-sign) SIGN=false; shift ;;
         -h | --help) usage ;;
         *) echo "Unknown option: $1" >&2; usage ;;
     esac
@@ -84,11 +108,19 @@ source "$REPO_ROOT/scripts/lib/boot-fragment.sh"
 die() { echo "make-release: REFUSED — $*" >&2; exit 1; }
 step() { echo ""; echo "[$1] $2"; }
 
-[ -n "$ROOT" ] && [ -n "$BOOT" ] && [ -n "$OUT" ] && [ -n "$KEY" ] && [ -n "$SURGE_SRC" ] \
-    || { echo "make-release: --root, --boot, --out, --key and --surge-src are required" >&2; usage; }
-for tool in mksquashfs unsquashfs gpg tar gzip python3 git; do
+[ -n "$ROOT" ] && [ -n "$BOOT" ] && [ -n "$OUT" ] && [ -n "$SURGE_SRC" ] && [ -n "$BASE_LIST" ] \
+    || { echo "make-release: --root, --boot, --out, --base-list and --surge-src are required" >&2; usage; }
+if [ "$SIGN" = true ]; then
+    [ -n "$KEY" ] || { echo "make-release: --key is required (or --no-sign for the unsigned parts)" >&2; usage; }
+elif [ -n "$KEY" ]; then
+    die "--key and --no-sign together: the unsigned parts are signed by sign-release.sh"
+fi
+tools=(mksquashfs unsquashfs tar gzip python3 git)
+[ "$SIGN" = true ] && tools+=(gpg)
+for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
 done
+[ -f "$BASE_LIST" ] || die "--base-list $BASE_LIST does not exist"
 [ -d "$ROOT" ] || die "--root $ROOT is not a directory"
 [ -d "$BOOT" ] || die "--boot $BOOT is not a directory"
 ROOT="$(cd "$ROOT" && pwd)"
@@ -156,7 +188,7 @@ while read -r _src tgt typ _when; do
 done <<<"$BINDS_OUT"
 
 # ------------------------------------------------------------ 1. sealed?
-step 1/9 "Is this a sealed root?"
+step 1/10 "Is this a sealed root, built offline from the pinned image?"
 RELEASE_JSON="$ROOT/usr/lib/mpe/release.json"
 [ -f "$RELEASE_JSON" ] || die "no usr/lib/mpe/release.json: run scripts/image/seal-appliance.sh on the device first"
 _rj() {
@@ -230,9 +262,44 @@ if [ "${#problems[@]}" -gt 0 ]; then
     die "the root is not sealed (${#problems[@]} problem(s) above)"
 fi
 echo "  sealed: code in /opt/mpe, no .git, no toolchain, no host keys, network identity or build credentials"
+# How the root was built. The pin is read from this repository's history at the
+# release's git_sha, never from a file the root carries.
+id_args=(--root "$ROOT" --repo "${MPE_RELEASE_PIN_REPO:-$REPO_ROOT}")
+if ! command -v dpkg-query >/dev/null 2>&1; then
+    echo "  NOTE: no dpkg-query here: packages.txt is checked against its hash only, not the dpkg database"
+    id_args+=(--no-dpkg-query)
+fi
+id_rc=0
+id_out="$(python3 -I "$PY" identity "${id_args[@]}")" || id_rc=$?
+case "$id_rc" in
+    0) ;;
+    1) printf '  %s\n' "$id_out" >&2; die "the root's release identity is wrong (above)" ;;
+    *) die "the identity check could not run (mpe_release.py identity, exit $id_rc)" ;;
+esac
+echo "  built offline from base image $(_rj base_image_sha256 | cut -c1-16)..., package list $(_rj package_list_sha256 | cut -c1-16)..."
+
+# ------------------------------------------------------------ 2. allowlist
+step 2/10 "Allowlist: every path from the base image, a package, the build or config/image/"
+_allowlist() {  # ROOT [args...]: refuse on any path the guard cannot account for
+    local dir="$1" rc=0
+    shift
+    python3 -I "$PY" allowlist --root "$dir" --base-list "$BASE_LIST" \
+        --allowed-paths "$REPO_ROOT/config/image/allowed-paths.txt" \
+        --allowed-generated "$REPO_ROOT/config/image/allowed-generated.txt" \
+        --units-from "$REPO_ROOT/config" "$@" >&2 || rc=$?
+    case "$rc" in
+        0) ;;
+        1) die "paths in $dir are not from the base image, a package, the build or the allowlist (listed above)" ;;
+        *) die "the allowlist guard could not run or could not read every path in $dir (exit $rc; run with sudo)" ;;
+    esac
+}
+allow_args=()
+for e in "${EXCLUDES[@]}"; do allow_args+=(--exclude "$e"); done
+_allowlist "$ROOT" "${allow_args[@]}"
+echo "  every path accounted for"
 
 # ------------------------------------------------------------ 2. leak scan
-step 2/9 "Leak scan (secret shapes${DENYLIST:+ and the private denylist})"
+step 3/10 "Leak scan (secret shapes${DENYLIST:+ and the private denylist})"
 # A real root carries secret-shaped text that is public: crypto test vectors and
 # cloud-init examples from Debian packages, and this repository's own secret
 # patterns and test fixtures. A hit in a file byte-identical to its dpkg package
@@ -266,7 +333,7 @@ if [ "$(id -u)" = 0 ] && [ -n "${SUDO_UID:-}" ]; then
 fi
 
 # ------------------------------------------------------------ 3. squashfs
-step 3/9 "mksquashfs (zstd)"
+step 4/10 "mksquashfs (zstd)"
 printf '%s\n' "${EXCLUDES[@]}" >"$WORK/excludes"
 mksquashfs "$ROOT" "$WORK/system.squashfs" -comp zstd -noappend -no-progress \
     -wildcards -ef "$WORK/excludes" >"$WORK/mksquashfs.log" 2>&1 \
@@ -291,7 +358,7 @@ SQUASH_BYTES="$(stat -c %s "$WORK/system.squashfs")"
 chmod 644 "$WORK/system.squashfs"
 
 # ------------------------------------------------------------ 4. boot.tar
-step 4/9 "boot.tar with cmdline.txt.in"
+step 5/10 "boot.tar with cmdline.txt.in"
 [ -f "$BOOT/config.txt" ] || die "no config.txt in $BOOT"
 [ -f "$BOOT/cmdline.txt" ] || die "no cmdline.txt in $BOOT"
 mkdir "$WORK/boot"
@@ -315,7 +382,7 @@ tar --format=gnu --owner=0 --group=0 --numeric-owner --sort=name \
 chmod 644 "$WORK/boot.tar"
 
 # ------------------------------------------------------------ 5. Surge source (D1)
-step 5/9 "Surge source at the built commit (GPL-3.0 corresponding source)"
+step 6/10 "Surge source at the built commit (GPL-3.0 corresponding source)"
 case "$SURGE_COMMIT" in
     '' | unknown | *[!0-9a-f]*) die "release.json has no usable surge.surge_commit ('$SURGE_COMMIT')" ;;
 esac
@@ -347,7 +414,7 @@ gzip -n -9 -c "$WORK/surge-source.tar" >"$WORK/$SURGE_TAR"
 rm -f "$WORK/surge-source.tar"
 
 # ------------------------------------------------------------ 6. SOURCES notice
-step 6/9 "SOURCES notice"
+step 7/10 "SOURCES notice"
 SOURCES="mpe-$VERSION.SOURCES.md"
 GIT_SHA="$(_rj git_sha)"
 {
@@ -377,40 +444,61 @@ The rest of the image is Raspberry Pi OS (Debian trixie, arm64) packages, unmodi
 EOF
     python3 -I "$PY" dpkg-packages "$ROOT" | awk -F'\t' '{printf "| %s | %s | %s |\n", $1, $2, $3}'
 } >"$WORK/$SOURCES" || die "could not list the image's packages (var/lib/dpkg/status)"
+PACKAGES="mpe-$VERSION.packages.txt"
+BASE_FILES="mpe-$VERSION.base-files.txt"
+cp "$ROOT/usr/lib/mpe/packages.txt" "$WORK/$PACKAGES"
+cp "$BASE_LIST" "$WORK/$BASE_FILES"
+chmod 644 "$WORK/$PACKAGES" "$WORK/$BASE_FILES"
 
-# ------------------------------------------------------------ 7. manifest + signature
-step 7/9 "manifest.json and its signature (key $KEY)"
+# ------------------------------------------------------------ 8. manifest + signature
+step 8/10 "manifest.json${KEY:+ and its signature (key $KEY)}"
 summary="${SUMMARY:-MPE release $VERSION.}"
 python3 -I "$PY" manifest --release-json "$RELEASE_JSON" \
     --member "system.squashfs=$WORK/system.squashfs" --member "boot.tar=$WORK/boot.tar" \
     --source "$SURGE_TAR=$WORK/$SURGE_TAR" --source "$SOURCES=$WORK/$SOURCES" \
+    --source "$PACKAGES=$WORK/$PACKAGES" --source "$BASE_FILES=$WORK/$BASE_FILES" \
     --summary "$summary" ${MIN_BOOTLOADER:+--min-bootloader "$MIN_BOOTLOADER"} \
     --out "$WORK/manifest.json" || die "could not build manifest.json"
 chmod 644 "$WORK/manifest.json"
 if [ "$(id -u)" = 0 ] && [ -n "${SUDO_UID:-}" ]; then
     chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$WORK/manifest.json"
 fi
+if [ "$SIGN" = true ]; then
 _gpg --batch --yes --local-user "$KEY" --detach-sign \
     --output "$WORK/manifest.json.sig" "$WORK/manifest.json" \
     || die "gpg could not sign with key $KEY"
 _gpg --batch --verify "$WORK/manifest.json.sig" "$WORK/manifest.json" 2>"$WORK/gpg-verify.log" \
     || { cat "$WORK/gpg-verify.log" >&2; die "the new signature does not verify"; }
+else
+    echo "  unsigned (--no-sign): scripts/image/sign-release.sh signs it on the laptop"
+fi
 
-# ------------------------------------------------------------ 8. container
-step 8/9 "mpe-$VERSION.mpeu"
+# ------------------------------------------------------------ 9. container
 MPEU="mpe-$VERSION.mpeu"
-python3 -I "$PY" pack --out "$WORK/$MPEU" \
-    --member "system.squashfs=$WORK/system.squashfs" --member "boot.tar=$WORK/boot.tar" \
-    --member "manifest.json=$WORK/manifest.json" --member "manifest.json.sig=$WORK/manifest.json.sig" \
-    || die "could not write the container"
-python3 -I "$PY" verify "$WORK/$MPEU" || die "the container does not verify against its own manifest"
+if [ "$SIGN" = true ]; then
+    step 9/10 "$MPEU"
+    python3 -I "$PY" pack --out "$WORK/$MPEU" \
+        --member "system.squashfs=$WORK/system.squashfs" --member "boot.tar=$WORK/boot.tar" \
+        --member "manifest.json=$WORK/manifest.json" --member "manifest.json.sig=$WORK/manifest.json.sig" \
+        || die "could not write the container"
+    python3 -I "$PY" verify "$WORK/$MPEU" || die "the container does not verify against its own manifest"
+else
+    step 9/10 "No container: the loose parts, for sign-release.sh"
+    mv "$WORK/system.squashfs" "$WORK/mpe-$VERSION.system.squashfs"
+    mv "$WORK/boot.tar" "$WORK/mpe-$VERSION.boot.tar"
+fi
 
 # ------------------------------------------------------------ 9. size guard, publish locally
-step 9/9 "Size guard and outputs"
+step 10/10 "Size guard and outputs"
 LIMIT="${MPE_RELEASE_MAX_BYTES:-$((2 * 1024 * 1024 * 1024))}"
 cp "$WORK/manifest.json" "$WORK/mpe-$VERSION.manifest.json"
-cp "$WORK/manifest.json.sig" "$WORK/mpe-$VERSION.manifest.json.sig"
-ASSETS=("$MPEU" "mpe-$VERSION.manifest.json" "mpe-$VERSION.manifest.json.sig" "$SURGE_TAR" "$SOURCES")
+if [ "$SIGN" = true ]; then
+    cp "$WORK/manifest.json.sig" "$WORK/mpe-$VERSION.manifest.json.sig"
+    ASSETS=("$MPEU" "mpe-$VERSION.manifest.json" "mpe-$VERSION.manifest.json.sig")
+else
+    ASSETS=("mpe-$VERSION.system.squashfs" "mpe-$VERSION.boot.tar" "mpe-$VERSION.manifest.json")
+fi
+ASSETS+=("$SURGE_TAR" "$SOURCES" "$PACKAGES" "$BASE_FILES")
 for a in "${ASSETS[@]}"; do
     size="$(stat -c %s "$WORK/$a")"
     if [ "$size" -ge "$LIMIT" ]; then
@@ -438,6 +526,11 @@ for a in "${ASSETS[@]}"; do
     printf '  %-22s %14s  %s\n' "${a#"mpe-$VERSION".}" "$(_mib "$size")" "asset limit $(_mib "$LIMIT")"
 done
 echo ""
+if [ "$SIGN" = false ]; then
+    echo "make-release: done -> unsigned parts in $OUT"
+    echo "  Sign and pack on the laptop: scripts/image/sign-release.sh $OUT --key KEYID"
+    exit 0
+fi
 echo "make-release: done -> $OUT/$MPEU"
 echo "  Verify: python3 $PY verify $OUT/$MPEU"
 echo "  Flash image: scripts/image/make-flash-image.sh --mpeu $OUT/$MPEU --out <file>.img"
