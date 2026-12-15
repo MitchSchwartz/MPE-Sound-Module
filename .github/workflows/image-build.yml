@@ -45,10 +45,9 @@ jobs:
       contents: read
       id-token: write
       attestations: write
-    env:
-      SURGE_DIR: ${{ runner.temp }}/surge
-      WORK_DIR: ${{ runner.temp }}/mpe-build
-      OUT_DIR: ${{ runner.temp }}/mpe-parts
+    # Paths under $RUNNER_TEMP (the runner context is not available at job level):
+    #   surge/  the Surge job's binary   mpe-build/  build-image.sh --work
+    #   mpe-parts/  the release parts (--out)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,7 +92,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.surge.outputs.artifact }}
-          path: ${{ env.SURGE_DIR }}
+          path: ${{ runner.temp }}/surge
 
       - name: Build the image and its release parts
         env:
@@ -101,6 +100,7 @@ jobs:
           SURGE_COMMIT: ${{ needs.surge.outputs.commit }}
         run: |
           set -euo pipefail
+          SURGE_DIR="$RUNNER_TEMP/surge" WORK_DIR="$RUNNER_TEMP/mpe-build" OUT_DIR="$RUNNER_TEMP/mpe-parts"
           chmod 755 "$SURGE_DIR/surge-xt-cli"
           pinned="$(tr -d '[:space:]' < config/platform/surge-commit)"
           [ "$SURGE_COMMIT" = "$pinned" ] || { echo "::error::Surge job built $SURGE_COMMIT, the pin is $pinned"; exit 1; }
@@ -136,6 +136,7 @@ jobs:
       - name: Part sizes
         run: |
           set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/mpe-parts"
           sudo chown -R "$(id -u):$(id -g)" "$OUT_DIR"
           ls -l "$OUT_DIR"
           {
@@ -150,12 +151,12 @@ jobs:
       - name: Attest the parts
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ env.OUT_DIR }}/*
+          subject-path: ${{ runner.temp }}/mpe-parts/*
 
       - name: Upload the parts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mpe-${{ steps.version.outputs.version }}-parts
-          path: ${{ env.OUT_DIR }}/*
+          path: ${{ runner.temp }}/mpe-parts/*
           if-no-files-found: error
           compression-level: 0
