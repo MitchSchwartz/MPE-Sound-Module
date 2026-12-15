@@ -25,6 +25,10 @@
 /state
 /etc/cloud/cloud-init.disabled
 
+# scripts/image/build-image.sh (step 4): the appliance user's sudo rule,
+# from config/image/sudoers.d/
+/etc/sudoers.d/010_pi-nopasswd
+
 # scripts/state/install-boot-mpe.sh
 /etc/initramfs-tools/hooks/mpe
 /etc/initramfs-tools/scripts/mpe

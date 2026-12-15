@@ -1,0 +1,5 @@
+# The appliance user's sudo rule, installed by scripts/image/build-image.sh
+# (step 4) as /etc/sudoers.d/010_pi-nopasswd. Raspberry Pi Imager wrote the same
+# rule on units built from a booted Pi. Passwords are locked (seal-appliance.sh),
+# so key login plus this rule is how the operator gets root.
+pi ALL=(ALL) NOPASSWD: ALL
