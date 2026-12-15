@@ -514,7 +514,7 @@ def install_args(ctx: Ctx, source: str, rate: int) -> argparse.Namespace:
         source=source, allow_unsigned=False, rate=rate, cmdline=str(ctx.cmdline),
         dev_dir=str(ctx.dev_dir), keys_dir=str(ctx.keys_dir), trusted_keys_dir=None,
         state_dir=str(ctx.state_dir), current_boot=str(ctx.current_boot), work_dir=None,
-        mounts=str(ctx.mounts))
+        mounts=str(ctx.mounts), net_wait=upd.NET_WAIT_S)
 
 
 def release_build_of(source: str) -> int:

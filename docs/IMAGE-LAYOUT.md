@@ -205,7 +205,7 @@ Release assets, all named `mpe-<version>.*`: the `.mpeu`, `manifest.json` and `.
 4. The member is read back from the partition and its sha256 checked.
 5. The boot partition is formatted (`MPE-BOOT-A` / `MPE-BOOT-B`) and filled from `boot.tar`, plus `cmdline.txt` for the slot (with `/state/boot/cmdline.extra`) and `mpe-device.txt` (`/state/boot/mpe-device.txt`, else the running slot's copy). `mpe-slot.json` is written last.
 
-It does not reboot or change `autoboot.txt`. Progress and the result are JSON lines on stdout; exit codes are the `EXIT_*` constants in the script.
+A URL install rides out a network outage: a read that fails for a network reason (or a 5xx, 408 or 429) is retried, with pauses growing to 15 s, until the connection has been down for 30 minutes (`--net-wait`). The outage is reported as a `network` event, `waiting` then `back`. Past that, it fails, and the next request resumes. It does not reboot or change `autoboot.txt`. Progress and the result are JSON lines on stdout; exit codes are the `EXIT_*` constants in the script.
 
 ## Trial boot, commit and rollback
 

@@ -21,6 +21,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -91,8 +92,9 @@ class RangeServer:
     are logged; without, every GET gets the whole file (200). /moved/NAME
     redirects to /NAME, as GitHub's release URLs redirect to the asset host."""
 
-    def __init__(self, root: Path, ranges: bool = True) -> None:
+    def __init__(self, root: Path, ranges: bool = True, fail_first: int = 0) -> None:
         self.log: list[tuple[int, int]] = []
+        self.fail_left = fail_first
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -101,6 +103,10 @@ class RangeServer:
                     self.send_response(302)
                     self.send_header("Location", self.path[len("/moved"):])
                     self.end_headers()
+                    return
+                if outer.fail_left > 0:
+                    outer.fail_left -= 1
+                    self.send_error(503)
                     return
                 path = root / self.path.lstrip("/")
                 if not path.is_file():
@@ -393,6 +399,20 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(rc, mpe_update.EXIT_VERIFY, out.getvalue())
         self.assertIsNone(d.marker())
 
+    def test_an_install_waits_through_a_short_outage(self) -> None:
+        """2026-12-15: a 60 s Wi-Fi cut on the Pi failed the install after about
+        3 s of retries. An outage now holds the install instead of ending it."""
+        d = self.device()
+        flaky = RangeServer(self.rel_dir, fail_first=2)
+        try:
+            rc, events, err = d.run(flaky.url(str(self.mpeu1.relative_to(self.rel_dir))))
+        finally:
+            flaky.close()
+        self.assertEqual(rc, 0, err)
+        states = [e["state"] for e in events if e["event"] == "network"]
+        self.assertEqual(states, ["waiting", "back"])
+        self.assertEqual(events[-1]["event"], "done")
+
     def test_a_server_without_range_support_is_refused(self) -> None:
         d = self.device()
         plain = RangeServer(self.rel_dir, ranges=False)
@@ -500,3 +520,61 @@ class InstallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HttpOutageTests(unittest.TestCase):
+    """HttpSource.read through an outage, on a fake clock."""
+
+    def source(self, outcomes: list, wait_s: float = 600):
+        clock = [0.0]
+        slept: list[float] = []
+
+        def sleep(t: float) -> None:
+            slept.append(t)
+            clock[0] += t
+
+        src = mpe_update.HttpSource("http://example.invalid/x.mpeu", wait_s=wait_s,
+                                    sleep=sleep, clock=lambda: clock[0])
+        it = iter(outcomes)
+
+        def once(_offset: int, _n: int) -> bytes:
+            o = next(it)
+            if isinstance(o, BaseException):
+                raise o
+            return o
+
+        src._read_once = once
+        return src, slept
+
+    @staticmethod
+    def http_error(code: int) -> urllib.error.HTTPError:
+        return urllib.error.HTTPError("http://example.invalid/x.mpeu", code, "x", {}, None)
+
+    def test_a_long_outage_inside_the_window_is_waited_out(self) -> None:
+        down = [urllib.error.URLError("Temporary failure in name resolution")] * 12
+        src, slept = self.source(down + [b"data"])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(src.read(0, 4), b"data")
+        self.assertGreater(sum(slept), 60, "waited longer than the old 3 s")
+        self.assertLessEqual(max(slept), mpe_update.NET_RETRY_MAX_S)
+        lines = [json.loads(l) for l in out.getvalue().splitlines()]
+        self.assertEqual([l["state"] for l in lines], ["waiting", "back"])
+
+    def test_an_outage_past_the_window_fails_with_the_source_code(self) -> None:
+        src, slept = self.source([ConnectionResetError("reset")] * 1000, wait_s=120)
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(mpe_update.InstallError) as cm:
+                src.read(0, 4)
+        self.assertEqual(cm.exception.code, mpe_update.EXIT_SOURCE)
+        self.assertIn("no connection for 120 s", str(cm.exception))
+        self.assertAlmostEqual(sum(slept), 120)
+
+    def test_a_server_error_is_retried_and_a_client_error_is_not(self) -> None:
+        src, _slept = self.source([self.http_error(503), self.http_error(429), b"ok"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(src.read(0, 2), b"ok")
+        src, slept = self.source([self.http_error(404), b"never"])
+        with self.assertRaises(mpe_update.InstallError) as cm:
+            src.read(0, 5)
+        self.assertIn("HTTP 404", str(cm.exception))
+        self.assertEqual(slept, [])
