@@ -484,6 +484,19 @@ class UserTests(BuildImageCase):
         allowed = (REPO / "config/image/allowed-paths.txt").read_text().splitlines()
         self.assertIn("/etc/sudoers.d/010_pi-nopasswd", allowed)
 
+    def test_imager_step_removes_the_new_user_ssh_banner(self) -> None:
+        # userconf-pi's drop-in prints "SSH may not work until a valid user has been
+        # set up" on every login; its first-boot service, masked here, deleted it.
+        root = self.tmp / "root"
+        d = root / "etc/ssh/sshd_config.d"
+        d.mkdir(parents=True)
+        (d / "rename_user.conf").write_text("Banner /usr/share/userconf-pi/sshd_banner\n")
+        (d / "mpe-state.conf").write_text("HostKey /state/etc/ssh/ssh_host_ed25519_key\n")
+        p = self.bash(f'ROOT_MNT="{root}"; bi_chroot_root() {{ :; }}; bi_step_imager')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse((d / "rename_user.conf").exists())
+        self.assertTrue((d / "mpe-state.conf").exists())
+
     def test_groups_are_the_units_set(self) -> None:
         p = self.bash('echo "${BI_GROUPS[*]}"; echo "$BI_UID:$BI_GID:$BI_USER"')
         groups, ids = p.stdout.splitlines()

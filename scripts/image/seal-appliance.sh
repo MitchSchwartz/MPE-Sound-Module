@@ -420,7 +420,9 @@ _seal_main() {
         [ "$YES" = true ] || _die "sealing is one-way; pass --yes (or --dry-run to see the plan)"
     fi
     [ -n "$VERSION" ] || VERSION="$(date -u +%Y.%m.%d)"
-    [ -n "$BUILD" ] || BUILD="$(date -u +%Y%m%d%H%M)"
+    # UTC to the second: the trial and rollback match slots and results by build,
+    # so two releases must never share one (two CI runs in one minute did).
+    [ -n "$BUILD" ] || BUILD="$(date -u +%Y%m%d%H%M%S)"
     case "$VERSION" in
         20[0-9][0-9].[0-9][0-9].[0-9][0-9] | 20[0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9]*) ;;
         *) _die "--version must be CalVer YYYY.MM.DD[.N], got $VERSION" ;;

@@ -505,6 +505,10 @@ bi_step_imager() {
     bi_chroot_root systemctl enable ssh.service
     bi_chroot_root systemctl disable userconfig.service 2>/dev/null || true
     bi_chroot_root systemctl mask userconfig.service
+    # userconf-pi's sshd drop-in sets a "SSH may not work until a valid user has
+    # been set up" banner; its first-boot service deletes it once the user exists.
+    # The user exists already (step 4) and that service is masked, so delete it here.
+    rm -f "$ROOT_MNT/etc/ssh/sshd_config.d/rename_user.conf"
 }
 
 # ------------------------------------------------------------------- step 6
