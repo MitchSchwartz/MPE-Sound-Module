@@ -202,7 +202,7 @@ make -j2  # Use fewer cores
 
 ```bash
 # SSH into Pi
-ssh pi@pisurge.local
+ssh pi@<your-pi>.local
 
 # Start build in screen/tmux
 screen -S surge-build
