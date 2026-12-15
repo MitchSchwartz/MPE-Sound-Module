@@ -31,9 +31,6 @@ on:
         description: Name of the artifact holding surge-xt-cli and its provenance sidecar.
         value: ${{ jobs.surge.outputs.artifact }}
   workflow_dispatch:
-  # TEMPORARY: lets the branch run before the file exists on main. Removed before merge.
-  push:
-    branches: [feat/ci-surge-build]
 
 permissions:
   contents: read
@@ -76,7 +73,7 @@ jobs:
           path: ${{ env.OUT_DIR }}
           key: surge-xt-cli-${{ steps.pin.outputs.commit }}-a76
 
-      - name: Build surge-xt-cli (cache miss) and check it
+      - name: Build surge-xt-cli on a cache miss, then check it
         env:
           COMMIT: ${{ steps.pin.outputs.commit }}
           CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
