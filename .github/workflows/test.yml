@@ -26,8 +26,9 @@ jobs:
         timeout-minutes: 3
         run: pip install python-osc numpy
       # The release pipeline tests (tests/test_image_release.py,
-      # tests/test_flash_image.py) build a squashfs, sign with a throwaway gpg
-      # key and assemble a FAT/ext4 card image, all rootless. They skip without
+      # tests/test_flash_image.py, tests/test_update_install.py) build a
+      # squashfs, sign with a throwaway gpg key and assemble FAT/ext4
+      # partitions, all rootless. They skip without
       # these tools, so a missing package here would hide them: CI must run them.
       - name: Install image tools
         timeout-minutes: 3

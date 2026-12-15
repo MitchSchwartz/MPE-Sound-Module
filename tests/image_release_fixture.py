@@ -81,6 +81,8 @@ def make_root(root: Path, surge_commit: str) -> None:
     w("opt/mpe/surge/build/surge_xt_products/surge-xt-cli", "\x7fELF fake binary\n", 0o755)
     w("usr/share/doc/mpe/licenses/PROVENANCE.txt", "sha256=0\ncommit=x\n")
     w("usr/bin/python3", "#!fake\n", 0o755)
+    for tool in ("usr/sbin/mkfs.vfat", "usr/bin/mcopy", "usr/bin/mdel", "usr/bin/mtype", "usr/bin/gpgv"):
+        w(tool, "#!fake\n", 0o755)  # the update installer's tools
     # Factory defaults for /state, laid out like /state.
     t = "usr/share/mpe/state-template"
     w(f"{t}/home/pi/.patch_browser_favorites.json", "{}\n")

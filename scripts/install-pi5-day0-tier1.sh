@@ -27,6 +27,9 @@ sudo apt install -y \
 # default soundfont; without them it logs "soundfont not found" and stays inactive.
 # --no-install-recommends: fluidsynth recommends qsynth, a desktop GUI.
 sudo apt install -y --no-install-recommends fluidsynth fluid-soundfont-gm
+# The update installer (scripts/update/mpe_update.py) formats and fills the inactive
+# boot partition with these. Installed by name, so the seal's autoremove keeps them.
+sudo apt install -y --no-install-recommends mtools dosfstools
 # The package enables a per-user fluidsynth.service that starts on any login (ssh
 # included) and opens the audio device beside JACK. mpe-sampler runs its own.
 sudo systemctl --global mask fluidsynth.service

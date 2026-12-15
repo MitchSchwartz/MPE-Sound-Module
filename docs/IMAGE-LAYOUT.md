@@ -1,12 +1,12 @@
 # A/B image layout: the shared contract
 
-*Last updated: 2026-12-14 (America/Toronto)*
+*Last updated: 2026-12-15 (America/Toronto)*
 
 This is the one reference for the sealed release image. Every side of the A/B update system reads it:
 
 - the release tooling (`scripts/image/seal-appliance.sh`, `scripts/image/make-release.sh`, `scripts/image/make-flash-image.sh`)
 - the boot side (initramfs `boot=mpe`, the slot generator, the overlay root, the `/state` binds)
-- the installer and the health check that come later
+- the installer (`scripts/update/mpe_update.py install`) and the health check that comes later
 
 If a value here and the code disagree, one of them is a bug. Change this file in the same commit as the code.
 
@@ -193,3 +193,15 @@ The two payloads come first, so their offsets do not depend on the manifest. The
 `offset` is where the member's bytes start in the `.mpeu`. `chunks` are the sha256 of consecutive `chunk_size` (32 MiB) pieces of the member, the last one shorter.
 
 Release assets, all named `mpe-<version>.*`: the `.mpeu`, `manifest.json` and `.manifest.json.sig` (copies, so a check downloads a few KB), `surge-source.tar.gz` (Surge source at the built commit plus the build script), and `SOURCES.md` (the written source notice).
+
+## Installing into the inactive slot
+
+`scripts/update/mpe_update.py install SOURCE` writes a release into the slot that `/proc/cmdline`'s `mpe.slot=` does not name. SOURCE is the `.mpeu` URL (read with HTTP Range requests) or a file on a USB stick; both are read the same way, by offset into the container.
+
+1. The manifest signature is checked with `gpgv` against `/usr/share/mpe/keys/*.gpg`, then `/state/mpe/update/trusted-keys/*.gpg` (the owner's own key). Neither verifying is refused unless `--allow-unsigned`.
+2. The inactive boot partition's `mpe-slot.json` is deleted.
+3. Each `chunk_size` piece of `system.squashfs`: what the partition holds at that offset is hashed and kept if it matches; otherwise the chunk is read from the source and written only if its hash matches. This is the resume: a restart rewrites only what is missing or wrong.
+4. The member is read back from the partition and its sha256 checked.
+5. The boot partition is formatted (`MPE-BOOT-A` / `MPE-BOOT-B`) and filled from `boot.tar`, plus `cmdline.txt` for the slot (with `/state/boot/cmdline.extra`) and `mpe-device.txt` (`/state/boot/mpe-device.txt`, else the running slot's copy). `mpe-slot.json` is written last.
+
+It does not reboot or change `autoboot.txt`. Progress and the result are JSON lines on stdout; exit codes are the `EXIT_*` constants in the script.
