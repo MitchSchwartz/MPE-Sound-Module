@@ -476,6 +476,8 @@ class SealTemplateTests(unittest.TestCase):
         w("home/pi/.local/lib/python3.13/site-packages/x.py", "user pip\n")
         w("home/pi/.mpe_clock_abc.json", "{}\n")
         w("home/pi/.cache/thing", "cache\n")
+        w("home/pi/.mpe/state/logs/shutdown-trace.jsonl", '{"event": "build device shutdown"}\n')
+        w("home/pi/.mpe/state/other.json", "{}\n")
         (h / "MPE-Module").symlink_to("/opt/mpe/MPE-Module")
         w("etc/mpe/mpe.env", "MPE_PI_USER=pi\n")
         w("etc/mpe/mpe.env.pre-library.1700000000", "MPE_MODULE_REPO=/home/pi/MPE-Module\n")
@@ -499,15 +501,18 @@ class SealTemplateTests(unittest.TestCase):
         d = self.dest
         for keep in ("home/pi/.patch_browser_favorites.json",
                      "home/pi/.local/share/Surge XT/SurgeXTUserDefaults.xml",
-                     "etc/mpe/mpe.env", "var/lib/mpe/other", "boot/mpe-device.txt"):
+                     "etc/mpe/mpe.env", "var/lib/mpe/other", "boot/mpe-device.txt",
+                     "home/pi/.mpe/state/other.json"):
             self.assertTrue((d / keep).is_file(), keep)
         self.assertTrue((d / "home/pi/MPE-Module").is_symlink())
         self.assertTrue((d / "home/pi/Documents/Surge XT/Patches").is_dir())
         for gone in ("home/pi/.ssh", "home/pi/.bash_history", "home/pi/.gitconfig", "home/pi/MPE-Library",
                      "home/pi/src", "home/pi/.local/lib", "home/pi/.mpe_clock_abc.json", "home/pi/.cache",
                      "home/pi/Documents/Surge XT/Patches/mine.fxp", "var/lib/mpe/first-boot.stamp",
-                     "etc/mpe/mpe.env.pre-library.1700000000"):
+                     "etc/mpe/mpe.env.pre-library.1700000000",
+                     "home/pi/.mpe/state/logs/shutdown-trace.jsonl"):
             self.assertFalse((d / gone).exists(), gone)
+        self.assertTrue((d / "home/pi/.mpe/state/logs").is_dir(), "the log directory stays, empty")
         for empty in ("etc/NetworkManager/system-connections", "var/lib/tailscale", "etc/ssh"):
             self.assertEqual(list((d / empty).iterdir()), [], empty)
         self.assertEqual((d / "etc/machine-id").read_text(), "")
@@ -592,6 +597,16 @@ def make_build_device(sysroot: Path) -> None:
                     f"old:!{fx.FAKE_HASH}:20000:0:99999:7:::\n", 0o640)
     w("etc/shadow-", f"pi:{fx.FAKE_HASH}:19000:0:99999:7:::\n", 0o600)
     w("etc/sudoers.d/90-cloud-init-users", "# Created by cloud-init\npi ALL=(ALL) NOPASSWD:ALL\n", 0o440)
+    # Runtime state the build device wrote while it ran.
+    w("var/lib/NetworkManager/internal-0000-wlan0.lease", "ADDRESS=192.0.2.10\n")
+    w("var/lib/NetworkManager/seen-bssids", "[seen-bssids]\n0000=02:00:00:00:00:01,\n")
+    w("var/lib/NetworkManager/timestamps", "[timestamps]\n")
+    w("var/lib/bluetooth/02:00:00:00:00:02/settings", "[General]\n")
+    w("var/lib/systemd/random-seed", "seed\n", 0o600)
+    w("var/lib/systemd/rfkill/platform-soc:bluetooth", "0\n")
+    w("var/lib/systemd/backlight/platform-i2c:backlight", "255\n")
+    w("var/lib/systemd/timers/stamp-fstrim.timer", "")
+    w("var/swap", "\0" * 64, 0o600)
 
 
 class SealPurgeTests(unittest.TestCase):
@@ -696,6 +711,32 @@ class SealCredentialTests(unittest.TestCase):
                      "var/log/syslog", "etc/cloud/cloud.cfg", "etc/cloud/cloud.cfg.d/05_logging.cfg"):
             self.assertTrue((s / keep).is_file(), keep)
         self.assertTrue((s / "etc/netplan").is_dir())
+
+    def test_the_release_check_sees_the_runtime_state(self) -> None:
+        """2026-12-15: a release built from a sealed stick carried the build device's
+        DHCP lease, the access point it had seen, its Bluetooth address, its
+        random seed and its swap file."""
+        p = self.check()
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        for line in ("/var/lib/NetworkManager/seen-bssids: NetworkManager runtime state",
+                     "/var/lib/NetworkManager/internal-0000-wlan0.lease: NetworkManager runtime state",
+                     "/var/lib/bluetooth/02:00:00:00:00:02: Bluetooth adapter state",
+                     "/var/lib/systemd/random-seed: systemd random seed",
+                     "/var/lib/systemd/rfkill/platform-soc:bluetooth: per-device systemd state",
+                     "/var/swap: the build device's swap file"):
+            self.assertIn(line, p.stdout)
+
+    def test_strip_removes_the_runtime_state_and_keeps_its_directories(self) -> None:
+        p = self.strip()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        s = self.sys
+        for gone in ("var/swap", "var/lib/systemd/random-seed"):
+            self.assertFalse((s / gone).exists(), gone)
+        for emptied in ("var/lib/NetworkManager", "var/lib/bluetooth", "var/lib/systemd/rfkill",
+                        "var/lib/systemd/backlight"):
+            self.assertTrue((s / emptied).is_dir(), emptied)
+            self.assertEqual(list((s / emptied).iterdir()), [], emptied)
+        self.assertTrue((s / "var/lib/systemd/timers/stamp-fstrim.timer").is_file())
 
     def test_strip_locks_every_password_and_keeps_the_accounts(self) -> None:
         mode = (self.sys / "etc/shadow").stat().st_mode & 0o7777

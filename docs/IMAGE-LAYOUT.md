@@ -123,6 +123,7 @@ The build device is set up with Raspberry Pi Imager (trixie Lite: a cloud-init s
 
 - on the boot partition (never in `boot.tar`): `user-data`, `network-config`, `meta-data`, and the older `userconf.txt`, `firstrun.sh`, `wpa_supplicant.conf`, `ssh`, `ssh.txt`, in any letter case
 - in the root: cloud-init's state (`/var/lib/cloud/*`), `/etc/netplan/*.yaml`, `/var/log/cloud-init*`, `/etc/wpa_supplicant/wpa_supplicant*.conf`, any `/etc/cloud/cloud.cfg.d/` file with a credential key (`passwd`, `password`, `chpasswd`, `ssh_authorized_keys`, `wifis`, ...)
+- runtime state the build device wrote while it ran, which names its network and board and would be shared by every unit: everything in `/var/lib/NetworkManager/` (DHCP leases, the access points it saw), `/var/lib/bluetooth/` (folders named by the board's address), `/var/lib/systemd/rfkill/` and `/var/lib/systemd/backlight/`, plus `/var/lib/systemd/random-seed` and the swap file `/var/swap`. The state template also leaves out the build device's logs (`~/.mpe/state/logs/`).
 - a password: every entry in `/etc/shadow`, `/etc/shadow-`, `/etc/gshadow` and `/etc/gshadow-` has `*` (or another lock-only value) as its password. The accounts stay.
 
 cloud-init is off in the image: `/etc/cloud/cloud-init.disabled` exists. SSH on a flashed unit comes from `ssh.service`, host keys made on `/state`, and the key given to `make-flash-image.sh --authorized-keys`. Key login is the only login.

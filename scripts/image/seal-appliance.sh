@@ -74,6 +74,7 @@ SEAL_HOME_EXCLUDES=(
     ./.sudo_as_admin_successful ./.cache ./.local/lib ./.local/bin ./.local/state
     ./src ./surge-src ./MPE-Library ./MPE-Personal ./mpe-assets
     "./Documents/Surge XT/Patches/*" "./.mpe_clock_*.json" "*.tmp"
+    "./.mpe/state/logs/*"
 )
 # Bind targets that are per-device identity: an empty directory in the template.
 SEAL_EMPTY_TARGETS=(/etc/NetworkManager/system-connections /var/lib/tailscale /etc/ssh)
