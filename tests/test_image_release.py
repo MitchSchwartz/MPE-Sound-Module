@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -817,6 +818,18 @@ class SealReleaseIdentity(unittest.TestCase):
         platform = ["--platform", "pi5"] if e.get("MPE_OFFLINE_BUILD") == "1" else []
         return subprocess.run(["bash", str(SEAL), "--dry-run", "--skip-initramfs", "--version", "2026.12.14",
                                "--build", "7", *platform, *args], capture_output=True, text=True, env=e)
+
+    def test_the_default_build_number_has_seconds(self) -> None:
+        # Two CI runs started in the same minute got the same build (2026-12-15),
+        # and the trial matches slots and results by build.
+        e = {k: v for k, v in os.environ.items() if k not in ("MPE_OFFLINE_BUILD", "MPE_BASE_IMAGE_SHA256")}
+        e.update({"MPE_SEAL_ROOT": str(self.root), "MPE_PI_USER": "pi"})
+        p = subprocess.run(["bash", str(SEAL), "--dry-run", "--skip-initramfs", "--version", "2026.12.14"],
+                           capture_output=True, text=True, env=e)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        m = re.search(r'"build": (\d+)', p.stdout)
+        self.assertIsNotNone(m, p.stdout)
+        self.assertRegex(m.group(1), r"^20\d{12}$")
 
     def test_a_device_build_records_device_and_no_base_image(self) -> None:
         p = self.run_seal()
