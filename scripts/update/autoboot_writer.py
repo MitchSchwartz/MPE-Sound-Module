@@ -159,13 +159,27 @@ class _Device:
         self.buf.close()
 
 
+def _locate_path(path: Path) -> tuple[int, int]:
+    """locate() through a buffered descriptor. The FAT and directory reads are
+    unaligned, which an O_DIRECT descriptor refuses on a real block device
+    (EINVAL, found on a Pi 5): only the one aligned sector goes through O_DIRECT."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    except OSError as e:
+        raise AutobootError(f"cannot open {path}: {e}") from e
+    try:
+        return locate(fd)
+    finally:
+        os.close(fd)
+
+
 def read(path: Path) -> tuple[int, int]:
     """(default, tryboot) as autoboot.txt on PATH says now."""
+    offset, size = _locate_path(path)
+    if size != SECTOR:
+        raise AutobootError(f"autoboot.txt is {size} bytes, not {SECTOR}")
     dev = _Device(path, write=False)
     try:
-        offset, size = locate(dev.fd)
-        if size != SECTOR:
-            raise AutobootError(f"autoboot.txt is {size} bytes, not {SECTOR}")
         return parse(dev.read_sector(offset))
     finally:
         dev.close()
@@ -175,12 +189,12 @@ def write(path: Path, default: int) -> bool:
     """Make DEFAULT the default boot partition and the other one [tryboot].
     False when autoboot.txt already says so (nothing written)."""
     want = rel.autoboot_txt(default, 5 - default)  # 2 <-> 3
+    offset, size = _locate_path(path)
+    if size != SECTOR:
+        raise AutobootError(f"autoboot.txt is {size} bytes, not {SECTOR}: refusing to "
+                            "rewrite it in place")
     dev = _Device(path, write=True)
     try:
-        offset, size = locate(dev.fd)
-        if size != SECTOR:
-            raise AutobootError(f"autoboot.txt is {size} bytes, not {SECTOR}: refusing to "
-                                "rewrite it in place")
         current = dev.read_sector(offset)
         parse(current)  # refuse to overwrite a sector that is not autoboot.txt
         if current == want:

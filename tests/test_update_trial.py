@@ -193,6 +193,46 @@ class AutobootWriterTests(unittest.TestCase):
 
 # --------------------------------------------------------- the device fakes
 
+def _direct_io_dir() -> Path | None:
+    """A directory whose filesystem accepts O_DIRECT (tmpfs does not), so the
+    writer's O_DIRECT path runs as on a block device."""
+    for cand in (Path(__file__).resolve().parent, Path.home() / ".cache"):
+        try:
+            d = Path(tempfile.mkdtemp(prefix=".odirect-", dir=cand))
+        except OSError:
+            continue
+        probe = d / "probe"
+        probe.write_bytes(b"\0" * 4096)
+        try:
+            os.close(os.open(probe, os.O_RDONLY | getattr(os, "O_DIRECT", 0)))
+            if getattr(os, "O_DIRECT", 0):
+                return d
+        except OSError:
+            pass
+        shutil.rmtree(d)
+    return None
+
+
+class AutobootWriterDirectIOTests(AutobootWriterTests):
+    """The same flips with O_DIRECT really in use. On tmpfs the writer falls back
+    to buffered I/O, which hid an unaligned O_DIRECT read that failed on the Pi."""
+
+    def setUp(self) -> None:
+        d = _direct_io_dir()
+        if d is None:
+            self.skipTest("no filesystem here accepts O_DIRECT")
+        self.tmp = d
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def test_the_device_really_uses_o_direct(self) -> None:
+        img = self.image(rel.autoboot_txt(2, 3))
+        dev = ab._Device(img, write=True)
+        try:
+            self.assertTrue(dev.direct)
+        finally:
+            dev.close()
+
+
 class Device:
     """A fake appliance: /state, /etc/mpe, a home, the device tree, sysfs, /dev."""
 
