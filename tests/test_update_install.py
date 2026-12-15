@@ -518,9 +518,6 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(events[0]["signature"], "release-key")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class HttpOutageTests(unittest.TestCase):
     """HttpSource.read through an outage, on a fake clock."""
@@ -578,3 +575,8 @@ class HttpOutageTests(unittest.TestCase):
             src.read(0, 5)
         self.assertIn("HTTP 404", str(cm.exception))
         self.assertEqual(slept, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
