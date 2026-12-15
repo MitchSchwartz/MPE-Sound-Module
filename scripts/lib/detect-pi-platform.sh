@@ -5,14 +5,26 @@
 # Usage:
 #   source scripts/lib/detect-pi-platform.sh
 #   mpe_detect_pi_platform   # prints: pi4 | pi5 | unknown
+#
+# MPE_PLATFORM=pi4|pi5 (set by a script's --platform argument) answers without
+# reading the device tree. An offline image build (MPE_OFFLINE_BUILD=1,
+# scripts/lib/offline-build.sh) never reads it: the build host's device tree, if
+# it has one, is not the target's.
+
+# shellcheck source=SCRIPTDIR/offline-build.sh
+source "$(dirname "${BASH_SOURCE[0]}")/offline-build.sh"
 
 # MPE_DT_MODEL_FILE: test hook (a fake device-tree model file).
 mpe_pi_model_string() {
+    mpe_offline && return 0
     tr -d '\0' < "${MPE_DT_MODEL_FILE:-/proc/device-tree/model}" 2>/dev/null || true
 }
 
 mpe_detect_pi_platform() {
     local model
+    case "${MPE_PLATFORM:-}" in
+        pi4 | pi5) echo "$MPE_PLATFORM"; return 0 ;;
+    esac
     model="$(mpe_pi_model_string)"
     case "$model" in
         *"Raspberry Pi 5"*) echo pi5 ;;
@@ -23,6 +35,9 @@ mpe_detect_pi_platform() {
 
 mpe_is_raspberry_pi() {
     local model
+    case "${MPE_PLATFORM:-}" in
+        pi4 | pi5) return 0 ;;
+    esac
     model="$(mpe_pi_model_string)"
     case "$model" in
         *Raspberry\ Pi*) return 0 ;;

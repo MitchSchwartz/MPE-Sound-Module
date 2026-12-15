@@ -8,7 +8,17 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ARCH=""
-SURGE_COMMIT="${SURGE_COMMIT:-253f8d86}"
+# The pin: config/platform/surge-commit in a checkout, or the copy beside this
+# script in the appliance's GPL payload (/usr/share/doc/mpe/licenses/surge-commit).
+_surge_pin() {
+    local f
+    for f in "$ROOT/config/platform/surge-commit" "$(dirname "${BASH_SOURCE[0]}")/surge-commit"; do
+        [ -f "$f" ] || continue
+        grep -v '^#' "$f" | grep -v '^[[:space:]]*$' | head -1
+        return 0
+    done
+}
+SURGE_COMMIT="${SURGE_COMMIT:-$(_surge_pin)}"
 
 usage() {
     echo "Usage: $0 --arch {a72|a76|generic} [--commit SHA]" >&2
@@ -25,6 +35,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$ARCH" ] || usage
+[ -n "$SURGE_COMMIT" ] || { echo "ERROR: no pinned Surge commit found; pass --commit SHA" >&2; exit 1; }
 
 case "$ARCH" in
     a72)

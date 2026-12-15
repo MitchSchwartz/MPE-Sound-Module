@@ -21,7 +21,13 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 DEST="${MPE_LICENSE_DIR:-/usr/share/doc/mpe/licenses}"
 COMMON="/usr/share/common-licenses"
-SURGE_COMMIT_DEFAULT="253f8d86"
+# The pinned Surge commit: config/platform/surge-commit is the one place it is written.
+SURGE_PIN_FILE="$REPO_ROOT/config/platform/surge-commit"
+SURGE_COMMIT_DEFAULT="$(grep -v '^#' "$SURGE_PIN_FILE" 2>/dev/null | grep -v '^[[:space:]]*$' | head -1 || true)"
+if [ -z "$SURGE_COMMIT_DEFAULT" ]; then
+    echo "ERROR: no Surge commit in $SURGE_PIN_FILE" >&2
+    exit 1
+fi
 SURGE_UPSTREAM="https://github.com/surge-synthesizer/surge.git"
 
 DRY=false
@@ -46,8 +52,17 @@ _run() { if [ "$DRY" = true ]; then echo "would: $*"; else "$@"; fi; }
 _fail() { echo "VERIFY FAIL: $*" >&2; FAIL=1; }
 
 # Resolve the Surge binary that is actually installed on this machine.
+# An offline image build (MPE_OFFLINE_BUILD=1) looks only in the appliance user's
+# home: the caller's $HOME and other homes are the build host's business.
 _find_surge() {
     local c
+    if [ "${MPE_OFFLINE_BUILD:-0}" = 1 ]; then
+        [ -n "${MPE_PI_USER:-}" ] || { echo "ERROR: offline build: set MPE_PI_USER" >&2; return 1; }
+        for c in "${SURGE_CLI:-}" "/home/$MPE_PI_USER/surge/build/surge_xt_products/surge-xt-cli"; do
+            [ -n "$c" ] && [ -x "$c" ] && { echo "$c"; return 0; }
+        done
+        return 1
+    fi
     for c in "${SURGE_CLI:-}" \
              "$HOME/surge/build/surge_xt_products/surge-xt-cli" \
              /home/*/surge/build/surge_xt_products/surge-xt-cli \
@@ -108,6 +123,8 @@ done
 echo "--- build script ---"
 if [ -f "$REPO_ROOT/scripts/build-surge.sh" ]; then
     _run cp -f "$REPO_ROOT/scripts/build-surge.sh" "$DEST/build-surge.sh"
+    # build-surge.sh reads the pin beside itself when it is not in a checkout.
+    _run cp -f "$SURGE_PIN_FILE" "$DEST/surge-commit"
     echo "  build-surge.sh"
 else
     echo "  ERROR: scripts/build-surge.sh not found — corresponding source incomplete." >&2
@@ -120,7 +137,9 @@ if [ -n "$surge" ]; then
     ver="$("$surge" --version 2>&1 | head -1 || echo unknown)"
     sha="$(sha256sum "$surge" | awk '{print $1}')"
     commit="$SURGE_COMMIT_DEFAULT"
-    case "$ver" in *.*.*) c="${ver##*.}"; [ -n "$c" ] && commit="$c" ;; esac
+    # The version string carries a short hash. The pin, written in full, wins when it
+    # names the same commit; a binary from some other commit records its own hash.
+    case "$ver" in *.*.*) c="${ver##*.}"; [ -n "$c" ] && [ "${SURGE_COMMIT_DEFAULT#"$c"}" = "$SURGE_COMMIT_DEFAULT" ] && commit="$c" ;; esac
     echo "  binary:  $surge"
     echo "  version: $ver"
     echo "  sha256:  $sha"
@@ -161,7 +180,7 @@ Rebuild:
 git clone $SURGE_UPSTREAM surge-src
 cd surge-src && git checkout <commit from PROVENANCE.txt>
 git submodule update --init --recursive
-./build-surge.sh --arch a76      # a72 for Pi 4, generic otherwise
+./build-surge.sh --arch a76 --commit <commit from PROVENANCE.txt>   # a72 for Pi 4, generic otherwise
 \`\`\`
 
 Surge is built **unmodified** from that commit. The build uses a reduced target set and an

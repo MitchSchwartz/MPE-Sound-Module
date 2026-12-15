@@ -8,6 +8,17 @@ else
 fi
 _MPE_MODULE_ROOT="$(cd "$_PATHS_LIB/../.." && pwd)"
 
+# Offline image build (MPE_OFFLINE_BUILD=1, scripts/lib/offline-build.sh): the
+# build runs as root on a build host, so the caller's $HOME says nothing about the
+# appliance. The user is required and its home is /home/$MPE_PI_USER.
+if [ "${MPE_OFFLINE_BUILD:-0}" = 1 ]; then
+    if [ -z "${MPE_PI_USER:-}" ]; then
+        echo "ERROR: offline build (MPE_OFFLINE_BUILD=1): set MPE_PI_USER" >&2
+        exit 1
+    fi
+    export HOME="/home/$MPE_PI_USER"
+fi
+
 # MPE_ENV_FILE: test harness only — when set, skip /etc/mpe/mpe.env entirely.
 # Empty MPE_ENV_FILE = hermetic (process env only). Unset = appliance default.
 if [ -n "${MPE_ENV_FILE+x}" ]; then

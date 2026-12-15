@@ -63,7 +63,9 @@ class LooperSessionPhase3MTests(unittest.TestCase):
     def test_install_units_stops_retired_looper_clients_on_upgrade(self) -> None:
         text = INSTALL_UNITS.read_text(encoding="utf-8")
         self.assertIn("RETIRED_LOOPER_CLIENTS=(mpe-apc-bench sl-hud-monitor)", text)
-        self.assertIn('systemctl stop --now "$u.service"', text)
+        # Through mpe_sctl (scripts/lib/offline-build.sh): plain systemctl unless
+        # the image is built offline, where nothing runs to stop.
+        self.assertIn('mpe_sctl stop --now "$u.service"', text)
 
     def test_config_drift_sentinel_removed(self) -> None:
         grid_sync = (REPO / "scripts/sooperlooper/sl_grid_sync.py").read_text(

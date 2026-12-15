@@ -36,8 +36,10 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) DRY=true; shift ;;
         --verify) VERIFY=true; shift ;;
+        # The board, instead of the device tree (an offline image build has none).
+        --platform) mpe_platform_arg "${2:-}" || exit 2; shift 2 ;;
         -h|--help)
-            echo "Usage: sudo $0 [--dry-run] [--verify]" >&2
+            echo "Usage: sudo $0 [--dry-run] [--verify] [--platform pi4|pi5]" >&2
             exit 0
             ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -49,6 +51,7 @@ if [ "$VERIFY" = true ] && [ "$DRY" = true ]; then
     exit 2
 fi
 
+mpe_offline_require_platform || exit 2
 if ! mpe_is_raspberry_pi; then
     echo "apply-dsi-config: not a Raspberry Pi — skipping" >&2
     exit 0

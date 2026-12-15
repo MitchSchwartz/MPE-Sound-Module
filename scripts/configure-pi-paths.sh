@@ -53,6 +53,8 @@ fi
 # MPE_APPLIANCE_ENV_FILE: test harness only (same spirit as MPE_ENV_FILE).
 APPLIANCE_ENV="${MPE_APPLIANCE_ENV_FILE:-/etc/mpe/mpe.env}"
 
+# An offline image build (MPE_OFFLINE_BUILD=1) is always --local and never asks
+# the device tree (the build host's is not the appliance's).
 _is_pi() {
     [ -f /proc/device-tree/model ] && grep -qi raspberry /proc/device-tree/model 2>/dev/null
 }
@@ -320,7 +322,7 @@ EOF
     _install_usb_gadget_dropin
 
     mpe_retire_touch_shutdown_animation_unit
-    sudo systemctl daemon-reload
+    mpe_sudo_sctl daemon-reload
     echo ""
     echo "Enabling services (MPE_UI_MODE=$MPE_UI_MODE)..."
     echo "Installing udev rules..."
@@ -328,12 +330,12 @@ EOF
     mpe_enable_core_services
     echo ""
     echo "Applying Phase 0 appliance hygiene (timers, services, IRQ, cmdline)..."
-    sudo "$MPE_MODULE_REPO/scripts/apply-appliance-hygiene.sh" || true
+    mpe_sudo "$MPE_MODULE_REPO/scripts/apply-appliance-hygiene.sh" || true
     echo ""
     echo "Done. Restart: sudo systemctl restart surge-xt-cli $(mpe_patch_browser_unit)"
 }
 
-if [ "$LOCAL_FLAG" = true ] || _is_pi; then
+if [ "$LOCAL_FLAG" = true ] || mpe_offline || _is_pi; then
     if [ "$ENV_ONLY" = true ]; then
         _run_env_only
     else

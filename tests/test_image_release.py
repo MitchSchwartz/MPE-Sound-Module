@@ -814,8 +814,9 @@ class SealReleaseIdentity(unittest.TestCase):
     def run_seal(self, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
         e = {k: v for k, v in os.environ.items() if k not in ("MPE_OFFLINE_BUILD", "MPE_BASE_IMAGE_SHA256")}
         e.update({"MPE_SEAL_ROOT": str(self.root), "MPE_PI_USER": "pi", **(env or {})})
+        platform = ["--platform", "pi5"] if e.get("MPE_OFFLINE_BUILD") == "1" else []
         return subprocess.run(["bash", str(SEAL), "--dry-run", "--skip-initramfs", "--version", "2026.12.14",
-                               "--build", "7", *args], capture_output=True, text=True, env=e)
+                               "--build", "7", *platform, *args], capture_output=True, text=True, env=e)
 
     def test_a_device_build_records_device_and_no_base_image(self) -> None:
         p = self.run_seal()

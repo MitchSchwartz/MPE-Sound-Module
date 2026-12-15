@@ -29,9 +29,17 @@ _env_var() {
         | tr -d '"' | tr -d "'" || true
 }
 
+# shellcheck source=SCRIPTDIR/lib/offline-build.sh
+source "$SCRIPT_DIR/lib/offline-build.sh"
+
+# systemctl goes through mpe_sctl: in an offline image build (MPE_OFFLINE_BUILD=1)
+# disable and mask still write their links, and nothing is stopped or restarted.
 _run() {
     if [ "$DRY" = true ]; then
         echo "would: $*"
+    elif [ "$1" = systemctl ]; then
+        shift
+        mpe_sctl "$@"
     else
         "$@"
     fi
@@ -112,30 +120,39 @@ else
 fi
 
 echo "=== USB runtime PM -> on (audio path) ==="
-for ctrl in /sys/bus/usb/devices/*/power/control; do
-    [ -f "$ctrl" ] || continue
-    dev="$(dirname "$ctrl")"
-    base="$(basename "$dev")"
-    case "$base" in
-        1-1|1-1.*|usb1|usb2) ;;
-        *) continue ;;
-    esac
-    if [ "$DRY" = true ]; then
-        echo "would: echo on > $ctrl (was $(cat "$ctrl" 2>/dev/null || echo '?'))"
-    else
-        echo on >"$ctrl" 2>/dev/null && echo "USB PM on: $base" || true
-    fi
-done
+# A /sys write: a running unit's setting, lost at reboot. An offline image build
+# writes no /sys (the build host's devices are not the appliance's).
+if mpe_offline; then
+    _mpe_offline_skip "USB runtime PM (/sys)"
+else
+    for ctrl in /sys/bus/usb/devices/*/power/control; do
+        [ -f "$ctrl" ] || continue
+        dev="$(dirname "$ctrl")"
+        base="$(basename "$dev")"
+        case "$base" in
+            1-1|1-1.*|usb1|usb2) ;;
+            *) continue ;;
+        esac
+        if [ "$DRY" = true ]; then
+            echo "would: echo on > $ctrl (was $(cat "$ctrl" 2>/dev/null || echo '?'))"
+        else
+            echo on >"$ctrl" 2>/dev/null && echo "USB PM on: $base" || true
+        fi
+    done
+fi
 
 echo "=== WiFi powersave off ==="
-if command -v iw >/dev/null 2>&1; then
+# iw and nmcli talk to a running kernel and NetworkManager: none in an offline build.
+if mpe_offline; then
+    _mpe_offline_skip "WiFi powersave (iw, nmcli)"
+elif command -v iw >/dev/null 2>&1; then
     if [ "$DRY" = true ]; then
         echo "would: iw dev wlan0 set power_save off"
     else
         iw dev wlan0 set power_save off 2>/dev/null && echo "iw power_save off" || true
     fi
 fi
-if command -v nmcli >/dev/null 2>&1; then
+if ! mpe_offline && command -v nmcli >/dev/null 2>&1; then
     if [ "$DRY" = true ]; then
         echo "would: nmcli radio wifi on; nmcli dev set wlan0 powersave 2"
     else
@@ -215,6 +232,9 @@ fi
 echo "=== movable IRQ affinity ==="
 if [ "$DRY" = true ]; then
     echo "would: apply-movable-irq-affinity.sh"
+elif mpe_offline; then
+    # /proc/irq: a running kernel's. mpe-irq-affinity.service applies it at boot.
+    _mpe_offline_skip "movable IRQ affinity (/proc/irq; mpe-irq-affinity.service does it at boot)"
 else
     bash "$SCRIPT_DIR/apply-movable-irq-affinity.sh"
 fi
