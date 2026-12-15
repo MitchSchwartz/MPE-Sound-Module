@@ -6,6 +6,7 @@
 #   sudo ./scripts/image/seal-appliance.sh --yes [--version 2026.12.14] [--build 202612141530]
 #        [--hostname mpe] [--surge-commit SHA] [--skip-initramfs] [--no-poweroff]
 #        [--base-image-sha256 SHA]
+#        [--platform pi5]
 #   ./scripts/image/seal-appliance.sh --dry-run     # prints every action, changes nothing
 #
 # Only on a clean Workflow D build (docs/PI4-GOLDEN-IMAGE.md), never on a unit that
@@ -44,6 +45,11 @@
 #  16  sync and power off
 # Layout contract: docs/IMAGE-LAYOUT.md.
 #
+# Offline image build (MPE_OFFLINE_BUILD=1, scripts/lib/offline-build.sh): the seal
+# runs in the image root's chroot. The platform comes from --platform (required)
+# instead of /proc/device-tree/model, nothing running is stopped or restarted, and
+# it never powers off. The rest of the preflight is unchanged.
+#
 # Test hooks: MPE_SEAL_ROOT prefixes every system path (default: empty = the real /).
 # Sourcing the script defines the functions without running anything.
 
@@ -51,6 +57,8 @@ set -euo pipefail
 
 _SEAL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _SEAL_REPO="$(cd "$_SEAL_DIR/../.." && pwd)"
+# shellcheck source=SCRIPTDIR/../lib/offline-build.sh
+source "$_SEAL_REPO/scripts/lib/offline-build.sh"
 
 R="${MPE_SEAL_ROOT:-}"
 # Where this script's helpers are read from. The checkout it runs from moves to
@@ -71,6 +79,7 @@ SURGE_COMMIT_ARG=""
 SKIP_INITRAMFS=false
 POWEROFF=true
 BASE_IMAGE_SHA256="${MPE_BASE_IMAGE_SHA256:-}"
+PLATFORM=""
 
 # Paths in the home directory that never go into the state template, as tar
 # --anchored patterns relative to the home directory. Secrets, history, caches,
@@ -400,7 +409,8 @@ _seal_main() {
             --skip-initramfs) SKIP_INITRAMFS=true; shift ;;
             --no-poweroff) POWEROFF=false; shift ;;
             --base-image-sha256) BASE_IMAGE_SHA256="${2:?}"; shift 2 ;;
-            -h | --help) sed -n '2,48p' "$0"; exit 0 ;;
+            --platform) PLATFORM="${2:?}"; shift 2 ;;
+            -h | --help) sed -n '2,54p' "$0"; exit 0 ;;
             *) echo "Unknown option: $1" >&2; exit 2 ;;
         esac
     done
@@ -443,7 +453,13 @@ _seal_main() {
     local dest_repo="$R$OPT_IN_SYSTEM/MPE-Module" dest_surge="$R$OPT_IN_SYSTEM/surge"
     [ ! -e "$R$RELEASE_IN_SYSTEM" ] || _die "already sealed ($RELEASE_IN_SYSTEM exists)"
     [ ! -e "$dest_repo" ] || _die "$OPT_IN_SYSTEM/MPE-Module already exists"
-    if [ -z "$R" ] && ! grep -qa "Raspberry Pi 5" /proc/device-tree/model 2>/dev/null; then
+    if mpe_offline; then
+        # The build host's device tree is not the target's: the platform is given.
+        [ "$PLATFORM" = pi5 ] || _die "offline build: pass --platform pi5 (got '${PLATFORM:-none}')"
+        POWEROFF=false
+    elif [ -n "$PLATFORM" ]; then
+        [ "$PLATFORM" = pi5 ] || _die "--platform must be pi5 (got $PLATFORM)"
+    elif [ -z "$R" ] && ! grep -qa "Raspberry Pi 5" /proc/device-tree/model 2>/dev/null; then
         [ "$DRY" = true ] && echo "  WARN: not a Raspberry Pi 5" || _die "not a Raspberry Pi 5"
     fi
     [ -d "$src_repo/.git" ] || _die "$src_repo is not a git checkout"
@@ -526,7 +542,7 @@ _seal_main() {
     # ---------------------------------------------------------------- 7
     _step 7 "Units and udev rules for $OPT_IN_SYSTEM"
     _run env MPE_PI_USER="$user" MPE_MODULE_REPO="$OPT_IN_SYSTEM/MPE-Module" "$repo/scripts/install-units.sh"
-    _run env MPE_MODULE_REPO="$OPT_IN_SYSTEM/MPE-Module" "$repo/scripts/install-udev-rules.sh"
+    _run env MPE_PI_USER="$user" MPE_MODULE_REPO="$OPT_IN_SYSTEM/MPE-Module" "$repo/scripts/install-udev-rules.sh"
     local old_repo="${src_repo#"$R"}" old_surge="${src_surge#"$R"}" s
     for s in "$R"/etc/sudoers.d/*; do
         [ -f "$s" ] || continue
@@ -713,9 +729,13 @@ EOF
     _run sync
     if [ "$POWEROFF" = true ]; then
         echo "  Capture next, on the laptop: docs/PI4-GOLDEN-IMAGE.md Workflow E."
-        _run systemctl poweroff
+        if [ "$DRY" = true ]; then _run systemctl poweroff; else mpe_sctl poweroff; fi
     else
-        echo "  --no-poweroff: power it off yourself before capture"
+        if mpe_offline; then
+            echo "  offline build: nothing to power off"
+        else
+            echo "  --no-poweroff: power it off yourself before capture"
+        fi
     fi
 }
 

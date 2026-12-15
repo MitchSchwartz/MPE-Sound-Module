@@ -9,6 +9,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"
 # shellcheck source=lib/paths.sh
 source "$SCRIPT_DIR/lib/paths.sh"
+# shellcheck source=SCRIPTDIR/lib/offline-build.sh
+source "$SCRIPT_DIR/lib/offline-build.sh"
 
 _install_one() {
     local rule="$1"
@@ -30,5 +32,6 @@ for rule in "$MPE_MODULE_REPO/config/99-backlight-permissions.rules" \
         _install_one "$rule"
     fi
 done
-sudo udevadm control --reload-rules
-sudo udevadm trigger
+# No udev runs in an offline image build: the rules are read at boot.
+mpe_runtime_only sudo udevadm control --reload-rules
+mpe_runtime_only sudo udevadm trigger

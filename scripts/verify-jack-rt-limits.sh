@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
 # Verify jackd2 RT limits and audio group — non-zero ulimit -r required for trustworthy JACK.
 # See docs/measurements/PROMPT-PI5-DAY0.md §1a (jackd2 debconf trap).
+#
+# Offline image build (MPE_OFFLINE_BUILD=1): the user argument is required and the
+# login ulimit -r check is skipped (no login exists in an image being built); the
+# limits file, the group and jackd are still checked.
 set -euo pipefail
 
 fail=0
+offline=false
+[ "${MPE_OFFLINE_BUILD:-0}" = 1 ] && offline=true
+if [ "$offline" = true ] && [ -z "${1:-}" ]; then
+    echo "ERROR: offline build (MPE_OFFLINE_BUILD=1): pass the appliance user" >&2
+    exit 2
+fi
 user="${1:-$(id -un)}"
 
 if [ ! -f /etc/security/limits.d/audio.conf ]; then
@@ -26,8 +36,15 @@ fi
 # Plain `su -` prompts for a password when not root and fell back to that stale
 # session, failing every first provisioning run (rehearsal 2026-12-14). `sudo -n su -`
 # opens a real login non-interactively; the last fallback stays the current session.
-rt_limit="$( (sudo -n su - "$user" -c 'ulimit -r' || su - "$user" -c 'ulimit -r' || ulimit -r) 2>/dev/null </dev/null | tail -1)"
-if [ "${rt_limit:-0}" -gt 0 ] 2>/dev/null; then
+if [ "$offline" = true ]; then
+    echo "offline build: skipped: ulimit -r for $user (needs a login on the running unit)" >&2
+    rt_limit=""
+else
+    rt_limit="$( (sudo -n su - "$user" -c 'ulimit -r' || su - "$user" -c 'ulimit -r' || ulimit -r) 2>/dev/null </dev/null | tail -1)"
+fi
+if [ "$offline" = true ]; then
+    :
+elif [ "${rt_limit:-0}" -gt 0 ] 2>/dev/null; then
     echo "OK: ulimit -r = $rt_limit (for user $user)"
 else
     echo "FAIL: ulimit -r is zero for $user — JACK runs without RT priority" >&2

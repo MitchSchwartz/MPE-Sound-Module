@@ -22,10 +22,13 @@ mpe_gadget_should_bind() {
 # config.txt includes it; see boot-fragment.sh). A fresh build has neither until
 # setup-pi5-usb-host.sh runs, and enabling the gadget there only leaves a failed
 # unit behind. Either signal alone keeps the gadget enabled.
+# An offline image build (MPE_OFFLINE_BUILD=1) asks the boot config only: the
+# UDCs in /sys are the build host's.
 mpe_gadget_hw_configured() {
     local udc_dir="${MPE_UDC_DIR:-/sys/class/udc}"
     local cfg="${MPE_BOOT_CONFIG:-}" frag
-    if [ -d "$udc_dir" ] && [ -n "$(ls -A "$udc_dir" 2>/dev/null)" ]; then
+    if [ "${MPE_OFFLINE_BUILD:-0}" != 1 ] && [ -d "$udc_dir" ] \
+        && [ -n "$(ls -A "$udc_dir" 2>/dev/null)" ]; then
         return 0
     fi
     if [ -z "$cfg" ]; then

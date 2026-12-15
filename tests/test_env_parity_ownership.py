@@ -134,7 +134,8 @@ class OperatorChoicesTests(unittest.TestCase):
             work = Path(tmp)
             (work / "scripts" / "lib").mkdir(parents=True)
             (work / "config" / "platform").mkdir(parents=True)
-            shutil.copy(REPO / "scripts" / "lib" / "detect-pi-platform.sh", work / "scripts" / "lib")
+            for lib in ("detect-pi-platform.sh", "offline-build.sh"):
+                shutil.copy(REPO / "scripts" / "lib" / lib, work / "scripts" / "lib")
             shutil.copy(PARITY_DIR / f"player-env-parity.{board}.env", work / "config" / "platform")
             target = work / "mpe.env"
             target.write_text(mpe_env)

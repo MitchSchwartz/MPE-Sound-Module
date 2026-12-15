@@ -3,10 +3,14 @@
 # Canon: docs/measurements/PROMPT-PI5-DAY0.md §1a
 #
 # Run ON the Pi (Mitch gate: sudo apt). Idempotent.
+# Offline image build (MPE_OFFLINE_BUILD=1, scripts/lib/offline-build.sh): MPE_PI_USER
+# is required, and the checks that need a running unit (a login's ulimit -r, free) are skipped.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=SCRIPTDIR/lib/offline-build.sh
+source "$SCRIPT_DIR/lib/offline-build.sh"
 
 echo "=== Pi 5 day-0 Tier 1 apt ==="
 
@@ -32,9 +36,13 @@ sudo apt install -y --no-install-recommends fluidsynth fluid-soundfont-gm
 sudo apt install -y --no-install-recommends mtools dosfstools
 # The package enables a per-user fluidsynth.service that starts on any login (ssh
 # included) and opens the audio device beside JACK. mpe-sampler runs its own.
-sudo systemctl --global mask fluidsynth.service
+mpe_sudo_sctl --global mask fluidsynth.service
 
-PI_USER="${MPE_PI_USER:-$(id -un)}"
+if mpe_offline; then
+    PI_USER="$(mpe_offline_user)"
+else
+    PI_USER="${MPE_PI_USER:-$(id -un)}"
+fi
 if ! id -nG "$PI_USER" 2>/dev/null | tr ' ' '\n' | grep -qx audio; then
     echo "Adding $PI_USER to group audio ..."
     sudo usermod -aG audio "$PI_USER"
@@ -55,9 +63,16 @@ fi
 
 echo ""
 echo "=== Memory (swap guidance) ==="
-free -h
-total_mb="$(free -m | awk '/^Mem:/{print $2}')"
-if [ "${total_mb:-0}" -ge 7000 ] 2>/dev/null; then
+if mpe_offline; then
+    # free reports the build host's memory, not the appliance's.
+    _mpe_offline_skip "free (memory of a running unit)"
+else
+    free -h
+    total_mb="$(free -m | awk '/^Mem:/{print $2}')"
+fi
+if mpe_offline; then
+    :
+elif [ "${total_mb:-0}" -ge 7000 ] 2>/dev/null; then
     echo "OK: ${total_mb}MB RAM — skip swap for Surge build on 8GB Pi 5"
 else
     echo "NOTE: ${total_mb}MB RAM — see SURGE_ARM_BUILD.md swap section if build OOMs"

@@ -48,8 +48,9 @@ class PeakMeterRestartTests(unittest.TestCase):
         self.assertIsNotNone(match, "mpe_restart_peak_meter not found")
         fn = match.group(1)
         self.assertIn("is-enabled", fn, "must respect the opt-in gate")
-        self.assertIn("systemctl start mpe-peak-meter", fn)
-        self.assertNotIn("systemctl restart mpe-peak-meter", fn)
+        # mpe_sudo_sctl is `sudo systemctl` (scripts/lib/offline-build.sh).
+        self.assertIn("mpe_sudo_sctl start mpe-peak-meter", fn)
+        self.assertNotIn("sctl restart mpe-peak-meter", fn)
 
     def test_the_unit_is_still_partof_jackd_so_this_guard_is_needed(self):
         """If PartOf is ever dropped the meter would survive on its own and this

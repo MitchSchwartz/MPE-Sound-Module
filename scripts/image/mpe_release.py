@@ -127,9 +127,12 @@ BOOT_REFERENCE_DIR = "usr/share/mpe/boot"
 #: fails on the image's bind from /state ("not on a temporary file system"),
 #: where the ID is already persistent. A failed unit at every boot would count
 #: against the health check.
+#: userconfig.service is Pi OS's first-boot username prompt. Imager used to
+#: disable it on the build device; an image built offline never meets Imager,
+#: so the seal masks it and a flashed unit never asks for a username.
 FIRSTBOOT_UNITS = ("regenerate_ssh_host_keys.service", "rpi-resize.service",
                    "resize2fs_once.service", "rpi-resize-swap-file.service",
-                   "systemd-machine-id-commit.service")
+                   "systemd-machine-id-commit.service", "userconfig.service")
 AUTOBOOT_SIZE = 512
 
 

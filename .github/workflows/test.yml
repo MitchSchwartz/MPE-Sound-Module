@@ -38,6 +38,11 @@ jobs:
           for t in mksquashfs unsquashfs gpg gpgv mcopy mmd mkfs.vfat mke2fs debugfs sfdisk; do
             command -v "$t" >/dev/null || { echo "missing $t"; exit 1; }
           done
+      # tests/test_offline_build.py runs the install scripts as root in a user and
+      # mount namespace. Ubuntu's AppArmor blocks unprivileged namespaces by
+      # default; MPE_REQUIRE_SANDBOX makes those tests fail here instead of skipping.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Run unit tests
         timeout-minutes: 10
         # The FX DSP self-test has its own job (fx-selftest, below). The
@@ -45,6 +50,7 @@ jobs:
         # here and use its parser; only the DSP checks are skipped.
         env:
           FX_SELFTEST_SKIP: "1"
+          MPE_REQUIRE_SANDBOX: "1"
         run: python3 -m unittest discover -s tests
 
   # The FX DSP self-test (native/mpe-fx-host/fx_selftest.c), run only when

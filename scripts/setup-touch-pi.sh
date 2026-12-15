@@ -8,14 +8,28 @@
 #   git checkout feature/touch-patch-browser-ui   # until merged to main
 #   export MPE_UI_MODE=touch      # or set MPE_UI_MODE="touch" in /etc/mpe/mpe.env
 #   ./scripts/setup-touch-pi.sh
+#
+# Offline image build (scripts/lib/offline-build.sh): the platform is given.
+#   MPE_OFFLINE_BUILD=1 MPE_PI_USER=pi MPE_UI_MODE=touch ./scripts/setup-touch-pi.sh --platform pi5
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/offline-build.sh
+source "$SCRIPT_DIR/lib/offline-build.sh"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --platform) mpe_platform_arg "${2:-}" || exit 2; shift 2 ;;
+        *) echo "Usage: $0 [--platform pi4|pi5]" >&2; exit 2 ;;
+    esac
+done
+mpe_offline_require_platform || exit 2
 # shellcheck source=lib/paths.sh
 source "$SCRIPT_DIR/lib/paths.sh"
 
-if [ ! -f /proc/device-tree/model ] || ! grep -qi raspberry /proc/device-tree/model 2>/dev/null; then
+if [ -n "${MPE_PLATFORM:-}" ]; then
+    :  # given: the device tree is not read
+elif [ ! -f /proc/device-tree/model ] || ! grep -qi raspberry /proc/device-tree/model 2>/dev/null; then
     echo "WARNING: this script is intended to run on a Raspberry Pi."
 fi
 
@@ -58,8 +72,8 @@ if [ "$(id -u)" -eq 0 ]; then
     "$MPE_MODULE_REPO/scripts/apply-dsi-config.sh"
     "$MPE_MODULE_REPO/scripts/apply-dsi-cmdline.sh" || true
 else
-    sudo "$MPE_MODULE_REPO/scripts/apply-dsi-config.sh"
-    sudo "$MPE_MODULE_REPO/scripts/apply-dsi-cmdline.sh" || true
+    mpe_sudo "$MPE_MODULE_REPO/scripts/apply-dsi-config.sh"
+    mpe_sudo "$MPE_MODULE_REPO/scripts/apply-dsi-cmdline.sh" || true
 fi
 
 echo "[5/5] Installing systemd units and enabling touch browser..."
@@ -73,4 +87,5 @@ echo "Check services:"
 echo "  systemctl status surge-xt-cli touch-patch-browser"
 echo ""
 echo "Touch UI sudoers (once): see docs/TOUCH_PATCH_BROWSER.md"
-echo "  sudo visudo  →  $(whoami) ALL=(ALL) NOPASSWD: /sbin/poweroff, /sbin/reboot, /bin/systemctl, $MPE_MODULE_REPO/scripts/set-audio-profile.sh, $MPE_MODULE_REPO/scripts/set-surge-audio.sh"
+_sudoers_user="$(if mpe_offline; then echo "$MPE_PI_USER"; else whoami; fi)"
+echo "  sudo visudo  →  $_sudoers_user ALL=(ALL) NOPASSWD: /sbin/poweroff, /sbin/reboot, /bin/systemctl, $MPE_MODULE_REPO/scripts/set-audio-profile.sh, $MPE_MODULE_REPO/scripts/set-surge-audio.sh"

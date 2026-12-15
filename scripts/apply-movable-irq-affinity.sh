@@ -10,6 +10,13 @@
 
 set -euo pipefail
 
+# An offline image build (MPE_OFFLINE_BUILD=1) writes no /proc: the build host's
+# IRQs are not the appliance's. The unit applies this at every boot.
+if [ "${MPE_OFFLINE_BUILD:-0}" = 1 ]; then
+    echo "offline build: skipped: movable IRQ affinity (mpe-irq-affinity.service applies it at boot)" >&2
+    exit 0
+fi
+
 MOVABLE_IRQS=(41 42 43 28 57)
 TARGET_CPU=1
 

@@ -61,6 +61,10 @@ ENABLED=(
 
 # shellcheck source=lib/engine-switch-check.sh
 source "$ROOT/scripts/lib/engine-switch-check.sh"
+# systemctl goes through mpe_sctl: an offline image build (MPE_OFFLINE_BUILD=1)
+# writes the enable links and starts, stops or reloads nothing.
+# shellcheck source=SCRIPTDIR/lib/offline-build.sh
+source "$ROOT/scripts/lib/offline-build.sh"
 mapfile -t _ENGINE_ENABLE < <(mpe_engine_enable_units "$ROOT/config")
 if [ "${#_ENGINE_ENABLE[@]}" -eq 0 ]; then
     echo "ERROR: patch_browser/engine_switch.py listed no engine units to enable." >&2
@@ -271,21 +275,21 @@ fi
 # 9953 and the APC MIDI port before enabling the merged session.
 RETIRED_LOOPER_CLIENTS=(mpe-apc-bench sl-hud-monitor)
 for u in "${RETIRED_LOOPER_CLIENTS[@]}"; do
-    if systemctl is-active --quiet "$u.service" 2>/dev/null; then
+    if mpe_sctl is-active --quiet "$u.service" 2>/dev/null; then
         echo "  stopping retired unit: $u (merged into mpe-looper-session)"
-        systemctl stop --now "$u.service" 2>/dev/null || true
+        mpe_sctl stop --now "$u.service" 2>/dev/null || true
     fi
 done
 
 echo "Reloading systemd ..."
-systemctl daemon-reload
+mpe_sctl daemon-reload
 
 echo "Applying recorded enable state ..."
 for u in "${ENABLED[@]}"; do
-    systemctl enable "$u.service" >/dev/null 2>&1 && echo "  enabled:  $u"
+    mpe_sctl enable "$u.service" >/dev/null 2>&1 && echo "  enabled:  $u"
 done
 for u in "${DISABLED[@]}"; do
-    systemctl disable "$u.service" >/dev/null 2>&1 || true
+    mpe_sctl disable "$u.service" >/dev/null 2>&1 || true
     echo "  disabled: $u (intentional)"
 done
 for u in "${STATIC[@]}"; do
