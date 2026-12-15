@@ -288,6 +288,41 @@ seal_ldd_missing() {
     done
 }
 
+# The purge's toolchain names; every installed -dev package is added to them.
+SEAL_TOOLCHAIN=(build-essential cmake gcc g++ make pkg-config)
+
+# seal_protected_packages: packages installed by name (apt-mark showmanual), less
+# the toolchain and the -dev packages the purge is meant to take. A purge that
+# would remove one of these takes something the appliance asked for.
+seal_protected_packages() {
+    "${SEAL_APT_MARK:-apt-mark}" showmanual 2>/dev/null \
+        | grep -v -e '-dev$' | grep -vxF -f <(printf '%s\n' "${SEAL_TOOLCHAIN[@]}") || true
+}
+
+# seal_purge_removes PKG...: every package `apt-get purge PKG...` would remove
+# (simulated: apt-get -s prints a Purg or Remv line for each).
+seal_purge_removes() {
+    "${SEAL_APT_GET:-apt-get}" -s purge "$@" 2>/dev/null | awk '$1 == "Purg" || $1 == "Remv" { print $2 }'
+}
+
+# seal_dev_purge_list PROTECTED_FILE DEV...: the -dev packages that are safe to
+# purge, one per line. A -dev package whose purge would remove a protected one
+# stays, with a note on stderr. On trixie python3-numpy depends on
+# python3-numpy-dev, so purging every -dev took numpy and with it python3-pygame:
+# the first sealed image had no touch UI.
+seal_dev_purge_list() {
+    local protected="$1" pkg hit
+    shift
+    for pkg in "$@"; do
+        hit="$(seal_purge_removes "$pkg" | grep -xF -f "$protected" | tr '\n' ' ' || true)"
+        if [ -n "$hit" ]; then
+            echo "  keeping $pkg: purging it would remove ${hit% }" >&2
+            continue
+        fi
+        echo "$pkg"
+    done
+}
+
 # seal_runtime_packages FILE...: the packages that own the shared libraries FILE
 # links against. They are marked manual before the -dev purge, so autoremove
 # cannot take a library Surge or a native binary needs at run time.
@@ -513,8 +548,20 @@ PY
     else
         echo "  would mark manual the packages owning the libraries Surge and native/ link against"
     fi
+    if [ "$DRY" = false ]; then
+        local protected safe=() lost
+        protected="$(mktemp)"
+        seal_protected_packages >"$protected"
+        mapfile -t safe < <(seal_dev_purge_list "$protected" "${dev_pkgs[@]}")
+        lost="$(seal_purge_removes "${SEAL_TOOLCHAIN[@]}" "${safe[@]}" | grep -xF -f "$protected" || true)"
+        rm -f "$protected"
+        [ -z "$lost" ] || { echo "$lost" >&2; _die "the purge would remove packages installed by name (above)"; }
+        dev_pkgs=("${safe[@]}")
+    else
+        echo "  would keep any -dev package whose purge removes a package installed by name"
+    fi
     _run env DEBIAN_FRONTEND=noninteractive apt-get purge -y \
-        build-essential cmake gcc g++ make pkg-config "${dev_pkgs[@]}"
+        "${SEAL_TOOLCHAIN[@]}" "${dev_pkgs[@]}"
     _run env DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y
     _run apt-get clean
     if [ "$DRY" = false ] && [ "${#elfs[@]}" -gt 0 ]; then

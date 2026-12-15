@@ -594,6 +594,67 @@ def make_build_device(sysroot: Path) -> None:
     w("etc/sudoers.d/90-cloud-init-users", "# Created by cloud-init\npi ALL=(ALL) NOPASSWD:ALL\n", 0o440)
 
 
+class SealPurgeTests(unittest.TestCase):
+    """Step 10 purges every -dev package, except one whose purge would remove a
+    package installed by name. On trixie python3-numpy depends on python3-numpy-dev,
+    so the first sealed image (2026-12-15) lost numpy and python3-pygame: no touch UI."""
+
+    # What `apt-get -s purge PKG` removes, per package, on the fake system.
+    REMOVES = {
+        "python3-numpy-dev": ["python3-numpy-dev", "python3-numpy", "python3-pygame"],
+        "libasound2-dev": ["libasound2-dev"],
+        "libfoo-dev": ["libfoo-dev"],
+        "gcc": ["gcc"],
+    }
+    MANUAL = ["python3-pygame", "jackd2", "gcc", "libasound2-dev", "cmake"]
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        d = Path(self._tmp.name)
+        table = d / "removes.txt"
+        table.write_text("".join(f"{k} {' '.join(v)}\n" for k, v in self.REMOVES.items()))
+        self.apt_get = d / "apt-get"
+        self.apt_get.write_text(
+            "#!/bin/bash\n"
+            '[ "$1" = -s ] && [ "$2" = purge ] || exit 2\n'
+            "shift 2\n"
+            f'for p in "$@"; do grep "^$p " "{table}" | cut -d" " -f2- | tr " " "\\n"; done '
+            "| sort -u | sed 's/^/Purg /'\n")
+        self.apt_mark = d / "apt-mark"
+        self.apt_mark.write_text("#!/bin/sh\n" + "".join(f"echo {p}\n" for p in self.MANUAL))
+        self.apt_get.chmod(0o755)
+        self.apt_mark.chmod(0o755)
+        self.env = {**os.environ, "SEAL_APT_GET": str(self.apt_get), "SEAL_APT_MARK": str(self.apt_mark)}
+
+    def sh(self, script: str, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", "-c", f'source "{SEAL}"; set +e; {script}', "_", *args],
+                              capture_output=True, text=True, env=self.env)
+
+    def test_protected_is_the_manual_list_less_toolchain_and_dev(self) -> None:
+        p = self.sh("seal_protected_packages")
+        self.assertEqual(p.stdout.split(), ["python3-pygame", "jackd2"])
+
+    def test_a_dev_package_that_takes_a_named_package_is_kept(self) -> None:
+        p = self.sh('f=$(mktemp); seal_protected_packages >"$f"; seal_dev_purge_list "$f" "$@"',
+                    "libasound2-dev", "python3-numpy-dev", "libfoo-dev")
+        self.assertEqual(p.stdout.split(), ["libasound2-dev", "libfoo-dev"])
+        self.assertIn("keeping python3-numpy-dev: purging it would remove python3-pygame", p.stderr)
+
+    def test_control_with_nothing_protected_every_dev_package_goes(self) -> None:
+        p = self.sh(': >/dev/null; f=$(mktemp); seal_dev_purge_list "$f" "$@"',
+                    "libasound2-dev", "python3-numpy-dev")
+        self.assertEqual(p.stdout.split(), ["libasound2-dev", "python3-numpy-dev"])
+
+    def test_the_step_keeps_numpy_dev_in_the_real_purge_command(self) -> None:
+        """The step's own logic, not only the helper: the purge line it builds."""
+        body = SEAL.read_text()
+        step = body.split('_step 10 "')[1].split('_step 11 "')[0]
+        self.assertIn('seal_dev_purge_list "$protected" "${dev_pkgs[@]}"', step)
+        self.assertIn('dev_pkgs=("${safe[@]}")', step)
+        self.assertLess(step.index('dev_pkgs=("${safe[@]}")'), step.index("apt-get purge -y"))
+
+
 class SealCredentialTests(unittest.TestCase):
     """seal_strip_credentials, sourced, on a fake build device."""
 
