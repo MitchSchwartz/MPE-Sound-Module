@@ -40,6 +40,11 @@ ENABLED=(
     # The trunk's level stage (start-mpe-fx-host.sh): every patch's
     # normalization and the trim-mode Vol fader live in it.
     mpe-fx-host
+    # The A/B update's boot-time halves (docs/IMAGE-LAYOUT.md). Both are skipped by
+    # ConditionPathExists unless an update is open, so on every other boot they
+    # cost nothing. mpe-update-install is in neither list: started on request only.
+    mpe-update-rollback-restore
+    mpe-update-health
     # The engine units (mpe-sampler, mpe-sooperlooper) are added below, from the
     # authority's list. They are enabled CONSTANTLY: whether an engine runs is the
     # owner's switch, not systemd's enable state (patch_browser/engine_switch.py is

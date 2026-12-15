@@ -78,6 +78,7 @@ from patch_browser.dsi_splash import (
     signal_browser_ready,
 )
 from patch_browser.touch_press import TouchPressState
+from patch_browser.update_ready import clear_update_ready, signal_update_ready
 from patch_browser.nav_session import NavSessionsMixin
 from patch_browser.ui_theme import DEFAULT_ACCENT_RGB, THEME_VIEW_COLORS, THEME_VIEW_MAIN, reload_theme_from_prefs, theme_for_mode
 
@@ -121,6 +122,8 @@ class TouchPatchBrowser(
 
     def __init__(self) -> None:
         clear_browser_ready_flag()
+        clear_update_ready()
+        self._update_ready_signalled = False
         windowed = os.environ.get("MPE_TOUCH_WINDOWED") == "1"
         if windowed:
             pygame.init()
@@ -395,6 +398,15 @@ class TouchPatchBrowser(
             return False
         return True
 
+    def _signal_update_ready_once(self) -> None:
+        """Tell the update health check this start finished: after the first full
+        frame (the caller runs only once the boot splash is done) and once no
+        last-patch restore is pending. One write per process, never repeated."""
+        if self._update_ready_signalled or self._pending_last_patch is not None:
+            return
+        self._update_ready_signalled = True
+        signal_update_ready()
+
     def _complete_boot_splash(self) -> None:
         """End boot splash after the first full UI frame is on screen."""
         if self._boot_splash_done:
@@ -621,6 +633,7 @@ class TouchPatchBrowser(
                 self._scan_dirty = False
                 self._apply_scan_results()
             self._retry_pending_load()
+            self._signal_update_ready_once()
             touched = self._drain_evdev_touch_queue()
             self._poll_audio_profile_switch()
             self._poll_surge_audio_switch()
