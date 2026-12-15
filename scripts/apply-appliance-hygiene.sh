@@ -1,5 +1,5 @@
 #!/bin/bash
-# Phase 0 appliance hygiene — timers, services, USB runtime PM, WiFi powersave, cmdline.
+# Phase 0 appliance hygiene — timers, services, WiFi powersave, cmdline.
 #
 # Idempotent. Run on the Pi after install-units:
 #   sudo ./scripts/apply-appliance-hygiene.sh
@@ -117,28 +117,6 @@ if mpe_gadget_should_bind; then
 else
     echo "usb-audio-gadget: not wanted (profile=${MPE_AUDIO_PROFILE:-standalone} persist=${MPE_USB_GADGET_PERSIST:-1})"
     _disable_unit usb-audio-gadget.service
-fi
-
-echo "=== USB runtime PM -> on (audio path) ==="
-# A /sys write: a running unit's setting, lost at reboot. An offline image build
-# writes no /sys (the build host's devices are not the appliance's).
-if mpe_offline; then
-    _mpe_offline_skip "USB runtime PM (/sys)"
-else
-    for ctrl in /sys/bus/usb/devices/*/power/control; do
-        [ -f "$ctrl" ] || continue
-        dev="$(dirname "$ctrl")"
-        base="$(basename "$dev")"
-        case "$base" in
-            1-1|1-1.*|usb1|usb2) ;;
-            *) continue ;;
-        esac
-        if [ "$DRY" = true ]; then
-            echo "would: echo on > $ctrl (was $(cat "$ctrl" 2>/dev/null || echo '?'))"
-        else
-            echo on >"$ctrl" 2>/dev/null && echo "USB PM on: $base" || true
-        fi
-    done
 fi
 
 echo "=== WiFi powersave off ==="

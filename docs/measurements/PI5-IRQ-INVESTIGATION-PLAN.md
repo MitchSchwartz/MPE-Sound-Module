@@ -70,7 +70,7 @@ If `/proc/irq/*/smp_affinity_list` is not writable (early evidence: **no** on 13
 | Kernel `irqbalance` | Off on appliance? | `systemctl is-active irqbalance` |
 | Wi‑Fi powersave | **Done** (hygiene) | Re-verify `iw dev wlan0 get power_save` |
 | Bluetooth | **Disabled** 2026-08-23 | Confirm no `hci0` traffic |
-| USB autosuspend | hygiene sets `power/control=on` | Confirm Sound Blaster port |
+| USB autosuspend | never applied: the hygiene loop matched the folder name `power`, not the device, so it never fired; removed 2026-12-15, kernel default kept | none |
 | Move Wi‑Fi load | Not Ethernet-only | Measure mmc1 IRQ **with Wi‑Fi associated vs idle** (same SSID, no throughput vs iperf) |
 
 **Do not** use Pi 4 movable IRQ list (41, 42, 43, 28, 57) on Pi 5 — replace with Phase 0 table.
