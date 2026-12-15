@@ -79,7 +79,7 @@ Canon: [`Documents/specs/system-hygiene-baseline.md`](../../Documents/specs/syst
 | **cloud-init** | `cloud-init-main` enabled | disable all variants |
 | **usb-audio-gadget** | disabled | disabled (no UAC2 card) |
 | Wi‑Fi powersave | applied | off (`iw` + NM) |
-| USB autosuspend | applied | `power/control=on` on audio bus |
+| USB autosuspend | never applied: the hygiene loop matched the folder name `power`, not the device, so it never fired; removed 2026-12-15, kernel default kept | none |
 | **DefaultTimeoutStopSec=10s** | installed | keep |
 | **v3d blacklist** | pending reboot | install + reboot |
 
