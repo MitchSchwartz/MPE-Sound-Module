@@ -1,0 +1,116 @@
+name: Surge build
+
+# surge-xt-cli for the Pi 5, built from source at the commit pinned in
+# config/platform/surge-commit, with -mcpu=cortex-a76 (scripts/build-surge.sh
+# --arch a76). Native arm64 runner; the build runs in a Debian trixie container,
+# the Debian release the appliance runs, so the compiler and libraries match a
+# build made on the Pi.
+#
+# The binary is cached by commit and arch. GitHub drops a cache unused for 7
+# days, and a tag build cannot read dev's cache; on a miss the binary is
+# rebuilt and the step summary records how long it took.
+#
+# Other workflows use it as a job:
+#   surge:
+#     uses: ./.github/workflows/surge-build.yml
+#   image:
+#     needs: surge
+#     steps:
+#       - uses: actions/download-artifact@<sha>
+#         with: { name: surge-xt-cli-a76 }
+#   and read needs.surge.outputs.commit. Artifacts drop the executable bit:
+#   chmod 755 surge-xt-cli after downloading it.
+
+on:
+  workflow_call:
+    outputs:
+      commit:
+        description: The full Surge commit the binary was built from.
+        value: ${{ jobs.surge.outputs.commit }}
+      artifact:
+        description: Name of the artifact holding surge-xt-cli and its provenance sidecar.
+        value: ${{ jobs.surge.outputs.artifact }}
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  surge:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    outputs:
+      commit: ${{ steps.pin.outputs.commit }}
+      artifact: surge-xt-cli-a76
+    env:
+      # debian:trixie, pinned by digest (multi-arch index).
+      TRIXIE_IMAGE: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+      OUT_DIR: surge-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the pinned Surge commit
+        id: pin
+        run: |
+          set -euo pipefail
+          commit="$(tr -d '[:space:]' < config/platform/surge-commit)"
+          if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::config/platform/surge-commit must hold one full 40-digit commit, got '$commit'"
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "Surge commit: $commit"
+
+      - name: Disk before
+        run: df -h
+
+      - name: Restore the cached binary
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.OUT_DIR }}
+          key: surge-xt-cli-${{ steps.pin.outputs.commit }}-a76
+
+      - name: Build surge-xt-cli on a cache miss, then check it
+        env:
+          COMMIT: ${{ steps.pin.outputs.commit }}
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          args=(--commit "$COMMIT" --out "/mpe/$OUT_DIR")
+          if [ "$CACHE_HIT" != true ]; then
+            args+=(--build)
+          fi
+          start=$(date +%s)
+          docker run --rm -v "$GITHUB_WORKSPACE:/mpe" -w /mpe "$TRIXIE_IMAGE" \
+            bash scripts/ci/surge-build-in-container.sh "${args[@]}"
+          wall=$(( $(date +%s) - start ))
+          size=$(stat -c %s "$OUT_DIR/surge-xt-cli")
+          sha=$(sha256sum "$OUT_DIR/surge-xt-cli" | awk '{print $1}')
+          echo "Step wall time: ${wall} s (cache hit: ${CACHE_HIT:-false})"
+          {
+            echo "### surge-xt-cli (cortex-a76)"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Surge commit | \`$COMMIT\` |"
+            echo "| Cache hit | ${CACHE_HIT:-false} |"
+            echo "| Build and check wall time | ${wall} s |"
+            echo "| Binary size | ${size} bytes |"
+            echo "| sha256 | \`$sha\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Disk after
+        if: always()
+        run: df -h
+
+      - name: Upload binary and sidecar
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: surge-xt-cli-a76
+          path: |
+            ${{ env.OUT_DIR }}/surge-xt-cli
+            ${{ env.OUT_DIR }}/surge-xt-cli.provenance
+          if-no-files-found: error
