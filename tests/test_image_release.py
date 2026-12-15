@@ -523,6 +523,20 @@ class SealTemplateTests(unittest.TestCase):
         for d in ("var/lib/tailscale", "var/lib/systemd/timesync", "etc/mpe", "home/pi"):
             self.assertTrue((self.sys / d).is_dir(), d)
 
+    def test_machine_id_commit_is_masked_because_machine_id_is_a_bind(self) -> None:
+        """/etc/machine-id is bound from /state, so systemd-machine-id-commit
+        (ConditionPathIsMountPoint=/etc/machine-id) ran and failed at every boot of
+        the first flashed image (2026-12-15). The seal masks it."""
+        plan = subprocess.run(["bash", "-c", f'grep -rho "etc/machine-id" "{fx.REPO}/config/initramfs"'],
+                              capture_output=True, text=True).stdout
+        self.assertIn("etc/machine-id", plan)  # the bind this depends on
+        self.assertIn("systemd-machine-id-commit.service", mpe_release.FIRSTBOOT_UNITS)
+        p = subprocess.run(["bash", "-c", f'source "{SEAL}"; set +e; seal_mask_firstboot "$1"', "_",
+                            str(self.sys)], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(os.readlink(self.sys / "etc/systemd/system/systemd-machine-id-commit.service"),
+                         "/dev/null")
+
     def test_the_template_passes_the_release_leak_scan(self) -> None:
         """The scan that make-release runs finds nothing in a seeded template, and
         finds the key the seeding left out when it is put back (negative control)."""

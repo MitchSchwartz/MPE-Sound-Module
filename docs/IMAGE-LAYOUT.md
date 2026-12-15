@@ -113,7 +113,7 @@ Status files the boot side leaves under `/run/mpe/` (full list and meanings: `do
 
 Every bind target from `config/platform/state-binds.list` exists in the image as an empty directory (or, for a `file` entry, an empty file), so the bind has a mount point. Their build-time contents are excluded from the squashfs, dotfiles included. The seal step creates any target the build device lacked, and `make-release.sh` refuses a squashfs where a bind directory is missing or not empty.
 
-Raspberry Pi OS's first-boot units are masked in the image (`FIRSTBOOT_UNITS` in `mpe_release.py`: `regenerate_ssh_host_keys.service` and the resize units). Host keys are made on `/state` by `mpe-state-hostkeys.service`, and `/state` is grown by `mpe-state-grow.service`. `make-release.sh` refuses a root where one of them is enabled and not masked.
+Raspberry Pi OS's first-boot units are masked in the image (`FIRSTBOOT_UNITS` in `mpe_release.py`: `regenerate_ssh_host_keys.service` and the resize units). Host keys are made on `/state` by `mpe-state-hostkeys.service`, and `/state` is grown by `mpe-state-grow.service`. `systemd-machine-id-commit.service` is masked with them: `/etc/machine-id` is a bind from `/state`, so the unit takes it for a transient ID and fails at every boot, although the ID is already persistent. `make-release.sh` refuses a root where one of them is enabled and not masked.
 
 Never in the squashfs: anything inside a home directory (the directories themselves stay, as mount points), SSH host keys, Tailscale state, NetworkManager profiles, `/var/log/*`, `/var/cache/apt/*`, `/tmp/*`, `/var/tmp/*`. `make-release.sh` refuses a root that still holds host keys, Tailscale state or network profiles: their presence means the root was not sealed.
 

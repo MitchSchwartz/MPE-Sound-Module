@@ -103,8 +103,14 @@ BOOT_REFERENCE_DIR = "usr/share/mpe/boot"
 #: Raspberry Pi OS first-boot units the seal step masks: host keys go to /state
 #: (mpe-state-hostkeys.service) and the resize is mpe-state-grow's. Names Pi OS
 #: has used across releases; masking an absent unit is harmless.
+#: systemd-machine-id-commit.service is masked with them: it runs when
+#: /etc/machine-id is a mount point, taking that for a transient tmpfs ID, and
+#: fails on the image's bind from /state ("not on a temporary file system"),
+#: where the ID is already persistent. A failed unit at every boot would count
+#: against the health check.
 FIRSTBOOT_UNITS = ("regenerate_ssh_host_keys.service", "rpi-resize.service",
-                   "resize2fs_once.service", "rpi-resize-swap-file.service")
+                   "resize2fs_once.service", "rpi-resize-swap-file.service",
+                   "systemd-machine-id-commit.service")
 AUTOBOOT_SIZE = 512
 
 
