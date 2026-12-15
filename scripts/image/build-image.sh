@@ -22,7 +22,8 @@
 # --grow      how much to grow the image file for the install (default 4G)
 #
 # Steps (the spec's numbering):
-#   1  refuse to start without MPE_BUILD_MIN_FREE_GB (default 14) free in --work
+#   1  refuse to start without MPE_BUILD_MIN_FREE_GB (default 12) free in --work;
+#      the first CI build peaked at about 8 GiB above where it started
 #   2  download the pinned image, check its sha256, decompress, delete the .xz;
 #      record the base root's path list (mpe_release.py base-list) and remove
 #      the runtime state the base image itself ships (listed in the log)
@@ -80,7 +81,7 @@ OUT=""
 COMMIT=""
 BASE_XZ=""
 GROW="4G"
-MIN_FREE_GB="${MPE_BUILD_MIN_FREE_GB:-14}"
+MIN_FREE_GB="${MPE_BUILD_MIN_FREE_GB:-12}"
 
 # Set as the build goes; the cleanup trap reads them.
 BI_MOUNTS=()
