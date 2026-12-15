@@ -21,7 +21,8 @@
 # Steps: refuse an unsealed root, or a root or boot partition that still holds the
 # build device's credentials (Imager/cloud-init seed, cloud-init state, netplan,
 # an unlocked /etc/shadow hash: mpe_release.py credentials); leak-scan the root and
-# the boot files; mksquashfs (zstd) without the per-device paths; boot.tar with
+# the boot files (a secret-shaped hit in a file byte-identical to its Debian package
+# or to this repository at the sealed commit is listed as public and passes); mksquashfs (zstd) without the per-device paths; boot.tar with
 # cmdline.txt.in; the Surge source tarball and the SOURCES notice; manifest.json with per-member offsets, sizes,
 # sha256 and 32 MiB chunk hashes; gpg --detach-sign; one ustar .mpeu
 # (system.squashfs, boot.tar, manifest.json, manifest.json.sig). Every output must
@@ -226,10 +227,15 @@ echo "  sealed: code in /opt/mpe, no .git, no toolchain, no host keys, network i
 
 # ------------------------------------------------------------ 2. leak scan
 step 2/9 "Leak scan (secret shapes${DENYLIST:+ and the private denylist})"
-_scan() {  # DIR [excludes...]
-    local dir="$1" rc=0 args=()
+# A real root carries secret-shaped text that is public: crypto test vectors and
+# cloud-init examples from Debian packages, and this repository's own secret
+# patterns and test fixtures. A hit in a file byte-identical to its dpkg package
+# or to this repository at the sealed commit is listed as "public:" and passes;
+# any other hit, and every denylist hit, refuses the release.
+_scan() {  # DIR [scan args...]
+    local dir="$1" rc=0
     shift
-    for e in "$@"; do args+=(--exclude "$e"); done
+    local args=("$@")
     [ -n "$DENYLIST" ] && args+=(--denylist "$DENYLIST")
     python3 -I "$PY" scan --root "$dir" --regex "$MPE_SECRET_REGEX" "${args[@]}" || rc=$?
     case "$rc" in
@@ -238,7 +244,9 @@ _scan() {  # DIR [excludes...]
         *) die "the leak scan could not read every file in $dir (run with sudo)" ;;
     esac
 }
-_scan "$ROOT" "${EXCLUDES[@]}"
+root_scan_args=(--public-dpkg --public-git "$REPO_ROOT" "$(_rj git_sha)" opt/mpe/MPE-Module)
+for e in "${EXCLUDES[@]}"; do root_scan_args+=(--exclude "$e"); done
+_scan "$ROOT" "${root_scan_args[@]}"
 _scan "$BOOT"
 echo "  clean"
 

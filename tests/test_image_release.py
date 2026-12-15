@@ -252,6 +252,81 @@ class ReleaseRefusals(unittest.TestCase):
         (wants / "regenerate_ssh_host_keys.service").symlink_to("/lib/systemd/system/regenerate_ssh_host_keys.service")
         self.assertRefused(self.fx.make_release(), "Pi OS first-boot unit enabled, not masked")
 
+    # A real root carries public secret-shaped text: crypto test vectors and
+    # cloud-init examples from Debian packages, this repo's own secret patterns.
+    # The first real release (2026-12-15) was refused on 22 such files.
+    def dpkg_file(self, rel: str, text: str, package: str = "python3-pycryptodome") -> Path:
+        f = self.fx.root / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        info = self.fx.root / "var/lib/dpkg/info"
+        info.mkdir(parents=True, exist_ok=True)
+        md5 = hashlib.md5(text.encode()).hexdigest()
+        with open(info / f"{package}:arm64.md5sums", "a") as m:
+            m.write(f"{md5}  {rel}\n")
+        return f
+
+    def set_git_sha(self, sha: str) -> None:
+        rj = self.fx.root / "usr/lib/mpe/release.json"
+        d = json.loads(rj.read_text())
+        d["git_sha"] = sha
+        rj.write_text(json.dumps(d))
+
+    def test_a_test_vector_identical_to_its_package_passes_and_is_listed(self) -> None:
+        rel = "usr/lib/python3/dist-packages/Cryptodome/SelfTest/test_rsa.py"
+        self.dpkg_file(rel, 'KEY = """' + fx.FAKE_PRIVATE_KEY + 'abc"""\n')
+        p = self.fx.make_release()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn(f"{rel}: public: secret-shaped text, identical to its Debian package", p.stdout)
+
+    def test_a_package_file_changed_after_install_refuses(self) -> None:
+        rel = "usr/share/doc/cloud-init/examples/cloud-config.txt"
+        f = self.dpkg_file(rel, "# example\n" + fx.FAKE_PRIVATE_KEY)
+        f.write_text("# example\n" + fx.FAKE_PRIVATE_KEY + "the device's real key\n")
+        self.assertRefused(self.fx.make_release(), f"{rel}: secret pattern")
+
+    def test_a_package_path_with_no_md5sums_entry_refuses(self) -> None:
+        """Control: the path alone proves nothing; only the recorded bytes do."""
+        f = self.fx.root / "usr/lib/python3/dist-packages/Cryptodome/leak.py"
+        f.parent.mkdir(parents=True)
+        f.write_text(fx.FAKE_PRIVATE_KEY)
+        self.assertRefused(self.fx.make_release(), "Cryptodome/leak.py: secret pattern")
+
+    def test_repo_code_identical_to_the_sealed_commit_passes(self) -> None:
+        head = subprocess.run(["git", "-C", str(fx.REPO), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+        rel = "scripts/lib/secret-patterns.sh"
+        blob = subprocess.run(["git", "-C", str(fx.REPO), "show", f"{head}:{rel}"],
+                              capture_output=True, check=True).stdout
+        self.assertIn(b"PRIVATE KEY", blob)  # it does carry the pattern
+        dest = self.fx.root / "opt/mpe/MPE-Module" / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(blob)
+        self.set_git_sha(head)
+        p = self.fx.make_release()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn(f"opt/mpe/MPE-Module/{rel}: public: secret-shaped text, identical to", p.stdout)
+        # Control: one byte added and it is no longer the public file.
+        shutil.rmtree(self.fx.out)
+        dest.write_bytes(blob + b"#\n")
+        self.assertRefused(self.fx.make_release(), f"opt/mpe/MPE-Module/{rel}: secret pattern")
+
+    def test_repo_code_with_an_unknown_commit_refuses(self) -> None:
+        """The fixture's git_sha is not in this repo: nothing can be cleared."""
+        dest = self.fx.root / "opt/mpe/MPE-Module/scripts/lib/secret-patterns.sh"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes((fx.REPO / "scripts/lib/secret-patterns.sh").read_bytes())
+        p = self.fx.make_release()
+        self.assertRefused(p, "secret-patterns.sh: secret pattern")
+        self.assertIn("is not in", p.stderr)
+
+    def test_a_denylisted_string_in_a_package_file_still_refuses(self) -> None:
+        rel = "usr/share/doc/foo/README"
+        self.dpkg_file(rel, fx.FAKE_PRIVATE_KEY + "host = Private-Bench-Host\n", "foo")
+        deny = Path(self._tmp.name) / "deny.txt"
+        deny.write_text("private-bench-host\n")
+        self.assertRefused(self.fx.make_release("--denylist", str(deny)), f"{rel}: denylisted string")
+
     def test_a_denylisted_string_refuses(self) -> None:
         (self.fx.root / "opt/mpe/MPE-Module/x.cfg").write_text("host = Private-Bench-Host\n")
         deny = Path(self._tmp.name) / "deny.txt"
