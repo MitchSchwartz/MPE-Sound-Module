@@ -7,6 +7,14 @@ Official Surge XT releases **do not include ARM64 binaries** (as of 2025). You h
 1. **Use nightly builds** (easiest - if available)
 2. **Build from source** (takes ~30-45 min on Pi 4/5)
 
+## CI build for the Pi 5 (GitHub Actions)
+
+The release image takes its `surge-xt-cli` from `.github/workflows/surge-build.yml`, not from a Pi. It reads the full commit from `config/platform/surge-commit`, and on a native arm64 runner (`ubuntu-24.04-arm`) starts a Debian trixie container (the Debian release the appliance runs, pinned by digest). Inside it, `scripts/ci/surge-build-in-container.sh` installs the same build packages as `install-pi5-day0-tier1.sh` and runs `scripts/build-surge.sh --arch a76 --commit <sha>`, so the cmake flags and `-mcpu=cortex-a76` are the ones a Pi build uses. `scripts/install-surge-from-build.sh` then writes the provenance sidecar.
+
+Before uploading, the job checks that `file` reports aarch64, that `--version` carries the short commit, and that the sidecar names the same commit, `cortex-a76` and the binary's sha256. The binary and `surge-xt-cli.provenance` are uploaded as the artifact `surge-xt-cli-a76`. Other workflows call it with `uses: ./.github/workflows/surge-build.yml` and read `needs.<job>.outputs.commit`. Artifacts lose the executable bit, so `chmod 755` the binary after download. It can also be started by hand (`gh workflow run surge-build.yml`).
+
+The binary is cached under `surge-xt-cli-<commit>-a76`. GitHub drops a cache unused for 7 days, and a tag build cannot read dev's cache. On a miss the job rebuilds, and the run's step summary records the wall time, size and sha256; the log shows `df -h` before and after the build.
+
 ## Option 1: Nightly Builds (Recommended)
 
 Check the [Surge XT Nightly Releases](https://surge-synthesizer.github.io/nightly_XT/) page.
