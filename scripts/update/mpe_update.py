@@ -108,25 +108,55 @@ class FileSource:
         self._f.close()
 
 
+#: How long a URL install keeps trying through a network outage before it gives
+#: up. A Wi-Fi drop should not need a second tap; resume makes a later retry cheap
+#: once it does give up.
+NET_WAIT_S = 1800
+#: Longest pause between two tries during an outage.
+NET_RETRY_MAX_S = 15.0
+
+
 class HttpSource:
     """Byte ranges of a URL. A server that answers a Range request with the
-    whole file (200) is refused: the installer never downloads the release."""
+    whole file (200) is refused: the installer never downloads the release.
 
-    def __init__(self, url: str, timeout: float = 60, attempts: int = 3) -> None:
-        self.name, self.timeout, self.attempts = url, timeout, attempts
+    A read that fails for a network reason (no route, DNS, reset, timeout, a
+    5xx, 408 or 429) is tried again, with pauses growing to NET_RETRY_MAX_S,
+    until the connection has been down for WAIT_S seconds. The outage is
+    reported once as {"event": "network", "state": "waiting"} and its end as
+    "state": "back". Any other HTTP error fails at once."""
+
+    def __init__(self, url: str, timeout: float = 60, wait_s: float = NET_WAIT_S,
+                 sleep=time.sleep, clock=time.monotonic) -> None:
+        self.name, self.timeout, self.wait_s = url, timeout, wait_s
+        self._sleep, self._clock = sleep, clock
 
     def read(self, offset: int, n: int) -> bytes:
-        last: Exception | None = None
-        for attempt in range(self.attempts):
+        down_since: float | None = None
+        pause = 1.0
+        while True:
             try:
-                return self._read_once(offset, n)
+                data = self._read_once(offset, n)
             except urllib.error.HTTPError as e:
-                raise InstallError(EXIT_SOURCE, f"{self.name}: HTTP {e.code}") from e
+                if e.code < 500 and e.code not in (408, 429):
+                    raise InstallError(EXIT_SOURCE, f"{self.name}: HTTP {e.code}") from e
+                err: Exception = e
             except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-                last = e
-                if attempt + 1 < self.attempts:
-                    time.sleep(attempt + 1)
-        raise InstallError(EXIT_SOURCE, f"{self.name}: {last}")
+                err = e
+            else:
+                if down_since is not None:
+                    emit("network", state="back", waited_s=round(self._clock() - down_since))
+                return data
+            now = self._clock()
+            if down_since is None:
+                down_since = now
+                emit("network", state="waiting", error=str(err), give_up_after_s=self.wait_s)
+            down = now - down_since
+            if down >= self.wait_s:
+                raise InstallError(EXIT_SOURCE, f"{self.name}: no connection for {round(down)} s "
+                                   f"(last error: {err})")
+            self._sleep(min(pause, self.wait_s - down))
+            pause = min(pause * 2, NET_RETRY_MAX_S)
 
     def _read_once(self, offset: int, n: int) -> bytes:
         end = offset + n - 1
@@ -149,9 +179,9 @@ class HttpSource:
         pass
 
 
-def open_source(source: str) -> FileSource | HttpSource:
+def open_source(source: str, net_wait: float = NET_WAIT_S) -> FileSource | HttpSource:
     if source.startswith(("http://", "https://")):
-        return HttpSource(source)
+        return HttpSource(source, wait_s=net_wait)
     return FileSource(source)
 
 
@@ -500,7 +530,7 @@ def install(args: argparse.Namespace) -> int:
     work_parent = Path(args.work_dir or state_dir / "mpe" / "update")
     work_parent.mkdir(parents=True, exist_ok=True)
 
-    src = open_source(args.source)
+    src = open_source(args.source, getattr(args, "net_wait", NET_WAIT_S))
     try:
         with tempfile.TemporaryDirectory(prefix="install.", dir=work_parent) as tmp:
             work = Path(tmp)
@@ -541,6 +571,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="install even when no trusted key verifies the manifest")
     p.add_argument("--rate", type=int, default=0, metavar="BYTES_PER_S",
                    help="cap target I/O (reads and writes) at this many bytes per second")
+    p.add_argument("--net-wait", type=float, default=NET_WAIT_S, metavar="SECONDS",
+                   help="a URL install keeps retrying through a network outage this long "
+                        f"(default {NET_WAIT_S})")
     p.add_argument("--cmdline", default="/proc/cmdline")
     p.add_argument("--dev-dir", default="/dev/disk/by-partlabel",
                    help="directory holding the partitions by PARTLABEL")
