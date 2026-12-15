@@ -172,11 +172,13 @@ class Device:
         self.trusted.mkdir(parents=True)
         self.current_boot = base / "firmware"
         self.current_boot.mkdir()
+        self.mounts = base / "mounts"
+        self.mounts.write_text("proc /proc proc rw 0 0\n")
 
     def args(self, source: str, *extra: str) -> list[str]:
         return ["install", source, "--cmdline", str(self.cmdline), "--dev-dir", str(self.dev),
                 "--keys-dir", str(self.keys), "--state-dir", str(self.state),
-                "--current-boot", str(self.current_boot), *extra]
+                "--current-boot", str(self.current_boot), "--mounts", str(self.mounts), *extra]
 
     def run(self, source: str, *extra: str) -> tuple[int, list[dict], str]:
         p = subprocess.run([sys.executable, str(UPDATE), *self.args(source, *extra)],
@@ -421,6 +423,29 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(top[-1].lower(), "::/mpe-slot.json", top)
 
     # ---------------------------------------------------- refusals: signature
+
+    def test_a_mounted_target_is_refused_before_anything_is_touched(self) -> None:
+        """The inactive slot per the cmdline is mounted (the cmdline lies, or the
+        partition is in use): no write, no marker change."""
+        for part in ("system", "boot"):
+            with self.subTest(part=part):
+                d = self.device(f"dev-{part}")
+                target = d.system if part == "system" else d.boot
+                before = target.read_bytes()
+                d.mounts.write_text(f"{os.path.realpath(target)} /run/x squashfs ro 0 0\n")
+                rc, events, err = d.run(str(self.mpeu1))
+                self.assertEqual(rc, mpe_update.EXIT_TARGET, err)
+                self.assertIn("is mounted", events[-1]["message"])
+                self.assertEqual(target.read_bytes(), before)
+
+    def test_mount_table_escapes_are_decoded(self) -> None:
+        d = self.device()
+        spaced = d.dev.parent / "dir with space"
+        spaced.mkdir()
+        f = spaced / "part"
+        f.write_bytes(b"x")
+        d.mounts.write_text(f"{str(f).replace(' ', chr(92) + '040')} /mnt ext4 rw 0 0\n")
+        self.assertIn(os.path.realpath(f), mpe_update.mounted_sources(d.mounts))
 
     def test_a_bad_signature_is_refused_before_anything_is_touched(self) -> None:
         d = self.device()

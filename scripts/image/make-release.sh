@@ -198,6 +198,12 @@ REF="$ROOT/usr/share/mpe/boot"
 for f in cmdline.mpe config.txt.mpe; do
     [ -f "$REF/$f" ] || problems+=("no ${REF#"$ROOT"}/$f (the boot side is not installed: install-initramfs.sh)")
 done
+# The update installer's tools: a release that cannot write the next one into
+# its inactive slot can only be replaced by reflashing.
+for t in mkfs.vfat mcopy mdel mtype gpgv; do
+    [ -x "$ROOT/usr/sbin/$t" ] || [ -x "$ROOT/usr/bin/$t" ] \
+        || problems+=("no $t (the update installer needs it: install-pi5-day0-tier1.sh installs mtools and dosfstools)")
+done
 # Pi OS first-boot units must be masked: host keys and the resize are /state's.
 while read -r unit; do
     [ -n "$unit" ] || continue

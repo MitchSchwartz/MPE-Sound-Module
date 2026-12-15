@@ -41,6 +41,7 @@ import http.client
 import json
 import mmap
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -457,6 +458,24 @@ def write_boot(src, manifest: dict, slot: str, boot_dev: Path, state_dir: Path,
 
 # ---------------------------------------------------------------------- main
 
+def mounted_sources(mounts: Path) -> set[str]:
+    """Real paths of every mounted source in a /proc/self/mounts-style file
+    (octal escapes such as \\040 decoded)."""
+    out = set()
+    try:
+        text = mounts.read_text(encoding="utf-8", errors="surrogateescape")
+    except OSError as e:
+        raise InstallError(EXIT_TARGET, f"cannot read {mounts}: {e}") from e
+    for line in text.splitlines():
+        fields = line.split()
+        if not fields:
+            continue
+        src = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[0])
+        if src.startswith("/"):
+            out.add(os.path.realpath(src))
+    return out
+
+
 def install(args: argparse.Namespace) -> int:
     slot = target_slot(Path(args.cmdline))
     dev_dir = Path(args.dev_dir)
@@ -464,6 +483,14 @@ def install(args: argparse.Namespace) -> int:
     for dev in (boot_dev, system_dev):
         if not dev.exists():
             raise InstallError(EXIT_TARGET, f"{dev} does not exist")
+    # Last guard before any write: a target that is mounted is the running slot
+    # (its squashfs is the root's lower layer, its boot partition /boot/firmware)
+    # or something else in use. The cmdline says which slot runs; this checks it.
+    mounted = mounted_sources(Path(args.mounts))
+    for dev in (boot_dev, system_dev):
+        if os.path.realpath(dev) in mounted:
+            raise InstallError(EXIT_TARGET, f"{dev} ({os.path.realpath(dev)}) is mounted: "
+                               "refusing to write a partition in use")
     tools = ["mkfs.vfat", "mcopy", "mdel", "mtype"]
     missing = [t for t in tools if shutil.which(t) is None]
     if missing:
@@ -524,6 +551,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--current-boot", default="/boot/firmware",
                    help="the running slot's boot partition")
     p.add_argument("--work-dir", default=None, help="default: STATE_DIR/mpe/update")
+    p.add_argument("--mounts", default="/proc/self/mounts",
+                   help="mount table to check the targets against")
     args = ap.parse_args(argv)
     try:
         return install(args)

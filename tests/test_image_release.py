@@ -240,6 +240,10 @@ class ReleaseRefusals(unittest.TestCase):
         (self.fx.root / "home/pi/notes.txt").write_text(fx.FAKE_TSKEY + "\n")
         self.assertEqual(self.fx.make_release().returncode, 0)
 
+    def test_a_root_without_the_update_installers_tools_refuses(self) -> None:
+        (self.fx.root / "usr/bin/mcopy").unlink()
+        self.assertRefused(self.fx.make_release(), "no mcopy (the update installer needs it")
+
     def test_a_root_without_the_boot_side_refuses(self) -> None:
         (self.fx.root / "usr/share/mpe/boot/cmdline.mpe").unlink()
         self.assertRefused(self.fx.make_release(), "no /usr/share/mpe/boot/cmdline.mpe")
