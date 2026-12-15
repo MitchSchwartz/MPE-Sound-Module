@@ -59,3 +59,21 @@ var/lib/sgml-base/**  # update-catalog
 var/lib/polkit-1/**  # polkit package state
 var/lib/pam/**  # pam-auth-update state
 var/lib/python/**  # python3 package trigger state
+# Added from the first CI build (image-build.yml, 2026-12-15): each one written
+# by a package script or trigger during the step-8 installs.
+var/lib/systemd/deb-systemd-user-helper-enabled/**  # deb-systemd-helper's record of enabled user units (fluidsynth)
+etc/systemd/user/fluidsynth.service  # fluidsynth postinst: deb-systemd-helper --user enable (its Alias=)
+etc/systemd/user/default.target.wants/fluidsynth.service  # fluidsynth postinst: the user unit's wants link
+etc/rc[0-6S].d/[KS][0-9][0-9]*  # update-rc.d links for /etc/init.d scripts (systemd-sysv-install on enable, package postinst)
+etc/fonts/conf.d/10-hinting-slight.conf  # fontconfig-config postinst: the hinting choice, a link into /usr/share/fontconfig
+etc/fonts/conf.d/70-no-bitmaps-except-emoji.conf  # fontconfig-config postinst: the bitmap-font choice
+usr/local/share/fonts  # fontconfig postinst creates the local font directory
+etc/lighttpd/conf-enabled  # javascript-common postinst (lighty-enable-mod javascript-alias)
+etc/lighttpd/conf-enabled/90-javascript-alias.conf  # javascript-common postinst: the link it enables
+usr/lib/*/libblas.so.3  # update-alternatives link (libblas3, numpy's BLAS)
+usr/lib/*/liblapack.so.3  # update-alternatives link (liblapack3)
+usr/lib/*/gtk-3.0/3.0.0/immodules.cache  # gtk-query-immodules-3.0 trigger
+usr/share/icons/default/index.theme  # update-alternatives link (x-cursor-theme)
+usr/share/sounds/sf2/default-GM.sf2  # update-alternatives link (fluid-soundfont-gm)
+usr/share/sounds/sf3  # created by update-alternatives for the sf3 link below
+usr/share/sounds/sf3/default-GM.sf3  # update-alternatives link (fluid-soundfont-gm)

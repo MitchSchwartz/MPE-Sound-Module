@@ -228,6 +228,20 @@ The two payloads come first, so their offsets do not depend on the manifest. The
 
 Release assets, all named `mpe-<version>.*`: the `.mpeu`, `manifest.json` and `.manifest.json.sig` (copies, so a check downloads a few KB), `surge-source.tar.gz` (Surge source at the built commit plus the build script), `SOURCES.md` (the written source notice), `packages.txt` (the installed packages, so a rebuild can be compared) and `base-files.txt` (the base image's path list the allowlist used).
 
+### Building the root offline
+
+A release root is never captured from a booted Pi. `scripts/image/build-image.sh --version V --platform pi5 --surge-bin FILE` builds it as root on an arm64 host, from the image `config/platform/base-image.pi5` pins, without booting it:
+
+1. It downloads the pinned `.img.xz`, checks its sha256, decompresses it and records the base path list.
+2. It loop-mounts the root and boot partitions and runs the installs in a chroot under `MPE_OFFLINE_BUILD=1` (`scripts/lib/offline-build.sh`).
+3. It runs `mpe_release.py credentials --root` before the seal and refuses any runtime state.
+4. It seals in the chroot and removes its own traces: `resolv.conf` back to the base image's, no `policy-rc.d`, no qemu helper.
+5. It checks that both initramfs images carry the `mpe` boot script, unmounts, and runs `make-release.sh --no-sign`.
+
+The runtime state the base image itself ships (`NetworkManager.state`, the rfkill files) is listed in the build log and removed before the install. A trap unmounts everything and detaches the loop devices on any exit.
+
+`.github/workflows/image-build.yml` runs it on GitHub's `ubuntu-24.04-arm` runner, with the Surge binary from `surge-build.yml`. It starts on a pushed tag `image-<version>` or by hand (`workflow_dispatch`). It uploads the parts as the artifact `mpe-<version>-parts`, with a build attestation for each file.
+
 ### Signing, split between the build and the laptop
 
 The release key never leaves the laptop, so the build signs nothing.
