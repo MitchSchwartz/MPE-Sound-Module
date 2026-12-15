@@ -4,14 +4,17 @@ inside a temporary GNUPGHOME and dies with it: nothing here is ever committed.""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 MAKE_RELEASE = REPO / "scripts" / "image" / "make-release.sh"
+SIGN_RELEASE = REPO / "scripts" / "image" / "sign-release.sh"
 MAKE_FLASH = REPO / "scripts" / "image" / "make-flash-image.sh"
 MPE_RELEASE = REPO / "scripts" / "image" / "mpe_release.py"
 
@@ -38,6 +41,8 @@ def imager_network_config() -> str:
 
 VERSION = "2026.12.14"
 BUILD = 202612141530
+#: The fixture's pinned base image sha (fake: a fixture repo pins it).
+BASE_SHA = hashlib.sha256(b"fake raspios lite image").hexdigest()
 
 
 def missing_tools(*tools: str) -> list[str]:
@@ -63,16 +68,90 @@ def make_surge_src(path: Path) -> str:
     return run(["git", "-C", str(path), "rev-parse", "HEAD"]).stdout.strip()
 
 
-def make_root(root: Path, surge_commit: str) -> None:
-    """A sealed root, as seal-appliance.sh leaves it, in miniature."""
+def make_pin_repo(path: Path, sha256: str = BASE_SHA) -> str:
+    """A git repository whose one commit pins the base image, standing in for
+    MPE-Module at the release's git_sha (make-release.sh reads the pin there,
+    through its MPE_RELEASE_PIN_REPO test hook). Returns the commit."""
+    pin = path / "config/platform/base-image.pi5"
+    pin.parent.mkdir(parents=True)
+    pin.write_text("# fixture pin\nurl=https://example.invalid/fake-lite.img.xz\n"
+                   f"sha256={sha256}\n")
+    git = ["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    run(["git", "init", "-q", str(path)])
+    run(git + ["add", "-A"])
+    run(git + ["commit", "-q", "-m", "pin"])
+    return run(["git", "-C", str(path), "rev-parse", "HEAD"]).stdout.strip()
+
+
+def _writer(root: Path):
     def w(rel: str, text: str = "", mode: int = 0o644) -> None:
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
         p.chmod(mode)
+    return w
 
+
+def make_base(root: Path) -> None:
+    """What the pinned Raspberry Pi OS image ships, in miniature: the paths the
+    base list records before the build adds anything."""
+    w = _writer(root)
+    w("usr/bin/python3", "#!fake\n", 0o755)
+    (root / "etc/systemd/system/multi-user.target.wants").mkdir(parents=True)
+    w("etc/machine-id", "")
+    w("etc/hostname", "raspberrypi\n")
+    w("etc/ssh/sshd_config", "# fake\n")
+    w("etc/fstab", "proc /proc proc defaults 0 0\n")
+    w("etc/shadow", LOCKED_SHADOW, 0o640)
+    w("etc/gshadow", "root:*::\nsudo:*::pi\n", 0o640)
+    w("etc/cloud/cloud.cfg", "users:\n  - default\nsystem_info:\n  default_user:\n"
+      "    name: pi\n    lock_passwd: true\nssh_pwauth: false\n")
+    w("etc/cloud/cloud.cfg.d/05_logging.cfg", "_log:\n  - level: info\n")
+    w("usr/bin/cloud-init", "#!fake\n", 0o755)
+    (root / "var/lib/cloud").mkdir(parents=True)
+    (root / "var/lib/systemd").mkdir(parents=True)
+    (root / "etc/netplan").mkdir(parents=True)
+    (root / "etc/NetworkManager/system-connections").mkdir(parents=True)
+    (root / "home").mkdir()
+    (root / "opt").mkdir()
+    (root / "boot/firmware").mkdir(parents=True)
+    w("var/log/syslog", "boot log\n")
+    w("var/cache/apt/pkgcache.bin", "cache\n")
+    w("var/lib/dpkg/status", _status(BASE_PACKAGES))
+
+
+#: (package, version, source) in the base image, and the ones the build installs.
+BASE_PACKAGES = [("bash", "5.2.37-1", ""), ("jackd2", "1.9.22~dfsg-4", "jack-audio-connection-kit (1.9.22~dfsg-4)")]
+BUILD_PACKAGES = {"mtools": ["/usr/bin/mcopy", "/usr/bin/mdel", "/usr/bin/mtype"],
+                  "dosfstools": ["/usr/sbin/mkfs.vfat"], "gpgv": ["/usr/bin/gpgv"]}
+
+
+def _status(packages: list[tuple[str, str, str]]) -> str:
+    out = ""
+    for name, ver, src in packages:
+        out += (f"Package: {name}\nStatus: install ok installed\nArchitecture: arm64\n"
+                f"Maintainer: fake <fake@example.invalid>\nVersion: {ver}\n"
+                + (f"Source: {src}\n" if src else "") + "Description: fake\n\n")
+    return out + ("Package: gone\nStatus: deinstall ok config-files\nArchitecture: arm64\n"
+                  "Maintainer: fake <fake@example.invalid>\nVersion: 1\nDescription: fake\n\n")
+
+
+def make_root(root: Path, surge_commit: str, git_sha: str = "a" * 40,
+              base_list: Path | None = None) -> None:
+    """A sealed root, as seal-appliance.sh leaves it, in miniature: the base
+    image (recorded in BASE_LIST when given), then what the build and the seal add."""
+    make_base(root)
+    if base_list is not None:
+        base_list.write_text(run([sys.executable, "-I", str(MPE_RELEASE), "base-list",
+                                  "--root", str(root)]).stdout)
+    make_build(root, surge_commit, git_sha)
+
+
+def make_build(root: Path, surge_commit: str, git_sha: str) -> None:
+    w = _writer(root)
     w("usr/lib/mpe/release.json", json.dumps({
-        "schema": 1, "version": VERSION, "build": BUILD, "git_sha": "a" * 40, "platform": "pi5",
+        "schema": 1, "version": VERSION, "build": BUILD, "git_sha": git_sha, "platform": "pi5",
+        "built_by": "offline", "base_image_sha256": BASE_SHA, "package_list_sha256": "",
         "sealed_at": "2026-12-14T15:30:00Z",
         "surge": {"surge_arch": "a76", "surge_commit": surge_commit[:8], "surge_sha256": "0" * 64},
     }))
@@ -80,9 +159,12 @@ def make_root(root: Path, surge_commit: str) -> None:
     w("opt/mpe/MPE-Module/patch_browser/app.py", "print('hi')\n")
     w("opt/mpe/surge/build/surge_xt_products/surge-xt-cli", "\x7fELF fake binary\n", 0o755)
     w("usr/share/doc/mpe/licenses/PROVENANCE.txt", "sha256=0\ncommit=x\n")
-    w("usr/bin/python3", "#!fake\n", 0o755)
-    for tool in ("usr/sbin/mkfs.vfat", "usr/bin/mcopy", "usr/bin/mdel", "usr/bin/mtype", "usr/bin/gpgv"):
-        w(tool, "#!fake\n", 0o755)  # the update installer's tools
+    # The update installer's tools, from packages the build installs.
+    for pkg, paths in BUILD_PACKAGES.items():
+        for path in paths:
+            w(path.lstrip("/"), "#!fake\n", 0o755)
+        w(f"var/lib/dpkg/info/{pkg}:arm64.list", "/.\n/usr\n" + "".join(f"{x}\n" for x in paths))
+    w("var/lib/dpkg/status", _status(BASE_PACKAGES + [(n, "1.0-1", "") for n in BUILD_PACKAGES]))
     # Factory defaults for /state, laid out like /state.
     t = "usr/share/mpe/state-template"
     w(f"{t}/home/pi/.patch_browser_favorites.json", "{}\n")
@@ -96,40 +178,33 @@ def make_root(root: Path, surge_commit: str) -> None:
     w("usr/share/mpe/boot/cmdline.mpe", "# tokens boot=mpe needs\npanic=10\n")
     w("usr/share/mpe/boot/config.txt.mpe", "# lines boot=mpe needs\n[all]\ndtparam=watchdog=on\nauto_initramfs=1\n")
     # Pi OS first-boot unit, masked by the seal step.
-    (root / "etc/systemd/system").mkdir(parents=True)
     (root / "etc/systemd/system/regenerate_ssh_host_keys.service").symlink_to("/dev/null")
     # Bind targets: present as mount points, their build-time contents excluded.
-    w("etc/machine-id", "")
     w("etc/hostname", "mpe\n")
-    w("etc/ssh/sshd_config", "# fake\n")
     w("etc/mpe/mpe.env", "MPE_PI_USER=pi\n")
     w("etc/mpe/.mpe.env.swp", "editor leftovers\n")
     w("home/pi/.patch_browser_favorites.json", '{"live": true}\n')
     w("home/pi/.bashrc", "# dotfile\n")
     w("var/lib/mpe/.hidden-state", "per device\n")
     (root / "var/lib/systemd/timesync").mkdir(parents=True)
-    (root / "etc/NetworkManager/system-connections").mkdir(parents=True)
     (root / "var/lib/tailscale").mkdir(parents=True)
-    w("var/log/syslog", "boot log\n")
-    w("var/cache/apt/pkgcache.bin", "cache\n")
     (root / "state").mkdir()
-    (root / "boot/firmware").mkdir(parents=True)
-    w("etc/fstab", "proc /proc proc defaults 0 0\n")
     # As the seal leaves them: hashes locked, cloud-init installed but off, its
     # state and netplan empty. The package's own cloud.cfg has no credential key.
-    w("etc/shadow", LOCKED_SHADOW, 0o640)
-    w("etc/gshadow", "root:*::\nsudo:*::pi\n", 0o640)
-    w("etc/cloud/cloud.cfg", "users:\n  - default\nsystem_info:\n  default_user:\n"
-      "    name: pi\n    lock_passwd: true\nssh_pwauth: false\n")
-    w("etc/cloud/cloud.cfg.d/05_logging.cfg", "_log:\n  - level: info\n")
     w("etc/cloud/cloud-init.disabled", "")
-    w("usr/bin/cloud-init", "#!fake\n", 0o755)
-    (root / "var/lib/cloud").mkdir(parents=True)
-    (root / "etc/netplan").mkdir(parents=True)
-    w("var/lib/dpkg/status",
-      "Package: jackd2\nStatus: install ok installed\nVersion: 1.9.22~dfsg-4\nSource: jack-audio-connection-kit (1.9.22~dfsg-4)\n\n"
-      "Package: bash\nStatus: install ok installed\nVersion: 5.2.37-1\n\n"
-      "Package: gone\nStatus: deinstall ok config-files\nVersion: 1\n\n")
+    record_packages(root)
+
+
+def record_packages(root: Path) -> None:
+    """The seal's last word on packages: packages.txt and its hash in release.json."""
+    sys.path.insert(0, str(MPE_RELEASE.parent))
+    import mpe_release  # noqa: PLC0415
+    text = mpe_release.package_list(root)
+    (root / "usr/lib/mpe/packages.txt").write_text(text)
+    rj = root / "usr/lib/mpe/release.json"
+    d = json.loads(rj.read_text())
+    d["package_list_sha256"] = hashlib.sha256(text.encode()).hexdigest()
+    rj.write_text(json.dumps(d))
 
 
 def make_boot(boot: Path) -> None:
@@ -179,17 +254,38 @@ class Fixture:
         self.out = base / "out"
         self.gnupg = base / "gnupg"
         self.surge = base / "surge-src"
+        self.pins = base / "pin-repo"
+        self.base_list = base / "base-files.txt"
         self.surge_commit = make_surge_src(self.surge)
-        make_root(self.root, self.surge_commit)
+        self.git_sha = make_pin_repo(self.pins)
+        make_root(self.root, self.surge_commit, self.git_sha, self.base_list)
         make_boot(self.boot)
         self.key = make_gpg_home(self.gnupg)
 
+    @property
+    def env(self) -> dict:
+        return {"MPE_RELEASE_PIN_REPO": str(self.pins)}
+
     def make_release(self, *extra: str, env: dict | None = None, check: bool = False,
-                     out: Path | None = None) -> subprocess.CompletedProcess:
+                     out: Path | None = None, sign: bool = True) -> subprocess.CompletedProcess:
+        key = ["--key", self.key, "--gnupghome", str(self.gnupg)] if sign else ["--no-sign"]
         cmd = ["bash", str(MAKE_RELEASE), "--root", str(self.root), "--boot", str(self.boot),
-               "--out", str(out or self.out), "--key", self.key, "--surge-src", str(self.surge),
+               "--out", str(out or self.out), "--surge-src", str(self.surge),
+               "--base-list", str(self.base_list), *key, *extra]
+        return run(cmd, env={**self.env, **(env or {})}, check=check)
+
+    def sign_release(self, parts: Path, *extra: str, env: dict | None = None,
+                     check: bool = False) -> subprocess.CompletedProcess:
+        cmd = ["bash", str(SIGN_RELEASE), str(parts), "--key", self.key,
                "--gnupghome", str(self.gnupg), *extra]
-        return run(cmd, env=env, check=check)
+        return run(cmd, env={**self.env, **(env or {})}, check=check)
+
+    def set_release(self, **fields) -> None:
+        """Change release.json fields in the root (a test's tampering)."""
+        rj = self.root / "usr/lib/mpe/release.json"
+        d = json.loads(rj.read_text())
+        d.update(fields)
+        rj.write_text(json.dumps(d))
 
     def mpeu(self, out: Path | None = None) -> Path:
         return (out or self.out) / f"mpe-{VERSION}.mpeu"

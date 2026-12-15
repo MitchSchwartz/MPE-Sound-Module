@@ -37,6 +37,25 @@ Subcommands:
   state-owners --squashfs F --prefix P --image EXT4 [--add REL:UID:GID:MODE ...]
             give EXT4 (made with mke2fs -d from an unprivileged extraction of P)
             the squashfs's real owners and modes, then read every inode back
+  package-list --root R               the root's installed packages, in the
+            release's package-list format (dpkg-query --admindir)
+  base-pin  [--field F] FILE          check a config/platform/base-image.* pin
+            ("-" reads stdin); prints FIELD (default sha256)
+  identity  --root R --repo REPO [--manifest F] [--no-dpkg-query]
+            the release identity: built_by is offline, the base image sha
+            equals the pin at release.json's git_sha in REPO, the package list
+            matches its hash (and the root's dpkg database); with --manifest,
+            the manifest names the same release. One line per problem, exit 1
+  base-list --root R [--exclude PATTERN ...]
+            every directory, file and symlink in R, one path per line: the
+            base image's recorded list for the allowlist guard
+  allowlist --root R --base-list F [--allowed-paths F] [--allowed-generated F]
+            [--units-from CONFIG_DIR] [--exclude PATTERN ...]
+            every path in R not from the base image, a package, the build or
+            the allowlist, one per line, exit 1 if any
+  check-parts --dir D                 the loose parts of an unsigned release
+            (make-release.sh --no-sign) against their manifest: sizes, sha256,
+            chunk hashes and the payload offsets the container will have
 """
 
 from __future__ import annotations
@@ -818,6 +837,428 @@ def ext4_set_owners(image: Path, entries: list[tuple[str, int, int, int]]) -> No
             raise ReleaseError(f"{rel}: owner {u}:{g} mode {m}, wanted {uid}:{gid} {mode & 0o7777:o}")
 
 
+# ---------------------------------------------------------- release identity
+# A release is built offline from a pinned Raspberry Pi OS image
+# (scripts/image/build-image.sh), never captured from a booted device. The seal
+# records how the root was built; make-release.sh and sign-release.sh refuse a
+# root whose record is not that (docs/IMAGE-LAYOUT.md, "release.json").
+
+#: release.json's built_by for a root built without booting it.
+BUILT_BY_OFFLINE = "offline"
+RELEASE_JSON_IN_ROOT = "usr/lib/mpe/release.json"
+#: The seal's package list, and the line format. Explicit fields, not
+#: dpkg-query's default: its binary:Package qualifies a foreign-architecture
+#: package (":arm64" read on an amd64 laptop), so the same database would read
+#: differently on the build host and the laptop.
+PACKAGE_LIST_IN_ROOT = "usr/lib/mpe/packages.txt"
+PACKAGE_LIST_FORMAT = "${Package}\t${Architecture}\t${Version}\t${db:Status-Abbrev}\n"
+#: config/platform/base-image.<platform>, read at the release's git_sha.
+BASE_PIN_PATH = "config/platform/base-image.{platform}"
+_HEX40 = re.compile(r"^[0-9a-f]{40}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def package_list(root: Path) -> str:
+    """ROOT's dpkg database as the release's package list: one package per line,
+    package, architecture, version and status, tab-separated, sorted."""
+    admindir = root / "var" / "lib" / "dpkg"
+    if not (admindir / "status").is_file():
+        raise ReleaseError(f"no dpkg database at {admindir}")
+    p = subprocess.run(["dpkg-query", f"--admindir={admindir}", "-W", "-f", PACKAGE_LIST_FORMAT],
+                       capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+    if p.returncode != 0:
+        raise ReleaseError(f"dpkg-query failed on {admindir}: {p.stderr.strip()}")
+    lines = sorted(line.rstrip() for line in p.stdout.splitlines() if line.strip())
+    if not lines:
+        raise ReleaseError(f"dpkg-query listed no packages in {admindir}")
+    return "\n".join(lines) + "\n"
+
+
+def read_base_pin(text: str) -> dict[str, str]:
+    """config/platform/base-image.<platform>: '#' comments, then exactly one
+    url=https://... line (the .img.xz) and one sha256=<64 hex> line (of that
+    .img.xz, as published beside it)."""
+    out: dict[str, str] = {}
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, val = line.partition("=")
+        key, val = key.strip(), val.strip()
+        if not sep or key not in ("url", "sha256"):
+            raise ReleaseError(f"base image pin line {n}: expected url=... or sha256=..., got {raw!r}")
+        if key in out:
+            raise ReleaseError(f"base image pin line {n}: {key} given twice")
+        out[key] = val
+    for key in ("url", "sha256"):
+        if key not in out:
+            raise ReleaseError(f"base image pin has no {key}= line")
+    if not _HEX64.match(out["sha256"]):
+        raise ReleaseError(f"base image pin sha256 is not 64 lowercase hex: {out['sha256']!r}")
+    if not out["url"].startswith("https://"):
+        raise ReleaseError(f"base image pin url is not https: {out['url']!r}")
+    return out
+
+
+def git_show(repo: Path, sha: str, path: str) -> str:
+    if not _HEX40.match(sha):
+        raise ReleaseError(f"git_sha {sha!r} is not a full 40-hex commit")
+    p = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(repo), "show", f"{sha}:{path}"],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        raise ReleaseError(f"cannot read {path} at {sha[:12]} in {repo}: {p.stderr.strip()}")
+    return p.stdout
+
+
+def identity_problems(root: Path, repo: Path, manifest: dict | None = None,
+                      dpkg_query: bool = True) -> list[str]:
+    """Why ROOT cannot become a release, one line each (empty: it can).
+
+    built_by must be offline; base_image_sha256 must equal the pin in REPO at
+    release.json's git_sha (REPO's own history, never a file the root carries);
+    packages.txt must match package_list_sha256 and, with DPKG_QUERY, the
+    root's dpkg database. With MANIFEST, the manifest must name the same
+    version, build and commit."""
+    rj = root / RELEASE_JSON_IN_ROOT
+    try:
+        release = json.loads(rj.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return [f"/{RELEASE_JSON_IN_ROOT}: cannot read it ({e})"]
+    out = []
+    built_by = release.get("built_by")
+    if built_by != BUILT_BY_OFFLINE:
+        out.append(f"release.json built_by is {built_by!r}, not '{BUILT_BY_OFFLINE}': "
+                   "a root captured from a booted device cannot become a release")
+    platform = str(release.get("platform", ""))
+    base = str(release.get("base_image_sha256", ""))
+    if not re.fullmatch(r"[a-z0-9]+", platform):
+        out.append(f"release.json platform {platform!r} cannot name a base image pin")
+    else:
+        pin_rel = BASE_PIN_PATH.format(platform=platform)
+        sha = str(release.get("git_sha", ""))
+        try:
+            pin = read_base_pin(git_show(repo, sha, pin_rel))
+        except ReleaseError as e:
+            out.append(f"base image pin: {e}")
+        else:
+            if base != pin["sha256"]:
+                out.append(f"release.json base_image_sha256 {base or '(empty)'} does not match "
+                           f"{pin_rel} at {sha[:12]} ({pin['sha256']})")
+    pl = root / PACKAGE_LIST_IN_ROOT
+    want = str(release.get("package_list_sha256", ""))
+    if not pl.is_file():
+        out.append(f"no /{PACKAGE_LIST_IN_ROOT} (the seal writes it after the purge)")
+    else:
+        data = pl.read_bytes()
+        got = hashlib.sha256(data).hexdigest()
+        if got != want:
+            out.append(f"/{PACKAGE_LIST_IN_ROOT} has sha256 {got}, release.json package_list_sha256 "
+                       f"is {want or '(empty)'}")
+        elif dpkg_query:
+            try:
+                now = package_list(root)
+            except ReleaseError as e:
+                out.append(f"package list: {e}")
+            else:
+                if now.encode() != data:
+                    out.append(f"/{PACKAGE_LIST_IN_ROOT} does not match the root's dpkg database")
+    if manifest is not None:
+        for key in ("version", "build", "git_sha"):
+            if manifest.get(key) != release.get(key):
+                out.append(f"manifest {key} {manifest.get(key)!r} is not release.json's {release.get(key)!r}")
+    return out
+
+
+# ------------------------------------------------------------ allowlist guard
+# Every directory, file and symlink in the root must be accounted for: in the
+# base image's recorded list, listed by a Debian package (or a directory one of
+# those needs), under a path only the build writes, named exactly in
+# config/image/allowed-paths.txt (or generated here from config/'s units and
+# rules), or matched by a glob in config/image/allowed-generated.txt. Anything
+# else stops the release: an unknown file is never shipped because nobody
+# thought to delete it (docs/IMAGE-LAYOUT.md, "The allowlist guard").
+
+ALLOWLIST_WHY = "not from the base image, a package, the build or the allowlist"
+#: Paths only the build writes, as allowlist globs. Their parent directories are
+#: accounted for with them.
+BUILD_OWNED = ("opt/mpe/**", "usr/share/mpe/**", "usr/lib/mpe/**", "usr/share/doc/mpe/**",
+               "usr/local/lib/python3*/dist-packages/**", "usr/local/lib/python3*/site-packages/**",
+               "home/pi/**")
+#: Top-level directories that are symlinks into /usr on a merged-/usr system:
+#: a package list naming /lib/x means /usr/lib/x there.
+_USRMERGE_DIRS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
+
+
+class Glob:
+    """An allowlist glob over root-relative paths (a leading / is ignored).
+
+    Matched one path component at a time: * matches any run of characters
+    within one component (a leading dot included), ? one character, [...] one
+    character of a set. ** as a whole component matches zero or more whole
+    components, so DIR/** covers DIR itself and everything under it."""
+
+    def __init__(self, pattern: str) -> None:
+        self.pattern = pattern
+        parts = pattern.strip().strip("/").split("/")
+        if any(p == "" for p in parts):
+            raise ReleaseError(f"bad glob {pattern!r}")
+        self.parts: list[re.Pattern | None] = [
+            None if p == "**" else re.compile(fnmatch.translate(p)) for p in parts]
+
+    def _match(self, pi: int, comps: list[str], ci: int) -> bool:
+        if pi == len(self.parts):
+            return ci == len(comps)
+        part = self.parts[pi]
+        if part is None:
+            return any(self._match(pi + 1, comps, k) for k in range(ci, len(comps) + 1))
+        return ci < len(comps) and bool(part.match(comps[ci])) and self._match(pi + 1, comps, ci + 1)
+
+    def match(self, rel: str) -> bool:
+        return self._match(0, rel.split("/"), 0)
+
+    def is_parent(self, rel: str) -> bool:
+        """REL is a directory above the glob's fixed leading components."""
+        comps = rel.split("/")
+        if len(comps) >= len(self.parts):
+            return False
+        for part, comp in zip(self.parts, comps):
+            if part is None or not part.match(comp):
+                return False
+        return True
+
+
+def _list_lines(path: Path) -> list[tuple[int, str, str]]:
+    """(line number, entry, comment) for each non-blank, non-comment line."""
+    out = []
+    for n, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        entry, _sep, comment = line.partition("#")
+        out.append((n, entry.strip(), comment.strip()))
+    return out
+
+
+def read_allowed_paths(path: Path) -> set[str]:
+    """config/image/allowed-paths.txt: one exact path per line, '#' comments."""
+    out = set()
+    for n, entry, _c in _list_lines(path):
+        if any(ch in entry for ch in "*?[") or " " in entry or "\t" in entry:
+            raise ReleaseError(f"{path}:{n}: {entry!r} is not an exact path (globs belong in "
+                               "allowed-generated.txt, with a reason)")
+        out.add(entry.strip("/"))
+    return out
+
+
+def read_allowed_generated(path: Path) -> list[Glob]:
+    """config/image/allowed-generated.txt: GLOB  # reason, one per line. A line
+    without a reason is refused: every generated path needs a stated cause."""
+    out = []
+    for n, entry, reason in _list_lines(path):
+        if not reason:
+            raise ReleaseError(f"{path}:{n}: {entry!r} has no reason (each line is GLOB  # reason)")
+        if " " in entry or "\t" in entry:
+            raise ReleaseError(f"{path}:{n}: {entry!r}: one glob per line, then # reason")
+        out.append(Glob(entry))
+    return out
+
+
+def _install_targets(unit: Path) -> list[str]:
+    """'<target>.wants' / '<target>.requires' for each WantedBy= / RequiredBy=."""
+    out, section = [], ""
+    for raw in unit.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line
+            continue
+        if section != "[Install]" or "=" not in line:
+            continue
+        key, _sep, val = line.partition("=")
+        suffix = {"WantedBy": "wants", "RequiredBy": "requires"}.get(key.strip())
+        if suffix:
+            out += [f"{t}.{suffix}" for t in val.split()]
+    return out
+
+
+def config_unit_paths(config: Path) -> set[str]:
+    """Exact image paths of our own units and rules, from config/: each
+    config/*.service in /etc/systemd/system, each config/boot-mpe/*.service in
+    /usr/lib/systemd/system, the wants/requires link of every [Install] target,
+    each config/*.rules in /etc/udev/rules.d, the masks of FIRSTBOOT_UNITS, and
+    the /state bind mount points of config/platform/state-binds.list."""
+    out: set[str] = set()
+    for unit_dir, dest in ((config, "etc/systemd/system"),
+                           (config / "boot-mpe", "usr/lib/systemd/system")):
+        for unit in sorted(unit_dir.glob("*.service")):
+            out.add(f"{dest}/{unit.name}")
+            for t in _install_targets(unit):
+                out.add(f"etc/systemd/system/{t}/{unit.name}")
+    for rule in sorted(config.glob("*.rules")):
+        out.add(f"etc/udev/rules.d/{rule.name}")
+    for unit in FIRSTBOOT_UNITS:
+        out.add(f"etc/systemd/system/{unit}")
+    out |= bind_targets(config / "platform" / "state-binds.list")
+    return out
+
+
+def bind_targets(binds: Path, user: str = "pi") -> set[str]:
+    """The mount point of every /state bind (state-binds.list's second column,
+    @MPE_PI_USER@ as USER): the seal makes each one, empty, in the image."""
+    out = set()
+    if not binds.is_file():
+        return out
+    for raw in binds.read_text(encoding="utf-8").splitlines():
+        fields = raw.split("#", 1)[0].split()
+        if len(fields) >= 2:
+            out.add(fields[1].replace("@MPE_PI_USER@", user).strip("/"))
+    return out
+
+
+def _parents(rel: str) -> list[str]:
+    parts = rel.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts))]
+
+
+def dpkg_paths(root: Path) -> set[str]:
+    """Every path a package in ROOT lists (var/lib/dpkg/info/*.list), the
+    diverted names (var/lib/dpkg/diversions), and their parent directories."""
+    out: set[str] = set()
+    info = root / "var" / "lib" / "dpkg" / "info"
+    lists = sorted(info.glob("*.list")) if info.is_dir() else []
+    for f in lists:
+        for line in f.read_text(encoding="utf-8", errors="surrogateescape").splitlines():
+            rel = line.strip("/")
+            if rel and rel != ".":
+                out.add(rel)
+    div = root / "var" / "lib" / "dpkg" / "diversions"
+    if div.is_file():
+        lines = div.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+        for i in range(1, len(lines), 3):
+            rel = lines[i].strip("/")
+            if rel:
+                out.add(rel)
+    merged = {}
+    for top in _USRMERGE_DIRS:
+        link = root / top
+        if link.is_symlink():
+            merged[top] = os.readlink(link).strip("/")
+    for rel in list(out):
+        top, sep, rest = rel.partition("/")
+        if sep and top in merged:
+            out.add(f"{merged[top]}/{rest}")
+    for rel in list(out):
+        out.update(_parents(rel))
+    return out
+
+
+def walk_paths(root: Path, excludes: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
+    """((rel, kind), errors) for every directory, file and symlink in ROOT; kind
+    is 'directory', 'symlink' or 'file'. Symlinks are not followed. EXCLUDES
+    are the leak scan's patterns (the squashfs's exclusions)."""
+    found: list[tuple[str, str]] = []
+    errors: list[str] = []
+
+    def onerror(e: OSError) -> None:
+        errors.append(f"{e.filename}: {e.strerror}")
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
+        rel_dir = os.path.relpath(dirpath, root)
+        rel_dir = "" if rel_dir == "." else rel_dir
+        keep = []
+        for d in sorted(dirnames):
+            rel = os.path.join(rel_dir, d)
+            if _excluded(rel, excludes):
+                continue
+            if os.path.islink(os.path.join(dirpath, d)):
+                found.append((rel, "symlink"))
+            else:
+                found.append((rel, "directory"))
+                keep.append(d)
+        dirnames[:] = keep
+        for name in sorted(filenames):
+            rel = os.path.join(rel_dir, name)
+            if _excluded(rel, excludes):
+                continue
+            kind = "symlink" if os.path.islink(os.path.join(dirpath, name)) else "file"
+            found.append((rel, kind))
+    for rel, _k in found:
+        if "\n" in rel:
+            raise ReleaseError(f"a path with a newline cannot be listed: {rel!r}")
+    return found, errors
+
+
+def allowlist_problems(root: Path, base: set[str], exact: set[str], generated: list[Glob],
+                       excludes: list[str]) -> tuple[list[str], list[str]]:
+    """('/path (kind): why' for each unexplained path in ROOT, errors)."""
+    found, errors = walk_paths(root, excludes)
+    listed = dpkg_paths(root)
+    owned = [Glob(g) for g in BUILD_OWNED]
+    out = []
+    for rel, kind in found:
+        if rel in base or rel in listed or rel in exact:
+            continue
+        if any(g.match(rel) or g.is_parent(rel) for g in owned):
+            continue
+        if any(g.match(rel) for g in generated):
+            continue
+        out.append(f"/{rel} ({kind}): {ALLOWLIST_WHY}")
+    return out, errors
+
+
+# ------------------------------------------------------- unsigned release parts
+
+def part_name(version: str, member: str) -> str:
+    """The file name of a loose part (make-release.sh --no-sign)."""
+    return f"mpe-{version}.{member}"
+
+
+def check_parts(d: Path) -> dict:
+    """The loose parts in D against their manifest: each payload's size, sha256
+    and chunk hashes, the offsets the container will give them, and each
+    source's size and sha256. Returns the manifest."""
+    manifests = sorted(d.glob("mpe-*.manifest.json"))
+    if len(manifests) != 1:
+        raise ReleaseError(f"{d}: expected one mpe-*.manifest.json, found {len(manifests)}")
+    manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
+    version = str(manifest.get("version", ""))
+    if manifests[0].name != part_name(version, "manifest.json"):
+        raise ReleaseError(f"{manifests[0].name} does not name the manifest's version {version!r}")
+    if manifest.get("format") != "mpeu-1":
+        raise ReleaseError(f"manifest format is {manifest.get('format')!r}, not mpeu-1")
+    names = [m.get("name") for m in manifest.get("members", [])]
+    if tuple(names) != PAYLOADS:
+        raise ReleaseError(f"manifest members are {names}, expected {list(PAYLOADS)}")
+    chunk = int(manifest["chunk_size"])
+    if chunk <= 0 or chunk % 4096:
+        raise ReleaseError(f"manifest chunk_size {chunk} is not a positive multiple of 4096")
+    sizes = []
+    for name in PAYLOADS:
+        entry = member_entry(manifest, name)
+        f = d / part_name(version, name)
+        digest, chunks, size = hash_file(f, chunk)
+        if size != entry["size"]:
+            raise ReleaseError(f"{f.name}: size {size} != manifest {entry['size']}")
+        if chunks != entry["chunks"]:
+            bad = next((i for i, (a, b) in enumerate(zip(chunks, entry["chunks"])) if a != b),
+                       min(len(chunks), len(entry["chunks"])))
+            raise ReleaseError(f"{f.name}: chunk {bad} does not match the manifest")
+        if digest != entry["sha256"]:
+            raise ReleaseError(f"{f.name}: sha256 does not match the manifest")
+        sizes.append(size)
+    for name, off in zip(PAYLOADS, payload_offsets(sizes)):
+        if member_entry(manifest, name)["offset"] != off:
+            raise ReleaseError(f"{name}: manifest offset {member_entry(manifest, name)['offset']} "
+                               f"is not where the container puts it ({off})")
+    for src in manifest.get("sources", []):
+        name = str(src.get("name", ""))
+        if "/" in name or not name.startswith(f"mpe-{version}."):
+            raise ReleaseError(f"manifest source {name!r} is not a release asset name")
+        digest, _c, size = hash_file(d / name, 1 << 20)
+        if size != src["size"] or digest != src["sha256"]:
+            raise ReleaseError(f"{name}: does not match the manifest (size or sha256)")
+    return manifest
+
+
 # ----------------------------------------------------------------------- CLI
 
 def _pairs(values: list[str] | None) -> list[tuple[str, Path]]:
@@ -914,6 +1355,35 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--image", required=True)
     p.add_argument("--add", action="append", default=[])
 
+    p = sub.add_parser("package-list")
+    p.add_argument("--root", required=True)
+
+    p = sub.add_parser("base-pin")
+    p.add_argument("--field", default="sha256", choices=("sha256", "url"))
+    p.add_argument("file")
+
+    p = sub.add_parser("identity")
+    p.add_argument("--root", required=True)
+    p.add_argument("--repo", required=True)
+    p.add_argument("--manifest", default="")
+    p.add_argument("--no-dpkg-query", action="store_true",
+                   help="do not compare packages.txt with the root's dpkg database")
+
+    p = sub.add_parser("base-list")
+    p.add_argument("--root", required=True)
+    p.add_argument("--exclude", action="append", default=[])
+
+    p = sub.add_parser("allowlist")
+    p.add_argument("--root", required=True)
+    p.add_argument("--base-list", required=True)
+    p.add_argument("--allowed-paths", default="")
+    p.add_argument("--allowed-generated", default="")
+    p.add_argument("--units-from", default="", metavar="CONFIG_DIR")
+    p.add_argument("--exclude", action="append", default=[])
+
+    p = sub.add_parser("check-parts")
+    p.add_argument("--dir", required=True)
+
     a = ap.parse_args(argv)
     try:
         if a.cmd == "manifest":
@@ -1009,6 +1479,48 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "dpkg-packages":
             for name, ver, src in dpkg_packages(Path(a.root)):
                 print(f"{name}\t{ver}\t{src}")
+        elif a.cmd == "package-list":
+            sys.stdout.write(package_list(Path(a.root)))
+        elif a.cmd == "base-pin":
+            text = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8")
+            print(read_base_pin(text)[a.field])
+        elif a.cmd == "identity":
+            manifest = json.loads(Path(a.manifest).read_text(encoding="utf-8")) if a.manifest else None
+            problems = identity_problems(Path(a.root), Path(a.repo), manifest, not a.no_dpkg_query)
+            for line in problems:
+                print(line)
+            return 1 if problems else 0
+        elif a.cmd == "base-list":
+            found, errors = walk_paths(Path(a.root), a.exclude)
+            for e in errors:
+                print(f"mpe_release: base-list could not read {e}", file=sys.stderr)
+            if errors:
+                return 2
+            for rel, _kind in sorted(found):
+                print(rel)
+        elif a.cmd == "allowlist":
+            base = {line.strip("/") for line in
+                    Path(a.base_list).read_text(encoding="utf-8").splitlines() if line.strip()}
+            if not base:
+                raise ReleaseError(f"the base list {a.base_list} is empty")
+            exact = read_allowed_paths(Path(a.allowed_paths)) if a.allowed_paths else set()
+            if a.units_from:
+                exact |= config_unit_paths(Path(a.units_from))
+            generated = read_allowed_generated(Path(a.allowed_generated)) if a.allowed_generated else []
+            problems, errors = allowlist_problems(Path(a.root), base, exact, generated, a.exclude)
+            for line in problems:
+                print(line)
+            for e in errors:
+                print(f"mpe_release: allowlist could not read {e}", file=sys.stderr)
+            if errors:
+                return 2
+            return 1 if problems else 0
+        elif a.cmd == "check-parts":
+            m = check_parts(Path(a.dir))
+            for e in m["members"]:
+                print(f"ok {e['name']} size={e['size']} chunks={len(e['chunks'])}")
+            for e in m.get("sources", []):
+                print(f"ok {e['name']} size={e['size']}")
     except (ReleaseError, OSError, ValueError, KeyError, tarfile.TarError) as e:
         print(f"mpe_release: {e}", file=sys.stderr)
         return 1

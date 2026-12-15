@@ -5,6 +5,7 @@
 #
 #   sudo ./scripts/image/seal-appliance.sh --yes [--version 2026.12.14] [--build 202612141530]
 #        [--hostname mpe] [--surge-commit SHA] [--skip-initramfs] [--no-poweroff]
+#        [--base-image-sha256 SHA]
 #   ./scripts/image/seal-appliance.sh --dry-run     # prints every action, changes nothing
 #
 # Only on a clean Workflow D build (docs/PI4-GOLDEN-IMAGE.md), never on a unit that
@@ -23,9 +24,13 @@
 #   7  units and udev rules re-rendered for /opt (install-units.sh,
 #      install-udev-rules.sh); sudoers.d paths rewritten; refuses if any file in
 #      /etc, /usr/local or the crontabs still names the old checkout
-#   8  /usr/lib/mpe/release.json (version, build, git sha, Surge provenance)
+#   8  /usr/lib/mpe/release.json (version, build, git sha, Surge provenance, built_by:
+#      offline under MPE_OFFLINE_BUILD=1, else device; base_image_sha256: the pinned
+#      base image's, from --base-image-sha256 or MPE_BASE_IMAGE_SHA256, required
+#      offline and refused otherwise)
 #   9  GPL payload stamped for the moved binary (install-license-payload.sh)
-#  10  purge the toolchain and -dev packages, apt clean
+#  10  purge the toolchain and -dev packages, apt clean; then the package list
+#      (/usr/lib/mpe/packages.txt) and its sha256 in release.json
 #  11  the boot side's initramfs (scripts/image/install-initramfs.sh)
 #  12  image /etc/fstab (no root or boot line) and a generic hostname
 #  13  sanitize-for-clone.sh --strip-authorized-keys; the build device's
@@ -54,6 +59,7 @@ SEAL_TOOLS="$_SEAL_REPO"
 OPT_IN_SYSTEM=/opt/mpe
 TEMPLATE_IN_SYSTEM=/usr/share/mpe/state-template
 RELEASE_IN_SYSTEM=/usr/lib/mpe/release.json
+PACKAGES_IN_SYSTEM=/usr/lib/mpe/packages.txt
 ENV_IMAGE_IN_SYSTEM=/usr/share/mpe/mpe.env.image
 
 DRY=false
@@ -64,6 +70,7 @@ HOSTNAME_NEW="mpe"
 SURGE_COMMIT_ARG=""
 SKIP_INITRAMFS=false
 POWEROFF=true
+BASE_IMAGE_SHA256="${MPE_BASE_IMAGE_SHA256:-}"
 
 # Paths in the home directory that never go into the state template, as tar
 # --anchored patterns relative to the home directory. Secrets, history, caches,
@@ -349,6 +356,38 @@ seal_old_path_refs() {
     done
 }
 
+# seal_built_by: how this root was built, for release.json. make-release.sh
+# refuses anything but offline (docs/IMAGE-LAYOUT.md, "release.json").
+seal_built_by() {
+    if [ "${MPE_OFFLINE_BUILD:-0}" = 1 ]; then echo offline; else echo device; fi
+}
+
+seal_is_sha256() {
+    [ "${#1}" -eq 64 ] && case "$1" in *[!0-9a-f]*) return 1 ;; esac
+}
+
+# seal_record_packages SYSROOT: the installed package list (mpe_release.py
+# package-list, the same reader make-release.sh checks it with) into
+# PACKAGES_IN_SYSTEM, and its sha256 into release.json's package_list_sha256.
+seal_record_packages() {
+    local sysroot="${1:-}" list
+    list="$(python3 -I "$SEAL_TOOLS/scripts/image/mpe_release.py" package-list --root "${sysroot:-/}")" \
+        || return 1
+    printf '%s\n' "$list" | _write "$sysroot$PACKAGES_IN_SYSTEM"
+    python3 -I - "$sysroot$RELEASE_IN_SYSTEM" "$sysroot$PACKAGES_IN_SYSTEM" <<'PY' || return 1
+import hashlib, json, os, sys
+rj, pl = sys.argv[1:3]
+release = json.load(open(rj, encoding="utf-8"))
+release["package_list_sha256"] = hashlib.sha256(open(pl, "rb").read()).hexdigest()
+tmp = rj + ".seal-tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.write(json.dumps(release, indent=2, sort_keys=True) + "\n")
+os.chmod(tmp, 0o644)
+os.replace(tmp, rj)
+PY
+    echo "  package list: $(wc -l <"$sysroot$PACKAGES_IN_SYSTEM") packages, sha256 in release.json"
+}
+
 _seal_main() {
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -360,7 +399,8 @@ _seal_main() {
             --surge-commit) SURGE_COMMIT_ARG="${2:?}"; shift 2 ;;
             --skip-initramfs) SKIP_INITRAMFS=true; shift ;;
             --no-poweroff) POWEROFF=false; shift ;;
-            -h | --help) sed -n '2,43p' "$0"; exit 0 ;;
+            --base-image-sha256) BASE_IMAGE_SHA256="${2:?}"; shift 2 ;;
+            -h | --help) sed -n '2,48p' "$0"; exit 0 ;;
             *) echo "Unknown option: $1" >&2; exit 2 ;;
         esac
     done
@@ -377,6 +417,14 @@ _seal_main() {
     esac
     case "$BUILD" in '' | *[!0-9]*) _die "--build must be an integer, got $BUILD" ;; esac
     case "$HOSTNAME_NEW" in '' | *[!a-z0-9-]*) _die "--hostname must be lowercase letters, digits and -" ;; esac
+    local built_by
+    built_by="$(seal_built_by)"
+    if [ "$built_by" = offline ]; then
+        seal_is_sha256 "$BASE_IMAGE_SHA256" \
+            || _die "an offline build needs --base-image-sha256 (64 lowercase hex), got '$BASE_IMAGE_SHA256'"
+    elif [ -n "$BASE_IMAGE_SHA256" ]; then
+        _die "--base-image-sha256 is for offline builds (MPE_OFFLINE_BUILD=1): a booted device was not built from a pinned image"
+    fi
 
     # ---------------------------------------------------------------- 1
     _step 1 "Preflight"
@@ -516,13 +564,16 @@ _seal_main() {
         *) _die "cannot tell which Surge commit the binary is ('$surge_commit'); pass --surge-commit SHA" ;;
     esac
     case "$surge_commit" in *[!0-9a-f]*) _die "--surge-commit must be hex, got $surge_commit" ;; esac
-    python3 -I - "$VERSION" "$BUILD" "$git_sha" "$prov" "$surge_commit" <<'PY' | _write "$R$RELEASE_IN_SYSTEM"
+    python3 -I - "$VERSION" "$BUILD" "$git_sha" "$prov" "$surge_commit" "$built_by" "$BASE_IMAGE_SHA256" \
+        <<'PY' | _write "$R$RELEASE_IN_SYSTEM"
 import json, sys, time
-version, build, sha, prov, commit = sys.argv[1:6]
+version, build, sha, prov, commit, built_by, base_sha = sys.argv[1:8]
 surge = json.loads(prov)
 surge["surge_commit"] = commit
+# package_list_sha256 is filled in after the purge (step 10), when the list is final.
 print(json.dumps({"schema": 1, "version": version, "build": int(build), "git_sha": sha,
-                  "platform": "pi5",
+                  "platform": "pi5", "built_by": built_by, "base_image_sha256": base_sha,
+                  "package_list_sha256": "",
                   "sealed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                   "surge": surge}, indent=2, sort_keys=True))
 PY
@@ -569,6 +620,11 @@ PY
         local missing
         missing="$(seal_ldd_missing "${elfs[@]}")"
         [ -z "$missing" ] || { echo "$missing" >&2; _die "the purge took a library a shipped binary needs"; }
+    fi
+    if [ "$DRY" = true ]; then
+        echo "  would write $PACKAGES_IN_SYSTEM (dpkg-query) and its sha256 into $RELEASE_IN_SYSTEM"
+    else
+        seal_record_packages "$R" || _die "could not record the package list"
     fi
 
     # ---------------------------------------------------------------- 11

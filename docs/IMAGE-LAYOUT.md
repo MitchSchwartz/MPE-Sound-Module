@@ -4,7 +4,7 @@
 
 This is the one reference for the sealed release image. Every side of the A/B update system reads it:
 
-- the release tooling (`scripts/image/seal-appliance.sh`, `scripts/image/make-release.sh`, `scripts/image/make-flash-image.sh`)
+- the release tooling (`scripts/image/seal-appliance.sh`, `scripts/image/make-release.sh`, `scripts/image/sign-release.sh`, `scripts/image/make-flash-image.sh`)
 - the boot side (initramfs `boot=mpe`, the slot generator, the overlay root, the `/state` binds)
 - the installer (`scripts/update/mpe_update.py install`) and the trial boot (`scripts/update/mpe_trial.py`, `mpe-update-health.sh`, `autoboot_writer.py`)
 
@@ -139,6 +139,9 @@ cloud-init is off in the image: `/etc/cloud/cloud-init.disabled` exists. SSH on 
   "build": 202612141530,
   "git_sha": "<40-hex MPE-Module commit>",
   "platform": "pi5",
+  "built_by": "offline",
+  "base_image_sha256": "<64-hex sha256 of the pinned Raspberry Pi OS .img.xz>",
+  "package_list_sha256": "<64-hex sha256 of /usr/lib/mpe/packages.txt>",
   "sealed_at": "2026-12-14T15:30:00Z",
   "surge": {"surge_arch": "a76", "surge_mcpu": "cortex-a76", "surge_commit": "253f8d86",
             "surge_version": "...", "surge_sha256": "...", "surge_provenance_sidecar": true}
@@ -146,6 +149,34 @@ cloud-init is off in the image: `/etc/cloud/cloud-init.disabled` exists. SSH on 
 ```
 
 `version` is CalVer (`YYYY.MM.DD`, optionally `.N`). `build` is a monotonic integer, the only field compared when deciding what is newer. `scripts/deployed-version.sh` reads `version` and `build` in image mode.
+
+How the root was built:
+
+- `built_by` is `offline` when the seal ran under `MPE_OFFLINE_BUILD=1` (the root was built from the pinned image without booting it), otherwise `device`.
+- `base_image_sha256` is the sha256 of the base image's `.img.xz`, given to the seal by the build (`--base-image-sha256` or `MPE_BASE_IMAGE_SHA256`). Required offline, refused on a device build, so a device build records `""`.
+- `package_list_sha256` is the sha256 of `/usr/lib/mpe/packages.txt`, which the seal writes after its purge: `mpe_release.py package-list`, one installed package per line, `package<TAB>architecture<TAB>version<TAB>status`, sorted. The fields are explicit because `dpkg-query -W`'s default qualifies a foreign-architecture package (`:arm64` read on an amd64 laptop).
+
+`make-release.sh` and `sign-release.sh` refuse a root (`mpe_release.py identity`) where:
+
+- `built_by` is missing or not `offline`: a root captured from a booted device cannot become a release
+- `base_image_sha256` is not the `sha256=` of `config/platform/base-image.<platform>` read with `git show <git_sha>:...` from the repository the tool runs in, never from a file the root carries
+- `packages.txt` does not match `package_list_sha256`, or does not match the root's dpkg database (`dpkg-query --admindir`, when the host has dpkg-query)
+
+`config/platform/base-image.pi5` holds `#` comments, one `url=` line (the `https://` URL of the `.img.xz`) and one `sha256=` line (64 lowercase hex, as published beside the image). `mpe_release.py base-pin FILE` checks it and prints the sha.
+
+### The allowlist guard
+
+Before the leak scan, `make-release.sh` checks every directory, file and symlink in the root, over the same set the squashfs will hold (the same exclusions), with `mpe_release.py allowlist`. Each must be:
+
+- in the base image's recorded list (`--base-list`, made by `mpe_release.py base-list --root` on the pinned image before the build: one root-relative path per line)
+- listed by a Debian package (`/var/lib/dpkg/info/*.list`, the diverted names in `/var/lib/dpkg/diversions`, a merged-`/usr` alias), or a directory above one of those
+- under a path only the build writes: `/opt/mpe`, `/usr/share/mpe`, `/usr/lib/mpe`, `/usr/share/doc/mpe`, `/usr/local/lib/python3*/{dist,site}-packages`, `/home/pi` (`BUILD_OWNED`), or a directory above one
+- named exactly in `config/image/allowed-paths.txt`, or generated from `config/`: each `config/*.service` in `/etc/systemd/system/`, each `config/boot-mpe/*.service` in `/usr/lib/systemd/system/`, the `.wants`/`.requires` link of each `[Install]` target, each `config/*.rules` in `/etc/udev/rules.d/`, the `FIRSTBOOT_UNITS` masks, and each bind mount point in `state-binds.list`
+- matched by a glob in `config/image/allowed-generated.txt`: files package scripts and Python generate at install time. Each line is `GLOB  # reason`; a line without a reason is refused. `*` and `?` stay within one path component (a leading dot included), and `**` as a whole component matches zero or more components, so `DIR/**` is `DIR` and everything under it.
+
+Anything else stops the release, one line per path: `/var/lib/foo/state (file): not from the base image, a package, the build or the allowlist`. An empty directory counts, so `/var/lib/bluetooth/<address>/` is caught even with nothing in it. The guard checks which paths exist; their contents are the leak scan's.
+
+The base list goes out with the release (`mpe-<version>.base-files.txt`, hashed in the signed manifest), so the laptop runs the same guard. The credential list above stays as a second line.
 
 ### The state template
 
@@ -186,14 +217,30 @@ The two payloads come first, so their offsets do not depend on the manifest. The
   ],
   "sources": [
     {"name": "mpe-2026.12.14.surge-source.tar.gz", "size": 0, "sha256": "..."},
-    {"name": "mpe-2026.12.14.SOURCES.md", "size": 0, "sha256": "..."}
+    {"name": "mpe-2026.12.14.SOURCES.md", "size": 0, "sha256": "..."},
+    {"name": "mpe-2026.12.14.packages.txt", "size": 0, "sha256": "..."},
+    {"name": "mpe-2026.12.14.base-files.txt", "size": 0, "sha256": "..."}
   ]
 }
 ```
 
 `offset` is where the member's bytes start in the `.mpeu`. `chunks` are the sha256 of consecutive `chunk_size` (32 MiB) pieces of the member, the last one shorter.
 
-Release assets, all named `mpe-<version>.*`: the `.mpeu`, `manifest.json` and `.manifest.json.sig` (copies, so a check downloads a few KB), `surge-source.tar.gz` (Surge source at the built commit plus the build script), and `SOURCES.md` (the written source notice).
+Release assets, all named `mpe-<version>.*`: the `.mpeu`, `manifest.json` and `.manifest.json.sig` (copies, so a check downloads a few KB), `surge-source.tar.gz` (Surge source at the built commit plus the build script), `SOURCES.md` (the written source notice), `packages.txt` (the installed packages, so a rebuild can be compared) and `base-files.txt` (the base image's path list the allowlist used).
+
+### Signing, split between the build and the laptop
+
+The release key never leaves the laptop, so the build signs nothing.
+
+1. The build (CI) runs `make-release.sh --no-sign`. It makes every check above and writes the loose parts, `mpe-<version>.` + `system.squashfs`, `boot.tar`, `manifest.json`, `surge-source.tar.gz`, `SOURCES.md`, `packages.txt` and `base-files.txt`. It writes no signature and no `.mpeu`: the container always holds a signature (`read_container` requires all four members).
+2. On the laptop, `sign-release.sh DIR --key KEYID [--denylist FILE] [--attest-repo OWNER/REPO]`:
+   - checks each part's build attestation with `gh attestation verify` when `--attest-repo` is given, and says plainly that it did not when it is not
+   - checks every part against `manifest.json` (`mpe_release.py check-parts`: sizes, sha256, chunk hashes, and the offsets the container will give the payloads)
+   - unpacks the squashfs and `boot.tar`, and runs again, on the laptop: the release identity (with the pin from the laptop's own repository, and the manifest naming the same release), the credential check, the allowlist guard with the release's base list, and the leak scan with the private denylist
+   - signs `manifest.json` and packs the `.mpeu` with `mpe_release.py pack` in the member order above, then verifies it
+3. Publishing stays a manual `gh release create`.
+
+`make-release.sh` without `--no-sign` still does all of it in one run, signing with `--key`.
 
 ## Installing into the inactive slot
 
