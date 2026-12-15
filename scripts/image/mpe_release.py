@@ -431,11 +431,80 @@ def read_denylist(path: Path) -> list[bytes]:
     return out
 
 
+class PublicContent:
+    """Says whether a file in a root is byte-identical to content already public:
+    the file its Debian package shipped (the root's own dpkg md5sums), or the blob
+    at a git commit of this repository. A secret-shaped string in such a file is
+    a test vector, an example or a pattern, never the build device's secret,
+    because every device and every mirror carries the same bytes.
+
+    Only an exact match counts: a file the device changed after install is not
+    public, whatever its path."""
+
+    _MD5SUMS_LINE = re.compile(r"^([0-9a-f]{32})  (.+)$")
+
+    def __init__(self) -> None:
+        self.dpkg: dict[str, str] = {}
+        self.git: dict[str, str] = {}
+        self.git_label = ""
+
+    def load_dpkg(self, root: Path) -> None:
+        info = root / "var" / "lib" / "dpkg" / "info"
+        if not info.is_dir():
+            return
+        for f in sorted(info.glob("*.md5sums")):
+            for line in f.read_text(encoding="utf-8", errors="surrogateescape").splitlines():
+                m = self._MD5SUMS_LINE.match(line)
+                if m:
+                    self.dpkg[m.group(2)] = m.group(1)
+
+    def load_git(self, repo: Path, sha: str, prefix: str) -> None:
+        """Blobs of REPO at SHA, keyed as PREFIX/path. Raises CalledProcessError
+        when the commit is not in the repository."""
+        out = subprocess.run(
+            ["git", "-c", "safe.directory=*", "-C", str(repo), "ls-tree", "-r", "-z", sha],
+            check=True, capture_output=True).stdout
+        for entry in out.split(b"\0"):
+            if not entry:
+                continue
+            meta, path = entry.split(b"\t", 1)
+            mode, kind, blob = meta.split()
+            if kind == b"blob" and mode != b"120000":
+                key = os.path.join(prefix, os.fsdecode(path)) if prefix else os.fsdecode(path)
+                self.git[key] = blob.decode()
+        self.git_label = f"{repo.name} at {sha[:12]}"
+
+    def why(self, rel: str, full: str) -> str:
+        """Where the identical bytes come from, or "" when they are not public."""
+        want_md5 = self.dpkg.get(rel)
+        want_blob = self.git.get(rel)
+        if not want_md5 and not want_blob:
+            return ""
+        md5 = hashlib.md5(usedforsecurity=False)
+        size = os.path.getsize(full)
+        blob = hashlib.sha1(f"blob {size}\0".encode(), usedforsecurity=False)
+        with open(full, "rb") as f:
+            for chunk in iter(lambda: f.read(4 * MiB), b""):
+                md5.update(chunk)
+                blob.update(chunk)
+        if want_md5 and md5.hexdigest() == want_md5:
+            return "its Debian package"
+        if want_blob and blob.hexdigest() == want_blob:
+            return self.git_label
+        return ""
+
+
 def scan_tree(root: Path, regex: str, excludes: list[str],
-              deny: list[bytes]) -> tuple[list[str], list[str]]:
+              deny: list[bytes], public: PublicContent | None = None,
+              ) -> tuple[list[str], list[str]]:
     """(findings, errors). The regex runs on text files (no NUL in the first
     8 KiB, as grep -I decides), case-insensitive like the capture scan; denylist
-    strings run on every regular file. Symlinks and special files are not read."""
+    strings run on every regular file. Symlinks and special files are not read.
+
+    With PUBLIC, a secret-pattern hit in a file byte-identical to public content
+    (PublicContent.why) is reported as "public:" and is not a finding. A
+    denylist hit is always a finding: the denylist names private strings, and a
+    public file that carries one still needs a person to look at it."""
     pat = re.compile(regex.encode(), re.IGNORECASE)
     findings, errors = [], []
     overlap = 4096
@@ -472,13 +541,21 @@ def scan_tree(root: Path, regex: str, excludes: list[str],
                             if d in low:
                                 hit = "denylisted string"
                                 break
-                        if hit:
+                        if hit == "denylisted string" or (hit and not deny):
                             break
                         tail = window[-overlap:]
                         block = f.read(4 * MiB)
             except OSError as e:
                 errors.append(f"{rel}: {e.strerror}")
                 continue
+            if hit == "secret pattern" and public is not None:
+                try:
+                    source = public.why(rel, full)
+                except OSError as e:
+                    errors.append(f"{rel}: {e.strerror}")
+                    continue
+                if source:
+                    hit = f"public: secret-shaped text, identical to {source}"
             if hit:
                 findings.append(f"{rel}: {hit}")
     return findings, errors
@@ -791,6 +868,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--regex", required=True)
     p.add_argument("--exclude", action="append", default=[])
     p.add_argument("--denylist", default="")
+    p.add_argument("--public-dpkg", action="store_true",
+                   help="clear secret-pattern hits in files identical to the root's dpkg md5sums")
+    p.add_argument("--public-git", nargs=3, metavar=("REPO", "SHA", "PREFIX"),
+                   help="clear secret-pattern hits in files identical to REPO at SHA, under PREFIX")
 
     p = sub.add_parser("dpkg-packages")
     p.add_argument("root")
@@ -854,14 +935,30 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(sfdisk_script(a.size))
         elif a.cmd == "scan":
             deny = read_denylist(Path(a.denylist)) if a.denylist else []
-            findings, errors = scan_tree(Path(a.root), a.regex, a.exclude, deny)
-            for f in findings:
+            public = None
+            if a.public_dpkg or a.public_git:
+                public = PublicContent()
+                if a.public_dpkg:
+                    public.load_dpkg(Path(a.root))
+                if a.public_git:
+                    repo, sha, prefix = a.public_git
+                    try:
+                        public.load_git(Path(repo), sha, prefix)
+                    except (OSError, subprocess.CalledProcessError):
+                        print(f"mpe_release: {sha} is not in {repo}: files under {prefix} "
+                              "are scanned without the public-content check", file=sys.stderr)
+            findings, errors = scan_tree(Path(a.root), a.regex, a.exclude, deny, public)
+            cleared = [f for f in findings if ": public: " in f]
+            real = [f for f in findings if ": public: " not in f]
+            for f in cleared:
+                print(f)
+            for f in real:
                 print(f)
             for e in errors:
                 print(f"mpe_release: scan could not read {e}", file=sys.stderr)
             if errors:
                 return 2
-            return 1 if findings else 0
+            return 1 if real else 0
         elif a.cmd == "state-owners":
             entries = squashfs_owners(Path(a.squashfs), a.prefix)
             for item in a.add:
