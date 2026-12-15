@@ -123,11 +123,8 @@ bi_args() {
             *) echo "build-image: unknown option: $1" >&2; bi_usage ;;
         esac
     done
-    case "$VERSION" in
-        20[0-9][0-9].[0-9][0-9].[0-9][0-9] | 20[0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9]*) ;;
-        *) bi_die "--version must be CalVer YYYY.MM.DD[.N], got '${VERSION}'" ;;
-    esac
-    case "$VERSION" in *[!0-9.]*) bi_die "--version must be CalVer YYYY.MM.DD[.N], got '$VERSION'" ;; esac
+    [[ "$VERSION" =~ ^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$ ]] \
+        || bi_die "--version must be CalVer YYYY.MM.DD[.N], got '${VERSION}'"
     [ "$PLATFORM" = pi5 ] || bi_die "--platform must be pi5 (the only base image pin), got '${PLATFORM}'"
     [ -n "$SURGE_BIN" ] || bi_die "--surge-bin is required: the surge-build.yml artifact (surge-xt-cli and its .provenance)"
     case "$GROW" in '' | *[!0-9KMG]*) bi_die "--grow must be a size like 4G, got '$GROW'" ;; esac
@@ -399,9 +396,7 @@ bi_resolv_install() {
 bi_resolv_restore() {
     local root="$1" save="$2"
     rm -f "$root/etc/resolv.conf"
-    if [ -e "$save.absent" ]; then
-        rm -f "$save.absent"
-    else
+    if [ ! -e "$save.absent" ]; then
         cp -a --no-dereference "$save" "$root/etc/resolv.conf"
     fi
 }
@@ -626,8 +621,7 @@ bi_step_seal() {
     # shellcheck disable=SC2016  # expanded by the inner bash, from its arguments
     chroot "$ROOT_MNT" /usr/bin/env -i PATH="$BI_PATH" LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
         HOME=/root MPE_OFFLINE_BUILD=1 MPE_PI_USER="$BI_USER" MPE_PLATFORM="$PLATFORM" \
-        bash -c 'cd "$1" && ./scripts/image/seal-appliance.sh --yes --no-poweroff --version "$2" \
-            --surge-commit "$3" --platform "$4" --base-image-sha256 "$5"' _ \
+        bash -c 'cd "$1" && exec ./scripts/image/seal-appliance.sh --yes --no-poweroff --version "$2" --surge-commit "$3" --platform "$4" --base-image-sha256 "$5"' _ \
         "/home/$BI_USER/MPE-Module" "$VERSION" "$SURGE_COMMIT" "$PLATFORM" "$BASE_SHA"
 }
 
