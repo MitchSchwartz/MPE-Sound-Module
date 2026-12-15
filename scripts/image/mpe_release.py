@@ -586,6 +586,11 @@ BOOT_CREDENTIAL_FILES = ("user-data", "network-config", "meta-data", "userconf.t
 CLOUD_INIT_DISABLED = "etc/cloud/cloud-init.disabled"
 #: Present when cloud-init is installed in the root.
 CLOUD_INIT_PRESENT = ("usr/bin/cloud-init", "etc/cloud/cloud.cfg")
+#: Single files the build device wrote at run time (root-relative, why).
+RUNTIME_STATE_FILES = (
+    ("var/lib/systemd/random-seed", "systemd random seed (every unit would start from the same one)"),
+    ("var/swap", "the build device's swap file"),
+)
 #: shadow-format files whose second field is a password hash.
 SHADOW_FILES = ("etc/shadow", "etc/shadow-", "etc/gshadow", "etc/gshadow-")
 #: A cloud-config key that carries a credential, at the start of a line (a
@@ -624,6 +629,18 @@ def root_credential_files(root: Path) -> list[tuple[Path, str]]:
     out += [(p, "cloud-config with a credential key")
             for p in children("etc/cloud/cloud.cfg.d")
             if p.is_file() and not p.is_symlink() and _cloud_cfg_has_secret(p)]
+    # Runtime state the build device wrote while it ran. Not secrets, but they
+    # name the build device's network and board, and every unit would share them.
+    out += [(p, "NetworkManager runtime state (DHCP lease, access points seen)")
+            for p in children("var/lib/NetworkManager")]
+    out += [(p, "Bluetooth adapter state (named by the build board's address)")
+            for p in children("var/lib/bluetooth")]
+    for rel in ("var/lib/systemd/rfkill", "var/lib/systemd/backlight"):
+        out += [(p, "per-device systemd state") for p in children(rel)]
+    for rel, why in RUNTIME_STATE_FILES:
+        p = root / rel
+        if p.exists() or p.is_symlink():
+            out.append((p, why))
     return out
 
 
