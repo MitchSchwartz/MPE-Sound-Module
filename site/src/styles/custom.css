@@ -38,3 +38,8 @@
 	display: block;
 	margin-bottom: 1.5rem;
 }
+
+/* Scrolling the sidebar stops at its ends instead of moving the page. */
+.sidebar-pane {
+	overscroll-behavior: contain;
+}
