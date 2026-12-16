@@ -9,7 +9,7 @@ ffmpeg and is checked only where ffmpeg is on the PATH.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
+import importlib.machinery
 import shutil
 import struct
 import subprocess
@@ -20,7 +20,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 CAPTURE = REPO / "tools" / "docs-capture" / "capture.py"
-HAS_PYGAME = importlib.util.find_spec("pygame") is not None
+# Looked up on the path, not in sys.modules: other tests leave a fake pygame
+# there (tests/fake_pygame.py), which has no spec and is not the real one.
+HAS_PYGAME = importlib.machinery.PathFinder.find_spec("pygame") is not None
 
 
 def png_size(path: Path) -> tuple[int, int]:
