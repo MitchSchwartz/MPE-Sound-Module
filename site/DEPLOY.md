@@ -17,14 +17,15 @@ Worker `mpe-sound-module-docs` → **Settings** → **Build**, connected to `Mit
 | Production branch | `main` |
 | Root directory | `site` |
 | Build command | `npm ci && npm run build` |
-| Deploy command | `npx wrangler deploy` |
+| Deploy command | `npx wrangler deploy` (Cloudflare's default; leave it) |
 | Builds for non-production branches | On |
-| Non-production branch deploy command | `npx wrangler versions upload` |
-| Build watch paths | `site/*`, `config/mpe.env.example` |
+| Non-production branch deploy command | `npx wrangler versions upload` (Cloudflare's default; leave it) |
+| Build watch paths: include | `*` (paths count from the root directory, so this means everything under `site/`) |
+| Build watch paths: exclude | Cloudflare's pre-filled defaults are fine |
 
 Node comes from `site/.node-version` (24). Wrangler is pinned in `site/package.json`, so `npx wrangler` uses that version.
 
-The watch paths matter: without them, every push to the repo (appliance code included) would build the site. `config/mpe.env.example` is there because the reference page is built from it.
+The watch paths matter: without them, every push to the repo (appliance code included) would build the site. A change to `config/mpe.env.example` alone does not trigger a build, because the file is outside the root directory; the reference page built from it catches up on the next site build.
 
 ## 2. One-time setup
 

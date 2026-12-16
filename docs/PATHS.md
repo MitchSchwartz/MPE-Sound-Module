@@ -63,7 +63,7 @@ Settings JSON (`~/.patch_browser_*.json`) is **copied**, never symlinked: every 
 | `MPE_MODULE_REPO` | script location / `$HOME/MPE-Module` | Pi runtime |
 | `MPE_PERSONAL_REPO` | library checkout on Pi | Pi runtime |
 | `MPE_SURGE_ROOT` | `$HOME/surge` | Pi runtime |
-| `MPE_FAVORITES_NAME` | `!Quick Access` | **Patch browser UI** — quick-access folder under `~/Documents/Surge XT/Patches/`; **use leading `!`** to pin first. Curate on PC and deploy. See [`docs/PATCH_BROWSER_UI.md`](PATCH_BROWSER_UI.md). |
+| `MPE_FAVORITES_NAME` | `Quick Select` | **Patch browser UI** — quick-access folder under `~/Documents/Surge XT/Patches/`; **use leading `!`** to pin first. Curate on PC and deploy. See [`docs/PATCH_BROWSER_UI.md`](PATCH_BROWSER_UI.md). |
 | `MPE_UI_MODE` | `oled` | **Which patch browser boots:** `oled` (encoder/OLED) or `touch` (SmartiPi). Applied by `configure-pi-paths.sh`. |
 | `MPE_JACK_BUFFER` | `256` | **The only source of the JACK period**, in frames. Valid: 64, 128, 256, 512, 1024 (`mpe_buffer_env_canonical`). Deliberately does *not* fall back to `MPE_SURGE_BUFFER_SIZE` — that key is retired as a period (see [`RESTORE.md`](RESTORE.md)) and aliasing the two let stale config reassign the live period. *(Corrected 2026-08-17 — this said "Valid: 32–2048", which no validator ever accepted.)* |
 | `MPE_JACK_PERIODS` | `3` | JACK periods per buffer (server-side). Valid: 2, 3, 4. Real output latency is `MPE_JACK_BUFFER × MPE_JACK_PERIODS`, which is what the MIDI output offset derives from. |

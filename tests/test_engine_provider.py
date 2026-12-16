@@ -230,7 +230,7 @@ class SurgeTab(ProviderCase):
         self.assertIs(b.scanner, b.surge_scanner)
         self.assertIsNone(b.provider.all_category())
         self.assertFalse(b.provider.sectioned("Bass"))
-        self.assertTrue(b.provider.sectioned("!Quick Access"))
+        self.assertTrue(b.provider.sectioned("!Quick Select"))
 
     def test_surge_all_is_still_the_a_z_list(self):
         b = self.sampler_browser()

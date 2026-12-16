@@ -179,13 +179,13 @@ Two upgrades are planned: separate holds for Enter (about 1 second) and Back (ab
 
 ## The Quick Select folder
 
-The browser pins one of your patch folders at the top of the list. It's named by `MPE_FAVORITES_NAME` in `/etc/mpe/mpe.env`, and the default is `!Quick Access`.
+The browser pins one of your patch folders at the top of the list. It's named by `MPE_FAVORITES_NAME` in `/etc/mpe/mpe.env`, and the default is `Quick Select`.
 
-The `!` makes the folder sort first in Surge and on the device, ahead of hundreds of factory folders. If the name you choose has no `!`, the browser adds one on screen only.
+The browser always shows the folder with a leading `!`, so it sits above the hundreds of factory folders. Put a `!` in the folder name itself if you also want it first in Surge's own browser.
 
 ```bash
 # /etc/mpe/mpe.env on the Pi
-MPE_FAVORITES_NAME="!Quick Access"   # the default; the folder on disk includes the !
+MPE_FAVORITES_NAME="Quick Select"   # the default; the browser shows it as !Quick Select
 # MPE_FAVORITES_NAME="!Gig Bag"      # any name; a leading ! is recommended
 ```
 
