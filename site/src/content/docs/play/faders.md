@@ -50,6 +50,9 @@ A Rack card shows **Level**, **Mod** and **FX**. Open the card, or the Patch scr
 
 A sampler slot's faders are **Level**, **Mod**, **FX**, **Oct**, **Tail** and **Norm**; there's no **Touch**.
 
+![Sampler A's Patch screen: Yamaha Grand Piano loaded, the presets grouped by instrument on the left, and Level, Mod, FX, Oct, Tail and Norm on the right](../../../assets/screens/faders-sampler.png)
+
+
 - **Mod** sends the mod wheel to the SoundFont, which is vibrato in most General MIDI fonts.
 - **Tail** lengthens or shortens the font's decay and release.
 - **Norm** is the slot's level. When the audio stick's own volume can be set, **Vol** moves that; when it can't, the sampler follows **Vol** too.

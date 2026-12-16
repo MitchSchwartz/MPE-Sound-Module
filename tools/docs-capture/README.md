@@ -1,0 +1,37 @@
+# docs-capture
+
+Makes the docs site's screenshots and walkthrough clips from the real touch UI, off the device. It runs the UI on SDL's dummy video driver at 800×480, against a fixed fake library: named patches in folders, Surge plus Sampler A and B, and three controllers (Seaboard, LUMI, Keystation). It then drives it with scripted touches.
+
+Nothing reaches the hardware or the network. The engine monitors, the display and the backlight are fakes. The patch loader is the real one, with Surge's OSC replaced by a recorder. Any socket send is refused, and every subprocess gets a canned answer instead of running.
+
+## Run it
+
+```bash
+pip install pygame python-osc numpy   # and fonts-dejavu-core: the UI asks for DejaVu Sans
+python3 tools/docs-capture/capture.py              # every shot
+python3 tools/docs-capture/capture.py --only rack  # one shot (comma-separate several)
+python3 tools/docs-capture/capture.py --list       # names and where each is written
+```
+
+Stills go to `site/src/assets/screens/`, clips to `site/public/walkthroughs/` (an MP4 and its poster PNG). `--out DIR` writes under another root, for a look before you overwrite. Clips need `ffmpeg`; `--no-clips` skips them.
+
+Each shot runs in its own process from a fresh copy of the library, so shots can't affect each other. The clock is fake and moves exactly 1/30 s a frame, and the encoder settings are fixed. An unchanged shot comes out byte for byte the same, so regenerating everything only changes the files whose screen changed.
+
+## Add a shot
+
+Add a `Shot` to `SHOTS` in `shots.py`, then run it with `--only` and look at the result.
+
+- Steps touch elements by name, looked up in the UI's own layout when the step runs: `("tap", "rack_cards.surge.patch_rect")`, `("press", "nav:Fingered Bass")`, `("hold", 0.8)`. `touch.py` lists the steps and the name forms.
+- A still runs its steps, waits for the screen to settle, and saves the last frame. `crop` cuts it to one element. `markup` adds a ring or numbered dots on named elements, and never text.
+- A clip (`clip=True`) records its `steps` with the touch marker drawn on the saved frames: a soft circle while the finger is down, a ripple on a tap, a ring that fills during a long-press, and a trail during a drag. `prelude` steps run first, unrecorded, and the poster is the first recorded frame.
+- On a page, a still is a normal Markdown image. A clip uses the `Walkthrough` component in an `.mdx` page:
+
+  ```mdx
+  import Walkthrough from '../../../components/Walkthrough.astro';
+
+  <Walkthrough name="load-a-patch" alt="What the clip shows" />
+  ```
+
+The state every shot starts from is in `harness.py`: the library (`SURGE_LIBRARY`, `SOUNDFONTS`, `CONTROLLERS`, `QUICK_SELECT`) and `seed()`.
+
+`tests/test_docs_capture.py` renders one still and checks that a still and a clip come out the same twice. It skips without pygame, and skips the clip without ffmpeg.

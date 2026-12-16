@@ -6,6 +6,8 @@ sidebar:
   order: 2
 ---
 
+import Walkthrough from '../../../components/Walkthrough.astro';
+
 Each slot has a Patch screen: the browser on the left, the slot's faders on the right. Open it with **Patch ›** on a card. **‹ Rack** at the top left takes you back, closing the filter or looper pane on the way.
 
 ![A Patch screen: the browser on the left and the slot's faders on the right](../../../assets/screens/patch.png)
@@ -19,9 +21,11 @@ On a Sampler tab the list shows SoundFonts and their presets instead of Surge fo
 1. Tap a folder in the list on the left.
 2. Tap a patch. It loads straight away, and its faders show on the right.
 
+<Walkthrough name="load-a-patch" alt="The Patch screen's folder list. A tap on Pads opens the folder, and a tap on Warm Pad loads it: its name goes to the top and its faders show on the right." />
+
 Folders inside folders show as `Name >`; tap one to go in. Back up a level with the back button at the top of the list. **Current** jumps to the folder of the patch that's playing.
 
-Tap **<** at the top of the list to hide it and give the faders the full width; the **>** tab brings it back.
+Tap **&lt;** at the top of the list to hide it and give the faders the full width; the **>** tab brings it back.
 
 ## See everything A to Z
 
@@ -54,6 +58,8 @@ Quick Select is your shortlist. It sits at the top of the folder list, grouped b
 - To add a whole folder, long-press the folder and pick **Add all to Quick Select**.
 - To remove a patch, tap its heart again, or long-press it in the list.
 
+<Walkthrough name="add-to-quick-select" alt="Holding Fingered Bass in the Basses list opens its menu. A tap on Add to Quick Select closes it, and a message at the bottom says Added to Quick Select." />
+
 A favourite's heading is the instrument you set on the favourite, or else the patch's own instrument, or else **Other**.
 
 A favourite points to the patch in your library; nothing is copied. If the patch is later deleted, its row turns grey, reads **Missing - hold to remove** and won't load. Removing it is its only action, and nothing removes it for you.
@@ -70,10 +76,12 @@ A quick flick sends a list further than a slow one. A drag that stops and holds 
 
 Hold a row for about 0.6 seconds. Scrolling first cancels it.
 
+![The menu after holding Fingered Bass: Add to Quick Select, Add to folder… and Set instrument…](../../../assets/screens/patch-long-press.png)
+
 | Hold | To get |
 |---|---|
 | A library folder | **Add all to Quick Select**, **Add all to folder…** |
-| A patch | **Add/remove Quick Select**, **Move to folder…**, **Set instrument…** |
+| A patch | **Add to Quick Select** and **Add to folder…**, or, if it is already in Quick Select, **Remove from Quick Select** and **Move to folder…**. Then **Set instrument…** |
 | A missing favourite | **Remove** only |
 | A folder in Quick Select | **New subfolder**, and **Rename** and **Delete** for your own top-level folders |
 

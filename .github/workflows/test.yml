@@ -53,6 +53,27 @@ jobs:
           MPE_REQUIRE_SANDBOX: "1"
         run: python3 -m unittest discover -s tests
 
+  # tools/docs-capture renders the touch UI headless with real pygame (the
+  # unittest job above uses the tests' fake). Its own job on a Python that has
+  # a pygame wheel; the clip half of the test skips where ffmpeg is missing.
+  docs-capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        timeout-minutes: 3
+        run: |
+          pip install python-osc numpy pygame
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+      - name: Render a still twice
+        timeout-minutes: 5
+        run: python3 -m unittest tests.test_docs_capture -v
+
   # The FX DSP self-test (native/mpe-fx-host/fx_selftest.c), run only when
   # what it tests changes: the FX host's C, its Python protocol and tests, or
   # this workflow. It added about 3 min to the unittest job when it ran there

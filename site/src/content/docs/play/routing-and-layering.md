@@ -40,6 +40,9 @@ Untick every slot and the controller plays nothing until you tick one again; its
 
 Each slot has an **Oct** fader, from −3 to +3 octaves. Use it to put a bass an octave under a pad, both played from the same keys.
 
+![Surge's Patch screen with the Oct fader ringed, at 0 between Tube and Tail](../../../assets/screens/patch-octave.png)
+
+
 **Oct** is on the open Rack card and the Patch screen; a closed card doesn't show it, and an empty slot has none. Each step takes effect straight away, mid-drag included: the next note plays at the new octave.
 
 - Only the notes move (note-on, note-off and per-note pressure). Pitch bend, channel pressure, CCs and Slide are passed on unchanged.
