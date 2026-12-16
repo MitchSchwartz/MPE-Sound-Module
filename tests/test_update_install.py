@@ -32,6 +32,7 @@ import image_release_fixture as fx  # noqa: E402
 sys.path.insert(0, str(fx.REPO / "scripts" / "image"))
 sys.path.insert(0, str(fx.REPO / "scripts" / "update"))
 import mpe_release  # noqa: E402
+import mpe_trial  # noqa: E402
 import mpe_update  # noqa: E402
 
 UPDATE = fx.REPO / "scripts" / "update" / "mpe_update.py"
@@ -510,6 +511,62 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(events[0]["signature"], "unchecked")
         self.assertInstalled(d, man, system)
+
+    def trial_ctx(self, d: Device) -> mpe_trial.Ctx:
+        """The lifecycle's context over the install tests' fake device."""
+        calls = d.base / "calls.log"
+        (d.base / "run").mkdir()
+        (d.base / "dt").mkdir()
+        (d.base / "home").mkdir()
+        (d.base / "etc").mkdir()
+        (d.base / "none.list").write_text("")
+        return mpe_trial.Ctx(
+            state_dir=d.state, cmdline=d.cmdline, dev_dir=d.dev, keys_dir=d.keys,
+            mounts=d.mounts, current_boot=d.current_boot, dt_bootloader=d.base / "dt",
+            sys_dir=d.base / "sys", boot_env=d.base / "boot.env", etc_mpe=d.base / "etc",
+            home=d.base / "home", settings_list=d.base / "none.list",
+            release_json=d.base / "release.json", run_dir=d.base / "run",
+            usb_root=d.base / "usb", restart_delay_s=0.0, sleep=lambda _s: None,
+            tryboot_cmd=["sh", "-c", f'echo tryboot >> "{calls}"'],
+            boot_order_cmd=["sh", "-c", "echo BOOT_ORDER=0xf41"])
+
+    def trial_start(self, d: Device, mpeu: Path, **kw) -> int:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return mpe_trial.start(self.trial_ctx(d), str(mpeu), 0, **kw)
+
+    def test_an_unsigned_release_installs_through_start_only_by_settings_json(self) -> None:
+        mpeu, man, system = build_release(self.case / "unsigned", self.gnupg, self.key, 6, sig=b"")
+        d = self.device("by-request")
+        with self.assertRaises(mpe_update.InstallError) as cm:
+            self.trial_start(d, mpeu)  # a request cannot ask for it: start() has no such input
+        self.assertEqual(cm.exception.code, mpe_update.EXIT_SIGNATURE)
+        self.assertEqual(d.system.read_bytes(), SENTINEL * SYSTEM_PART)
+        progress = json.loads((d.base / "run" / "update-progress.json").read_text())
+        self.assertEqual((progress["state"], progress["error"]["code"]), ("failed", 4))
+
+        d = self.device("by-settings")
+        settings = d.state / "mpe" / "update" / "settings.json"
+        settings.write_text('{"schema": 1, "beta": false, "allow_unsigned": true}')
+        os.chmod(settings, 0o644)
+        self.assertEqual(self.trial_start(d, mpeu), 0)
+        self.assertInstalled(d, man, system)
+        self.assertEqual((d.base / "calls.log").read_text(), "tryboot\n")
+        self.assertEqual(json.loads((d.base / "run" / "update-progress.json").read_text())["state"],
+                         "restarting")
+
+    def test_a_request_naming_another_manifest_installs_nothing(self) -> None:
+        mpeu, man, _system = build_release(self.case / "named", self.gnupg, self.key, 7)
+        sha = hashlib.sha256((self.case / "named" / "manifest.json").read_bytes()).hexdigest()
+        d = self.device("mismatch")
+        with self.assertRaises(mpe_trial.TrialError) as cm:
+            self.trial_start(d, mpeu, expect_build=man["build"], expect_sha="0" * 64)
+        self.assertEqual(cm.exception.code, mpe_trial.EXIT_MISMATCH)
+        self.assertEqual(d.system.read_bytes(), SENTINEL * SYSTEM_PART)
+        self.assertEqual(os.listdir(d.base / "run"), [])
+        self.assertFalse((d.base / "calls.log").exists())
+        d = self.device("match")
+        self.assertEqual(self.trial_start(d, mpeu, expect_build=man["build"], expect_sha=sha), 0)
+
 
     def test_the_release_key_is_reported(self) -> None:
         d = self.device()

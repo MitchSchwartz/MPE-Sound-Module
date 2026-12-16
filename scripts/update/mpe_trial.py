@@ -2,7 +2,8 @@
 """The update's trial boot: start, health verdict, commit, roll back. Stdlib only.
 
   mpe_trial.py start      snapshot settings, install into the inactive slot, write
-                          pending.json, reboot into the trial (mpe-update-install.service)
+                          pending.json, count down, reboot into the trial
+                          (mpe-update-install.service; the request's action may be "finish")
   mpe_trial.py finish     an interrupted install: check the slot marker, then trial-boot
   mpe_trial.py boot       every boot, before the MPE services
                           (mpe-update-rollback-restore.service): restore after a rollback,
@@ -26,6 +27,8 @@ Files under STATE/mpe/update/:
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import json
 import os
 import pwd
@@ -33,8 +36,11 @@ import re
 import shlex
 import shutil
 import subprocess
+import stat
 import sys
+import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -50,6 +56,7 @@ EXIT_USB = 11        # a USB disk could take the trial boot
 EXIT_MARKER = 12     # the inactive slot's marker does not match pending.json
 EXIT_AUTOBOOT = 13   # autoboot.txt could not be rewritten
 EXIT_REBOOT = 14     # the reboot command failed
+EXIT_MISMATCH = 15   # the release's build or manifest sha256 is not the one the request named
 
 #: Rollback reasons the UI shows as "Rolled back: <reason>".
 REASON_NOT_STARTED = "did not finish starting"
@@ -62,6 +69,10 @@ SETTINGS_PREFIX = ".patch_browser_"
 #: Firmware boot modes (BOOT_ORDER nibbles, /chosen/bootloader/boot-mode).
 USB_MODES = (4, 5)
 STORAGE_MODES = (1, 4, 5, 6)
+DEFAULT_RESTART_DELAY_S = 10.0
+CANCEL_POLL_S = 0.25
+#: The progress file is rewritten at most this often, plus on every state change.
+PROGRESS_INTERVAL_S = 1.0
 
 
 class TrialError(Exception):
@@ -72,6 +83,14 @@ class TrialError(Exception):
 
 def note(message: str) -> None:
     print(f"mpe-update: {message}", file=sys.stderr, flush=True)
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        value = float(os.environ.get(name, ""))
+    except ValueError:
+        return default
+    return value if value >= 0 else default
 
 
 def _env_cmd(name: str, default: list[str]) -> list[str]:
@@ -107,6 +126,16 @@ class Ctx:
         "MPE_UPDATE_JOURNAL_CMD", ["journalctl", "-b", "--no-pager", "-n", "500"]))
     boot_order_cmd: list[str] = field(default_factory=lambda: _env_cmd(
         "MPE_UPDATE_BOOT_ORDER_CMD", ["rpi-eeprom-config"]))
+    #: The appliance user's tmpfs. Root writes progress here but never creates it.
+    run_dir: Path = Path("/run/mpe")
+    #: Where the UI mounts USB sticks: /run/mpe/usb/<dev>/.
+    usb_root: Path = Path("/run/mpe/usb")
+    #: Seconds between "restarting" and the trial reboot, during which the UI can cancel.
+    restart_delay_s: float = field(default_factory=lambda: _env_float(
+        "MPE_UPDATE_RESTART_DELAY_S", DEFAULT_RESTART_DELAY_S))
+    cancel_poll_s: float = CANCEL_POLL_S
+    sleep: Callable[[float], None] = time.sleep
+    mono: Callable[[], float] = time.monotonic
 
     @property
     def update_dir(self) -> Path:
@@ -119,6 +148,18 @@ class Ctx:
     @property
     def result_path(self) -> Path:
         return self.update_dir / "last-result.json"
+
+    @property
+    def settings_path(self) -> Path:
+        return self.update_dir / "settings.json"
+
+    @property
+    def progress_path(self) -> Path:
+        return self.run_dir / "update-progress.json"
+
+    @property
+    def cancel_path(self) -> Path:
+        return self.run_dir / "update-cancel"
 
     def snapshot_dir(self, build: int) -> Path:
         return self.update_dir / f"pre-{build}"
@@ -420,15 +461,16 @@ def _has_fat_boot_sector(dev: Path) -> bool:
         bs[54:57] == b"FAT" or bs[82:87] == b"FAT32")
 
 
-def bootable_usb_disks(ctx: Ctx, exclude: str | None) -> list[str]:
-    """USB disks other than EXCLUDE with a FAT filesystem on the disk or on a
+def bootable_usb_disks(ctx: Ctx, exclude: str | None | set[str]) -> list[str]:
+    """USB disks other than those in EXCLUDE with a FAT filesystem on the disk or on a
     partition: what the firmware's USB boot could start."""
     out = []
+    skip = {exclude} if isinstance(exclude, str) else set(exclude or ())
     block = ctx.sys_dir / "block"
     if not block.is_dir():
         return out
     for disk in sorted(block.iterdir()):
-        if disk.name == exclude or "/usb" not in os.path.realpath(disk):
+        if disk.name in skip or "/usb" not in os.path.realpath(disk):
             continue
         names = [disk.name] + sorted(p.name for p in disk.iterdir()
                                      if (p / "partition").exists())
@@ -437,12 +479,14 @@ def bootable_usb_disks(ctx: Ctx, exclude: str | None) -> list[str]:
     return out
 
 
-def usb_guard(ctx: Ctx) -> None:
+def usb_guard(ctx: Ctx, also_exclude: str | None = None) -> None:
     """Refuse when a USB disk could boot instead of the trial slot: USB comes
     first among BOOT_ORDER's storage modes (or this boot is itself from USB), and
     a bootable USB disk other than the boot disk is attached. An unknown
-    BOOT_ORDER counts as USB first."""
-    others = bootable_usb_disks(ctx, boot_disk(ctx))
+    BOOT_ORDER counts as USB first. ALSO_EXCLUDE is one more disk to leave out:
+    the stick an install reads from, for the check before the install only."""
+    skip = {d for d in (boot_disk(ctx), also_exclude) if d}
+    others = bootable_usb_disks(ctx, skip)
     if not others:
         return
     order = boot_order(ctx)
@@ -453,6 +497,145 @@ def usb_guard(ctx: Ctx) -> None:
         why = "BOOT_ORDER could not be read" if order is None else "USB boots first"
         raise TrialError(EXIT_USB, f"{why} and a bootable USB disk is attached "
                          f"({', '.join(others)}): unplug it, then try again")
+
+
+# ------------------------------------------------------------ progress
+
+class Progress:
+    """/run/mpe/update-progress.json for the UI: at most one write a second, plus
+    one on every state change. A temp file made in /run/mpe (never named in
+    advance) and os.replace, which swaps a link out rather than following it.
+    /run/mpe belongs to the appliance user; when it is missing nothing is written
+    and nothing is created: a root-owned /run/mpe would stop the browser writing
+    its ready marker."""
+
+    def __init__(self, ctx: Ctx, source: str | None) -> None:
+        self.ctx = ctx
+        self.data: dict = {"schema": 1, "state": None, "source": source, "version": None,
+                           "build": None, "chunk": 0, "of": 0, "restart_at": None, "error": None,
+                           "updated": 0}
+        self._last = -PROGRESS_INTERVAL_S
+        self._written_state: str | None = None
+
+    def update(self, **fields) -> None:
+        self.data.update(fields)
+        now = self.ctx.mono()
+        if self.data["state"] == self._written_state and now - self._last < PROGRESS_INTERVAL_S:
+            return
+        self._write(now)
+
+    def fail(self, code: int, message: str) -> None:
+        self.update(state="failed", error={"code": code, "message": message})
+
+    def _write(self, now: float) -> None:
+        run = self.ctx.run_dir
+        if not run.is_dir():
+            return
+        self.data["updated"] = int(time.time())
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=".update-progress.", suffix=".tmp", dir=run)
+        except OSError as e:
+            note(f"cannot write {self.ctx.progress_path}: {e}")
+            return
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self.data, f, sort_keys=True)
+                f.write("\n")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, self.ctx.progress_path)
+        except OSError as e:
+            note(f"cannot write {self.ctx.progress_path}: {e}")
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            return
+        self._last, self._written_state = now, self.data["state"]
+
+    def on_event(self, event: str, fields: dict) -> None:
+        """The installer's events (mpe_update.emit), as progress."""
+        usb = self.data["source"] == "usb"
+        if event == "start":
+            self.update(state="reading" if usb else "downloading", version=fields.get("version"),
+                        build=fields.get("build"), of=fields.get("chunks", 0), chunk=0)
+        elif event == "chunk":
+            self.update(chunk=int(fields.get("index", 0)) + 1, of=fields.get("of", 0))
+        elif event == "network":
+            waiting = fields.get("state") == "waiting"
+            self.update(state="waiting-network" if waiting else
+                        ("reading" if usb else "downloading"))
+        elif event == "verifying":
+            self.update(state="verifying")
+        elif event == "verified":
+            self.update(state="writing-boot")
+
+
+def settings_allow_unsigned(ctx: Ctx) -> bool:
+    """allow_unsigned from settings.json, and only from there: a file the appliance
+    user could have written (not owned by root, or the running user when tests run
+    unprivileged, or writable by group or others) counts as off."""
+    path = ctx.settings_path
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if st.st_uid not in (0, os.geteuid()) or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return False
+    data = read_json(path)
+    return bool(data) and data.get("allow_unsigned") is True
+
+
+def _disk_of(ctx: Ctx, dev: str) -> str | None:
+    """The disk a block device name (sda1, sda) belongs to, from sysfs."""
+    block = ctx.sys_dir / "block"
+    if not block.is_dir():
+        return None
+    for disk in sorted(block.iterdir()):
+        if dev == disk.name or (disk / dev).exists():
+            return disk.name
+    return None
+
+
+def source_disk(ctx: Ctx, source: str) -> str | None:
+    """The disk a USB source file lives on, or None for a URL or an unknown path.
+    The mount table names it; failing that, the /run/mpe/usb/<dev>/ directory does."""
+    if not source.startswith("/"):
+        return None
+    real = os.path.realpath(source)
+    best: tuple[int, str] | None = None
+    try:
+        lines = ctx.mounts.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        f = line.split()
+        if len(f) < 2 or not f[0].startswith("/dev/"):
+            continue
+        point = os.path.realpath(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), f[1]))
+        if (real == point or real.startswith(point.rstrip("/") + "/")) and (
+                best is None or len(point) > best[0]):
+            best = (len(point), f[0].rsplit("/", 1)[1])
+    if best is not None and (disk := _disk_of(ctx, best[1])):
+        return disk
+    try:
+        rel_path = Path(real).relative_to(os.path.realpath(ctx.usb_root))
+    except ValueError:
+        return None
+    return _disk_of(ctx, rel_path.parts[0]) if rel_path.parts else None
+
+
+def countdown(ctx: Ctx, progress: Progress) -> bool:
+    """Tell the UI the unit restarts at a given time and give it until then to
+    cancel (create /run/mpe/update-cancel). True when the countdown ran out."""
+    deadline = ctx.mono() + ctx.restart_delay_s
+    progress.update(state="restarting", restart_at=int(time.time() + ctx.restart_delay_s))
+    while ctx.mono() < deadline:
+        if ctx.cancel_path.exists():
+            with contextlib.suppress(OSError):
+                ctx.cancel_path.unlink()
+            progress.update(state="cancelled", restart_at=None)
+            note("restart cancelled during the countdown; the install waits for 'finish'")
+            return False
+        ctx.sleep(ctx.cancel_poll_s)
+    return True
 
 
 # --------------------------------------------------------------- steps
@@ -511,15 +694,16 @@ def check_marker(ctx: Ctx, pending: dict) -> None:
 
 def install_args(ctx: Ctx, source: str, rate: int) -> argparse.Namespace:
     return argparse.Namespace(
-        source=source, allow_unsigned=False, rate=rate, cmdline=str(ctx.cmdline),
+        source=source, allow_unsigned=settings_allow_unsigned(ctx), rate=rate, cmdline=str(ctx.cmdline),
         dev_dir=str(ctx.dev_dir), keys_dir=str(ctx.keys_dir), trusted_keys_dir=None,
         state_dir=str(ctx.state_dir), current_boot=str(ctx.current_boot), work_dir=None,
         mounts=str(ctx.mounts), net_wait=upd.NET_WAIT_S)
 
 
-def release_build_of(source: str) -> int:
-    """The build a release names, read before its signature is checked: used only
-    to name the snapshot. The installer checks the signature itself."""
+def release_identity(source: str) -> tuple[int, str]:
+    """The build a release names and the sha256 of its manifest, read before its
+    signature is checked: used to name the snapshot and to check the request. The
+    installer checks the signature itself."""
     src = upd.open_source(source)
     try:
         _, manifest, _ = upd.read_container(src)
@@ -531,46 +715,93 @@ def release_build_of(source: str) -> int:
         raise TrialError(EXIT_STATE, f"{source}: no build in the manifest") from e
     if not isinstance(build, int) or build <= 0:
         raise TrialError(EXIT_STATE, f"{source}: build {build!r} is not a positive integer")
-    return build
+    return build, hashlib.sha256(manifest).hexdigest()
 
 
-def start(ctx: Ctx, source: str, rate: int = 0) -> int:
+class MismatchError(TrialError):
+    """The release is not the one the request named. Nothing is written for it."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(EXIT_MISMATCH, message)
+
+
+def _reboot_into_trial(ctx: Ctx, pending: dict, progress: Progress) -> int:
+    if not countdown(ctx, progress):
+        return EXIT_OK
+    tryboot(ctx, pending)
+    return EXIT_OK
+
+
+def start(ctx: Ctx, source: str, rate: int = 0, expect_build: int | None = None,
+          expect_sha: str | None = None) -> int:
+    progress = Progress(ctx, "online" if "://" in source else "usb")
+    try:
+        return _start(ctx, source, rate, expect_build, expect_sha, progress)
+    except MismatchError:
+        raise  # nothing was written, and the UI is told by the exit code
+    except (TrialError, upd.InstallError) as e:
+        progress.fail(e.code, str(e))
+        raise
+    finally:
+        upd.EVENT_HOOK = None
+
+
+def _start(ctx: Ctx, source: str, rate: int, expect_build: int | None,
+           expect_sha: str | None, progress: Progress) -> int:
     running = running_slot(ctx.cmdline)
     if running is None:
         raise TrialError(EXIT_STATE, f"{ctx.cmdline} names no running slot: not an A/B image")
     if trial_flag(ctx) == 1:
         raise TrialError(EXIT_STATE, "this is a trial boot: an update is being checked")
-    usb_guard(ctx)
-    build = release_build_of(source)
+    build, sha = release_identity(source)
+    if expect_build is not None and build != expect_build:
+        raise MismatchError(f"the release is build {build}, the request named {expect_build}")
+    if expect_sha is not None and sha != expect_sha.lower():
+        raise MismatchError("the release's manifest is not the one the request named")
+    with contextlib.suppress(OSError):
+        ctx.cancel_path.unlink()  # a tap from an earlier attempt must not cancel this one
+    progress.update(state="preparing", build=build)
+    # The stick the release is read from is the one USB disk allowed at this check;
+    # the guard before the trial reboot (tryboot) leaves nothing out.
+    usb_guard(ctx, also_exclude=source_disk(ctx, source))
     snap = take_snapshot(ctx, build)
     note(f"settings snapshot: {snap}")
+    upd.EVENT_HOOK = progress.on_event
     try:
         code = upd.install(install_args(ctx, source, rate))
     except upd.InstallError:
         remove(snap)
         raise
+    finally:
+        upd.EVENT_HOOK = None
     if code != upd.EXIT_OK:
         remove(snap)
+        progress.fail(code, f"the install failed (code {code})")
         return code
     to_slot = "b" if running == "a" else "a"
     pending = {"from_slot": running, "to_slot": to_slot, "build": build,
                "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     write_json(ctx.pending_path, pending)
     remove(ctx.result_path)  # the earlier update's record: this attempt replaces it
-    tryboot(ctx, pending)
-    return EXIT_OK
+    return _reboot_into_trial(ctx, pending, progress)
 
 
 def finish(ctx: Ctx) -> int:
-    action, _, pending = current(ctx)
-    if action != "interrupted" or pending is None:
-        raise TrialError(EXIT_STATE, f"no interrupted install to finish (this boot: {action})")
-    check_marker(ctx, pending)
-    take_snapshot(ctx, pending["build"])  # the settings as they are now
-    for key in ("interrupted", "restored"):
-        pending.pop(key, None)
-    tryboot(ctx, pending)
-    return EXIT_OK
+    progress = Progress(ctx, None)
+    try:
+        progress.update(state="preparing")
+        action, _, pending = current(ctx)
+        if action != "interrupted" or pending is None:
+            raise TrialError(EXIT_STATE, f"no interrupted install to finish (this boot: {action})")
+        check_marker(ctx, pending)
+        take_snapshot(ctx, pending["build"])  # the settings as they are now
+        progress.update(build=pending["build"])
+        for key in ("interrupted", "restored"):
+            pending.pop(key, None)
+        return _reboot_into_trial(ctx, pending, progress)
+    except (TrialError, upd.InstallError) as e:
+        progress.fail(e.code, str(e))
+        raise
 
 
 def identity(ctx: Ctx) -> list[str]:
@@ -719,7 +950,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("start")
     p.add_argument("--request", default="/run/mpe/update-request.json",
-                   help='JSON {"source": URL or path}; only the source is read from it')
+                   help='JSON {"action": "start"|"finish", "source", "build", '
+                        '"manifest_sha256"}; allow_unsigned is never read from it')
     p.add_argument("--source", default=None, help="instead of --request")
     p.add_argument("--rate", type=int, default=0, metavar="BYTES_PER_S")
     sub.add_parser("finish")
@@ -737,10 +969,21 @@ def main(argv: list[str] | None = None) -> int:
     ctx = _ctx(a)
     try:
         if a.cmd == "start":
-            source = a.source or (read_json(Path(a.request)) or {}).get("source")
+            request = {} if a.source else (read_json(Path(a.request)) or {})
+            action = request.get("action", "start")
+            if action == "finish":
+                return finish(ctx)
+            if action != "start":
+                raise TrialError(EXIT_STATE, f"{a.request}: unknown action {action!r}")
+            source = a.source or request.get("source")
             if not isinstance(source, str) or not source:
                 raise TrialError(EXIT_STATE, f"no source in {a.request}")
-            return start(ctx, source, a.rate)
+            build, sha = request.get("build"), request.get("manifest_sha256")
+            if build is not None and (not isinstance(build, int) or isinstance(build, bool)):
+                raise TrialError(EXIT_STATE, f"{a.request}: build is not an integer")
+            if sha is not None and not (isinstance(sha, str) and re.fullmatch(r"[0-9a-fA-F]{64}", sha)):
+                raise TrialError(EXIT_STATE, f"{a.request}: manifest_sha256 is not 64 hex digits")
+            return start(ctx, source, a.rate, expect_build=build, expect_sha=sha)
         if a.cmd == "finish":
             return finish(ctx)
         if a.cmd == "boot":
