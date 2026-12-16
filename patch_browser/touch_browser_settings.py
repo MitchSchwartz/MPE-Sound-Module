@@ -1113,7 +1113,13 @@ class TouchBrowserSettingsMixin:
             self._update_layout_stale = True
             return True
         # Same build, or the check failed (the build already found is still valid).
-        self._open_install_warning()
+        # Only while the Software view is still on screen: a warning must not
+        # take over the screen after the player has gone back to playing.
+        if (
+            self.screen_state == Screen.SETTINGS
+            and getattr(self, "_settings_view", "root") == "software"
+        ):
+            self._open_install_warning()
         return True
 
     def _start_manual_check(self) -> bool:

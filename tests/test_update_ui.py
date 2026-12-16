@@ -610,6 +610,14 @@ class OneUpdateButton(_Files):
         self.assertEqual(self.b._pending_confirm_kind, "update_install")
         self.assertEqual(self.b._pending_update["build"], NEW_BUILD)
 
+    def test_leaving_the_screen_during_the_check_opens_no_warning_later(self):
+        self.tap()
+        self.b.screen_state = Screen.BROWSER
+        answer_check(self, "ok")
+        self.settle()
+        self.assertEqual(self.b.screen_state, Screen.BROWSER)
+        self.assertNotEqual(getattr(self.b, "_pending_confirm_kind", None), "update_install")
+
     def test_newer_build_after_the_check_shows_it_and_does_not_open_the_warning(self):
         self.tap()
         newer = _status(build=NEW_BUILD + 1000)
