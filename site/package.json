@@ -1,0 +1,24 @@
+{
+  "name": "mpe-sound-module-docs",
+  "private": true,
+  "type": "module",
+  "description": "Docs site for MPE Sound Module (Starlight), deployed by Cloudflare Workers Builds (DEPLOY.md). Own lockfile; not part of any workspace.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "generate": "node scripts/generate-mpe-env.mjs",
+    "dev": "npm run generate && astro dev",
+    "build": "npm run generate && astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.1",
+    "astro": "7.4.13",
+    "sharp": "0.35.5"
+  },
+  "devDependencies": {
+    "starlight-links-validator": "0.27.0",
+    "wrangler": "4.158.0"
+  }
+}

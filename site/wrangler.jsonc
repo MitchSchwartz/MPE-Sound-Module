@@ -1,0 +1,19 @@
+// Cloudflare Worker for the docs site: static assets only, no script.
+// Deployed by Cloudflare Workers Builds from the GitHub repo; no Cloudflare
+// token is stored in GitHub or on disk, and no account id is kept here
+// (Workers Builds deploys to the account it runs on). Setup steps: DEPLOY.md.
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "mpe-sound-module-docs",
+	"compatibility_date": "2026-11-01",
+	"assets": {
+		"directory": "./dist",
+		"not_found_handling": "404-page",
+		"html_handling": "auto-trailing-slash"
+	},
+	// Production lives only at the custom domain. Preview URLs give each
+	// branch its own workers.dev address.
+	"workers_dev": false,
+	"routes": [{ "pattern": "soundmodule.mitchschwartz.co", "custom_domain": true }],
+	"preview_urls": true
+}
