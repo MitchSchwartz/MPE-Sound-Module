@@ -96,7 +96,7 @@ Enable via `MPE_LOOPER_ENABLED=1` in `/etc/mpe/mpe.env` (Pi 5 only in practice).
 | **Looper**           | Reference stack runs here                                                                                                                                                                                  | Not a supported target for Phase 2 looper work                                                                                                                                                              |
 | **Validation**       | Player tuning in progress — [docs/measurements/PI5-SESSION-CLOSEOUT-2026-08-23.md](measurements/PI5-SESSION-CLOSEOUT-2026-08-23.md), [docs/PI5-PLAYER-SETUP-LOG.md](PI5-PLAYER-SETUP-LOG.md) | Latency arc closed for synth-only claims — [docs/measurements/PI4-CLOSEOUT-2026-08-23.md](measurements/PI4-CLOSEOUT-2026-08-23.md), clone-SD baseline [docs/PI4-CLONE-SD.md](PI4-CLONE-SD.md) |
 
-Pi 4 got this project off the ground and remains useful as a measurement control and golden-image baseline. For a new instrument you'd actually play, Pi 5 is the answer; Pi 4 is increasingly tight on CPU and RAM for what `main` does today.
+Pi 4 got this project off the ground and remains useful as a measurement control and golden-image baseline. **It is no longer supported for playing:** the samplers and layering have never been tested on it. Build on a Pi 5.
 
 Appliance deploys pin git branch `main` ([config/platform/appliance-git-ref](../config/platform/appliance-git-ref)).
 

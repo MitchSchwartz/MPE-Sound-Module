@@ -33,7 +33,9 @@ The panel's touch controller is an EDT FT5x06. Linux drives it with `edt_ft5x06`
 
 ### Raspberry Pi 4
 
-A Pi 4 Model B with 4 GB also works (not the 8 GB model). It stays the project's reference board for measurements and for the cloned SD card ([`docs/PI4-CLONE-SD.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-CLONE-SD.md)) until the Pi 5's own measurements are finished. A 3 A supply is enough for a Pi 4.
+The Pi 4 isn't supported any more. It ran the early synth-only versions, but the samplers and layering have never been tested on one. Build on a Pi 5.
+
+The Pi 4 Model B with 4 GB stays the project's reference board for measurements and for the cloned SD card ([`docs/PI4-CLONE-SD.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-CLONE-SD.md)) until the Pi 5's own measurements are finished.
 
 The Pi 5 is the better player: it has more headroom and runs smaller audio buffers day to day. The reference Pi 5 runs at a 128-sample buffer, two periods, 48 kHz. [`docs/PI5-PLAYER-SETUP-LOG.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI5-PLAYER-SETUP-LOG.md) records how the Pi 5 was brought up from the Pi 4.
 

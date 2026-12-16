@@ -31,7 +31,7 @@ This is a reference design for builders, not a finished product. Expect SSH, git
 - The synth and the touch screen on a Pi 5 hold up for hours of playing.
 - The looper runs on a Pi 5 and is still being polished.
 - The encoder and OLED prototype is no longer developed. It only browses Surge patches.
-- A Pi 4 is borderline for the current software. Build new units on a Pi 5.
+- It needs a Pi 5. The Pi 4 isn't supported any more: the samplers and layering have never been tested on one.
 
 Use it at your own risk. It is DIY hardware running a realtime audio stack, and things can go wrong.
 

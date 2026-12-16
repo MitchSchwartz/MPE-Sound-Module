@@ -145,7 +145,7 @@ The mod matrix is the payoff: almost any parameter can be a destination for any 
 - **Synth and touch browser (Pi 5):** solid for hours-long playing sessions
 - **Looper:** live on Pi 5; seam and overdub behaviour still being polished, no user guide yet
 - **Encoder and OLED build:** the first prototype, no longer developed. It only browses Surge patches ([details](https://soundmodule.mitchschwartz.co/build/encoder-build/))
-- **Pi 4:** fine for the original synth-only setup, borderline for current `main`. Build new units on a Pi 5
+- **Pi 4:** not supported. It ran the early synth-only versions; the samplers and layering have never been tested on one. Build on a Pi 5
 
 **Bootstrap, not a product.** This repo is a reference design and doc set for technical builders: SSH, git, CMake, wiring, systemd. It assumes an AI is in the loop, walking you through the parts a product would normally paper over. A flashable image is on the way; until then there's no installer.
 
