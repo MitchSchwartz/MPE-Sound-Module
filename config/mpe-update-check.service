@@ -1,0 +1,23 @@
+[Unit]
+Description=MPE update: look for a newer release and record the answer
+Documentation=file:@MPE_MODULE_REPO@/docs/IMAGE-LAYOUT.md
+# Started by mpe-update-check.timer, by the NetworkManager dispatcher
+# (config/nm-dispatcher/90-mpe-update) on a network join, and by the touch UI's
+# "Check now". Not enabled itself: the timer is.
+After=network-online.target time-sync.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=-@MPE_MODULE_REPO@
+EnvironmentFile=-/etc/mpe/mpe.env
+ExecStart=/usr/bin/python3 -I @MPE_MODULE_REPO@/scripts/update/mpe_check.py run
+# A check must never take CPU or I/O from the audio cores (2-3).
+CPUAffinity=0 1
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=150
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+# No install section: started by the timer, the dispatcher or the UI only.

@@ -1,0 +1,11 @@
+#!/bin/sh
+# NetworkManager dispatcher: ask for an update check when a network joins.
+# Installed root 0755 at /etc/NetworkManager/dispatcher.d/ by scripts/install-units.sh.
+# Runs systemctl once per join and nothing else; the check itself is
+# mpe-update-check.service. Arguments from NetworkManager: $1 interface, $2 action.
+case "$2" in
+    up) ;;
+    connectivity-change) [ "${CONNECTIVITY_STATE:-}" = FULL ] || exit 0 ;;
+    *) exit 0 ;;
+esac
+exec systemctl start --no-block mpe-update-check.service

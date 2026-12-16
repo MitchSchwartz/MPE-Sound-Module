@@ -1085,7 +1085,7 @@ def _install_targets(unit: Path) -> list[str]:
 
 def config_unit_paths(config: Path) -> set[str]:
     """Exact image paths of our own units and rules, from config/: each
-    config/*.service in /etc/systemd/system, each config/boot-mpe/*.service in
+    config/*.service and config/*.timer in /etc/systemd/system, each config/boot-mpe/*.service in
     /usr/lib/systemd/system, the wants/requires link of every [Install] target,
     each config/*.rules in /etc/udev/rules.d, the masks of FIRSTBOOT_UNITS, and
     the /state bind mount points of config/platform/state-binds.list."""
@@ -1096,6 +1096,10 @@ def config_unit_paths(config: Path) -> set[str]:
             out.add(f"{dest}/{unit.name}")
             for t in _install_targets(unit):
                 out.add(f"etc/systemd/system/{t}/{unit.name}")
+    for timer in sorted(config.glob("*.timer")):
+        out.add(f"etc/systemd/system/{timer.name}")
+        for t in _install_targets(timer):
+            out.add(f"etc/systemd/system/{t}/{timer.name}")
     for rule in sorted(config.glob("*.rules")):
         out.add(f"etc/udev/rules.d/{rule.name}")
     for unit in FIRSTBOOT_UNITS:
