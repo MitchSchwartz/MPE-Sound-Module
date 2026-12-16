@@ -666,10 +666,6 @@ class InstallWarning(_Files):
                 self.assertNotIn("—", part)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 SET_BASE = ["sudo", "-n", "python3", "-I", str(REPO_ROOT / "scripts" / "update" / "mpe_check.py"), "set"]
 
 
@@ -808,7 +804,8 @@ class CheckFailureMessage(_Files):
         b = self.tap_and_reply("offline")
         self.now[0] += 20
         self.refresh(software_open=True)
-        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")):
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")), \
+                mock.patch("time.time", return_value=time.time() + 20):
             b._execute_settings_hit("software_check", (0, 0))
         self.assertIsNone(self.reader.check_message())
 
@@ -824,3 +821,6 @@ class UpdatesDoc(unittest.TestCase):
         self.assertIn("SOURCES.md", text)
         self.assertIn("GPLv3", text)
         self.assertNotIn("—", text)
+
+if __name__ == "__main__":
+    unittest.main()
