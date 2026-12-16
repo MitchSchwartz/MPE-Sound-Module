@@ -11,12 +11,14 @@ on:
     paths:
       - 'site/**'
       - 'config/mpe.env.example'
+      - 'wrangler.jsonc'
       - '.github/workflows/docs-site.yml'
   push:
     branches: [dev, main]
     paths:
       - 'site/**'
       - 'config/mpe.env.example'
+      - 'wrangler.jsonc'
       - '.github/workflows/docs-site.yml'
   workflow_dispatch:
 

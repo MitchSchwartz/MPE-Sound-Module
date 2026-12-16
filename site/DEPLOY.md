@@ -1,6 +1,6 @@
 # Deploying the docs site
 
-The site will be served at https://soundmodule.mitchschwartz.co. Cloudflare Workers Builds deploys it from this repo: Worker `mpe-sound-module-docs`, static assets only (no script), from `site/dist/`. The Worker's settings are in `site/wrangler.jsonc`.
+The site will be served at https://soundmodule.mitchschwartz.co. Cloudflare Workers Builds deploys it from this repo: Worker `mpe-sound-module-docs`, static assets only (no script), from `site/dist/`. The Worker's settings are in `wrangler.jsonc` at the top of the repo, so the Workers Builds root directory stays empty.
 
 `npm run build` generates the `mpe.env` reference page from `config/mpe.env.example`, then builds the site. A broken internal link fails the build, and a failed build leaves nothing to deploy, so the last good version stays live.
 
@@ -15,17 +15,17 @@ Worker `mpe-sound-module-docs` → **Settings** → **Build**, connected to `Mit
 | Setting | Value |
 |---|---|
 | Production branch | `main` |
-| Root directory | `site` (no slashes or `*`; the dashboard may rewrite it when you edit watch paths, so check it after saving) |
-| Build command | `npm ci && npm run build` |
+| Root directory | empty (the repo root) |
+| Build command | `npm ci --prefix site && npm run build --prefix site` |
 | Deploy command | `npx wrangler deploy` (Cloudflare's default; leave it) |
 | Builds for non-production branches | On |
 | Non-production branch deploy command | `npx wrangler preview` (Cloudflare's default; leave it) |
-| Build watch paths: include | `*` (paths count from the root directory, so this means everything under `site/`) |
+| Build watch paths: include | `site/*, config/mpe.env.example` |
 | Build watch paths: exclude | Cloudflare's pre-filled defaults are fine |
 
-Node comes from `site/.node-version` (24). Wrangler is pinned in `site/package.json`, so `npx wrangler` uses that version.
+Node comes from `.node-version` at the repo root (24, the same as `site/.node-version`). Wrangler is pinned in `site/package.json` for local use; the Cloudflare build supplies its own for the deploy step.
 
-The watch paths matter: without them, every push to the repo (appliance code included) would build the site. A change to `config/mpe.env.example` alone does not trigger a build, because the file is outside the root directory; the reference page built from it catches up on the next site build.
+The watch paths matter: without them, every push to the repo (appliance code included) would build the site. `config/mpe.env.example` is there because the reference page is built from it.
 
 ## 2. One-time setup
 
