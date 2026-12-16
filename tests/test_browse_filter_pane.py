@@ -1,8 +1,6 @@
 """Unit tests for patch_browser.browse_filter_pane masonry packing.
 
-Pure geometry — no pygame required. See
-Documents/specs/touch-browser-browse-carousel-spec.md §Filter pane UI
-and acceptance criterion 12.
+Pure geometry — no pygame required.
 """
 
 from __future__ import annotations

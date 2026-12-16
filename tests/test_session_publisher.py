@@ -67,7 +67,7 @@ class SessionPublisherTests(unittest.TestCase):
     def test_unit_cites_the_measurement_behind_its_interval(self) -> None:
         """Cadence is a measured decision here; the number must travel with the unit."""
         text = UNIT.read_text(encoding="utf-8")
-        self.assertIn("systemd-liveness-cost-2026-08-19.md", text)
+        self.assertIn("0.39% of a core at 1 Hz", text)
 
 
 if __name__ == "__main__":

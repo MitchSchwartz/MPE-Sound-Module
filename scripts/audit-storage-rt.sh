@@ -4,8 +4,6 @@
 # Changes nothing. Safe to run on the appliance at any time EXCEPT inside an open
 # measurement window (see memory: no-pi-queries-during-measurement).
 #
-# Part of Step 0 of docs/measurements/PROMPT-find-the-600us.md.
-#
 # Usage:
 #   ./audit-storage-rt.sh              # single snapshot
 #   ./audit-storage-rt.sh --delta 60   # 60s delta on diskstats + swap counters

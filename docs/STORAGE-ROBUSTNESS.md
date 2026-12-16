@@ -184,7 +184,6 @@ Runtime-only (stay tmpfs — already correct):
 | [`SHUTDOWN.md`](SHUTDOWN.md) | Graceful shutdown — reduces but does not replace ro root |
 | [`PI-BOOT-RECOVERY.md`](PI-BOOT-RECOVERY.md) | Cmdline/config rollback when kernel still boots |
 | [`BACKUP_GUIDE.md`](BACKUP_GUIDE.md) | Developer/laptop backup — not customer-facing recovery |
-| [`Documents/specs/session-control-plane-spec.md`](../Documents/specs/session-control-plane-spec.md) | D6 — `/run/mpe` tmpfs snapshot design |
 | [`Documents/DECISIONS.md`](../Documents/DECISIONS.md) | Locked engineering decisions |
 
 ---

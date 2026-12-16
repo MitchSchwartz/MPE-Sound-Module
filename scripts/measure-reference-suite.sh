@@ -8,8 +8,6 @@
 #   sudo ./scripts/measure-reference-suite.sh --platform pi4 [--pass 1] [--artifact-dir DIR]
 #   sudo ./scripts/measure-reference-suite.sh --platform pi4 --no-conformance  # if C0 already passed this session
 #
-# Contract: PROMPT-PI4-CLOSEOUT.md §A2 · PI5-TRANSITION-PLAN.md §1.1
-#
 # Rule 0.5 (structural): _pilot_loaded_cell runs one strict loaded cell before the
 # full pass — catches parser/threshold mismatches in ~2 min, not after the silence block.
 

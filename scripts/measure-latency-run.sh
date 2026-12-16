@@ -1,5 +1,5 @@
 #!/bin/bash
-# Low-latency measurement harness — Step 0+ of low-latency-512-256-spec.md
+# Low-latency measurement harness.
 #
 # Given buffer size and stack condition, runs N windows (default 60 s) with
 # deterministic midi-load, recording provenance, verified JACK period, asserted

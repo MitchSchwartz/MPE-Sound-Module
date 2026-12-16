@@ -131,7 +131,7 @@ def buffer_latency_ms(
 # Surge's own MIDI-in -> audio-out leg, which JACK cannot see and the offset
 # omitted entirely until 2026-09-02.
 #
-# MEASURED, n=30 per period (docs/measurements/midi-audio-latency-phase1-2026-09-02.md):
+# MEASURED 2026-09-02 on the Pi 5, n=30 per period:
 #
 #     period  96 -> 159 frames      period 192 -> 249 frames
 #

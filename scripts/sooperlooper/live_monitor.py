@@ -77,9 +77,8 @@ DEFAULT_PORT = 9957
 
 #: How long a capture may go unmentioned before we ask the engine about it.
 #:
-#: **`register_auto_update` delivers on change, not on a timer.** That is canon
-#: in `Documents/specs/session-control-plane-spec.md` ("a permanent property to
-#: design around") and it was measured again on 2026-09-20 against a real
+#: **`register_auto_update` delivers on change, not on a timer.** That is "a permanent
+#: property to design around", and it was measured again on 2026-09-20 against a real
 #: SooperLooper in `tests/engine/`: five seconds inside a held RECORDING take
 #: produced one datagram, not fifty.
 #:

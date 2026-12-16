@@ -21,7 +21,7 @@ Usage:
     dump-loop-levels.py [--loops 16] [--json] [--detail]
 
     --detail   Also read input_latency, fade_samples, loop_len per loop (P0 seam
-               calibration — looper-p0-latency-calibration.md).
+               calibration).
 
 Env: MPE_SL_OSC_HOST (127.0.0.1), MPE_SL_OSC_PORT (9951), MPE_SL_LOOPS (16).
 """

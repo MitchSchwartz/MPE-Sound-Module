@@ -1,7 +1,5 @@
 """The output menu: what is offered, and what is deliberately not.
 
-Spec: Documents/specs/audio-output-selection-spec.md sections 3 and 4.
-
 Mitch, 2026-09-01, on the first draft: "why is a not-available device shown?"
 That reframed the feature. The menu lists PRESENT devices only, which turns
 "chosen but absent" from a menu problem into a startup problem. The single

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Surge XT CLI - Headless startup script
 #
-# JACK is the only audio engine (spec Documents/specs/jack-audio-engine-spec.md,
-# amended 2026-08-13 — ALSA removed entirely as a product audio path). Surge is
+# JACK is the only audio engine (since 2026-08-13, ALSA is removed entirely as a
+# product audio path). Surge is
 # always started as a JACK client; jackd owns the device and assigns the client
 # audio thread its priority.
 #

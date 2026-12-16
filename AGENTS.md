@@ -36,17 +36,15 @@ to write a value of this kind, stop and put it somewhere else.
 
 **Before looper work — the code is the documentation.** No document in this repo
 describes what the looper does, and several state the opposite of what it does.
-Start at [`Documents/looper-audit-2026-09-07.md`](Documents/looper-audit-2026-09-07.md),
+Start at the looper table at the top of [`docs/CODE-MAP.md`](docs/CODE-MAP.md),
 which maps which module answers which question, then read that module. Timing
 (does an action wait for the boundary?) is `scripts/sooperlooper/looper_timing.py`
 and nowhere else; routing (what a control does on which edge) is
 `scripts/sooperlooper/binding_table.py` and nowhere else. Both refuse a second
 opinion, in the test suite and at import.
 
-[`Documents/DIRECTION.md`](Documents/DIRECTION.md) and
-[`Documents/DECISIONS.md`](Documents/DECISIONS.md) are history: read them for
+[`Documents/DECISIONS.md`](Documents/DECISIONS.md) is history: read it for
 *why* something was decided and what was measured, never for what is true now.
-Everything in `Documents/specs/` is stamped HISTORY for the same reason.
 
 **Before adding any polling loop, watchdog tick, or timer:** CPU is the scarcest resource
 on this appliance — a `python3` fork is ~400 ms on the Pi, so once every 5 s is **9% of a
@@ -229,10 +227,10 @@ Repo path on Pi: `~/MPE-Module` (override via `MPE_MODULE_REPO` in `/etc/mpe/mpe
 | Topic | Doc |
 |-------|-----|
 | **Code map (function-level, boot/lifecycle)** | [`docs/CODE-MAP.md`](docs/CODE-MAP.md) |
-| **What the looper does** | the code — [`Documents/looper-audit-2026-09-07.md`](Documents/looper-audit-2026-09-07.md) maps it |
+| **What the looper does** | the code — [`docs/CODE-MAP.md`](docs/CODE-MAP.md) maps it |
 | **When an action takes effect** | `scripts/sooperlooper/looper_timing.py` (the only place) |
 | **What a control does** | `scripts/sooperlooper/binding_table.py` (the only place) |
-| Phase 2 direction + why decisions were made (history) | [`Documents/DIRECTION.md`](Documents/DIRECTION.md) · [`Documents/DECISIONS.md`](Documents/DECISIONS.md) |
+| Why decisions were made (history) | [`Documents/DECISIONS.md`](Documents/DECISIONS.md) |
 | Git branches + Pi testing | [`docs/GIT-WORKFLOW.md`](docs/GIT-WORKFLOW.md) |
 | Paths / env vars | [`docs/PATHS.md`](docs/PATHS.md) |
 | USB desk tether (`usb-host`) | [`docs/USB-AUDIO-HOST.md`](docs/USB-AUDIO-HOST.md) |
@@ -273,9 +271,9 @@ He is needed for exactly three things:
 Everything else is yours: unit tests, xrun runs, CPU sampling, DSP load, latency
 harnesses, crash-recovery timing, snapshot cost. MIDI input is **not** a reason to
 involve him — `scripts/midi-load.py` drives Surge, and a virtual ALSA port connected to
-the bench's input drives pads (see `docs/measurements/archive/looper-midi-osc-latency-2026-08-19.md`).
+the bench's input drives pads.
 
-### Self-test the instrument before it costs him anything
+### Self-test the instrument before it costs him anything (Rule -1)
 
 > **Doctrine, 2026-08-22 — nine occurrences, one root cause.** Every instrument here returns
 > its value and its failure *through the same channel*, so a broken instrument is
@@ -285,13 +283,13 @@ the bench's input drives pads (see `docs/measurements/archive/looper-midi-osc-la
 > the reading matches); **a negative control** (break it deliberately, assert the harness
 > halts); **physics assertions** rejecting impossible results in-harness. Run
 > **`./scripts/instrument-conformance.sh`** (≤ 15 min, offline) before any Pi measurement or
-> shipping claim. Full rule: `docs/measurements/MEASUREMENT-DISCIPLINE.md` **Rule -1**. **Do not
+> shipping claim. **Do not
 > weaken an assertion to make a test pass.**
 
 On 2026-08-19 Mitch tapped pads **382 times across two sessions** and both produced zero
 samples, because the harness was hooking a code path pads never touch. Four separate
 measurements in that work order exited cleanly having recorded nothing (nine instances
-project-wide — see MEASUREMENT-DISCIPLINE Rule −1):
+project-wide by 2026-08-22):
 
 | instrument | failure | looked like |
 |---|---|---|
@@ -320,7 +318,7 @@ assumed.** Both would have passed every check in the previous section.
 
 | instrument | produced | actually meant |
 |---|---|---|
-| `mpe-xrun-probe` xrun count | non-zero every run, self-tests clean | an **event count with no magnitude**, conflating ALSA underruns with JACK graph overruns — see `docs/measurements/xrun-counter-audit-2026-08-21.md` |
+| `mpe-xrun-probe` xrun count | non-zero every run, self-tests clean | an **event count with no magnitude**, conflating ALSA underruns with JACK graph overruns (audited 2026-08-21) |
 | proposed 10-20 Hz fill poller | a smooth, legible trace | **sub-Nyquist** against period rates of 47/94/188 Hz — a confident trace of nothing |
 
 So two more checks, before an instrument informs any decision:
@@ -335,13 +333,16 @@ So two more checks, before an instrument informs any decision:
    ~1 s at 2776/min but ~4 hours at 0.13/min. When the shortest useful version comes out
    implausibly long, **the metric is wrong for the question**, not a reason to run a soak.
 
-**Before designing any measurement, read [`docs/measurements/MEASUREMENT-DISCIPLINE.md`](docs/measurements/MEASUREMENT-DISCIPLINE.md).** It carries the checklist, the audited
-instrument facts, and the rules for writing a measurement prompt for another agent — use it
-before opening a Pi window, before handing a prompt to an agent, and when interpreting
-results.
+**The rest of the measurement rules**, before opening a Pi window, before handing a
+measurement prompt to another agent, and when reading a result:
 
-**Full doctrine: [`docs/measurements/MEASUREMENT-DISCIPLINE.md`](docs/measurements/MEASUREMENT-DISCIPLINE.md)**
-— cheap-check-first ordering, per-cell pre-registration (prediction **and** falsifier written
-before the run), claim classes and minimum n, and the requirement that the harness stamp
-**actual** state into every result rather than intended state. Read it before designing a
-measurement.
+- **Cheap check before an expensive window.** Pilot every new harness or harness change
+  before running it at length.
+- **Pre-register every cell:** write the prediction and the falsifier before the run.
+- **The harness records actual state, never intended state.** Stamp the real `jackd`
+  command line, buffer and patch into every result.
+- **One variable per comparison.** Write both configs side by side before calling it one
+  variable; a bundle of changes is not an experiment, and say so when it is one.
+- **Say what kind of result it is, and respect n.** A result about a distribution's shape needs n >= 10.
+- **Any window over 30 minutes needs Mitch's approval first**, with the expected event
+  rate, the events the conclusion needs, and why a shorter window can't answer it.

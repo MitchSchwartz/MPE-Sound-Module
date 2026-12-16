@@ -109,8 +109,7 @@ class LooperStackIsSupervisedTests(unittest.TestCase):
         taken while surge-watchdog's jack_lsp probe was the dominant xrun source, and the
         run that produced it stopped the looper AND both watchdogs together. After the
         probe was fixed the appliance measures 0 xruns/min with the looper off; the
-        looper's own cost has not been re-measured and may be small. See
-        docs/measurements/crackle-root-cause-2026-08-18.md.
+        looper's own cost has not been re-measured and may be small (2026-08-18).
 
         So the stack stays opt-in until it is re-measured: a deliberate default, not a
         conclusion. It used to be encoded by leaving the units out of ENABLED, which made

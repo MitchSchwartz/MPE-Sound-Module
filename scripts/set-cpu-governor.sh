@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pin the CPU frequency governor (latency experiment support — see docs/LATENCY-SPIKE.md).
+# Pin the CPU frequency governor (latency experiment support).
 #
 # No-op unless MPE_CPU_GOVERNOR is set in /etc/mpe/mpe.env, so existing
 # appliances keep the distro default until the change is opted into.

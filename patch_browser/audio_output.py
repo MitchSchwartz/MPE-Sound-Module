@@ -1,6 +1,5 @@
 """Audio output selection — which DAC the graph binds.
 
-Spec: Documents/specs/audio-output-selection-spec.md.
 
 The appliance has never had a STATED audio output. It had a guess, re-derived on
 every start by whichever heuristic was nearest to hand, and the guess was wrong

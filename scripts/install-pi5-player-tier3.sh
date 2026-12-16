@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Pi 5 player Tier 3 — touch UI + Roli MIDI deps. Run AFTER platform comparison (day 0) OR
 # when building a player-only box (skip measurement confound concern).
-# Canon: docs/PI5-PLAYER-SETUP-LOG.md · docs/measurements/PROMPT-PI5-DAY0.md §1a Tier 3
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verify jackd2 RT limits and audio group — non-zero ulimit -r required for trustworthy JACK.
-# See docs/measurements/PROMPT-PI5-DAY0.md §1a (jackd2 debconf trap).
+# jackd2's debconf question decides whether RT limits are written; a "no" (or a
+# skipped pre-seed) leaves ulimit -r at 0. install-pi5-day0-tier1.sh pre-seeds it.
 #
 # Offline image build (MPE_OFFLINE_BUILD=1): the user argument is required and the
 # login ulimit -r check is skipped (no login exists in an image being built); the

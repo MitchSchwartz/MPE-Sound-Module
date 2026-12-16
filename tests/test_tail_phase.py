@@ -4,7 +4,7 @@ Two of these correspond to failures that actually shipped:
 
   * every tail peak was dropped by a listener guard, `saw_loud` never set, and
     every ring-out was cut at a fixed window regardless of the note's decay
-    (PI5-LOOPER-SEAM-WRAP.md, corrected 2026-08-26)
+    (corrected 2026-08-26)
   * the end was inferred from `sl_state == OVERDUBBING` and fired at the wrap,
     which on a four-bar loop is four bars of live input over the take
 """
@@ -109,8 +109,8 @@ class CapLengthTests(unittest.TestCase):
     """The cap is ONE CYCLE.
 
     Rewritten 2026-08-30. This class used to assert `cap_for(120.0) ==
-    (2.0, "one bar")` — a BPM in, a bar out. `looper-timing-model-spec.md` §6
-    says the cap is **one cycle**, and §1 says `bar_s` "must never be used to
+    (2.0, "one bar")` — a BPM in, a bar out. The timing model
+    says the cap is **one cycle**, and that `bar_s` "must never be used to
     place a boundary", so the old assertions contradicted canon at rank 3 and
     were the defect rather than the record. They were written when every first
     take was one bar, which `d06fb08` stopped being true on the same day.

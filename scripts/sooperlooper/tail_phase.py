@@ -87,8 +87,8 @@ SILENT_GRACE_S = float(os.environ.get("MPE_SL_TAIL_SILENT_MS", "400")) / 1000.0
 def cap_for(cycle_s: float | None, *, loop_len: float = 0.0) -> tuple[float, str]:
     """The tail cap, and WHERE IT CAME FROM.
 
-    **It takes the CYCLE, not the tempo.** `looper-timing-model-spec.md` §6:
-    *"cap — one cycle; a ring-out longer than that is not a ring-out."* And §1:
+    **It takes the CYCLE, not the tempo.** The timing model:
+    *"cap — one cycle; a ring-out longer than that is not a ring-out."* And:
     the cycle is the first take's own length, and `bar_s` "must never be used
     to place a boundary."
 

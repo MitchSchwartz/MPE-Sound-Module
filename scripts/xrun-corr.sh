@@ -11,7 +11,8 @@
 # the start transient is outside the window.
 #   python3 scripts/midi-load.py 75 & sleep 8; scripts/xrun-corr.sh 60
 #
-# See docs/measurements/crackle-root-cause-2026-08-18.md
+# Written 2026-08-18 for the crackle hunt that found surge-watchdog's 10 s jack_lsp
+# probe was the dominant xrun source.
 # Sample xruns + DSP load once per second and print them side by side.
 set -euo pipefail
 

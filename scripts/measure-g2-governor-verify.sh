@@ -1,8 +1,6 @@
 #!/bin/bash
 # G2 — recalibrate poly governor thresholds and verify both control arms.
 #
-# See docs/measurements/PROMPT-G2-governor-recalibration.md
-#
 # Usage:
 #   sudo ./scripts/measure-g2-governor-verify.sh [--output-dir DIR] [--minutes 30]
 #       [--cpu-high 78.0] [--cpu-low 68.0] [--skip-positive] [--skip-negative]
@@ -200,7 +198,7 @@ systemctl restart surge-poly-governor.service 2>/dev/null || true
     if [ "$SKIP_POSITIVE" -eq 0 ]; then
         echo "positive_control: PASS (Crystals @6 engagements=${pos_gov})"
     fi
-    echo "next: PROMPT-V12-certify-buffer.md (Mitch approval ~70 min Pi time)"
+    echo "next: measure-v12-buffer-compare.sh (owner approval, ~70 min Pi time)"
     echo "SENTINEL g2-complete"
 } | tee -a "$SUMMARY"
 

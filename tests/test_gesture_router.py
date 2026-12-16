@@ -1,8 +1,7 @@
 """Unit tests for patch_browser.gesture_router zone classification.
 
 Synthetic 800x480 layout rects standing in for the browse carousel's
-Home and Filter stops (Phase A gate — see
-Documents/specs/touch-browser-browse-carousel-spec.md).
+Home and Filter stops (Phase A gate).
 """
 
 from __future__ import annotations

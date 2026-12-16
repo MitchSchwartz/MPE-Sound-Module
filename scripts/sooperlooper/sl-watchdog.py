@@ -329,7 +329,7 @@ class XrunCounter:
     cycle regardless of what the audio path was doing -- while measured runs in
     the same period were producing 3-7 xruns/min. The health monitor's central
     metric read identically whether the instrument was clean or faulting, which
-    is precisely the failure shape docs/measurements/README.md exists to
+    is precisely the failure shape a measurement must be built to
     prevent. patch_browser.looper_health had the same hole from the journal side.
 
     ``/run/mpe/meter.state`` carries the real count, written by mpe-peak-meter

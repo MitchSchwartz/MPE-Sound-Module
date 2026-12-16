@@ -1,7 +1,8 @@
 """Boot-time liveness checks for health/monitor sources (T3b).
 
 A counter whose source is missing or stale must fail loudly at start — not report 0
-forever. See docs/measurements/t2-bug-class-sweep-2026-08-20.md Class B-live.
+forever. A 2026-08-20 sweep found two health counters (sl-watchdog's log tail and
+looper_health's journal scrape) reading a dead or sparse source and reporting 0.
 """
 
 from __future__ import annotations

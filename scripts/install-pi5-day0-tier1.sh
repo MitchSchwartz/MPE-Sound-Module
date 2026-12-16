@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Pi 5 day-0 Tier 1 apt — build + JACK smoke path. No touch UI (Tier 3).
-# Canon: docs/measurements/PROMPT-PI5-DAY0.md §1a
 #
 # Run ON the Pi (Mitch gate: sudo apt). Idempotent.
 # Offline image build (MPE_OFFLINE_BUILD=1, scripts/lib/offline-build.sh): MPE_PI_USER

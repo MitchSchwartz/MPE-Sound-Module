@@ -24,4 +24,4 @@ The Looper tab shows the tempo when an external looper pedal sends MIDI clock. S
 
 ## Why there's no full guide
 
-The looper is changing too fast for a written guide to stay true, so the code is the only description of what it does. If you want to know exactly what a control does, [`Documents/looper-audit-2026-09-07.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/Documents/looper-audit-2026-09-07.md) maps which part of the code answers which question.
+The looper is changing too fast for a written guide to stay true, so the code is the only description of what it does. If you want to know exactly what a control does, the table at the top of [`docs/CODE-MAP.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/CODE-MAP.md) maps which part of the code answers which question.
