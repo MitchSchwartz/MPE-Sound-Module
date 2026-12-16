@@ -444,6 +444,12 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(self.run_check(NOW + 6), "dedup")
         self.assertIsNone(self.record()["request_id"])
 
+    def test_the_request_file_shape_the_ui_writes(self) -> None:
+        (self.run_dir / "update-check-request.json").write_text('{"request_id": "1734304204.512"}')
+        self.release()
+        self.run_check()
+        self.assertEqual(self.record()["request_id"], "1734304204.512")
+
     def test_no_check_since_boot_fetches_even_when_busy(self) -> None:
         self.release()
         self.paths.tracker.write_text(json.dumps(
