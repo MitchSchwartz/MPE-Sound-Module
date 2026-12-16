@@ -14,12 +14,12 @@ https://github.com/user-attachments/assets/e5875064-644f-459f-acdb-6f6bf30de0cc
 
 **Play it**
 
-- [The Rack](docs/TOUCH_PATCH_BROWSER.md#home-screen-the-rack-and-the-patch-screen)
-- [Patches and Quick Select](docs/TOUCH_PATCH_BROWSER.md#favorites-pointers-181)
-- [Scenes](docs/TOUCH_PATCH_BROWSER.md#scenes)
-- [Faders](docs/TOUCH_PATCH_BROWSER.md#mixer-faders)
-- [Foot pedal](docs/FOOT_PEDAL.md)
-- [Settings](docs/TOUCH_PATCH_BROWSER.md#system-settings-)
+- [The Rack](https://soundmodule.mitchschwartz.co/play/the-rack/)
+- [Patches and Quick Select](https://soundmodule.mitchschwartz.co/play/patches/)
+- [Scenes](https://soundmodule.mitchschwartz.co/play/scenes/)
+- [Routing and layering](https://soundmodule.mitchschwartz.co/play/routing-and-layering/)
+- [Effects](https://soundmodule.mitchschwartz.co/play/effects/)
+- [Looper (beta)](https://soundmodule.mitchschwartz.co/play/looper/)
 
 </td>
 <td valign="top" width="33%">
@@ -27,20 +27,20 @@ https://github.com/user-attachments/assets/e5875064-644f-459f-acdb-6f6bf30de0cc
 **Build one**
 
 - [What you need](#what-you-need)
-- [Build from zero](docs/BUILD-FROM-ZERO.md)
-- [Parts list](REFERENCE_BOM.md)
-- [Touch screen setup](docs/TOUCH_PATCH_BROWSER.md#local-setup-smartipi-pi)
-- [Encoder build (legacy)](docs/HARDWARE_WIRING.md)
+- [Build from source](https://soundmodule.mitchschwartz.co/build/build-from-source/)
+- [First boot](https://soundmodule.mitchschwartz.co/start-here/first-boot/)
+- [Touch build](https://soundmodule.mitchschwartz.co/build/touch-build/)
+- [Encoder build (legacy)](https://soundmodule.mitchschwartz.co/build/encoder-build/)
 
 </td>
 <td valign="top" width="33%">
 
 **Hack on it**
 
-- [How it's built](docs/README.md#how-its-built)
-- [Code map](docs/CODE-MAP.md)
-- [Git workflow](docs/GIT-WORKFLOW.md)
-- [Command reference](COMMANDS.md)
+- [How it's built](https://soundmodule.mitchschwartz.co/under-the-hood/how-its-built/)
+- [Code map](https://soundmodule.mitchschwartz.co/contribute/code-map/)
+- [Git workflow](https://soundmodule.mitchschwartz.co/contribute/git-workflow/)
+- [Dev setup](https://soundmodule.mitchschwartz.co/contribute/dev-setup/)
 - [Report a bug](https://github.com/MitchSchwartz/MPE-Sound-Module/issues/new?template=bug_report.md)
 
 </td>
@@ -112,14 +112,14 @@ Save the whole Rack (patches, samplers, octaves and routing) as a scene and reca
 
 ## Also on board
 
-- USB audio out to a laptop or PC ([USB-AUDIO-HOST](docs/USB-AUDIO-HOST.md))
-- Session recording over USB ([USB-SESSION-RECORD](docs/USB-SESSION-RECORD.md))
-- MIDI clock out, for a Boss RC-5 and other gear ([MIDI-CLOCK](docs/MIDI-CLOCK.md))
-- Every patch loads at a matched volume ([PATCH_NORMALIZATION](docs/PATCH_NORMALIZATION.md))
-- A voice limit that adapts under heavy playing ([POLY-GOVERNOR](docs/POLY-GOVERNOR.md))
-- Classic MIDI keyboards work too, alongside MPE controllers ([CLASSIC-MIDI-PLAN](docs/CLASSIC-MIDI-PLAN.md))
-- USB foot pedal for sustain, reverb and chorus ([FOOT_PEDAL](docs/FOOT_PEDAL.md))
-- Looper on SooperLooper with APC Mini control (beta, Pi 5)
+- USB audio out to a laptop or PC ([how](https://soundmodule.mitchschwartz.co/play/usb-audio/))
+- Session recording over USB ([how](https://soundmodule.mitchschwartz.co/play/usb-audio/))
+- MIDI clock out, for a Boss RC-5 and other gear ([how](https://soundmodule.mitchschwartz.co/play/midi-clock/))
+- Every patch loads at a matched volume ([how](https://soundmodule.mitchschwartz.co/your-sounds/calibrate-loudness/))
+- A voice limit that adapts under heavy playing ([how](https://soundmodule.mitchschwartz.co/under-the-hood/voice-limit/))
+- Classic MIDI keyboards work too, alongside MPE controllers ([how](https://soundmodule.mitchschwartz.co/start-here/connect-a-controller/))
+- USB foot pedal for sustain, reverb and chorus ([how](https://soundmodule.mitchschwartz.co/play/foot-pedal/))
+- Looper on SooperLooper with APC Mini control (beta, Pi 5, [how](https://soundmodule.mitchschwartz.co/play/looper/))
 - Three themes (Soft, Flat and Black) with your own accent colour
 
 The full list, with settings: [docs/README.md](docs/README.md#feature-list).
@@ -130,21 +130,21 @@ Surge XT is a full synth engine, not a sample player with fixed MIDI CC maps. On
 
 | Dimension | Typical controller input | What you can route it to |
 | --- | --- | --- |
-| **Strike** | Note velocity | Level, brightness, attack shape |
-| **Pressure** | Aftertouch / Z-axis | Filter cutoff, resonance, drive, volume |
-| **Timbre** | Y-axis / CC74 | Wavetable position, FM index, morph targets |
-| **Pitch** | Per-note bend | Detune, interval shifts (±48 semitones on the Pi) |
-| **Slide** | X-axis horizontal | Pan, detune, timbral drift |
+| **Strike** | How hard you hit the key (note-on velocity) | Level, brightness, attack shape |
+| **Press** | Pressing into the key (pressure) | Filter cutoff, resonance, drive, volume |
+| **Glide** | Moving sideways (per-note pitch bend) | Vibrato, bends, interval shifts (±48 semitones on the Pi) |
+| **Slide** | Moving up and down the key (CC74, MPE "timbre") | Wavetable position, FM index, morph targets |
+| **Lift** | How fast you let go (release velocity) | Release time, tail brightness |
 
 The mod matrix is the payoff: almost any parameter can be a destination for any MPE source. You're not stuck with "pressure = louder."
 
-**Design on a computer, play on the instrument.** Edit in the real Surge XT GUI on Mac, Windows or Linux. MPE assignments live in the patch file, so they travel with it when you push it to the Pi, and the browser picks it up straight away. Start from 3,000+ factory and community patches and remap anything that catches your ear. Walkthrough: [PATCH-EDITING-WORKFLOW](docs/PATCH-EDITING-WORKFLOW.md).
+**Design on a computer, play on the instrument.** Edit in the real Surge XT GUI on Mac, Windows or Linux. MPE assignments live in the patch file, so they travel with it when you push it to the Pi, and the browser picks it up straight away. Start from 3,000+ factory and community patches and remap anything that catches your ear. Walkthrough: [Edit patches in Surge XT](https://soundmodule.mitchschwartz.co/your-sounds/edit-patches/).
 
 ## Where it stands
 
 - **Synth and touch browser (Pi 5):** solid for hours-long playing sessions
 - **Looper:** live on Pi 5; seam and overdub behaviour still being polished, no user guide yet
-- **Encoder and OLED build:** legacy. Usable, not gig-polished ([demo](docs/PATCH_BROWSER_UI.md))
+- **Encoder and OLED build:** legacy. Usable, not gig-polished ([details](https://soundmodule.mitchschwartz.co/build/encoder-build/))
 - **Pi 4:** fine for the original synth-only setup, borderline for current `main`. Build new units on a Pi 5
 
 **Bootstrap, not a product.** This repo is a reference design and doc set for technical builders: SSH, git, CMake, wiring, systemd. It assumes an AI is in the loop, walking you through the parts a product would normally paper over. A flashable image is on the way; until then there's no installer.
@@ -160,19 +160,19 @@ The mod matrix is the payoff: almost any parameter can be a destination for any 
 | **Freenove 5″ IPS DSI touch screen** ([B0B455LDKH](https://www.amazon.ca/dp/B0B455LDKH)) | 800×480, connects by ribbon cable, no HDMI |
 | microSD card, USB audio or the 3.5 mm out | Headphones or a speaker |
 
-Optional: SmartiPi Touch case, USB footswitch, APC Mini for the looper. Full parts list, power options and what to skip: [REFERENCE_BOM.md](REFERENCE_BOM.md).
+Optional: SmartiPi Touch case, USB footswitch, APC Mini for the looper. Full parts list, power options and what to skip: [What you need](https://soundmodule.mitchschwartz.co/start-here/what-you-need/).
 
 ## Get it running
 
-1. Get the parts above and assemble the touch build ([REFERENCE_BOM.md](REFERENCE_BOM.md)).
-2. Follow **[docs/BUILD-FROM-ZERO.md](docs/BUILD-FROM-ZERO.md)**, from a blank Pi to a working module. Building Surge XT gets you its 3,192 patches; nothing else to download.
+1. Get the parts above and assemble the [touch build](https://soundmodule.mitchschwartz.co/build/touch-build/).
+2. Follow **[Build from source](https://soundmodule.mitchschwartz.co/build/build-from-source/)**, from a blank Pi to a working module. Building Surge XT gets you its 3,192 patches; nothing else to download.
 3. Plug in your controller and power on. It boots straight to your sound library.
 
-Already have one running? The [`mpe` CLI](https://github.com/MitchSchwartz/mpe-cli) handles status, logs and restarts from your laptop ([LAPTOP-MPE-CLI](docs/LAPTOP-MPE-CLI.md)).
+Already have one running? The [`mpe` CLI](https://github.com/MitchSchwartz/mpe-cli) handles status, logs and restarts from your laptop ([how](https://soundmodule.mitchschwartz.co/reference/mpe-cli/)).
 
 ## Documentation
 
-Everything else (setup, settings, updates, recovery, design notes) is indexed in **[docs/README.md](docs/README.md)**. Troubleshooting starts at **[FAQ.md](FAQ.md)**; a lot of "bugs" are config or wiring gotchas with a known fix.
+Everything else (setup, settings, updates, recovery, design notes) is on the docs site: **[soundmodule.mitchschwartz.co](https://soundmodule.mitchschwartz.co)**. The full feature list and engineering notes are in [docs/README.md](docs/README.md). Troubleshooting starts at **[FAQ.md](FAQ.md)**; a lot of "bugs" are config or wiring gotchas with a known fix.
 
 Still wrong? [Open a bug report](https://github.com/MitchSchwartz/MPE-Sound-Module/issues/new?template=bug_report.md). The template asks for Pi model, UI mode, audio profile and repro steps.
 
