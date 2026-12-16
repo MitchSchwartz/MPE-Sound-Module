@@ -31,6 +31,7 @@ from patch_browser.touch_ui_constants import (
 )
 from patch_browser.touch_ui_enums import Screen
 from patch_browser.progress_bar import PROGRESS_BAR_H, PROGRESS_BAR_ROOM, draw_progress_bar
+from patch_browser.update_card import Indicator, Phase, finish_hit_name, finish_text
 from patch_browser.update_status import DEV_MODE_REFUSAL, fingerprint_groups
 from patch_browser.ui_text import (
     blit_text_block,
@@ -261,7 +262,7 @@ class TouchBrowserSettingsMixin:
 
         y = self._layout_settings_section_header(pad, inner_w, y, "Software")
         software_h = self._settings_drill_row_height(
-            "Software", self._update_status_reader().view.root_subtitle, inner_w
+            "Software", self._software_root_subtitle(), inner_w
         )
         self.settings_software_drill_rect = Rect(pad, y, inner_w, software_h)
         y += software_h + SETTINGS_ROW_GAP
@@ -699,7 +700,7 @@ class TouchBrowserSettingsMixin:
             self._draw_settings_drill_row(
                 software_row,
                 "Software",
-                self._update_status_reader().view.root_subtitle,
+                self._software_root_subtitle(),
                 pressed=self._pressed("settings:software_drill"),
             )
             if self._update_status_reader().view.badge:
@@ -830,14 +831,36 @@ class TouchBrowserSettingsMixin:
             reader = self._update_reader = UpdateStatusReader()
         return reader
 
+    def _update_card_controller(self):
+        """The card's transient state, on the reader's clock. Rebuilt if the reader is swapped."""
+        from patch_browser.update_card import UpdateCardController
+
+        reader = self._update_status_reader()
+        ctl = getattr(self, "_update_card_ctl", None)
+        if ctl is None or getattr(self, "_update_card_ctl_reader", None) is not reader:
+            ctl = self._update_card_ctl = UpdateCardController(reader.now)
+            self._update_card_ctl_reader = reader
+        return ctl
+
+    def _software_card(self):
+        """The primary card as it is right now: the one description layout, draw and taps share."""
+        return self._update_card_controller().card(self._update_status_reader())
+
+    def _software_root_subtitle(self) -> str:
+        """The Software row's subtitle on the Settings root."""
+        view = self._update_status_reader().view
+        if view.is_image and self._software_card().phase.busy:
+            return "Installing update…"
+        return view.root_subtitle
+
     def _update_panel_visible(self) -> bool:
         """The settings panel is on screen (or sliding), so its rows can be seen."""
         return self.screen_state == Screen.SETTINGS or self._settings_slide > 0.004
 
     def _update_text_signature(self) -> tuple:
         """The time-driven text of the update rows: it can change with no file change."""
-        reader = self._update_status_reader()
-        return (reader.checking, reader.progress_line(), reader.check_message())
+        card = self._software_card()
+        return (card.phase, card.label, card.detail, card.indicator)
 
     def _poll_update_status(self) -> bool:
         """Frame-loop hook: a clock compare, with a few stat() calls every 2 s.
@@ -850,6 +873,12 @@ class TouchBrowserSettingsMixin:
         rebuilt = reader.poll(
             software_open=getattr(self, "_settings_view", "root") == "software"
             and self.screen_state in (Screen.SETTINGS, Screen.CALIBRATE_CONFIRM)
+        )
+        ctl = self._update_card_controller()
+        ctl.observe(reader.view)
+        ctl.sync_confirm_screen(
+            self.screen_state == Screen.CALIBRATE_CONFIRM
+            and str(getattr(self, "_pending_confirm_kind", "")).startswith("update_install")
         )
         rebuilt = self._resolve_install_verify() or rebuilt
         signature = self._update_text_signature()
@@ -865,15 +894,15 @@ class TouchBrowserSettingsMixin:
                 self._layout_settings_content()
                 self._sync_settings_scroll_viewport()
             busy = True
-        # The bar's motion needs frames at the active rate while it can be seen.
-        bar_visible = reader.view.installing and getattr(self, "_settings_view", "root") == "software"
-        return busy or reader.checking or bar_visible
+        # The spinner's and the bar's motion need frames at the active rate while they can be seen.
+        card = self._software_card()
+        moving = card.indicator is not Indicator.NONE and getattr(self, "_settings_view", "root") == "software"
+        return busy or reader.checking or moving
 
     def _zero_software_rects(self, pad: int, y: int) -> None:
         self.settings_software_drill_rect = Rect(pad, y, 0, 0)
         self.software_version_rect = Rect(pad, y, 0, 0)
         self.software_check_rect = Rect(pad, y, 0, 0)
-        self.software_progress_rect = Rect(pad, y, 0, 0)
         self.software_cancel_rect = Rect(pad, y, 0, 0)
         self.software_outcome_rect = Rect(pad, y, 0, 0)
         self.software_beta_rect = Rect(pad, y, 0, 0)
@@ -916,40 +945,20 @@ class TouchBrowserSettingsMixin:
         if view.dev_mode:
             place("software_dev_rect", "info", "Dev mode", view.dev_line)
         if view.is_image:
-            failure = reader.check_message()
-            finish_main = view.finish_pending and not view.installing and view.finish_via != "usb"
-            if finish_main:
-                # One button: the slot is written, so it reads Finish (or asks for the stick out).
-                place("software_check_rect", "check", *self._software_finish_text(view))
-            elif view.update_ready and not view.installing:
-                # One button: it reads "Install update" once a release is found.
-                if reader.checking:
-                    paragraphs = [reader.check_subtitle()]
-                else:
-                    version = str(view.available.get("version", ""))
-                    paragraphs = [f"Version {version} is ready"] if version else []
-                    note = self._newer_note_for(view)
-                    if note:
-                        paragraphs.append(note)
-                    summary = str(view.available.get("summary") or "")
-                    if summary:
-                        paragraphs.append(summary)
-                    if failure:
-                        paragraphs.append(failure)
-                place("software_check_rect", "check", "Install update", paragraphs)
-            else:
-                paragraphs = [reader.check_subtitle()] + ([failure] if failure else [])
-                place("software_check_rect", "check", "Check for updates", paragraphs)
-            if view.installing:
-                place("software_progress_rect", "info", "Installing", reader.progress_line() or "", bar=True)
-                if view.can_cancel:
-                    h = self._settings_row_height("Cancel", inner_w)
-                    self.software_cancel_rect = Rect(pad, y, inner_w, h)
-                    y += h + SETTINGS_ROW_GAP
-            else:
+            # ONE primary card, always in this slot. Its label, detail, indicator
+            # and action all come from the card description (update_card.py).
+            card = self._software_card()
+            self._software_card_laid = card
+            bar = card.indicator.is_bar
+            place("software_check_rect", "info" if bar else "check", card.label, list(card.detail), bar=bar)
+            if card.phase is Phase.RESTARTING and view.can_cancel:
+                h = self._settings_row_height("Cancel", inner_w)
+                self.software_cancel_rect = Rect(pad, y, inner_w, h)
+                y += h + SETTINGS_ROW_GAP
+            if not card.phase.busy:
                 if view.finish_pending and view.finish_via == "usb":
                     # The row the user tapped changes state in place.
-                    place("software_usb_rect", "info", *self._software_finish_text(view))
+                    place("software_usb_rect", "info", *finish_text(view))
                 elif view.usb_offer is not None:
                     offer = view.usb_offer
                     paragraphs = ["Unsigned"] if view.usb_offer_unsigned else []
@@ -964,7 +973,7 @@ class TouchBrowserSettingsMixin:
                         "Trust key from USB",
                         fingerprint_groups(str(view.usb_key["fingerprint"])),
                     )
-                if view.outcome and not view.finish_pending:
+                if view.outcome and not view.finish_pending and card.phase is not Phase.FAILED:
                     place("software_outcome_rect", "info", "Last update", view.outcome[1])
             y = self._layout_settings_section_header(pad, inner_w, y, "Advanced")
             for attr, label in (
@@ -1006,7 +1015,7 @@ class TouchBrowserSettingsMixin:
             dot=3,
         )
 
-    def _draw_install_bar(self, rect: Rect) -> None:
+    def _draw_install_bar(self, rect: Rect, fraction: float | None) -> None:
         """The progress bar along the bottom of the Installing card, full text width."""
         track = Rect(
             rect.x + 16,
@@ -1015,7 +1024,7 @@ class TouchBrowserSettingsMixin:
             PROGRESS_BAR_H,
         )
         draw_progress_bar(
-            self.screen, self.theme, track, self._update_status_reader().progress_fraction(), time.monotonic()
+            self.screen, self.theme, track, fraction, time.monotonic()
         )
 
     def _draw_settings_software_rows(self) -> None:
@@ -1024,10 +1033,9 @@ class TouchBrowserSettingsMixin:
         for attr, hit in (
             ("software_version_rect", None),
             ("software_dev_rect", None),
-            ("software_check_rect", self._software_check_hit_name()),
+            ("software_check_rect", getattr(self, "_software_card_laid", None) and self._software_card_laid.action),
             ("software_usb_rect", self._software_usb_hit_name()),
             ("software_key_rect", "software_usb_key"),
-            ("software_progress_rect", None),
             ("software_outcome_rect", None),
         ):
             rect = getattr(self, attr)
@@ -1036,7 +1044,7 @@ class TouchBrowserSettingsMixin:
             label, detail = lines[attr]
             tappable = hit in (
                 "software_check", "software_install", "software_usb_install", "software_usb_key",
-                "software_outcome",
+                "software_outcome", "software_finish_wait", "software_retry",
             )
             screen_rect = self._panel_local_to_screen(rect, scrolled=True)
             self._draw_settings_info_row(
@@ -1046,10 +1054,12 @@ class TouchBrowserSettingsMixin:
                 kind=getattr(self, "_software_kinds", {}).get(attr, "info"),
                 pressed=bool(tappable and self._pressed(f"settings:{hit}")),
             )
-            if attr == "software_check_rect" and self._update_status_reader().checking:
-                self._draw_check_spinner(screen_rect)
-            if attr == "software_progress_rect" and view.installing:
-                self._draw_install_bar(screen_rect)
+            laid = getattr(self, "_software_card_laid", None)
+            if attr == "software_check_rect" and laid is not None:
+                if laid.indicator is Indicator.SPINNER:
+                    self._draw_check_spinner(screen_rect)
+                elif laid.indicator.is_bar:
+                    self._draw_install_bar(screen_rect, laid.fraction)
         for attr, label, on in (
             ("software_beta_rect", "Beta updates", view.beta),
             ("software_unsigned_rect", "Allow unsigned updates", view.allow_unsigned),
@@ -1070,20 +1080,20 @@ class TouchBrowserSettingsMixin:
     def _software_usb_hit_name(self) -> str:
         view = self._update_status_reader().view
         if view.finish_pending and view.finish_via == "usb":
-            return self._software_finish_hit_name(view)
+            return finish_hit_name(view)
         return "software_usb_install"
 
     def _software_hit_at(self, local_pos: tuple[int, int]) -> str | None:
-        view = self._update_status_reader().view
+        card = self._software_card()
         for rect, name in (
-            (self.software_check_rect, self._software_check_hit_name()),
+            (self.software_check_rect, card.action),
             (self.software_cancel_rect, "software_cancel"),
             (self.software_usb_rect, self._software_usb_hit_name()),
             (self.software_key_rect, "software_usb_key"),
             (self.software_beta_rect, "software_beta"),
             (self.software_unsigned_rect, "software_unsigned"),
         ):
-            if self._settings_rect_hit(rect, local_pos):
+            if name is not None and self._settings_rect_hit(rect, local_pos):
                 return name
         return None
 
@@ -1093,28 +1103,32 @@ class TouchBrowserSettingsMixin:
         reader = self._update_status_reader()
         view = reader.view
         paths = reader.paths
+        ctl = self._update_card_controller()
+        card = ctl.card(reader)
+        if hit in ("software_check", "software_install", "software_retry") and hit != card.action:
+            # The card changed since the tap landed (a check finished, an install
+            # began): the control that was tapped is no longer there.
+            if hit == "software_install" and view.dev_mode:
+                self._toast(DEV_MODE_REFUSAL, 3.0)
+            return
         if hit == "software_check":
-            if reader.checking or view.installing:
-                return
+            self._start_manual_check()
+        elif hit == "software_retry":
+            # Leave FAILED with a fresh look at the network: the card goes
+            # CHECKING, then AVAILABLE or IDLE.
+            ctl.retry()
             self._start_manual_check()
         elif hit == "software_install":
             # Ask the network again first (Mitch, 2026-12-16): a newer build may
             # have been published since the one on screen was found. The warning
             # opens from the poll once the answer is in.
-            if view.dev_mode:
-                self._toast(DEV_MODE_REFUSAL, 3.0)
-                return
-            if view.installing or not view.update_ready or reader.checking:
-                return
-            self._install_verify = {
-                "build": _int_or_zero(view.available.get("build")),
-                "version": str(view.available.get("version", "")),
-                "request_id": None,
-            }
+            ctl.begin_verify(
+                _int_or_zero(view.available.get("build")), str(view.available.get("version", ""))
+            )
             if self._start_manual_check():
-                self._install_verify["request_id"] = reader._tap_id
+                ctl.verify_requested(reader._tap_id)
             else:
-                self._install_verify = None
+                ctl.abandon_verify()
                 self._open_install_warning()
         elif hit == "software_usb_install":
             offer = view.usb_offer
@@ -1164,26 +1178,6 @@ class TouchBrowserSettingsMixin:
             self._toast("Finishing the update…" if ok else message, 3.0)
             reader.refresh_now()
 
-    def _software_finish_text(self, view) -> tuple[str, str]:
-        label = "Remove the USB stick to finish" if view.finish_remove_stick else "Finish update"
-        sub = f"Version {view.finish_version}" if view.finish_version else "Install interrupted"
-        return label, sub
-
-    def _software_finish_hit_name(self, view) -> str:
-        return "software_finish_wait" if view.finish_remove_stick else "software_outcome"
-
-    def _software_check_hit_name(self) -> str:
-        view = self._update_status_reader().view
-        if view.finish_pending and not view.installing and view.finish_via != "usb":
-            return self._software_finish_hit_name(view)
-        return "software_install" if view.update_ready and not view.installing else "software_check"
-
-    def _newer_note_for(self, view) -> str | None:
-        note = getattr(self, "_newer_note", None)
-        if note and _int_or_zero(view.available.get("build")) == note[0]:
-            return note[1]
-        return None
-
     def _open_install_warning(self) -> None:
         """Only the warning opens. Nothing is requested or started until "Install now"."""
         view = self._update_status_reader().view
@@ -1199,38 +1193,23 @@ class TouchBrowserSettingsMixin:
             "unsigned": False,
         }
         self._pending_confirm_kind = "update_install"
+        self._update_card_controller().open_confirm()
         self.screen_state = Screen.CALIBRATE_CONFIRM
 
     def _resolve_install_verify(self) -> bool:
         """Finish the check an Install tap started. Returns True when it did."""
-        verify = getattr(self, "_install_verify", None)
-        if not verify:
-            return False
         reader = self._update_status_reader()
-        if reader.checking:
+        outcome = self._update_card_controller().resolve_verify(reader.view, reader.checking)
+        if outcome in (None, "wait"):
             return False
-        self._install_verify = None
-        view = reader.view
-        answered = view.check_request_id == verify["request_id"]
-        if answered and view.update_ready and _int_or_zero(view.available.get("build")) > verify["build"]:
-            self._newer_note = (
-                _int_or_zero(view.available.get("build")),
-                f"Newer than {verify['version']}, found just now",
-            )
-            self._update_layout_stale = True
-            return True
-        if answered and not view.update_ready:
-            # The release was withdrawn: the button is back to "Check for updates".
-            self._update_layout_stale = True
-            return True
-        # Same build, or the check failed (the build already found is still valid).
-        # Only while the Software view is still on screen: a warning must not
-        # take over the screen after the player has gone back to playing.
-        if (
+        if outcome == "confirm" and (
+            # Only while the Software view is still on screen: a warning must not
+            # take over the screen after the player has gone back to playing.
             self.screen_state == Screen.SETTINGS
             and getattr(self, "_settings_view", "root") == "software"
         ):
             self._open_install_warning()
+        self._update_layout_stale = True
         return True
 
     def _start_manual_check(self) -> bool:
@@ -1285,6 +1264,7 @@ class TouchBrowserSettingsMixin:
         if not pending:
             return
         reader = self._update_status_reader()
+        ctl = self._update_card_controller()
         ok, message = update_actions.request_install(
             reader.paths,
             source=pending["location"],
@@ -1293,9 +1273,12 @@ class TouchBrowserSettingsMixin:
         )
         self._pending_update = None
         if ok:
+            # STARTING until the installer writes its first progress record.
+            ctl.install_requested(pending["version"], reader.view.progress)
             reader.refresh_now()
-            self._toast("Starting the update…", 3.0)
+            self._layout_settings_content()
         else:
+            ctl.install_not_requested()
             self._toast(message, 4.0)
 
 

@@ -13,6 +13,7 @@ real font to overflow.
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 import unittest
 from unittest import mock
 
@@ -220,7 +221,8 @@ class RealViews(_Sweep):
         status["available"]["version"] = LONG_VERSION
         self.put("status.json", status)
         b = self.software("ready")
-        b._newer_note = (NEW_BUILD, f"Newer than {LONG_VERSION}, found just now")
+        ctl = b._update_card_controller()
+        ctl.ui = replace(ctl.ui, newer_note=(NEW_BUILD, f"Newer than {LONG_VERSION}, found just now"))
         b._layout_settings_content()
         b._sync_settings_scroll_viewport()
         self.assertGreater(b.software_check_rect.h, 0)
@@ -253,9 +255,9 @@ class RealViews(_Sweep):
         """The bar's track sits inside the Installing card, under its text, at the card's text width."""
         from patch_browser.progress_bar import PROGRESS_BAR_H
 
-        card = b.software_progress_rect
+        card = b.software_check_rect
         self.assertGreater(card.h, 0)
-        text_h = b._settings_row_height_for("info", "Installing", " ".join(b._software_lines["software_progress_rect"][1]), card.w)
+        text_h = b._settings_row_height_for("info", "Installing", " ".join(b._software_lines["software_check_rect"][1]), card.w)
         self.assertGreaterEqual(card.h - text_h, PROGRESS_BAR_H, "the card has no room for the bar")
 
     def test_software_installing_determinate_has_room_for_the_bar(self):
