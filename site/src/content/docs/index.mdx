@@ -4,6 +4,9 @@ description: A Raspberry Pi sound module for MPE controllers and USB MIDI keyboa
 type: landing
 template: splash
 hero:
+  image:
+    file: ../../assets/screens/rack.png
+    alt: The Rack, the home screen, with Surge and two samplers side by side.
   tagline: Plug an MPE controller or a USB MIDI keyboard into a Raspberry Pi, turn it on, and play. Surge XT runs headless in MPE mode, and a 5″ touch screen picks and shapes the sounds.
   actions:
     - text: Start here
@@ -15,11 +18,6 @@ hero:
 ---
 
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
-import { Image } from 'astro:assets';
-import rack from '../../assets/screens/rack.png';
-
-{/* Full size, not in the hero: Starlight crops hero images to a 400×400 square. */}
-<Image src={rack} alt="The Rack, the home screen, with Surge and two samplers side by side." class="screen" />
 
 This is a DIY project for people who are comfortable with a terminal. It needs a Raspberry Pi 5. There is no installer yet, and you use it at your own risk.
 

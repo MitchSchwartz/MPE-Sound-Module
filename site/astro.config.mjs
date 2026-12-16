@@ -38,7 +38,7 @@ export default defineConfig({
 			},
 			customCss: ['./src/styles/custom.css'],
 			// Adds schema.org JSON-LD to every page.
-			components: { Head: './src/components/Head.astro' },
+			components: { Head: './src/components/Head.astro', Hero: './src/components/Hero.astro' },
 			lastUpdated: false,
 			sidebar: groups.map(([label, directory]) => ({
 				label,
