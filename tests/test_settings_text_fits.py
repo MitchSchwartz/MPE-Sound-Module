@@ -248,18 +248,46 @@ class RealViews(_Sweep):
             self.assertGreater(b.software_cancel_rect.h, 0)
             self.sweep(b, "software, installing")
 
+    def refused(self, *, stick, source="usb", version=LONG_VERSION):
+        """A code 11 refusal: the finish step, on the USB row (or the main button when online)."""
+        self.put("status.json", _status("current"))
+        self.put("pending.json", {"build": NEW_BUILD + 1, "to_slot": "b", "version": version})
+        self.put("update-progress.json", {"schema": 1, "state": "failed", "source": source,
+                                          "error": {"code": 11, "message": "x"}}, where=self.run)
+        offers = [_offer(version=version)] if stick else []
+        self.put("usb-update.json", {"schema": 1, "updated": 1, "offers": offers, "keys": []}, where=self.run)
+        return self.software("finish")
+
+    def test_software_finish_rows(self):
+        for name, kw, rect, label in (
+            ("stick attached", dict(stick=True), "software_usb_rect", "Remove the USB stick to finish"),
+            ("stick removed", dict(stick=False), "software_usb_rect", "Finish update"),
+            ("online refusal", dict(stick=True, source="online"), "software_check_rect",
+             "Remove the USB stick to finish"),
+        ):
+            with self.subTest(name):
+                b = self.refused(**kw)
+                self.assertGreater(getattr(b, rect).h, 0)
+                self.sweep(b, f"software, finish ({name})", expect=[label])
+
     def test_software_outcomes(self):
         self.put("status.json", _status("current"))
         self.put("pending.json", {"build": NEW_BUILD, "to_slot": "b"})
         b = self.software("interrupted")
-        self.assertGreater(b.software_outcome_rect.h, 0)
-        self.sweep(b, "software, interrupted")
-        self.put("update-progress.json", {"schema": 1, "state": "failed", "source": "usb",
-                                          "error": {"code": 11, "message": "x"}}, where=self.run)
+        self.assertGreater(b.software_check_rect.h, 0)  # an interrupted install reads Finish on the main button
+        self.sweep(b, "software, interrupted", expect=["Finish update"])
         (self.state / "pending.json").unlink()
+        self.put("update-progress.json", {"schema": 1, "state": "failed", "source": "usb",
+                                          "error": {"code": 9, "message": "x"}}, where=self.run)
         b = self.software("failed")
         self.assertGreater(b.software_outcome_rect.h, 0)
-        self.sweep(b, "software, failed")
+        self.sweep(b, "software, failed", expect=["Install failed (code 9)"])
+        (self.run / "update-progress.json").unlink()
+        self.put("last-result.json", {"result": "rolled_back", "build": NEW_BUILD,
+                                      "reason": "audio check failed " + LONG_SUMMARY})
+        b = self.software("rolled back")
+        self.assertGreater(b.software_outcome_rect.h, 0)
+        self.sweep(b, "software, rolled back", expect=["Rolled back: audio check failed"])
 
 
 class LongRows(_Sweep):
