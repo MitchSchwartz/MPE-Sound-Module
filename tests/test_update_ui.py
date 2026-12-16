@@ -403,31 +403,30 @@ class SoftwareView(_Files):
         self.put("status.json", _status())
         b = self.browser()
         self.open_software(b)
-        for rect in (b.software_version_rect, b.software_check_rect, b.software_update_rect, b.software_install_rect):
+        for rect in (b.software_version_rect, b.software_check_rect):
             self.assertGreater(rect.h, 0)
         texts = self.drawn_text(b, b._draw_settings)
-        self.assertIn("Install", texts)
-        self.assertIn("2026.12.20", texts)
+        self.assertIn("Install update", texts)
+        self.assertNotIn("Check for updates", texts)
+        self.assertTrue(any("2026.12.20" in t for t in texts))
         self.assertTrue(any("2026.12.15.11" in t and "build" in t for t in texts))
-        self.assertTrue(any(t.startswith("Last checked") for t in texts))
-        self.assertEqual(self.hit_center(b, b.software_install_rect), "software_install")
-        self.assertEqual(self.hit_center(b, b.software_check_rect), "software_check")
+        self.assertEqual(self.hit_center(b, b.software_check_rect), "software_install")
+        self.assertFalse(hasattr(b, "software_install_rect"))
 
     def test_no_update_rows_when_current(self):
         self.put("status.json", _status("current"))
         b = self.browser()
         self.open_software(b)
-        self.assertEqual(b.software_install_rect.h, 0)
-        self.assertEqual(b.software_update_rect.h, 0)
         self.assertGreater(b.software_check_rect.h, 0)
+        self.assertIn("Check for updates", self.drawn_text(b, b._draw_settings))
+        self.assertEqual(self.hit_center(b, b.software_check_rect), "software_check")
 
     def test_a_non_image_unit_hides_the_update_rows(self):
         self.cmdline.write_text("quiet")
         self.put("status.json", _status())
         b = self.browser()
         self.open_software(b)
-        for rect in (b.software_check_rect, b.software_update_rect, b.software_install_rect):
-            self.assertEqual(rect.h, 0)
+        self.assertEqual(b.software_check_rect.h, 0)
         self.assertGreater(b.software_version_rect.h, 0)
         self.assertIn("Development checkout", self.drawn_text(b, b._draw_settings))
 
@@ -438,7 +437,7 @@ class SoftwareView(_Files):
         b = self.browser()
         self.open_software(b)
         self.assertIn("No network. Tap Install to resume", self.drawn_text(b, b._draw_settings))
-        self.assertGreater(b.software_install_rect.h, 0)
+        self.assertEqual(self.hit_center(b, b.software_check_rect), "software_install")
 
     def test_progress_replaces_the_install_row_and_cancel_shows_in_the_countdown(self):
         self.put("status.json", _status())
@@ -446,7 +445,7 @@ class SoftwareView(_Files):
                                           "restart_at": time.time() + 9}, where=self.run)
         b = self.browser()
         self.open_software(b)
-        self.assertEqual(b.software_install_rect.h, 0)
+        self.assertEqual(self.hit_center(b, b.software_check_rect), "software_check")
         self.assertGreater(b.software_cancel_rect.h, 0)
         self.assertEqual(self.hit_center(b, b.software_cancel_rect), "software_cancel")
 
@@ -545,6 +544,113 @@ class Badge(_Files):
         poll.assert_called_once()
 
 
+def answer_check(case, outcome="ok", status=None):
+    """Reply to the last check request, as the checker does: status first, record last."""
+    import os
+    case._ans = getattr(case, "_ans", 0) + 100
+    sent = json.loads((case.run / "update-check-request.json").read_text())["request_id"]
+    if status is not None:
+        case.put("status.json", status)
+        os.utime(case.state / "status.json", ns=(10**18 + 20 + case._ans,) * 2)
+    path = case.put("update-check.json", {"schema": 1, "request_id": sent,
+                                          "attempt_at": "x", "outcome": outcome}, where=case.run)
+    os.utime(path, ns=(10**18 + 21 + case._ans,) * 2)
+
+
+class OneUpdateButton(_Files):
+    """Mitch, 2026-12-16: one button; check, then install; install re-checks first."""
+
+    def setUp(self):
+        super().setUp()
+        self.put("status.json", _status())
+        self.b = self.browser()
+        self.open_software(self.b)
+
+    def tap(self):
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")) as run:
+            hit = self.hit_center(self.b, self.b.software_check_rect)
+            self.b._execute_settings_hit(hit, (0, 0))
+        return hit, run
+
+    def settle(self):
+        self.now[0] += 2.5
+        self.b._poll_update_status()
+        self.now[0] += 2.5
+        self.b._poll_update_status()
+
+    def test_no_update_the_button_checks(self):
+        self.put("status.json", _status("current"))
+        self.open_software(self.b)
+        self.assertEqual(self.b._software_lines["software_check_rect"][0], "Check for updates")
+        hit, run = self.tap()
+        self.assertEqual(hit, "software_check")
+        self.assertEqual(run.call_args.args[0], CHECK_CMD)
+        self.assertTrue(self.reader.checking)
+
+    def test_update_found_the_same_button_reads_install_update_with_the_version(self):
+        label, lines = self.b._software_lines["software_check_rect"]
+        self.assertEqual(label, "Install update")
+        text = " ".join(lines)
+        self.assertIn("Version 2026.12.20 is ready", text)
+        self.assertIn("Wi-Fi", text)
+        self.assertEqual(self.b.software_cancel_rect.h, 0)
+
+    def test_tap_asks_the_network_and_does_not_open_the_warning_yet(self):
+        hit, run = self.tap()
+        self.assertEqual(hit, "software_install")
+        self.assertEqual(run.call_args.args[0], CHECK_CMD)
+        self.assertEqual(self.b.screen_state, Screen.SETTINGS)
+        self.assertTrue(self.reader.checking)
+
+    def test_same_build_after_the_check_opens_the_warning(self):
+        self.tap()
+        answer_check(self, "ok")
+        self.settle()
+        self.assertEqual(self.b.screen_state, Screen.CALIBRATE_CONFIRM)
+        self.assertEqual(self.b._pending_confirm_kind, "update_install")
+        self.assertEqual(self.b._pending_update["build"], NEW_BUILD)
+
+    def test_leaving_the_screen_during_the_check_opens_no_warning_later(self):
+        self.tap()
+        self.b.screen_state = Screen.BROWSER
+        answer_check(self, "ok")
+        self.settle()
+        self.assertEqual(self.b.screen_state, Screen.BROWSER)
+        self.assertNotEqual(getattr(self.b, "_pending_confirm_kind", None), "update_install")
+
+    def test_newer_build_after_the_check_shows_it_and_does_not_open_the_warning(self):
+        self.tap()
+        newer = _status(build=NEW_BUILD + 1000)
+        newer["available"]["version"] = "2026.12.21"
+        answer_check(self, "ok", status=newer)
+        self.settle()
+        self.assertEqual(self.b.screen_state, Screen.SETTINGS)
+        label, lines = self.b._software_lines["software_check_rect"]
+        self.assertEqual(label, "Install update")
+        text = " ".join(lines)
+        self.assertIn("Version 2026.12.21 is ready", text)
+        self.assertIn("Newer than 2026.12.20, found just now", text)
+        # Tapping again goes through the check, then the warning for the new build.
+        self.tap()
+        answer_check(self, "ok")
+        self.settle()
+        self.assertEqual(self.b.screen_state, Screen.CALIBRATE_CONFIRM)
+        self.assertEqual(self.b._pending_update["build"], NEW_BUILD + 1000)
+
+    def test_a_failed_check_still_opens_the_warning_for_the_build_found(self):
+        self.tap()
+        answer_check(self, "offline")
+        self.settle()
+        self.assertEqual(self.b.screen_state, Screen.CALIBRATE_CONFIRM)
+        self.assertEqual(self.b._pending_update["build"], NEW_BUILD)
+
+    def test_a_check_that_never_answers_gives_up_and_opens_the_warning(self):
+        self.tap()
+        self.now[0] += 120
+        self.b._poll_update_status()
+        self.assertEqual(self.b.screen_state, Screen.CALIBRATE_CONFIRM)
+
+
 class InstallWarning(_Files):
     """Mitch, 2026-12-15: a proper warning before anyone downloads and installs."""
 
@@ -555,8 +661,14 @@ class InstallWarning(_Files):
         self.open_software(self.b)
 
     def tap_install(self):
-        with mock.patch("subprocess.run") as run:
+        """Tap Install update, let the fresh check answer with the same build."""
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")) as run:
             self.b._execute_settings_hit("software_install", (0, 0))
+            answer_check(self, "ok")
+            self.now[0] += 2.5
+            self.b._poll_update_status()
+        run.assert_called_once_with(CHECK_CMD, capture_output=True, text=True, timeout=mock.ANY)
+        run.reset_mock()
         return run
 
     def test_tapping_install_opens_the_confirmation_and_starts_nothing(self):
@@ -1120,13 +1232,12 @@ class LiveRefresh(_Files):
         self.put("status.json", _status("current"))
         b = self.browser()
         self.open_software(b)
-        self.assertEqual(b.software_update_rect.h, 0)
+        self.assertEqual(b._software_lines["software_check_rect"][0], "Check for updates")
         path = self.put("status.json", _status())
         import os
         os.utime(path, ns=(10**18 + 9,) * 2)
         self.frame(b)
-        self.assertGreater(b.software_update_rect.h, 0)
-        self.assertGreater(b.software_install_rect.h, 0)
+        self.assertEqual(b._software_lines["software_check_rect"][0], "Install update")
 
     def test_the_root_row_follows_the_file_too(self):
         self.put("status.json", _status("current"))
