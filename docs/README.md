@@ -67,7 +67,7 @@ Enable via `MPE_LOOPER_ENABLED=1` in `/etc/mpe/mpe.env` (Pi 5 only in practice).
 
 ### Touch UI
 
-- **Two interface options** — fullscreen **Freenove 5″ touch** (recommended) or legacy rotary encoder + OLED
+- **Two interface options** — fullscreen **Freenove 5″ touch** (recommended) or the rotary encoder + OLED prototype (no longer developed, Surge patches only)
 - **Full-library browsing** — folder view or a flat, alphabetical list with an A–Z scrub rail
 - **Quick Select** — your personal patch shortlist. Heart a patch on the detail pane to save it; browse saved patches under **Quick Select** like any other category. Add subfolders for gig sets or moods (long-press to create, rename, or organize). Long-press a patch or library folder for shortcuts — add a whole folder at once, move patches between folders, remove from the list. Copies live on the Pi; the originals in the main library stay put.
 - **Filter by instrument** — browsing a deep folder or the full A–Z list? Tap the funnel icon next to the **A–Z** button to narrow by type — bass, pad, keys, and so on. Tap **All** to see everything again.

@@ -1,12 +1,16 @@
 ---
-title: Encoder and OLED build
-description: The original build, with a 1.3″ OLED and one rotary encoder. It works, but browsing is unreliable.
+title: Encoder and OLED prototype
+description: The first prototype, with a 1.3″ OLED and one rotary encoder. It's no longer developed and only browses Surge patches.
 type: tutorial
 sidebar:
   order: 3
 ---
 
-The first version of the module used a small OLED screen and one rotary encoder. It still works, but scrolling misses and doubles steps, so build the [touch version](/build/touch-build/) if you can.
+:::caution[No longer developed]
+This was the prototype, built before the module moved to a touch screen. It browses and loads Surge patches, and nothing else: the samplers, the Rack, scenes, layering and effects are all on the touch screen only. Scrolling also misses and doubles steps.
+
+It gets no new features. The steps stay here for anyone who already has one. For a new build, use the [touch build](/build/touch-build/).
+:::
 
 [Watch the encoder and OLED build in use](https://github.com/user-attachments/assets/74652240-74af-48be-9db1-608f54805d25) (video on GitHub).
 

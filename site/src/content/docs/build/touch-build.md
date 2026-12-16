@@ -6,7 +6,7 @@ sidebar:
   order: 2
 ---
 
-The touch build is the recommended way to build the module. A 5″ touch screen replaces every button and knob, and it plays the same patch library as the encoder build.
+The touch build is the recommended way to build the module. A 5″ touch screen replaces every button and knob.
 
 ## Parts
 

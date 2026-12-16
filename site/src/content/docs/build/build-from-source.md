@@ -14,7 +14,7 @@ You don't need a private assets repo for this. That's an optional place to back 
 
 ## What you need
 
-- The parts in [What you need](/start-here/what-you-need/), wired as in [Touch build](/build/touch-build/) or [Encoder and OLED build](/build/encoder-build/).
+- The parts in [What you need](/start-here/what-you-need/), wired as in [Touch build](/build/touch-build/) (or the old [Encoder and OLED prototype](/build/encoder-build/)).
 - A computer to flash the card and to SSH in from.
 - Your MPE controller (a Roli Seaboard or Lightpad, for example), for the last steps.
 
@@ -123,7 +123,7 @@ On current Raspberry Pi OS, install pygame with `apt` rather than `pip`; Trixie'
 
 ## 5. Connect the hardware
 
-For the touch build, follow [Touch build](/build/touch-build/). For the encoder and OLED, follow [Encoder and OLED build](/build/encoder-build/), and check the OLED shows up at `3c` with `sudo i2cdetect -y 1`.
+For the touch build, follow [Touch build](/build/touch-build/). For the encoder and OLED prototype, follow [Encoder and OLED prototype](/build/encoder-build/), and check the OLED shows up at `3c` with `sudo i2cdetect -y 1`.
 
 Bringing up a Pi 5 beside an existing Pi 4? [`docs/PI5-PLAYER-SETUP-LOG.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI5-PLAYER-SETUP-LOG.md) lists the extra Trixie packages, settings and Pi 4 state that the setup scripts still miss.
 

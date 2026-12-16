@@ -65,6 +65,6 @@ On a board with little memory, copy in a Surge binary built elsewhere rather tha
 - A three-pedal USB footswitch. See [Foot pedal](/play/foot-pedal/).
 - A looper pedal that sends MIDI clock, such as the Boss RC-5. See [MIDI clock](/play/midi-clock/).
 
-## Older build: encoder and OLED
+## The encoder and OLED prototype
 
-A 1.3″ OLED and one rotary encoder replace the touch screen in the original build. It still works but isn't polished. [Encoder and OLED build](/build/encoder-build/) lists its parts and part numbers.
+The first prototype used a 1.3″ OLED and one rotary encoder instead of the touch screen. It's no longer developed and only browses Surge patches. [Encoder and OLED prototype](/build/encoder-build/) keeps its parts list for anyone who already has one.

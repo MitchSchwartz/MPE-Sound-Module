@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/e5875064-644f-459f-acdb-6f6bf30de0cc
 - [Build from source](https://soundmodule.mitchschwartz.co/build/build-from-source/)
 - [First boot](https://soundmodule.mitchschwartz.co/start-here/first-boot/)
 - [Touch build](https://soundmodule.mitchschwartz.co/build/touch-build/)
-- [Encoder build (legacy)](https://soundmodule.mitchschwartz.co/build/encoder-build/)
+- [Encoder prototype (no longer developed)](https://soundmodule.mitchschwartz.co/build/encoder-build/)
 
 </td>
 <td valign="top" width="33%">
@@ -144,7 +144,7 @@ The mod matrix is the payoff: almost any parameter can be a destination for any 
 
 - **Synth and touch browser (Pi 5):** solid for hours-long playing sessions
 - **Looper:** live on Pi 5; seam and overdub behaviour still being polished, no user guide yet
-- **Encoder and OLED build:** legacy. Usable, not gig-polished ([details](https://soundmodule.mitchschwartz.co/build/encoder-build/))
+- **Encoder and OLED build:** the first prototype, no longer developed. It only browses Surge patches ([details](https://soundmodule.mitchschwartz.co/build/encoder-build/))
 - **Pi 4:** fine for the original synth-only setup, borderline for current `main`. Build new units on a Pi 5
 
 **Bootstrap, not a product.** This repo is a reference design and doc set for technical builders: SSH, git, CMake, wiring, systemd. It assumes an AI is in the loop, walking you through the parts a product would normally paper over. A flashable image is on the way; until then there's no installer.
