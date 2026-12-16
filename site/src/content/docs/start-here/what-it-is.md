@@ -14,13 +14,17 @@ The MPE Sound Module turns an MPE controller, such as a Roli Seaboard or a LinnS
 
 The sound engine is [Surge XT](https://surge-synthesizer.github.io/), the free, open-source synth, running headless on the Pi and always in MPE mode. Each note gets its own channel, so per-finger bends, pressure and timbre work the way MPE controllers expect.
 
-Two SoundFont samplers sit beside Surge. All three can play at once, from one keyboard or from several.
+Two samplers sit beside Surge. Each runs [FluidSynth](https://www.fluidsynth.org/), which plays SoundFonts: recorded instruments such as pianos, strings and drum kits. All three can play at once, from one keyboard or from several.
 
 The 5″ touch screen boots straight to the Rack, where you pick patches, set levels and save the whole setup as a scene.
 
 ## Where the sounds come from
 
 Building Surge XT gives you its stock library: 639 factory patches and 2,553 from the Surge community. You can design your own in the normal Surge XT app on your computer and send them to the device. [Edit patches in Surge XT](/your-sounds/edit-patches/) shows how.
+
+The samplers come with FluidR3 GM, a free General MIDI SoundFont with a full set of standard instruments and drum kits. It's installed from Debian's `fluid-soundfont-gm` package. You can add your own `.sf2` and `.sf3` SoundFonts as well. [Add patches and SoundFonts](/your-sounds/add-patches-and-soundfonts/) shows how.
+
+[Credits and licences](/under-the-hood/credits-and-licences/) lists who made each part and the terms it comes under.
 
 Plain MIDI keyboards work too. A keyboard without MPE plays the module with no setting to change.
 
