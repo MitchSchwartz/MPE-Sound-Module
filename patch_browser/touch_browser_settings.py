@@ -30,6 +30,7 @@ from patch_browser.touch_ui_constants import (
     SETTINGS_TOGGLE_W,
 )
 from patch_browser.touch_ui_enums import Screen
+from patch_browser.progress_bar import PROGRESS_BAR_H, PROGRESS_BAR_ROOM, draw_progress_bar
 from patch_browser.update_status import fingerprint_groups
 from patch_browser.ui_text import (
     blit_text_block,
@@ -864,7 +865,9 @@ class TouchBrowserSettingsMixin:
                 self._layout_settings_content()
                 self._sync_settings_scroll_viewport()
             busy = True
-        return busy or reader.checking
+        # The bar's motion needs frames at the active rate while it can be seen.
+        bar_visible = reader.view.installing and getattr(self, "_settings_view", "root") == "software"
+        return busy or reader.checking or bar_visible
 
     def _zero_software_rects(self, pad: int, y: int) -> None:
         self.settings_software_drill_rect = Rect(pad, y, 0, 0)
@@ -900,9 +903,9 @@ class TouchBrowserSettingsMixin:
         self._software_lines = {}
         self._software_kinds = {}
 
-        def place(attr: str, kind: str, label: str, detail: str | list[str]) -> None:
+        def place(attr: str, kind: str, label: str, detail: str | list[str], *, bar: bool = False) -> None:
             nonlocal y
-            h = self._settings_row_height_for(kind, label, detail, inner_w)
+            h = self._settings_row_height_for(kind, label, detail, inner_w) + (PROGRESS_BAR_ROOM if bar else 0)
             setattr(self, attr, Rect(pad, y, inner_w, h))
             self._software_kinds[attr] = kind
             self._software_lines[attr] = (label, self._settings_row_lines(kind, label, detail, inner_w)[1])
@@ -935,7 +938,7 @@ class TouchBrowserSettingsMixin:
                 paragraphs = [reader.check_subtitle()] + ([failure] if failure else [])
                 place("software_check_rect", "check", "Check for updates", paragraphs)
             if view.installing:
-                place("software_progress_rect", "info", "Installing", reader.progress_line() or "")
+                place("software_progress_rect", "info", "Installing", reader.progress_line() or "", bar=True)
                 if view.can_cancel:
                     h = self._settings_row_height("Cancel", inner_w)
                     self.software_cancel_rect = Rect(pad, y, inner_w, h)
@@ -1000,6 +1003,18 @@ class TouchBrowserSettingsMixin:
             dot=3,
         )
 
+    def _draw_install_bar(self, rect: Rect) -> None:
+        """The progress bar along the bottom of the Installing card, full text width."""
+        track = Rect(
+            rect.x + 16,
+            rect.bottom - 12 - PROGRESS_BAR_H,
+            self._settings_text_width("info", rect.w),
+            PROGRESS_BAR_H,
+        )
+        draw_progress_bar(
+            self.screen, self.theme, track, self._update_status_reader().progress_fraction(), time.monotonic()
+        )
+
     def _draw_settings_software_rows(self) -> None:
         lines = getattr(self, "_software_lines", {})
         view = self._update_status_reader().view
@@ -1029,6 +1044,8 @@ class TouchBrowserSettingsMixin:
             )
             if attr == "software_check_rect" and self._update_status_reader().checking:
                 self._draw_check_spinner(screen_rect)
+            if attr == "software_progress_rect" and view.installing:
+                self._draw_install_bar(screen_rect)
         for attr, label, on in (
             ("software_beta_rect", "Beta updates", view.beta),
             ("software_unsigned_rect", "Allow unsigned updates", view.allow_unsigned),

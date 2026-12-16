@@ -247,6 +247,24 @@ class RealViews(_Sweep):
             b = self.software("installing")
             self.assertGreater(b.software_cancel_rect.h, 0)
             self.sweep(b, "software, installing")
+            self.assertBarInsideCard(b)
+
+    def assertBarInsideCard(self, b):
+        """The bar's track sits inside the Installing card, under its text, at the card's text width."""
+        from patch_browser.progress_bar import PROGRESS_BAR_H
+
+        card = b.software_progress_rect
+        self.assertGreater(card.h, 0)
+        text_h = b._settings_row_height_for("info", "Installing", " ".join(b._software_lines["software_progress_rect"][1]), card.w)
+        self.assertGreaterEqual(card.h - text_h, PROGRESS_BAR_H, "the card has no room for the bar")
+
+    def test_software_installing_determinate_has_room_for_the_bar(self):
+        self.put("status.json", _status())
+        self.put("update-progress.json", {"schema": 1, "state": "downloading", "source": "online",
+                                          "chunk": 10, "of": 32}, where=self.run)
+        b = self.software("downloading")
+        self.sweep(b, "software, downloading")
+        self.assertBarInsideCard(b)
 
     def refused(self, *, stick, source="usb", version=LONG_VERSION):
         """A code 11 refusal: the finish step, on the USB row (or the main button when online)."""

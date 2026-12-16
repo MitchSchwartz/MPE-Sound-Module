@@ -247,6 +247,8 @@ Repo path on Pi: `~/MPE-Module` (override via `MPE_MODULE_REPO` in `/etc/mpe/mpe
 
 **Settings cards wrap their own text** (Mitch, 2026-12-16, after asking several times). Every label and subtitle in a settings row is wrapped to the card's width inside the shared row helpers; a caller passes plain text and never wraps or truncates it. Why: wrapping done per row was forgotten on each new row (the USB install row was the latest). `tests/test_settings_text_fits.py` draws every settings view and fails if any text runs past its card, so a new row cannot ship unwrapped.
 
+**UI behaviour follows platform conventions** (Mitch, 2026-12-16: "this kind of stuff should be standard patterns"). Before building an interaction (press feedback, scrolling, progress, loading, text overflow, confirmations), look up how Material Design and Apple's HIG handle it and follow that, naming the source in a comment beside the constants. Why: three gaps in one day (a card highlighting while scrolling, a progress number with no motion, text running off cards) were each a solved problem on phones that had been rebuilt ad hoc without the standard behaviour.
+
 ## Tests
 
 ```bash

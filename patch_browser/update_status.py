@@ -487,6 +487,25 @@ class UpdateStatusReader:
             return f"Restarting in {left} s"
         return "Preparing"
 
+    def progress_fraction(self) -> float | None:
+        """How far the install is, 0..1, or None when no fraction is known.
+
+        Only the chunked phases (downloading, reading) know one. Preparing,
+        waiting for the network, checking and the restart have none, so the
+        bar for them is indeterminate.
+        """
+        if not self._view.installing:
+            return None
+        progress = self._view.progress or {}
+        if progress.get("state") not in ("downloading", "reading"):
+            return None
+        total, chunk = progress.get("of"), progress.get("chunk", 0)
+        if not isinstance(total, (int, float)) or isinstance(total, bool) or total <= 0:
+            return None
+        if not isinstance(chunk, (int, float)) or isinstance(chunk, bool):
+            return None
+        return max(0.0, min(1.0, chunk / total))
+
     def refresh_now(self) -> None:
         """Make the next poll a round (after a tap that changes the files)."""
         self._next_round = float("-inf")
