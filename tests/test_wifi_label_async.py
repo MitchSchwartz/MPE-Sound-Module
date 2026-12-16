@@ -49,6 +49,7 @@ class WifiLabelAsyncTests(unittest.TestCase):
             for _ in range(50):
                 host.wifi_settings_row_label()
                 host._poll_wifi_work()
+            host._refresh_wifi_label()
             _drain(host, "Wi‑Fi — Cafe")
         self.assertEqual(host._wifi_label_cache, "Wi‑Fi — Cafe")
         self.assertTrue(callers)
@@ -63,13 +64,13 @@ class WifiLabelAsyncTests(unittest.TestCase):
 
         with mock.patch("patch_browser.wifi_manager.subprocess.run", side_effect=slow):
             start = time.monotonic()
-            host.wifi_settings_row_label()
+            host._refresh_wifi_label()
             self.assertLess(time.monotonic() - start, 0.2)
             _drain(host, "Wi‑Fi — unavailable")
         self.assertEqual(host._wifi_label_cache, "Wi‑Fi — unavailable")
         self.assertEqual(host.relayouts, 1)
 
-    def test_timeout_does_not_raise_and_one_refresh_in_flight(self) -> None:
+    def test_no_periodic_refresh_while_settings_stays_open(self) -> None:
         host = _Host()
         calls = []
 
@@ -78,14 +79,37 @@ class WifiLabelAsyncTests(unittest.TestCase):
             raise subprocess.TimeoutExpired(cmd=["nmcli"], timeout=10.0)
 
         with mock.patch("patch_browser.wifi_manager.subprocess.run", side_effect=fake):
-            for _ in range(20):
-                host.wifi_settings_row_label()
+            host._refresh_wifi_label()  # Settings opened
             _drain(host, "Wi‑Fi — unavailable")
-            # Fresh cache: further reads start no new refresh.
-            for _ in range(20):
-                host.wifi_settings_row_label()
+            self.assertEqual(len(calls), 1)
+            # More than 60 s later, frames keep reading and polling.
+            with mock.patch("time.monotonic", return_value=time.monotonic() + 120.0):
+                for _ in range(50):
+                    host.wifi_settings_row_label()
+                    host._poll_wifi_work()
             time.sleep(0.1)
         self.assertEqual(len(calls), 1)
+
+    def test_refresh_during_inflight_reruns_once(self) -> None:
+        host = _Host()
+        calls = []
+
+        def fake(*_a, **_k):
+            calls.append(1)
+            time.sleep(0.1)
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        with mock.patch("patch_browser.wifi_manager.subprocess.run", side_effect=fake):
+            host._refresh_wifi_label()
+            host._refresh_wifi_label()
+            host._refresh_wifi_label()
+            end = time.monotonic() + 3
+            while time.monotonic() < end and len(calls) < 2:
+                host._poll_wifi_label()
+                time.sleep(0.01)
+            time.sleep(0.3)
+            host._poll_wifi_label()
+        self.assertEqual(len(calls), 2)
 
     def test_worker_exception_falls_back(self) -> None:
         host = _Host()
@@ -93,7 +117,7 @@ class WifiLabelAsyncTests(unittest.TestCase):
             "patch_browser.touch_browser_wifi_modal.wifi_settings_row_label",
             side_effect=RuntimeError("boom"),
         ):
-            host.wifi_settings_row_label()
+            host._refresh_wifi_label()
             _drain(host, "Wi‑Fi — unavailable")
         self.assertEqual(host._wifi_label_cache, "Wi‑Fi — unavailable")
 

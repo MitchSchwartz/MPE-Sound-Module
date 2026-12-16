@@ -33,9 +33,8 @@ WIFI_VIEW_LIST = "list"
 WIFI_VIEW_PASSWORD = "password"
 WIFI_VIEW_FORGET = "forget"
 WIFI_KEY_FLASH_S = 0.15
-# Settings-row status cache: refreshed off the frame loop, at most once per TTL
-# while the row is on screen, and again after a connect/forget.
-WIFI_LABEL_TTL_S = 60.0
+# Settings-row status cache: refreshed off the frame loop, only when Settings
+# opens and after a connect/forget. No timer.
 WIFI_LABEL_PENDING = "Wi‑Fi — checking…"
 WIFI_LABEL_UNAVAILABLE = "Wi‑Fi — unavailable"
 
@@ -48,23 +47,18 @@ class TouchBrowserWifiModalMixin:
     """Mixin — expects TouchPatchBrowser host attributes."""
 
     def wifi_settings_row_label(self) -> str:
-        """Cached Settings-row label. Never runs nmcli on the frame loop.
+        """Cached Settings-row label. Never runs nmcli, never starts a refresh.
 
-        Returns the last known value and, when it is stale, starts one
-        background refresh; the result is applied from `_poll_wifi_work`.
+        Refreshes are event-driven: `_refresh_wifi_label` runs when the Settings
+        panel opens and after a connect or forget, never on a timer.
         """
-        self._maybe_refresh_wifi_label()
         return getattr(self, "_wifi_label_cache", WIFI_LABEL_PENDING)
 
-    def _maybe_refresh_wifi_label(self, *, force: bool = False) -> None:
+    def _refresh_wifi_label(self) -> None:
         if getattr(self, "_wifi_label_inflight", False):
-            return
-        now = time.monotonic()
-        last = getattr(self, "_wifi_label_checked", None)
-        if not force and last is not None and now - last < WIFI_LABEL_TTL_S:
+            self._wifi_label_rerun = True  # one more read once this one lands
             return
         self._wifi_label_inflight = True
-        self._wifi_label_checked = now
         if not hasattr(self, "_wifi_label_queue"):
             self._wifi_label_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
         result_queue = self._wifi_label_queue
@@ -87,6 +81,9 @@ class TouchBrowserWifiModalMixin:
         except queue.Empty:
             return
         self._wifi_label_inflight = False
+        if getattr(self, "_wifi_label_rerun", False):
+            self._wifi_label_rerun = False
+            self._refresh_wifi_label()
         changed = label != getattr(self, "_wifi_label_cache", None)
         self._wifi_label_cache = label
         if changed and self.screen_state == Screen.SETTINGS:
@@ -185,7 +182,7 @@ class TouchBrowserWifiModalMixin:
     def _finish_wifi_connect(self, ok: bool, message: str) -> None:
         self._wifi_connecting = False
         self._wifi_busy = False
-        self._wifi_label_checked = None
+        self._refresh_wifi_label()
         if ok:
             self._toast(message, 3.0)
             self._close_wifi_modal()
@@ -227,7 +224,7 @@ class TouchBrowserWifiModalMixin:
         self._wifi_busy = False
         self._wifi_view = WIFI_VIEW_LIST
         self._wifi_forget_ssid = None
-        self._wifi_label_checked = None
+        self._refresh_wifi_label()
         if ok:
             self._toast(message, 3.0)
             self._wifi_busy_started = time.monotonic()
