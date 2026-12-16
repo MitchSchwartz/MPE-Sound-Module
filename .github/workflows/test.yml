@@ -55,7 +55,7 @@ jobs:
 
   # tools/docs-capture renders the touch UI headless with real pygame (the
   # unittest job above uses the tests' fake). Its own job on a Python that has
-  # a pygame wheel; the clip half of the test skips here (no ffmpeg).
+  # a pygame wheel; the clip half of the test skips where ffmpeg is missing.
   docs-capture:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -68,6 +68,7 @@ jobs:
         timeout-minutes: 3
         run: |
           pip install python-osc numpy pygame
+          sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-dejavu-core
       - name: Render a still twice
         timeout-minutes: 5
