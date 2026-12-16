@@ -2,7 +2,7 @@
 Description=MPE update: snapshot settings, install into the inactive slot, trial-boot it
 Documentation=file:@MPE_MODULE_REPO@/docs/IMAGE-LAYOUT.md
 # Started by the touch UI (`sudo -n systemctl start --no-block mpe-update-install.service`)
-# after it writes /run/mpe/update-request.json ({"source": URL or file}). Not
+# after it writes /run/mpe/update-request.json ({"action": "start"|"finish", "source", "build", "manifest_sha256"}). Not
 # ordered after or bound to any MPE unit: a UI restart must not stop an install.
 
 [Service]

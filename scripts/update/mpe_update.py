@@ -79,8 +79,19 @@ class InstallError(Exception):
         self.code = code
 
 
+#: Called with (event, fields) for every emitted event; mpe_trial.py sets it to
+#: keep the UI's progress file current. Never raises into the install.
+EVENT_HOOK = None
+
+
 def emit(event: str, **fields) -> None:
     print(json.dumps({"event": event, **fields}, sort_keys=True), flush=True)
+    hook = EVENT_HOOK
+    if hook is not None:
+        try:
+            hook(event, fields)
+        except Exception as e:  # a progress file must never fail an install
+            note(f"progress hook failed: {e}")
 
 
 def note(message: str) -> None:
@@ -547,6 +558,7 @@ def install(args: argparse.Namespace) -> int:
                 invalidate_boot(boot_dev)
                 throttle = Throttle(args.rate)
                 counts = write_system(src, target, system, chunk, throttle)
+                emit("verifying", slot=slot)
                 verify_system(target, system, chunk, throttle)
                 emit("verified", slot=slot, sha256=system["sha256"])
             finally:

@@ -9,6 +9,8 @@ Rootless. The FAT tests skip with a reason when mkfs.vfat or mtools is missing
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -16,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -246,6 +249,8 @@ class Device:
         self.sys = base / "sys"
         self.dev = base / "dev"
         self.calls = base / "calls.log"
+        self.run_dir = base / "run-mpe"
+        self.run_dir.mkdir()
         for d in (self.state / "boot", self.home, self.etc, self.dt, self.sys / "block", self.dev,
                   base / "by-partlabel"):
             d.mkdir(parents=True, exist_ok=True)
@@ -284,8 +289,15 @@ class Device:
             tryboot_cmd=rec("tryboot"), reboot_cmd=rec("reboot"),
             journal_cmd=["sh", "-c", 'for i in 1 2 3; do echo "journal line $i"; done'],
             boot_order_cmd=["sh", "-c", "echo BOOT_ORDER=0xf41"])
+        defaults.update(self.install_plumbing())
         defaults.update(kw)
         return mt.Ctx(**defaults)
+
+    def install_plumbing(self) -> dict:
+        """Where the progress and cancel files go, and no real waiting."""  # noqa
+        want = dict(run_dir=self.run_dir, usb_root=self.base / "usb", restart_delay_s=0.0,
+                    cancel_poll_s=0.0, sleep=lambda _s: None, mono=time.monotonic)
+        return {k: v for k, v in want.items() if k in mt.Ctx.__dataclass_fields__}
 
     def calls_made(self) -> list[str]:
         return self.calls.read_text().splitlines() if self.calls.exists() else []
@@ -299,6 +311,9 @@ class Device:
     def write_pending(self, **extra) -> None:
         mt.write_json(self.state / "mpe" / "update" / "pending.json",
                       {"from_slot": "a", "to_slot": "b", "build": BUILD, "started": "t", **extra})
+
+    def progress(self) -> dict | None:
+        return mt.read_json(self.run_dir / "update-progress.json")
 
     def add_usb_disk(self, name: str = "sda", fat: bool = True) -> None:
         real = self.sys / "devices" / "platform" / "usb1" / "1-1" / "block" / name
@@ -610,7 +625,7 @@ class UsbGuardTests(DeviceTestCase):
 class StartTests(DeviceTestCase):
     def start(self, install_rc: int = 0, **ctx_kw) -> int:
         ctx = self.d.ctx(**ctx_kw)
-        with mock.patch.object(mt, "release_build_of", return_value=BUILD), \
+        with mock.patch.object(mt, "release_identity", return_value=(BUILD, SHA), create=True), \
                 mock.patch.object(mt.upd, "install", return_value=install_rc) as inst:
             self.install = inst
             return mt.start(ctx, "https://example.invalid/mpe.mpeu")
@@ -658,6 +673,395 @@ class StartTests(DeviceTestCase):
         with self.assertRaisesRegex(mt.TrialError, "trial boot"):
             self.start()
         self.install.assert_not_called()
+
+
+SHA = "a" * 64
+
+
+class StartRequestTests(DeviceTestCase):
+    """Request v2: the build and manifest checks, the source stick's own disk."""
+
+    def start(self, source: str = "https://example.invalid/mpe.mpeu", install_rc: int = 0,
+              identity=(BUILD, SHA), **kw) -> int:
+        ctx_kw = {k: kw.pop(k) for k in list(kw) if k not in ("expect_build", "expect_sha")}
+        ctx = self.d.ctx(**ctx_kw)
+        with mock.patch.object(mt, "release_identity", return_value=identity, create=True), \
+                mock.patch.object(mt.upd, "install", return_value=install_rc) as inst, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.install = inst
+            return mt.start(ctx, source, 0, **kw)
+
+    def assertNothingWritten(self) -> None:
+        self.install.assert_not_called()
+        self.assertFalse((self.d.state / "mpe" / "update").exists())
+        self.assertEqual(os.listdir(self.d.run_dir), [])
+        self.assertEqual(self.d.calls_made(), [])
+
+    def test_a_manifest_sha256_that_differs_exits_15_and_writes_nothing(self) -> None:
+        with self.assertRaises(mt.TrialError) as cm:
+            self.start(expect_build=BUILD, expect_sha="b" * 64)
+        self.assertEqual(cm.exception.code, 15)
+        self.assertEqual(mt.EXIT_MISMATCH, 15)
+        self.assertNothingWritten()
+
+    def test_a_build_that_differs_exits_15_and_writes_nothing(self) -> None:
+        with self.assertRaises(mt.TrialError) as cm:
+            self.start(expect_build=BUILD + 1, expect_sha=SHA)
+        self.assertEqual(cm.exception.code, 15)
+        self.assertNothingWritten()
+
+    def test_a_matching_request_installs(self) -> None:
+        self.assertEqual(self.start(expect_build=BUILD, expect_sha=SHA), 0)
+        self.install.assert_called_once()
+        self.assertEqual(self.d.calls_made(), ["tryboot "])
+
+    def test_a_request_without_build_or_sha_still_installs(self) -> None:
+        self.assertEqual(self.start(), 0)
+
+    def usb_source(self, dev: str = "sda1") -> str:
+        return str(self.d.base / "usb" / dev / "MPE-Update" / "mpe.mpeu")
+
+    def test_the_source_sticks_own_disk_passes_the_first_guard(self) -> None:
+        self.d.add_usb_disk("sda")
+        ctx = self.d.ctx(boot_order_cmd=["sh", "-c", "echo BOOT_ORDER=0xf14"])
+        with self.assertRaises(mt.TrialError):
+            mt.usb_guard(ctx)  # alone, the stick would refuse
+        mt.usb_guard(ctx, also_exclude=mt.source_disk(ctx, self.usb_source("sda1")))
+        # in start(): the install runs, and only the pre-reboot guard refuses
+        with self.assertRaises(mt.TrialError):
+            self.start(self.usb_source("sda1"),
+                       boot_order_cmd=["sh", "-c", "echo BOOT_ORDER=0xf14"])
+        self.install.assert_called_once()
+
+    def test_a_second_fat_disk_still_refuses_the_first_guard(self) -> None:
+        self.d.add_usb_disk("sda")
+        self.d.add_usb_disk("sdb")
+        with self.assertRaisesRegex(mt.TrialError, "sdb"):
+            self.start(self.usb_source("sda1"),
+                       boot_order_cmd=["sh", "-c", "echo BOOT_ORDER=0xf14"])
+        self.install.assert_not_called()
+        self.assertFalse((self.d.state / "mpe" / "update").exists())
+
+    def test_the_pre_reboot_guard_does_not_exclude_the_source_disk(self) -> None:
+        self.d.add_usb_disk("sda")
+        with self.assertRaisesRegex(mt.TrialError, "sda") as cm:
+            self.start(self.usb_source("sda1"),
+                       boot_order_cmd=["sh", "-c", "echo BOOT_ORDER=0xf14"])
+        self.assertEqual(cm.exception.code, mt.EXIT_USB)
+        # the install ran (first guard passed); the second guard refused before the reboot
+        self.install.assert_called_once()
+        self.assertEqual(self.d.calls_made(), [])
+        self.assertEqual(self.d.progress()["error"]["code"], mt.EXIT_USB)
+
+    def test_the_source_disk_is_found_from_the_mount_table_too(self) -> None:
+        self.d.add_usb_disk("sdc")
+        (self.d.base / "mounts").write_text(
+            f"/dev/sdc1 {self.d.base}/elsewhere vfat rw 0 0\n")
+        src = str(self.d.base / "elsewhere" / "MPE-Update" / "mpe.mpeu")
+        self.assertEqual(mt.source_disk(self.d.ctx(), src), "sdc")
+        self.assertEqual(mt.source_disk(self.d.ctx(), "https://example.invalid/x"), None)
+
+
+class AllowUnsignedTests(DeviceTestCase):
+    def settings(self, text: str, mode: int = 0o644) -> None:
+        path = self.d.state / "mpe" / "update" / "settings.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        os.chmod(path, mode)
+
+    def allow(self) -> bool:
+        return mt.install_args(self.d.ctx(), "x.mpeu", 0).allow_unsigned
+
+    def test_no_settings_file_means_signed_only(self) -> None:
+        self.assertIs(self.allow(), False)
+
+    def test_settings_json_turns_it_on(self) -> None:
+        self.settings('{"schema": 1, "beta": false, "allow_unsigned": true}')
+        self.assertIs(self.allow(), True)
+
+    def test_anything_but_true_is_off(self) -> None:
+        for text in ('{"allow_unsigned": "true"}', '{"allow_unsigned": 1}', "not json", "[]"):
+            with self.subTest(text=text):
+                self.settings(text)
+                self.assertIs(self.allow(), False)
+
+    def test_a_group_writable_settings_file_is_not_root_owned_state(self) -> None:
+        self.settings('{"allow_unsigned": true}', mode=0o664)
+        self.assertIs(self.allow(), False)
+
+    def run_main(self, request: dict) -> mock.MagicMock:
+        req = self.d.base / "update-request.json"
+        req.write_text(json.dumps(request))
+        with mock.patch.object(mt, "start", return_value=0) as start, \
+                mock.patch.object(mt, "finish", return_value=0) as finish:
+            rc = mt.main(["--state-dir", str(self.d.state), "start", "--request", str(req)])
+        self.assertEqual(rc, 0)
+        self.start_mock, self.finish_mock = start, finish
+        return start
+
+    def test_a_request_cannot_turn_it_on(self) -> None:
+        self.run_main({"source": "x.mpeu", "allow_unsigned": True})
+        self.assertIs(self.allow(), False)
+        self.assertNotIn("allow_unsigned", self.start_mock.call_args.kwargs)
+
+
+class RequestDispatchTests(DeviceTestCase):
+    def run_main(self, request: dict) -> int:
+        req = self.d.base / "update-request.json"
+        req.write_text(json.dumps(request))
+        with mock.patch.object(mt, "start", return_value=0) as start, \
+                mock.patch.object(mt, "finish", return_value=0) as finish:
+            rc = mt.main(["--state-dir", str(self.d.state), "start", "--request", str(req)])
+        self.start_mock, self.finish_mock = start, finish
+        return rc
+
+    def test_action_finish_runs_finish(self) -> None:
+        self.assertEqual(self.run_main({"action": "finish"}), 0)
+        self.finish_mock.assert_called_once()
+        self.start_mock.assert_not_called()
+
+    def test_action_start_passes_the_build_and_sha(self) -> None:
+        self.run_main({"action": "start", "source": "x.mpeu", "build": BUILD,
+                       "manifest_sha256": SHA})
+        self.start_mock.assert_called_once()
+        self.assertEqual(self.start_mock.call_args.args[1], "x.mpeu")
+        self.assertEqual(self.start_mock.call_args.kwargs["expect_build"], BUILD)
+        self.assertEqual(self.start_mock.call_args.kwargs["expect_sha"], SHA)
+        self.finish_mock.assert_not_called()
+
+    def test_a_missing_action_means_start(self) -> None:
+        self.run_main({"source": "x.mpeu"})
+        self.start_mock.assert_called_once()
+        self.finish_mock.assert_not_called()
+
+    def test_an_unknown_action_is_refused(self) -> None:
+        self.assertEqual(self.run_main({"action": "reformat"}), mt.EXIT_STATE)
+        self.start_mock.assert_not_called()
+        self.finish_mock.assert_not_called()
+
+    def test_a_mistyped_build_or_sha_is_refused(self) -> None:
+        self.assertEqual(self.run_main({"source": "x", "build": "1"}), mt.EXIT_STATE)
+        self.assertEqual(self.run_main({"source": "x", "manifest_sha256": "zz"}), mt.EXIT_STATE)
+        self.start_mock.assert_not_called()
+
+
+class FakeTime:
+    """A monotonic clock that only the (stubbed) sleep moves."""
+
+    def __init__(self) -> None:
+        self.now, self.naps, self.on_nap = 0.0, [], None
+
+    def mono(self) -> float:
+        return self.now
+
+    def sleep(self, s: float) -> None:
+        self.naps.append(s)
+        self.now += s
+        if self.on_nap:
+            self.on_nap(len(self.naps))
+
+
+class ProgressTests(DeviceTestCase):
+    def start(self, install_effect=None, source: str = "https://example.invalid/mpe.mpeu",
+              **ctx_kw) -> int:
+        ctx = self.d.ctx(**ctx_kw)
+        out = io.StringIO()
+        with mock.patch.object(mt, "release_identity", return_value=(BUILD, SHA), create=True), \
+                mock.patch.object(mt.upd, "install", side_effect=install_effect or (lambda a: 0)), \
+                contextlib.redirect_stdout(out):
+            return mt.start(ctx, source, 0)
+
+    def test_the_file_goes_through_downloading_then_restarting_with_restart_at(self) -> None:
+        seen: list[dict] = []
+
+        def install(_args) -> int:
+            seen.append(self.d.progress())  # preparing
+            mt.upd.emit("start", slot="b", version="2026.12.20", build=BUILD, signature="release-key",
+                        chunks=36, direct_io=True)
+            seen.append(self.d.progress())
+            mt.upd.emit("chunk", index=11, of=36, action="write")
+            seen.append(self.d.progress())
+            return 0
+
+        waits: list[dict] = []
+        ft = FakeTime()
+        ft.on_nap = lambda n: waits.append(self.d.progress())
+        before = int(time.time())
+        self.start(install, restart_delay_s=10.0, cancel_poll_s=0.25, sleep=ft.sleep,
+                   mono=ft.mono)
+        self.assertEqual(seen[0]["state"], "preparing")
+        self.assertEqual(seen[1]["state"], "downloading")
+        self.assertEqual((seen[1]["source"], seen[1]["version"], seen[1]["build"]),
+                         ("online", "2026.12.20", BUILD))
+        self.assertEqual((seen[1]["chunk"], seen[1]["of"]), (0, 36))
+        self.assertEqual(seen[1]["schema"], 1)
+        self.assertEqual(waits[0]["state"], "restarting")
+        self.assertGreaterEqual(waits[0]["restart_at"], before + 9)
+        self.assertLessEqual(waits[0]["restart_at"], before + 12)
+
+    def test_the_file_is_still_there_at_the_end_in_restarting(self) -> None:
+        self.start()
+        self.assertEqual(self.d.progress()["state"], "restarting")
+        self.assertIsNotNone(self.d.progress()["restart_at"])
+
+    def test_a_usb_source_reads_instead_of_downloading(self) -> None:
+        seen: list[dict] = []
+
+        def install(_args) -> int:
+            mt.upd.emit("start", slot="b", version="v", build=BUILD, signature="x", chunks=3,
+                        direct_io=False)
+            seen.append(self.d.progress())
+            return 0
+
+        self.start(install, source=str(self.d.base / "usb" / "sda1" / "x.mpeu"))
+        self.assertEqual((seen[0]["state"], seen[0]["source"]), ("reading", "usb"))
+
+    def test_waiting_for_the_network_and_back(self) -> None:
+        seen: list[str] = []
+
+        def install(_args) -> int:
+            mt.upd.emit("start", slot="b", version="v", build=BUILD, signature="x", chunks=3,
+                        direct_io=False)
+            mt.upd.emit("network", state="waiting", error="down", give_up_after_s=1800)
+            seen.append(self.d.progress()["state"])
+            mt.upd.emit("network", state="back", waited_s=3)
+            seen.append(self.d.progress()["state"])
+            mt.upd.emit("verifying", slot="b")
+            seen.append(self.d.progress()["state"])
+            mt.upd.emit("verified", slot="b", sha256="x")
+            seen.append(self.d.progress()["state"])
+            return 0
+
+        self.start(install)
+        self.assertEqual(seen, ["waiting-network", "downloading", "verifying", "writing-boot"])
+
+    def test_a_failed_install_writes_failed_with_the_exit_code(self) -> None:
+        self.assertEqual(self.start(lambda a: 7), 7)
+        p = self.d.progress()
+        self.assertEqual(p["state"], "failed")
+        self.assertEqual(p["error"]["code"], 7)
+        self.assertTrue(p["error"]["message"])
+
+    def test_an_install_error_writes_failed_with_its_code(self) -> None:
+        def install(_a):
+            raise mt.upd.InstallError(5, "no route to host")
+
+        with self.assertRaises(mt.upd.InstallError):
+            self.start(install)
+        p = self.d.progress()
+        self.assertEqual((p["state"], p["error"]["code"]), ("failed", 5))
+        self.assertIn("no route", p["error"]["message"])
+
+    def test_a_failed_trial_reboot_writes_failed_14(self) -> None:
+        with self.assertRaises(mt.TrialError):
+            self.start(tryboot_cmd=["sh", "-c", "exit 3"])
+        self.assertEqual(self.d.progress()["error"]["code"], mt.EXIT_REBOOT)
+        self.assertEqual(self.d.progress()["state"], "failed")
+
+    def test_a_missing_run_dir_is_skipped_and_never_created(self) -> None:
+        gone = self.d.base / "no-such-run"
+        self.assertEqual(self.start(run_dir=gone), 0)
+        self.assertFalse(gone.exists())
+        self.assertEqual(self.d.calls_made(), ["tryboot "])
+        self.assertEqual(self.d.pending()["build"], BUILD)
+
+    def test_a_missing_run_dir_does_not_fail_a_failed_install(self) -> None:
+        gone = self.d.base / "no-such-run"
+        self.assertEqual(self.start(lambda a: 6, run_dir=gone), 6)
+        self.assertFalse(gone.exists())
+
+    def test_the_file_replaces_a_link_instead_of_following_it(self) -> None:
+        target = self.d.base / "victim"
+        target.write_text("keep")
+        (self.d.run_dir / "update-progress.json").symlink_to(target)
+        self.start()
+        self.assertEqual(target.read_text(), "keep")
+        self.assertFalse((self.d.run_dir / "update-progress.json").is_symlink())
+        self.assertEqual(self.d.progress()["state"], "restarting")
+
+    def test_the_writer_is_throttled_to_one_a_second_plus_state_changes(self) -> None:
+        now = [100.0]
+        w = mt.Progress(self.d.ctx(mono=lambda: now[0]), "online")
+        w.update(state="downloading", of=10, chunk=0)
+        for i in range(1, 6):
+            now[0] += 0.1
+            w.update(chunk=i)  # same state, inside the second: held back
+        self.assertEqual(self.d.progress()["chunk"], 0)
+        now[0] += 1.0
+        w.update(chunk=7)
+        self.assertEqual(self.d.progress()["chunk"], 7)
+        now[0] += 0.1
+        w.update(state="verifying")  # a state change is written at once
+        self.assertEqual(self.d.progress()["state"], "verifying")
+        self.assertEqual(self.d.progress()["chunk"], 7)
+
+    def test_no_temp_file_is_left_behind(self) -> None:
+        self.start()
+        self.assertEqual(sorted(os.listdir(self.d.run_dir)), ["update-progress.json"])
+
+
+class CountdownTests(DeviceTestCase):
+    def start(self, on_nap=None, delay: float = 10.0, **kw) -> int:
+        self.ft = FakeTime()
+        self.ft.on_nap = on_nap
+        ctx = self.d.ctx(restart_delay_s=delay, cancel_poll_s=0.25, sleep=self.ft.sleep,
+                         mono=self.ft.mono, **kw)
+        with mock.patch.object(mt, "release_identity", return_value=(BUILD, SHA), create=True), \
+                mock.patch.object(mt.upd, "install", return_value=0), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return mt.start(ctx, "https://example.invalid/mpe.mpeu")
+
+    def test_the_default_delay_is_ten_seconds_and_the_env_overrides_it(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MPE_UPDATE_RESTART_DELAY_S", None)
+            self.assertEqual(mt.Ctx().restart_delay_s, 10.0)
+            self.assertEqual(mt.Ctx().cancel_poll_s, 0.25)
+        with mock.patch.dict(os.environ, {"MPE_UPDATE_RESTART_DELAY_S": "3"}):
+            self.assertEqual(mt.Ctx().restart_delay_s, 3.0)
+        with mock.patch.dict(os.environ, {"MPE_UPDATE_RESTART_DELAY_S": "soon"}):
+            self.assertEqual(mt.Ctx().restart_delay_s, 10.0)
+
+    def test_the_countdown_polls_every_quarter_second_for_the_delay(self) -> None:
+        self.start(delay=2.0)
+        self.assertEqual(set(self.ft.naps), {0.25})
+        self.assertEqual(len(self.ft.naps), 8)
+        self.assertEqual(self.d.calls_made(), ["tryboot "])
+
+    def test_a_cancel_file_means_no_tryboot_and_interrupted(self) -> None:
+        cancel = self.d.run_dir / "update-cancel"
+        rc = self.start(lambda n: cancel.write_text("") if n == 3 else None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.d.calls_made(), [])
+        p = self.d.pending()
+        self.assertNotIn("tryboot_at", p)
+        self.assertEqual(mt.decide(p, 0, "a", None)[0], "interrupted")
+        self.assertEqual(self.d.progress()["state"], "cancelled")
+        self.assertFalse(cancel.exists())
+        self.assertEqual(len(self.ft.naps), 3)
+
+    def test_a_stale_cancel_file_from_an_earlier_tap_does_not_cancel(self) -> None:
+        (self.d.run_dir / "update-cancel").write_text("")
+        self.assertEqual(self.start(delay=0.5), 0)
+        self.assertEqual(self.d.calls_made(), ["tryboot "])
+
+    def test_finish_counts_down_too_and_can_be_cancelled(self) -> None:
+        self.d.write_pending()
+        cancel = self.d.run_dir / "update-cancel"
+        ft = FakeTime()
+        ft.on_nap = lambda n: cancel.write_text("")
+        ctx = self.d.ctx(restart_delay_s=10.0, cancel_poll_s=0.25, sleep=ft.sleep, mono=ft.mono)
+        with mock.patch.object(mt, "check_marker"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mt.finish(ctx), 0)
+        self.assertEqual(self.d.calls_made(), [])
+        self.assertEqual(self.d.progress()["state"], "cancelled")
+        self.assertEqual(mt.decide(self.d.pending(), 0, "a", None)[0], "interrupted")
+
+    def test_finish_failing_writes_failed(self) -> None:
+        self.d.write_pending(tryboot_at=1)
+        with self.assertRaises(mt.TrialError):
+            mt.finish(self.d.ctx())
+        self.assertEqual(self.d.progress()["state"], "failed")
+        self.assertEqual(self.d.progress()["error"]["code"], mt.EXIT_STATE)
 
 
 @unittest.skipIf(FAT_MISSING, FAT_SKIP)
