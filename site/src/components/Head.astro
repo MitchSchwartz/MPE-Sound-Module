@@ -1,0 +1,75 @@
+---
+// Starlight's own <head>, plus schema.org JSON-LD so search engines and AI
+// assistants can tell what the site documents and who makes it. One graph per
+// page: the site and its author on every page, the project itself on the home
+// page, and an article with breadcrumbs on every other page.
+import Default from '@astrojs/starlight/components/Head.astro';
+
+const { entry, id } = Astro.locals.starlightRoute;
+const site = String(Astro.site).replace(/\/$/, '');
+const url = new URL(Astro.url.pathname, Astro.site).href;
+const repo = 'https://github.com/MitchSchwartz/MPE-Sound-Module';
+
+const author = {
+	'@type': 'Person',
+	'@id': `${site}/#author`,
+	name: 'Mitch Schwartz',
+	url: 'https://mitchschwartz.co',
+	sameAs: ['https://github.com/MitchSchwartz'],
+};
+const website = {
+	'@type': 'WebSite',
+	'@id': `${site}/#website`,
+	name: 'MPE Sound Module',
+	url: `${site}/`,
+	inLanguage: 'en',
+	publisher: { '@id': `${site}/#author` },
+};
+const project = {
+	'@type': 'SoftwareSourceCode',
+	'@id': `${site}/#project`,
+	name: 'MPE Sound Module',
+	description:
+		'A Raspberry Pi sound module for MPE controllers. Surge XT runs headless, always in MPE mode, with a touch screen to pick and shape the sounds.',
+	url: `${site}/`,
+	codeRepository: repo,
+	license: 'https://polyformproject.org/licenses/noncommercial/1.0.0/',
+	programmingLanguage: ['Python', 'C++', 'Shell'],
+	runtimePlatform: 'Raspberry Pi OS (64-bit) on Raspberry Pi 5 or Pi 4',
+	keywords: ['MPE', 'MIDI Polyphonic Expression', 'Surge XT', 'Raspberry Pi', 'synthesizer', 'sound module'],
+	author: { '@id': `${site}/#author` },
+};
+
+const isHome = id === '' || id === 'index';
+const graph = [website, author, project];
+
+if (!isHome) {
+	// Two levels: the sections have no index pages of their own to point at.
+	const crumbs = [
+		{ name: 'MPE Sound Module', item: `${site}/` },
+		{ name: entry.data.title, item: url },
+	];
+	graph.push(
+		{
+			'@type': 'TechArticle',
+			'@id': `${url}#article`,
+			headline: entry.data.title,
+			description: entry.data.description,
+			url,
+			inLanguage: 'en',
+			isPartOf: { '@id': `${site}/#website` },
+			about: { '@id': `${site}/#project` },
+			author: { '@id': `${site}/#author` },
+		},
+		{
+			'@type': 'BreadcrumbList',
+			itemListElement: crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, ...c })),
+		},
+	);
+}
+
+const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replace(/</g, '\\u003c');
+---
+
+<Default />
+<script type="application/ld+json" set:html={jsonLd} />
