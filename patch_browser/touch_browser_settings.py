@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pygame
 
 from patch_browser.audio_profile import profile_settings_label
@@ -37,6 +39,9 @@ from patch_browser.ui_text import (
     settings_detail_lines,
     wrapped_row_height,
 )
+
+
+SOFTWARE_SPINNER_ROOM = 40  # px kept at the right of the check row for its spinner
 
 
 class TouchBrowserSettingsMixin:
@@ -147,7 +152,7 @@ class TouchBrowserSettingsMixin:
 
         y = self._layout_settings_section_header(pad, inner_w, y, "Software")
         software_h = self._settings_drill_row_height(
-            "Software", self._update_status_reader().view.root_subtitle, inner_w
+            "Software", self._software_root_lines(inner_w), inner_w
         )
         self.settings_software_drill_rect = Rect(pad, y, inner_w, software_h)
         y += software_h + SETTINGS_ROW_GAP
@@ -610,7 +615,7 @@ class TouchBrowserSettingsMixin:
             self._draw_settings_drill_row(
                 software_row,
                 "Software",
-                self._update_status_reader().view.root_subtitle,
+                self._software_root_lines(software_row.w),
                 pressed=self._pressed("settings:software_drill"),
             )
             if self._update_status_reader().view.badge:
@@ -741,12 +746,46 @@ class TouchBrowserSettingsMixin:
             reader = self._update_reader = UpdateStatusReader()
         return reader
 
-    def _poll_update_status(self) -> None:
-        """Frame-loop hook: a clock compare, with a few stat() calls every 2 s."""
-        self._update_status_reader().poll(
+    def _update_panel_visible(self) -> bool:
+        """The settings panel is on screen (or sliding), so its rows can be seen."""
+        return self.screen_state == Screen.SETTINGS or self._settings_slide > 0.004
+
+    def _update_text_signature(self) -> tuple:
+        """The time-driven text of the update rows: it can change with no file change."""
+        reader = self._update_status_reader()
+        return (reader.checking, reader.progress_line(), reader.check_message())
+
+    def _poll_update_status(self) -> bool:
+        """Frame-loop hook: a clock compare, with a few stat() calls every 2 s.
+
+        The rows are laid out with their text, so a file change or a clock tick
+        that changes the text must lay them out again. Returns True when the
+        frame should run at the active rate (a re-layout, or the spinner).
+        """
+        reader = self._update_status_reader()
+        rebuilt = reader.poll(
             software_open=getattr(self, "_settings_view", "root") == "software"
             and self.screen_state in (Screen.SETTINGS, Screen.CALIBRATE_CONFIRM)
         )
+        signature = self._update_text_signature()
+        if rebuilt or signature != getattr(self, "_update_text_sig", None):
+            self._update_text_sig = signature
+            self._update_layout_stale = True
+        busy = bool(rebuilt)
+        if not self._update_panel_visible():
+            return busy
+        if getattr(self, "_update_layout_stale", False):
+            self._update_layout_stale = False
+            if getattr(self, "_settings_view", "root") in ("root", "software"):
+                self._layout_settings_content()
+                self._sync_settings_scroll_viewport()
+            busy = True
+        return busy or reader.checking
+
+    def _software_root_lines(self, inner_w: int) -> list[str]:
+        """The Software drill row's subtitle, wrapped to the card (it has a chevron)."""
+        text = self._update_status_reader().view.root_subtitle
+        return wrap_text_lines(self.font_sm, text, max(1, inner_w - 16 - 34))
 
     def _zero_software_rects(self, pad: int, y: int) -> None:
         self.settings_software_drill_rect = Rect(pad, y, 0, 0)
@@ -796,10 +835,12 @@ class TouchBrowserSettingsMixin:
             wrap_text_lines(self.font_sm, view.version_line, max(1, inner_w - 32)),
         )
         if view.is_image:
-            check_lines = [reader.check_subtitle()]
+            # Room is kept on the right for the spinner, checking or not.
+            check_w = max(1, inner_w - 32 - SOFTWARE_SPINNER_ROOM)
+            check_lines = wrap_text_lines(self.font_sm, reader.check_subtitle(), check_w)
             failure = reader.check_message()
             if failure:
-                check_lines.append(failure)
+                check_lines += wrap_text_lines(self.font_sm, failure, check_w)
             place("software_check_rect", "Check for updates", check_lines)
             if view.installing:
                 place("software_progress_rect", "Installing", [reader.progress_line() or ""])
@@ -865,6 +906,20 @@ class TouchBrowserSettingsMixin:
                 line_spacing=SETTINGS_DRILL_SUBTITLE_GAP,
             )
 
+    def _draw_check_spinner(self, rect: Rect) -> None:
+        """The splash's rotating-dot spinner, small, at the right of the row."""
+        from patch_browser.dsi_splash import _draw_spinner, spinner_animation_phase
+
+        _draw_spinner(
+            self.screen,
+            self.theme,
+            rect.right - 16 - SOFTWARE_SPINNER_ROOM // 2,
+            rect.y + rect.h // 2,
+            spinner_animation_phase(time.monotonic(), period=1.2),
+            radius=9,
+            dot=3,
+        )
+
     def _draw_settings_software_rows(self) -> None:
         lines = getattr(self, "_software_lines", {})
         view = self._update_status_reader().view
@@ -884,12 +939,15 @@ class TouchBrowserSettingsMixin:
             tappable = hit in ("software_check", "software_usb_install", "software_usb_key") or (
                 hit == "software_outcome" and view.outcome and view.outcome[0] == "interrupted"
             )
+            screen_rect = self._panel_local_to_screen(rect, scrolled=True)
             self._draw_settings_info_row(
-                self._panel_local_to_screen(rect, scrolled=True),
+                screen_rect,
                 label,
                 detail,
                 pressed=bool(tappable and self._pressed(f"settings:{hit}")),
             )
+            if attr == "software_check_rect" and self._update_status_reader().checking:
+                self._draw_check_spinner(screen_rect)
         for attr, label, on in (
             ("software_beta_rect", "Beta updates", view.beta),
             ("software_unsigned_rect", "Allow unsigned updates", view.allow_unsigned),
@@ -943,13 +1001,7 @@ class TouchBrowserSettingsMixin:
         if hit == "software_check":
             if reader.checking or view.installing:
                 return
-            ok, message, request_id = update_actions.request_check(paths)
-            if ok:
-                reader.note_check_tap(request_id)
-                reader.refresh_now()
-                self._layout_settings_content()
-            else:
-                self._toast(message, 3.0)
+            self._start_manual_check()
         elif hit == "software_install":
             # Only the warning opens here. Nothing is requested or started
             # until "Install now" (Mitch, 2026-12-15).
@@ -994,7 +1046,9 @@ class TouchBrowserSettingsMixin:
             if not ok:
                 self._toast(message, 3.0)
         elif hit == "software_beta":
-            self._set_update_toggle("beta", not view.beta)
+            if self._set_update_toggle("beta", not view.beta) and view.is_image and not view.installing:
+                # The last answer came from the other channel: ask now.
+                self._start_manual_check()
         elif hit == "software_unsigned":
             if view.allow_unsigned:
                 self._set_update_toggle("allow-unsigned", False)
@@ -1007,7 +1061,21 @@ class TouchBrowserSettingsMixin:
             self._toast("Finishing the update…" if ok else message, 3.0)
             reader.refresh_now()
 
-    def _set_update_toggle(self, name: str, on: bool) -> None:
+    def _start_manual_check(self) -> bool:
+        """Ask for a check now and show "Checking…". The tap and the beta toggle share it."""
+        from patch_browser import update_actions
+
+        reader = self._update_status_reader()
+        ok, message, request_id = update_actions.request_check(reader.paths)
+        if ok:
+            reader.note_check_tap(request_id)
+            reader.refresh_now()
+            self._layout_settings_content()
+        else:
+            self._toast(message, 3.0)
+        return ok
+
+    def _set_update_toggle(self, name: str, on: bool) -> bool:
         from patch_browser import update_actions
 
         ok, message = update_actions.set_toggle(name, on)
@@ -1017,6 +1085,7 @@ class TouchBrowserSettingsMixin:
         reader.refresh_now()
         reader.poll(software_open=True)
         self._layout_settings_content()
+        return ok
 
     def _trust_usb_key(self) -> None:
         """Trust key from USB: one root call, after the fingerprint was shown."""

@@ -363,6 +363,39 @@ class CheckerTest(unittest.TestCase):
         self.run_check(NOW + 60)
         self.assertNotIn("If-None-Match", self.host.requests[-1][1])
 
+    def test_a_background_run_after_a_channel_change_fetches_not_due(self) -> None:
+        self.release()
+        self.run_check()
+        self.assertEqual(self.run_check(NOW + 3600), "not-due")
+        (self.update / "settings.json").write_text(
+            json.dumps({"schema": 1, "beta": True, "allow_unsigned": False}))
+        n = len(self.host.api_requests())
+        self.quiet(NOW + 3601)
+        self.assertEqual(self.run_check(NOW + 3601), "ok")
+        self.assertGreater(len(self.host.api_requests()), n)
+        self.assertEqual(self.status()["channel"], "beta")
+        self.quiet(NOW + 3602)
+        self.assertEqual(self.run_check(NOW + 3602), "dedup")
+
+    def test_a_background_run_after_a_channel_change_skips_dedup(self) -> None:
+        self.release()
+        self.run_check()
+        self.assertEqual(self.run_check(NOW + 60), "dedup")
+        (self.update / "settings.json").write_text(
+            json.dumps({"schema": 1, "beta": True, "allow_unsigned": False}))
+        self.quiet(NOW + 61)
+        self.assertEqual(self.run_check(NOW + 61), "ok")
+        self.assertEqual(self.status()["channel"], "beta")
+
+    def test_a_channel_change_still_waits_for_an_idle_unit(self) -> None:
+        self.release()
+        self.run_check()
+        (self.update / "settings.json").write_text(
+            json.dumps({"schema": 1, "beta": True, "allow_unsigned": False}))
+        self.paths.tracker.write_text(json.dumps(
+            {"active_count": 1, "notes": [], "last_note_on_at": MONO, "updated_at": MONO}))
+        self.assertEqual(self.run_check(NOW + 700), "busy")
+
     # ---- offline and failures
 
     def test_offline_leaves_status_byte_identical_and_records_it(self) -> None:

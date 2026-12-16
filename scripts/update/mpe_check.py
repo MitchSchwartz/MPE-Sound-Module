@@ -444,7 +444,16 @@ def run_check(paths: Paths, now_wall: float, now_mono: float) -> str:
     else:
         outcome = ""
         if not manual:
-            if last_fetch is not None and 0 <= now_wall - last_fetch < DEDUP_S:
+            # The last answer came from the other channel (beta turned on or off):
+            # it says nothing about this one, so neither dedup nor "not due"
+            # may skip the fetch. The idle gate still applies.
+            wanted = "beta" if read_settings(paths.update_dir)["beta"] else "stable"
+            stored = status.get("channel") if status else None
+            changed = isinstance(stored, str) and stored != wanted
+            if changed:
+                ok, _why = idle(now_mono, now_wall, paths.tracker, paths.meter, paths.hud)
+                outcome = "" if ok else "busy"
+            elif last_fetch is not None and 0 <= now_wall - last_fetch < DEDUP_S:
                 outcome = "dedup"
             else:
                 checked = parse_iso(status.get("checked_at")) if status else None

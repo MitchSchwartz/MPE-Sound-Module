@@ -699,15 +699,16 @@ class Toggles(_Files):
 
     def test_beta_runs_set_once_per_tap(self):
         run = self.tap("software_beta")
-        run.assert_called_once()
-        self.assertEqual(run.call_args.args[0], SET_BASE + ["beta", "on"])
+        # The set, then the check the toggle asks for (see BetaStartsACheck).
+        self.assertEqual(run.call_args_list[0].args[0], SET_BASE + ["beta", "on"])
+        self.assertEqual(sum(1 for c in run.call_args_list if "set" in c.args[0]), 1)
         self.assertEqual(self.b.screen_state, Screen.SETTINGS)
 
     def test_beta_off_when_it_is_on(self):
         self.put("settings.json", {"schema": 1, "beta": True, "allow_unsigned": False})
         self.refresh(software_open=True)
         run = self.tap("software_beta")
-        self.assertEqual(run.call_args.args[0], SET_BASE + ["beta", "off"])
+        self.assertEqual(run.call_args_list[0].args[0], SET_BASE + ["beta", "off"])
 
     def test_unsigned_on_asks_first_and_runs_nothing(self):
         run = self.tap("software_unsigned")
@@ -1030,6 +1031,225 @@ class UpdatesDoc(unittest.TestCase):
         self.assertIn("SOURCES.md", text)
         self.assertIn("GPLv3", text)
         self.assertNotIn("—", text)
+
+class LiveRefresh(_Files):
+    """Bugs seen on the device: rows were laid out with their text on taps only."""
+
+    def tap_check(self, b):
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")) as run:
+            b._execute_settings_hit("software_check", (0, 0))
+        return run
+
+    def check_text(self, b):
+        return " ".join(b._software_lines["software_check_rect"][1])
+
+    def answer_check(self, request_id, outcome="ok"):
+        path = self.put("update-check.json", {"schema": 1, "request_id": request_id,
+                                              "attempt_at": "x", "outcome": outcome}, where=self.run)
+        import os
+        os.utime(path, ns=(10**18 + 5,) * 2)
+
+    def frame(self, b):
+        self.now[0] += 2.5
+        return b._poll_update_status()
+
+    def test_a_finished_check_replaces_checking_on_screen(self):
+        self.put("status.json", _status("current"))
+        b = self.browser()
+        self.open_software(b)
+        self.tap_check(b)
+        self.assertIn("Checking", self.check_text(b))
+        request_id = json.loads((self.run / "update-check-request.json").read_text())["request_id"]
+        self.answer_check(request_id)
+        self.frame(b)
+        self.assertNotIn("Checking", self.check_text(b))
+        self.assertIn("Last checked", self.check_text(b))
+
+    def test_a_failed_check_shows_its_message_without_a_tap(self):
+        b = self.browser()
+        self.open_software(b)
+        self.tap_check(b)
+        request_id = json.loads((self.run / "update-check-request.json").read_text())["request_id"]
+        self.answer_check(request_id, "offline")
+        self.frame(b)
+        self.assertIn("No connection", self.check_text(b))
+
+    def test_the_30_second_cap_clears_checking_on_screen(self):
+        b = self.browser()
+        self.open_software(b)
+        self.tap_check(b)
+        self.assertIn("Checking", self.check_text(b))
+        self.now[0] += 31
+        self.assertTrue(b._poll_update_status())
+        self.assertNotIn("Checking", self.check_text(b))
+
+    def test_download_progress_text_follows_the_file(self):
+        self.put("status.json", _status())
+        self.put("update-progress.json", {"schema": 1, "state": "downloading", "source": "online",
+                                          "chunk": 1, "of": 4}, where=self.run)
+        b = self.browser()
+        self.open_software(b)
+        self.assertEqual(b._software_lines["software_progress_rect"][1], ["Downloading 1 of 4"])
+        path = self.put("update-progress.json", {"schema": 1, "state": "downloading", "source": "online",
+                                                 "chunk": 3, "of": 4, "pad": "x"}, where=self.run)
+        import os
+        os.utime(path, ns=(10**18 + 7,) * 2)
+        self.frame(b)
+        self.assertEqual(b._software_lines["software_progress_rect"][1], ["Downloading 3 of 4"])
+
+    def test_the_restart_countdown_ticks_and_cancel_appears_with_no_tap(self):
+        self.put("status.json", _status())
+        self.put("update-progress.json", {"schema": 1, "state": "downloading", "source": "online",
+                                          "chunk": 1, "of": 2}, where=self.run)
+        b = self.browser()
+        self.open_software(b)
+        self.assertEqual(b.software_cancel_rect.h, 0)
+        path = self.put("update-progress.json", {"schema": 1, "state": "restarting", "source": "online",
+                                                 "restart_at": 1_000_010.0}, where=self.run)
+        import os
+        os.utime(path, ns=(10**18 + 8,) * 2)
+        with mock.patch("patch_browser.update_status.time.time", return_value=1_000_001.0):
+            self.frame(b)
+        self.assertGreater(b.software_cancel_rect.h, 0)
+        self.assertEqual(b._software_lines["software_progress_rect"][1], ["Restarting in 9 s"])
+        with mock.patch("patch_browser.update_status.time.time", return_value=1_000_002.0):
+            self.assertTrue(b._poll_update_status())
+        self.assertEqual(b._software_lines["software_progress_rect"][1], ["Restarting in 8 s"])
+
+    def test_an_offer_that_arrives_while_the_view_is_open_gets_its_row(self):
+        self.put("status.json", _status("current"))
+        b = self.browser()
+        self.open_software(b)
+        self.assertEqual(b.software_update_rect.h, 0)
+        path = self.put("status.json", _status())
+        import os
+        os.utime(path, ns=(10**18 + 9,) * 2)
+        self.frame(b)
+        self.assertGreater(b.software_update_rect.h, 0)
+        self.assertGreater(b.software_install_rect.h, 0)
+
+    def test_the_root_row_follows_the_file_too(self):
+        self.put("status.json", _status("current"))
+        b = self.browser()
+        self.open_software(b)
+        b._settings_view = "root"
+        b._layout_settings_content()
+        before = b.settings_software_drill_rect.h
+        path = self.put("status.json", {**_status(), "pad": "x" * 40})
+        import os
+        os.utime(path, ns=(10**18 + 9,) * 2)
+        with mock.patch.object(type(self.reader.view), "root_subtitle",
+                               new_callable=mock.PropertyMock, return_value="Update available: " + "2026.12.20 " * 8):
+            self.frame(b)
+            self.assertGreater(b.settings_software_drill_rect.h, before)
+
+    def test_a_frame_with_nothing_changed_lays_nothing_out_and_is_not_busy(self):
+        self.put("status.json", _status("current"))
+        b = self.browser()
+        self.open_software(b)
+        self.frame(b)
+        with mock.patch.object(b, "_layout_settings_content") as layout:
+            for _ in range(5):
+                self.assertFalse(self.frame(b))
+        layout.assert_not_called()
+
+    def test_nothing_is_laid_out_while_settings_is_closed_but_opening_shows_the_change(self):
+        self.put("status.json", _status("current"))
+        b = self.browser()
+        self.open_software(b)
+        b._close_settings_panel()
+        b._settings_slide = 0.0
+        path = self.put("status.json", _status())
+        import os
+        os.utime(path, ns=(10**18 + 9,) * 2)
+        with mock.patch.object(b, "_layout_settings_content") as layout:
+            busy = self.frame(b)
+        layout.assert_not_called()
+        self.assertTrue(busy)  # the badge changed: draw it at the active rate
+        self.assertTrue(self.reader.view.badge)
+        self.assertEqual(len(Badge.circles(self, b)), 1)
+
+    def test_checking_keeps_frames_busy_and_draws_a_spinner_only_then(self):
+        b = self.browser()
+        self.open_software(b)
+        pg = sys.modules["pygame"]
+        pg.draw.circle.reset_mock()
+        b._draw_settings_panel()
+        idle_dots = pg.draw.circle.call_count
+        self.frame(b)
+        self.assertFalse(self.frame(b))
+        self.tap_check(b)
+        self.assertTrue(self.frame(b))
+        pg.draw.circle.reset_mock()
+        b._draw_settings_panel()
+        self.assertGreater(pg.draw.circle.call_count, idle_dots)
+        self.now[0] += 31
+        b._poll_update_status()
+        self.assertFalse(self.frame(b))
+
+    def test_long_subtitles_wrap_inside_the_card(self):
+        self.put("status.json", _status("current"))
+        b = self.browser()
+        self.open_software(b)
+        inner_w = b.settings_panel_rect.w - 40
+        with mock.patch.object(type(self.reader.view), "root_subtitle",
+                               new_callable=mock.PropertyMock, return_value="Update available: 2026.12.20.1234567"):
+            lines = b._software_root_lines(inner_w)
+        self.assertGreater(len(lines), 1)
+        for line in lines:
+            self.assertLessEqual(b.font_sm.size(line)[0], inner_w - 32)
+        check_lines = b._software_lines["software_check_rect"][1]
+        for line in check_lines:
+            self.assertLessEqual(b.font_sm.size(line)[0], inner_w - 32)
+        self.tap_check(b)
+        self.answer_check(json.loads((self.run / "update-check-request.json").read_text())["request_id"], "error")
+        self.frame(b)
+        self.assertGreater(len(b._software_lines["software_check_rect"][1]), 0)
+        for line in b._software_lines["software_check_rect"][1]:
+            self.assertLessEqual(b.font_sm.size(line)[0], inner_w - 32)
+
+    def test_a_tall_subtitle_makes_the_row_taller(self):
+        self.put("status.json", _status("current"))
+        b = self.browser()
+        self.open_software(b)
+        one = b._settings_drill_row_height("Software", ["a"], 400)
+        three = b._settings_drill_row_height("Software", ["a", "b", "c"], 400)
+        self.assertGreater(three, one)
+        with mock.patch.object(type(self.reader.view), "root_subtitle",
+                               new_callable=mock.PropertyMock, return_value="Update available: " + "2026.12.20 " * 12):
+            b._settings_view = "root"
+            b._layout_settings_content()
+            tall = b.settings_software_drill_rect.h
+        b._layout_settings_content()
+        self.assertGreater(tall, b.settings_software_drill_rect.h)
+
+
+class BetaStartsACheck(_Files):
+    def setUp(self):
+        super().setUp()
+        self.b = self.browser()
+        self.open_software(self.b)
+
+    def tap_beta(self):
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")) as run:
+            self.b._execute_settings_hit("software_beta", (0, 0))
+        return run
+
+    def test_turning_beta_on_asks_for_a_check_and_shows_checking(self):
+        run = self.tap_beta()
+        self.assertEqual([c.args[0] for c in run.call_args_list], [SET_BASE + ["beta", "on"], CHECK_CMD])
+        self.assertTrue((self.run / "update-check-request.json").exists())
+        self.assertTrue(self.reader.checking)
+        self.assertIn("Checking", " ".join(self.b._software_lines["software_check_rect"][1]))
+
+    def test_a_failed_toggle_asks_for_nothing(self):
+        def fake(cmd, **_k):
+            return mock.Mock(returncode=1 if "set" in cmd else 0, stderr="no")
+        with mock.patch("subprocess.run", side_effect=fake) as run:
+            self.b._execute_settings_hit("software_beta", (0, 0))
+        self.assertEqual(run.call_count, 1)
+        self.assertFalse(self.reader.checking)
+
 
 if __name__ == "__main__":
     unittest.main()
