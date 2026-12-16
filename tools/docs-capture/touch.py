@@ -36,9 +36,14 @@ def rect_of(browser, name: str):
       "rack_cards.surge.patch_rect" (dict keys and attributes alike); a part
       ending in "()" is a method the UI uses for its own hit test
     - "nav:<label>": the left list's row with that label
-    - "mixer:<engine>:<channel>": a fader's track on the Rack or Patch screen
+    - "mixer:<engine>:<channel>": a fader's track on the Rack or Patch screen;
+      add ":column" for the whole fader (track, value and name)
     - "settings:<attr>": a row of the settings panel, on screen
+    - "panel:<attr>": a fixed part of the settings panel (close, back, Power…)
     - "menu:<label>": a row of the long-press menu
+    - "routing:<controller>:<Surge|A|B|Layer>": a control in the MIDI routing sheet
+    - "fx:<effect>" / "fxlevel:<effect>": an effect's row or its level slider
+    - "choice:<attr>:<value>": the row for a value in a picker's (rect, value) list
     """
     from patch_browser.geometry import Rect
 
@@ -60,19 +65,61 @@ def rect_of(browser, name: str):
         raise LookupError(f"no menu row {name[5:]!r} (it has {[r.label for r in sheet.rows]})")
     if name.startswith("settings:"):
         # The settings panel lays its rows out in its own scrolled coordinates.
-        from patch_browser.touch_ui_constants import SETTINGS_PANEL_HEADER_H
+        # Power… is fixed over the bottom of the scrolled rows. A row counts as
+        # on screen when at least half of it shows; the part that shows is
+        # returned, so a tap lands on what can be seen.
+        from patch_browser.touch_ui_constants import SETTINGS_PANEL_FOOTER_H, SETTINGS_PANEL_HEADER_H
 
         local = rect_of(browser, name[9:])
         top = browser.settings_panel_rect.y + SETTINGS_PANEL_HEADER_H
+        bottom = browser.settings_panel_rect.bottom - SETTINGS_PANEL_FOOTER_H
         y = local.y + top - int(browser._settings_content_scroll.scroll_pixels)
-        if local.w <= 0 or y < top or y + local.h > browser.settings_panel_rect.bottom:
+        shown_top, shown_bottom = max(y, top), min(y + local.h, bottom)
+        if local.w <= 0 or shown_bottom - shown_top < local.h / 2:
             raise LookupError(f"{name!r} is not on screen in the settings panel")
-        return Rect(local.x + browser._settings_panel_x(), y, local.w, local.h)
+        return Rect(local.x + browser._settings_panel_x(), shown_top, local.w, shown_bottom - shown_top)
+    if name.startswith("panel:"):
+        # The settings panel's fixed parts (close, back, Power…), in its own coordinates.
+        return browser._panel_local_to_screen(rect_of(browser, name[6:]))
+    if name.startswith("routing:"):
+        # "routing:<controller name>:<Surge|A|B|Layer>", in the MIDI routing sheet.
+        from patch_browser import midi_routing
+
+        device, part = name[8:].rsplit(":", 1)
+        keys = {row["key"] for row in browser._midi_routing_rows
+                if midi_routing.device_display_name(row["key"]).startswith(device)
+                or str(row.get("name", "")).startswith(device)}
+        if part == "Layer":
+            found = [r for k, r in browser._midi_routing_layer_rects if k in keys]
+        else:
+            target = {"Surge": midi_routing.TARGET_SURGE, "A": midi_routing.TARGET_SAMPLER_A,
+                      "B": midi_routing.TARGET_SAMPLER_B}[part]
+            found = [r for k, t, r in browser._midi_routing_segment_rects if k in keys and t == target]
+        if len(found) != 1:
+            raise LookupError(f"{name!r} matches {len(found)} controls in the routing sheet")
+        return found[0]
+    if name.startswith(("fx:", "fxlevel:")):
+        # An effect's row (its box and name) or its level slider, in the Effects sheet.
+        kind, label = name.split(":", 1)
+        model = browser.fx_model
+        for level, _track, effect_id in browser._fx_effect_level_layout():
+            if model.effect_label(effect_id) == label:
+                if kind == "fxlevel":
+                    return level
+                return next(r for r, eid in browser._fx_effect_modal_layout()[1] if eid == effect_id)
+        raise LookupError(f"no effect {label!r} in the Effects sheet")
+    if name.startswith("choice:"):
+        # "choice:<attr>:<value>": the row for `value` in a picker's [(rect, value)] list.
+        _, attr, value = name.split(":", 2)
+        for rect, option in getattr(browser, attr):
+            if str(option) == value:
+                return rect
+        raise LookupError(f"no {value!r} in {attr}")
     if name.startswith("mixer:"):
-        _, engine, channel = name.split(":")
+        _, engine, channel, *part = name.split(":")
         for ch in list(getattr(browser, "rack_channels", [])) + list(browser.mixer_channels):
             if ch.channel_id == channel and (getattr(ch, "engine", None) in (engine, None)):
-                return ch.track_rect
+                return ch.column_rect if part == ["column"] else ch.track_rect
         raise LookupError(f"no fader {channel!r} for {engine!r} on screen")
     obj = browser
     for part in name.split("."):
@@ -239,24 +286,150 @@ def draw_marker(surface, finger: "H.Finger", now: float) -> None:
 
 
 # --- markup on stills -------------------------------------------------------------
+#
+# Two marks, both anchored to named elements and never carrying sentences:
+#
+#   ("outline", name)     a thin white outline round the element
+#   ("label", n, name)    the outline, plus a small label reading n, beside it
+#
+# Labels never sit on a marked element. `place_labels` puts them all in one row
+# (or column) on a common side when one fits, else each where it fits.
 
-def draw_markup(surface, browser, marks, accent) -> None:
-    """Markup anchored to named elements: ("ring", name) draws a highlight ring
-    round the element; ("dot", n, name) a numbered dot at its top-left corner.
-    No text but the dot's number."""
+OUTLINE_INSET = 3      # px the outline stands off the element
+OUTLINE_W = 2
+LABEL_GAP = 5          # px between an outline and its label
+LABEL_SPACING = 6      # px kept between two labels
+WHITE = (255, 255, 255)
+
+
+def _outline_rect(r):
     import pygame
 
+    return pygame.Rect(r.x - OUTLINE_INSET, r.y - OUTLINE_INSET, r.w + 2 * OUTLINE_INSET, r.h + 2 * OUTLINE_INSET)
+
+
+def _spread(spans, lo, hi):
+    """Start positions for (centre, size) spans along one axis: each centred on
+    its anchor, pushed apart so none overlap, then kept inside lo..hi.
+    None when they cannot all fit."""
+    order = sorted(range(len(spans)), key=lambda i: spans[i][0])
+    total = sum(size for _c, size in spans) + LABEL_SPACING * (len(spans) - 1)
+    if total > hi - lo:
+        return None
+    pos = [0] * len(spans)
+    edge = lo
+    for i in order:  # left to right: push right
+        centre, size = spans[i]
+        pos[i] = max(edge, round(centre - size / 2))
+        edge = pos[i] + size + LABEL_SPACING
+    edge = hi
+    for i in reversed(order):  # right to left: pull back inside
+        size = spans[i][1]
+        pos[i] = min(pos[i], edge - size)
+        edge = pos[i] - LABEL_SPACING
+    return pos
+
+
+def _side_rects(side, sizes, targets, bounds):
+    """Every label on one side of its element, in a common row (above, below)
+    or column (left, right). None when they do not fit inside `bounds`."""
+    import pygame
+
+    if side in ("below", "above"):
+        if side == "below":
+            y = max(t.bottom for t in targets) + LABEL_GAP
+        else:
+            y = min(t.top for t in targets) - LABEL_GAP - max(h for _w, h in sizes)
+        xs = _spread([(t.centerx, w) for t, (w, _h) in zip(targets, sizes)], bounds.left, bounds.right)
+        if xs is None:
+            return None
+        return [pygame.Rect(x, y, w, h) for x, (w, h) in zip(xs, sizes)]
+    if side == "right":
+        x = max(t.right for t in targets) + LABEL_GAP
+    else:
+        x = min(t.left for t in targets) - LABEL_GAP - max(w for w, _h in sizes)
+    ys = _spread([(t.centery, h) for t, (_w, h) in zip(targets, sizes)], bounds.top, bounds.bottom)
+    if ys is None:
+        return None
+    return [pygame.Rect(x, y, w, h) for y, (w, h) in zip(ys, sizes)]
+
+
+def _clear(rect, bounds, avoid, placed) -> bool:
+    if not bounds.contains(rect):
+        return False
+    if any(rect.colliderect(a) for a in avoid):
+        return False
+    return not any(rect.inflate(LABEL_SPACING, LABEL_SPACING).colliderect(p) for p in placed)
+
+
+def place_labels(sizes, targets, bounds, avoid=()):
+    """Where each label goes: a pygame.Rect per (w, h) in `sizes`, beside the
+    matching target rect.
+
+    First choice is one shared side for every label (below, above, right,
+    left), so a row of callouts reads as a row. A side is used only if every
+    label stays inside `bounds` and off every target and `avoid` rect. Failing
+    that, each label takes the first side that is clear of the others."""
+    blocked = list(targets) + list(avoid)
+    for side in ("below", "above", "right", "left"):
+        rects = _side_rects(side, sizes, targets, bounds)
+        if rects is None:
+            continue
+        placed = []
+        for r in rects:
+            if not _clear(r, bounds, blocked, placed):
+                break
+            placed.append(r)
+        else:
+            return rects
+    placed = []
+    for size, target in zip(sizes, targets):
+        for side in ("below", "above", "right", "left"):
+            r = _side_rects(side, [size], [target], bounds)
+            if r and _clear(r[0], bounds, blocked, placed):
+                placed.append(r[0])
+                break
+        else:
+            raise LookupError(f"no room for a label beside {target}")
+    return placed
+
+
+def layout_markup(browser, marks, bounds):
+    """(outline rects, [(label text, label rect)]) for `marks`, labels placed
+    inside `bounds` by `place_labels`."""
+    outlines, labels = [], []
     for mark in marks:
-        if mark[0] == "ring":
-            r = rect_of(browser, mark[1])
-            box = pygame.Rect(r.x - 4, r.y - 4, r.w + 8, r.h + 8)
-            pygame.draw.rect(surface, accent, box, width=3, border_radius=10)
-        elif mark[0] == "dot":
-            n, r = mark[1], rect_of(browser, mark[2])
-            centre = (r.x + 2, r.y + 2)
-            pygame.draw.circle(surface, accent, centre, 12)
-            font = browser.font_xs
-            label = font.render(str(n), True, (255, 255, 255))
-            surface.blit(label, (centre[0] - label.get_width() // 2, centre[1] - label.get_height() // 2))
+        if mark[0] == "outline":
+            outlines.append(_outline_rect(rect_of(browser, mark[1])))
+        elif mark[0] == "label":
+            target = _outline_rect(rect_of(browser, mark[2]))
+            outlines.append(target)
+            labels.append((str(mark[1]), target))
         else:
             raise ValueError(f"unknown mark {mark[0]!r}")
+    if not labels:
+        return outlines, []
+    font = browser.font_xs
+    sizes = []
+    for text, _t in labels:
+        w, h = font.size(text)
+        sizes.append((max(h + 2, w + 10), h + 2))
+    rects = place_labels(sizes, [t for _x, t in labels], bounds, avoid=outlines)
+    return outlines, [(text, rect) for (text, _t), rect in zip(labels, rects)]
+
+
+def draw_markup(surface, browser, layout) -> None:
+    """Draws a `layout_markup` result: white outlines, then each label as white
+    text in a small white-bordered box on a dark fill."""
+    import pygame
+
+    outlines, labels = layout
+    for box in outlines:
+        pygame.draw.rect(surface, WHITE, box, width=OUTLINE_W, border_radius=8)
+    for text, rect in labels:
+        glyphs = browser.font_xs.render(text, True, WHITE)
+        fill = pygame.Surface(rect.size, pygame.SRCALPHA)
+        pygame.draw.rect(fill, (0, 0, 0, 170), fill.get_rect(), border_radius=4)
+        surface.blit(fill, rect.topleft)
+        pygame.draw.rect(surface, WHITE, rect, width=1, border_radius=4)
+        surface.blit(glyphs, (rect.centerx - glyphs.get_width() // 2, rect.centery - glyphs.get_height() // 2))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.machinery
+import json
 import shutil
 import struct
 import subprocess
@@ -58,6 +59,13 @@ class DocsCaptureTests(unittest.TestCase):
         a, b = (self.out / d / "site/src/assets/screens/scenes.png" for d in ("a", "b"))
         self.assertEqual(a.read_bytes(), b.read_bytes())
 
+    def test_a_marked_up_still_is_the_same_bytes_every_run(self) -> None:
+        for run in ("a", "b"):
+            result = run_capture(self.out / run, "top-bar")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        a, b = (self.out / d / "site/src/assets/screens/top-bar.png" for d in ("a", "b"))
+        self.assertEqual(a.read_bytes(), b.read_bytes())
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
     def test_a_clip_encodes_to_the_same_bytes_every_run(self) -> None:
         digests = []
@@ -69,6 +77,57 @@ class DocsCaptureTests(unittest.TestCase):
             self.assertEqual(png_size(poster), (800, 480))
             digests.append(hashlib.sha256(clip.read_bytes()).hexdigest())
         self.assertEqual(digests[0], digests[1])
+
+
+PLACE = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import pygame, touch
+sizes, targets, bounds = json.loads(sys.argv[2])
+rects = touch.place_labels([tuple(s) for s in sizes], [pygame.Rect(t) for t in targets], pygame.Rect(bounds))
+print(json.dumps([list(r) for r in rects]))
+"""
+
+
+def place_labels(sizes, targets, bounds):
+    """touch.place_labels in its own process (this one may hold the fake
+    pygame), as [(x, y, w, h)]."""
+    result = subprocess.run(
+        [sys.executable, "-c", PLACE, str(CAPTURE.parent), json.dumps([sizes, targets, bounds])],
+        capture_output=True, text=True, timeout=60,
+    )
+    if result.returncode != 0:
+        raise AssertionError(result.stderr)
+    return [tuple(r) for r in json.loads(result.stdout.strip().splitlines()[-1])]
+
+
+def overlap(a, b) -> bool:
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+@unittest.skipUnless(HAS_PYGAME, "real pygame not installed")
+class LabelPlacementTests(unittest.TestCase):
+    """touch.place_labels: beside the element, never on one, in one row."""
+
+    def test_a_row_of_elements_gets_one_row_of_labels_clear_of_them(self) -> None:
+        targets = [(10, 10, 200, 40), (220, 14, 30, 30), (700, 12, 90, 36)]
+        labels = place_labels([(20, 18)] * 3, targets, (0, 0, 800, 480))
+        self.assertEqual(len({y for _x, y, _w, _h in labels}), 1)
+        for label in labels:
+            self.assertFalse(any(overlap(label, t) for t in targets))
+        for (x, _y, w, _h), (tx, _ty, tw, _th) in zip(labels, targets):
+            self.assertLessEqual(abs((x + w / 2) - (tx + tw / 2)), 1)
+
+    def test_labels_crowded_together_are_spread_apart_and_kept_inside(self) -> None:
+        targets = [(760, 10, 10, 30), (772, 10, 10, 30), (784, 10, 10, 30)]
+        labels = place_labels([(20, 18)] * 3, targets, (0, 0, 800, 480))
+        for i, (x, y, w, h) in enumerate(labels):
+            self.assertTrue(0 <= x and x + w <= 800 and 0 <= y and y + h <= 480)
+            self.assertFalse(any(overlap(labels[i], o) for o in labels[i + 1:]))
+
+    def test_a_label_with_no_room_below_goes_above(self) -> None:
+        (label,) = place_labels([(20, 18)], [(100, 450, 50, 28)], (0, 0, 800, 480))
+        self.assertLess(label[1] + label[3], 450)
 
 
 if __name__ == "__main__":

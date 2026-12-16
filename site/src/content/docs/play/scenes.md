@@ -51,7 +51,7 @@ If a step fails partway (Surge's load, a sampler change, the routing), the load 
 
 Once you change something a scene keeps, a dot shows next to its name in the top bar.
 
-![The top bar after Surge's Level was moved: a dot after the scene name Acid Reese +2](../../../assets/screens/scene-changed.png)
+![The top bar after Surge's Level was moved, with the scene name outlined: a dot after Acid Reese +2](../../../assets/screens/scene-changed.png)
 
 
 Double-tap **Level** or **Oct** to put that slot back to the scene's value. The dot clears when nothing else differs.
