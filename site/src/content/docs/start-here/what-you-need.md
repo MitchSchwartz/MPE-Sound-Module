@@ -48,7 +48,7 @@ The panel's touch controller is an EDT FT5x06. Linux drives it with `edt_ft5x06`
 Build on a Pi 5. A Pi 4 can run Surge on its own, and the build pages still show the Pi 4 steps for that. Most of the other features, the samplers and layering included, have never been tested on a Pi 4 and probably don't work.
 :::
 
-Latency is the other reason. The reference Pi 5 runs at a 128-sample buffer, two periods, 48 kHz (about 5 ms). The Pi 4 couldn't be made reliable even at 512 samples, two periods (about 21 ms); [Latency and measurements](/reference/measurements/) has the numbers.
+Latency is the other reason. The reference Pi 5 runs at a 96-sample buffer, two periods, 48 kHz (about 4 ms). The Pi 4 couldn't be made reliable even at 512 samples, two periods (about 21 ms); [Latency and measurements](/reference/measurements/) has the numbers.
 
 ## For playing into a computer
 

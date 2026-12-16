@@ -6,7 +6,7 @@ sidebar:
   order: 2
 ---
 
-On your computer, Surge XT is a plugin and an app with a large editor window. On the Pi it runs as `surge-xt-cli`, the command-line build, with no window and no desktop behind it. Nothing is spent drawing screens, so more of the Pi goes to sound. The reference Pi 5 plays at a 128-sample buffer, about 5 ms ([measurements](/reference/measurements/)).
+On your computer, Surge XT is a plugin and an app with a large editor window. On the Pi it runs as `surge-xt-cli`, the command-line build, with no window and no desktop behind it. Nothing is spent drawing screens, so more of the Pi goes to sound. The reference Pi 5 plays at a 96-sample buffer, two periods, about 4 ms ([measurements](/reference/measurements/)).
 
 ## The touch screen takes the editor's place
 
