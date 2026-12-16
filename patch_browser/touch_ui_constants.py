@@ -13,6 +13,9 @@ SETTINGS_ROW_GAP = 8
 SETTINGS_DRILL_SUBTITLE_GAP = 4
 SETTINGS_SECTION_HEADER_H = 24
 SETTINGS_SECTION_GAP = 6
+# Settings views that drill in from the root: view name -> panel title. Each has
+# a back button; "root" is not one.
+SETTINGS_DRILL_VIEWS = {"audio": "Audio", "software": "Software"}
 SETTINGS_PANEL_HEADER_H = 56
 SETTINGS_PANEL_FOOTER_H = 72
 SETTINGS_PANEL_ANIM_SPEED = 10.0

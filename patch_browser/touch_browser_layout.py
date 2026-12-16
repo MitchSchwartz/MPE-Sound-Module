@@ -434,6 +434,8 @@ class TouchBrowserLayoutMixin:
         self._reset_settings_navigation()
         if focus == "audio_profile":
             self._settings_view = "audio"
+        elif focus == "software":
+            self._settings_view = "software"
         self._layout_settings_content()
         self._settings_content_scroll.reset()
         self._sync_settings_scroll_viewport()
