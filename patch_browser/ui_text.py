@@ -120,7 +120,7 @@ def wrapped_row_height(
     *,
     min_height: int = 52,
     line_spacing: int = 4,
-    max_lines: int = 2,
+    max_lines: int | None = None,
     vertical_pad: int = 12,
 ) -> int:
     lines = wrap_text_lines(font, text, max_width, max_lines=max_lines)
@@ -173,6 +173,25 @@ def normalize_settings_detail(value: str | list[str]) -> list[str]:
     if " · " in text:
         return settings_detail_lines(*text.split(" · "))
     return [text]
+
+
+def settings_wrapped_detail(
+    font: pygame.font.Font,
+    value: str | list[str] | None,
+    max_width: int,
+) -> list[str]:
+    """Plain text or paragraphs, wrapped to *max_width*, never truncated.
+
+    The one wrapper for a settings row's subtitle. Lines a caller already
+    wrapped come back as they were: wrapping a line that fits changes nothing.
+    """
+    if not value:
+        return []
+    return [
+        line
+        for paragraph in normalize_settings_detail(value)
+        for line in wrap_text_lines(font, paragraph, max_width)
+    ]
 
 
 def draw_wrapped_text_in_rect(

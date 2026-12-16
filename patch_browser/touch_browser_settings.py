@@ -27,6 +27,7 @@ from patch_browser.touch_ui_constants import (
     SETTINGS_ROW_H,
     SETTINGS_SECTION_GAP,
     SETTINGS_SECTION_HEADER_H,
+    SETTINGS_TOGGLE_W,
 )
 from patch_browser.touch_ui_enums import Screen
 from patch_browser.update_status import fingerprint_groups
@@ -37,11 +38,29 @@ from patch_browser.ui_text import (
     normalize_settings_detail,
     settings_detail_height,
     settings_detail_lines,
-    wrapped_row_height,
+    settings_wrapped_detail,
+    text_block_height,
 )
 
 
+LOOPER_TEMPO_LABEL = "Show tempo bar"  # the row's height and its draw read one string
 SOFTWARE_SPINNER_ROOM = 40  # px kept at the right of the check row for its spinner
+
+SETTINGS_LABEL_SPACING = 2  # px between wrapped label lines
+
+# Width a settings row keeps for something other than text: the left pad plus
+# whatever sits at the right (a chevron, a switch, the spinner). The one place
+# a row kind's text width comes from, so its height and its draw cannot differ.
+SETTINGS_ROW_CHROME = {
+    "chevron": 16 + 34,  # drill and chevron rows
+    "info": 32,  # a card of text with nothing at its right
+    "action": 32,  # a centred button label
+    "check": 32 + SOFTWARE_SPINNER_ROOM,  # the check row keeps room for its spinner
+    "toggle": 16 + SETTINGS_TOGGLE_W + 16,  # the switch keeps 13 px from the edge: 3 px to spare
+    "expand": 16 + 40,  # a collapsible row and its mark
+    "header": 8,  # a section header
+    "header_expand": 36,  # a section header and its mark
+}
 
 
 class TouchBrowserSettingsMixin:
@@ -60,23 +79,108 @@ class TouchBrowserSettingsMixin:
             sample_rate_option_label(current_sample_rate()),
         )
 
-    def _settings_drill_row_height(self, label: str, subtitle: str | list[str], inner_w: int) -> int:
-        label_w = max(1, inner_w - 16 - 34)
-        detail_lines = normalize_settings_detail(subtitle)
-        label_h = wrapped_row_height(self.font_md, label, label_w)
+    # -- Settings rows wrap their own text -----------------------------------
+    #
+    # A caller passes plain text (a string, or a list of paragraphs) and the
+    # row's kind. These helpers wrap the label and the subtitle to the width
+    # that kind leaves for text, never truncate, and are what both the height
+    # and the draw of every row read. tests/test_settings_text_fits.py draws
+    # every settings view and fails if any text runs past its card.
+
+    def _settings_text_width(self, kind: str, row_w: int) -> int:
+        return max(1, row_w - SETTINGS_ROW_CHROME[kind])
+
+    def _settings_row_lines(
+        self, kind: str, label: str, detail: str | list[str] | None, row_w: int
+    ) -> tuple[list[str], list[str]]:
+        """(label lines, subtitle lines) of a row of *kind* that is *row_w* wide."""
+        width = self._settings_text_width(kind, row_w)
+        return (
+            wrap_text_lines(self.font_md, label, width),
+            settings_wrapped_detail(self.font_sm, detail, width),
+        )
+
+    def _settings_row_height_for(
+        self, kind: str, label: str, detail: str | list[str] | None, row_w: int
+    ) -> int:
+        label_lines, detail_lines = self._settings_row_lines(kind, label, detail, row_w)
+        label_h = max(
+            SETTINGS_ROW_H,
+            text_block_height(self.font_md, len(label_lines), line_spacing=SETTINGS_LABEL_SPACING) + 12,
+        )
+        if not detail_lines:
+            return label_h
         sub_h = settings_detail_height(self.font_sm, detail_lines, line_spacing=SETTINGS_DRILL_SUBTITLE_GAP)
-        content = 12 + label_h + (SETTINGS_DRILL_SUBTITLE_GAP if detail_lines else 0) + sub_h + 12
-        return max(SETTINGS_ROW_H, content)
+        return max(SETTINGS_ROW_H, 12 + label_h + SETTINGS_DRILL_SUBTITLE_GAP + sub_h + 12)
+
+    def _draw_settings_row_text(
+        self,
+        rect: Rect,
+        kind: str,
+        label: str,
+        detail: str | list[str] | None,
+        label_color: tuple[int, int, int],
+        detail_color: tuple[int, int, int],
+        *,
+        center_alone: bool = False,
+    ) -> None:
+        """The label, then the subtitle under it, wrapped as the height was."""
+        label_lines, detail_lines = self._settings_row_lines(kind, label, detail, rect.w)
+        label_h = text_block_height(self.font_md, len(label_lines), line_spacing=SETTINGS_LABEL_SPACING)
+        if center_alone and not detail_lines:
+            y = rect.y + max(0, (rect.h - label_h) // 2)
+        else:
+            y = rect.y + 12
+        bottom = blit_text_block(
+            self.screen,
+            self.font_md,
+            label_lines,
+            rect.x + 16,
+            y,
+            label_color,
+            line_spacing=SETTINGS_LABEL_SPACING,
+        )
+        if detail_lines:
+            blit_text_block(
+                self.screen,
+                self.font_sm,
+                detail_lines,
+                rect.x + 16,
+                bottom + SETTINGS_DRILL_SUBTITLE_GAP,
+                detail_color,
+                line_spacing=SETTINGS_DRILL_SUBTITLE_GAP,
+            )
+
+    def _draw_settings_toggle_row(
+        self, rect: Rect, enabled: bool, *, label: str, has_gain: bool = True
+    ) -> None:
+        """A switch row: the label wraps to the width `_settings_row_height` used."""
+        self._draw_normalize_toggle(
+            rect,
+            enabled,
+            has_gain=has_gain,
+            label=label,
+            label_max_w=self._settings_text_width("toggle", rect.w),
+            max_lines=None,
+        )
+
+    def _settings_row_height(self, label: str, inner_w: int, *, toggle: bool = False) -> int:
+        return self._settings_row_height_for("toggle" if toggle else "action", label, None, inner_w)
+
+    def _settings_drill_row_height(self, label: str, subtitle: str | list[str], inner_w: int) -> int:
+        return self._settings_row_height_for("chevron", label, subtitle, inner_w)
 
     def _settings_chevron_row_height(
         self,
         label: str,
-        value: str | None,
+        value: str | list[str] | None,
         inner_w: int,
     ) -> int:
-        if not value:
-            return self._settings_row_height(label, inner_w)
-        return self._settings_drill_row_height(label, value, inner_w)
+        return self._settings_row_height_for("chevron", label, value, inner_w)
+
+    def _settings_section_header_lines(self, label: str, row_w: int, *, expandable: bool) -> list[str]:
+        width = self._settings_text_width("header_expand" if expandable else "header", row_w)
+        return wrap_text_lines(self.font_sm, label.upper(), width)
 
     def _layout_settings_section_header(
         self,
@@ -87,9 +191,11 @@ class TouchBrowserSettingsMixin:
         *,
         expandable: bool = False,
     ) -> int:
-        rect = Rect(pad, y, inner_w, SETTINGS_SECTION_HEADER_H)
+        lines = self._settings_section_header_lines(label, inner_w, expandable=expandable)
+        h = max(SETTINGS_SECTION_HEADER_H, text_block_height(self.font_sm, len(lines), line_spacing=2) + 8)
+        rect = Rect(pad, y, inner_w, h)
         self._settings_section_headers.append((rect, label, expandable))
-        return y + SETTINGS_SECTION_HEADER_H + SETTINGS_SECTION_GAP
+        return y + h + SETTINGS_SECTION_GAP
 
     def _layout_settings_root_content(self, pad: int, inner_w: int) -> int:
         y = SETTINGS_ROW_GAP
@@ -132,7 +238,7 @@ class TouchBrowserSettingsMixin:
         )
         self.brightness_row_rect = Rect(pad, y, inner_w, brightness_h)
         y += brightness_h + SETTINGS_ROW_GAP
-        theme_h = self._settings_row_height("Theme", inner_w)
+        theme_h = self._settings_chevron_row_height("Theme", None, inner_w)
         self.theme_btn_rect = Rect(pad, y, inner_w, theme_h)
         y += theme_h + SETTINGS_ROW_GAP
 
@@ -147,19 +253,20 @@ class TouchBrowserSettingsMixin:
         self.looper_sync_row_rect = Rect(pad, y, inner_w, sync_h)
         y += sync_h + SETTINGS_ROW_GAP
 
-        tempo_h = self._settings_row_height("Show tempo badge", inner_w, toggle=True)
+        tempo_h = self._settings_row_height(LOOPER_TEMPO_LABEL, inner_w, toggle=True)
         self.looper_hud_toggle_rect = Rect(pad, y, inner_w, tempo_h)
         y += tempo_h + SETTINGS_ROW_GAP
 
         y = self._layout_settings_section_header(pad, inner_w, y, "Software")
         software_h = self._settings_drill_row_height(
-            "Software", self._software_root_lines(inner_w), inner_w
+            "Software", self._update_status_reader().view.root_subtitle, inner_w
         )
         self.settings_software_drill_rect = Rect(pad, y, inner_w, software_h)
         y += software_h + SETTINGS_ROW_GAP
 
-        self.settings_advanced_header_rect = Rect(pad, y, inner_w, SETTINGS_ROW_H)
-        y += SETTINGS_ROW_H + SETTINGS_ROW_GAP
+        advanced_h = self._settings_row_height_for("expand", "Advanced", None, inner_w)
+        self.settings_advanced_header_rect = Rect(pad, y, inner_w, advanced_h)
+        y += advanced_h + SETTINGS_ROW_GAP
 
         self.cpu_meter_toggle_rect = Rect(pad, y, 0, 0)
         self.peak_meter_toggle_rect = Rect(pad, y, 0, 0)
@@ -321,19 +428,7 @@ class TouchBrowserSettingsMixin:
             text_color = self.theme.muted if muted else self.theme.text
             sub_color = self.theme.muted
         pygame.draw.rect(self.screen, bg, rect.pygame_rect, border_radius=10)
-        label_surf = self.font_md.render(label, True, text_color)
-        self.screen.blit(label_surf, (rect.x + 16, rect.y + 12))
-        detail_lines = normalize_settings_detail(subtitle)
-        if detail_lines:
-            blit_text_block(
-                self.screen,
-                self.font_sm,
-                detail_lines,
-                rect.x + 16,
-                rect.y + 12 + label_surf.get_height() + SETTINGS_DRILL_SUBTITLE_GAP,
-                sub_color,
-                line_spacing=SETTINGS_DRILL_SUBTITLE_GAP,
-            )
+        self._draw_settings_row_text(rect, "chevron", label, subtitle, text_color, sub_color)
         chevron_rect = Rect(rect.right - 34, rect.y + (rect.h - 22) // 2, 22, 22)
         draw_chevron(self.screen, chevron_rect, sub_color if pressed else self.theme.muted, direction="right")
 
@@ -345,18 +440,21 @@ class TouchBrowserSettingsMixin:
         expandable: bool = False,
         expanded: bool = False,
     ) -> None:
-        surf = self.font_sm.render(label.upper(), True, self.theme.muted)
-        self.screen.blit(
-            surf,
-            (rect.x + 4, rect.y + (rect.h - surf.get_height()) // 2),
+        lines = self._settings_section_header_lines(label, rect.w, expandable=expandable)
+        block_h = text_block_height(self.font_sm, len(lines), line_spacing=2)
+        blit_text_block(
+            self.screen,
+            self.font_sm,
+            lines,
+            rect.x + 4,
+            rect.y + max(0, (rect.h - block_h) // 2),
+            self.theme.muted,
+            line_spacing=2,
         )
         if expandable:
-            mark = "▾" if expanded else "▸"
-            mark_surf = self.font_sm.render(mark, True, self.theme.muted)
-            self.screen.blit(
-                mark_surf,
-                (rect.right - mark_surf.get_width() - 8, rect.y + (rect.h - mark_surf.get_height()) // 2),
-            )
+            mark_surf = self.font_sm.render("▾" if expanded else "▸", True, self.theme.muted)
+            mark_y = rect.y + (rect.h - mark_surf.get_height()) // 2
+            self.screen.blit(mark_surf, (rect.right - mark_surf.get_width() - 8, mark_y))
 
     def _draw_settings_chevron_row(
         self,
@@ -378,24 +476,9 @@ class TouchBrowserSettingsMixin:
             chevron_color = self.theme.muted
             value_color = self.theme.muted
         pygame.draw.rect(self.screen, bg, rect.pygame_rect, border_radius=10)
-        label_surf = self.font_md.render(label, True, text_color)
-        detail_lines = normalize_settings_detail(value) if value else []
-        if detail_lines:
-            self.screen.blit(label_surf, (rect.x + 16, rect.y + 12))
-            blit_text_block(
-                self.screen,
-                self.font_sm,
-                detail_lines,
-                rect.x + 16,
-                rect.y + 12 + label_surf.get_height() + SETTINGS_DRILL_SUBTITLE_GAP,
-                value_color,
-                line_spacing=SETTINGS_DRILL_SUBTITLE_GAP,
-            )
-        else:
-            self.screen.blit(
-                label_surf,
-                (rect.x + 16, rect.y + (rect.h - label_surf.get_height()) // 2),
-            )
+        self._draw_settings_row_text(
+            rect, "chevron", label, value, text_color, value_color, center_alone=True
+        )
         chevron_rect = Rect(rect.right - 34, rect.y + (rect.h - 22) // 2, 22, 22)
         draw_chevron(self.screen, chevron_rect, chevron_color, direction="right")
 
@@ -417,10 +500,8 @@ class TouchBrowserSettingsMixin:
             text_color = self.theme.text
             mark_color = self.theme.muted
         pygame.draw.rect(self.screen, bg, rect.pygame_rect, border_radius=10)
-        label_surf = self.font_md.render(label, True, text_color)
-        self.screen.blit(
-            label_surf,
-            (rect.x + 16, rect.y + (rect.h - label_surf.get_height()) // 2),
+        self._draw_settings_row_text(
+            rect, "expand", label, None, text_color, text_color, center_alone=True
         )
         mark = "▾" if expanded else "▸"
         mark_surf = self.font_md.render(mark, True, mark_color)
@@ -498,7 +579,7 @@ class TouchBrowserSettingsMixin:
             )
 
             poly_toggle = self._panel_local_to_screen(self.poly_governor_toggle_rect, scrolled=True)
-            self._draw_normalize_toggle(
+            self._draw_settings_toggle_row(
                 poly_toggle,
                 self.poly_governor_enabled,
                 has_gain=True,
@@ -506,7 +587,7 @@ class TouchBrowserSettingsMixin:
             )
 
             norm_toggle = self._panel_local_to_screen(self.norm_global_toggle_rect, scrolled=True)
-            self._draw_normalize_toggle(
+            self._draw_settings_toggle_row(
                 norm_toggle,
                 self.loader.normalization.is_globally_enabled(),
                 has_gain=True,
@@ -556,7 +637,7 @@ class TouchBrowserSettingsMixin:
                 rect = self.engine_toggle_rects.get(engine)
                 if rect is None or rect.h <= 0:
                     continue
-                self._draw_normalize_toggle(
+                self._draw_settings_toggle_row(
                     self._panel_local_to_screen(rect, scrolled=True),
                     toggle.on(),
                     has_gain=True,
@@ -605,18 +686,18 @@ class TouchBrowserSettingsMixin:
             )
 
             looper_toggle = self._panel_local_to_screen(self.looper_hud_toggle_rect, scrolled=True)
-            self._draw_normalize_toggle(
+            self._draw_settings_toggle_row(
                 looper_toggle,
                 getattr(self, "show_looper_hud", True),
                 has_gain=True,
-                label="Show tempo bar",
+                label=LOOPER_TEMPO_LABEL,
             )
 
             software_row = self._panel_local_to_screen(self.settings_software_drill_rect, scrolled=True)
             self._draw_settings_drill_row(
                 software_row,
                 "Software",
-                self._software_root_lines(software_row.w),
+                self._update_status_reader().view.root_subtitle,
                 pressed=self._pressed("settings:software_drill"),
             )
             if self._update_status_reader().view.badge:
@@ -641,7 +722,7 @@ class TouchBrowserSettingsMixin:
             if getattr(self, "_settings_advanced_open", False):
                 cpu_toggle = self._panel_local_to_screen(self.cpu_meter_toggle_rect, scrolled=True)
                 if cpu_toggle.h > 0:
-                    self._draw_normalize_toggle(
+                    self._draw_settings_toggle_row(
                         cpu_toggle,
                         self.show_cpu_meter,
                         has_gain=True,
@@ -650,7 +731,7 @@ class TouchBrowserSettingsMixin:
 
                 peak_toggle = self._panel_local_to_screen(self.peak_meter_toggle_rect, scrolled=True)
                 if peak_toggle.h > 0:
-                    self._draw_normalize_toggle(
+                    self._draw_settings_toggle_row(
                         peak_toggle,
                         self.show_peak_meter,
                         has_gain=True,
@@ -784,11 +865,6 @@ class TouchBrowserSettingsMixin:
             busy = True
         return busy or reader.checking
 
-    def _software_root_lines(self, inner_w: int) -> list[str]:
-        """The Software drill row's subtitle, wrapped to the card (it has a chevron)."""
-        text = self._update_status_reader().view.root_subtitle
-        return wrap_text_lines(self.font_sm, text, max(1, inner_w - 16 - 34))
-
     def _zero_software_rects(self, pad: int, y: int) -> None:
         self.settings_software_drill_rect = Rect(pad, y, 0, 0)
         self.software_version_rect = Rect(pad, y, 0, 0)
@@ -821,51 +897,44 @@ class TouchBrowserSettingsMixin:
         reader = self._update_status_reader()
         view = reader.view
         self._software_lines = {}
+        self._software_kinds = {}
 
-        def place(attr: str, label: str, lines: list[str]) -> None:
+        def place(attr: str, kind: str, label: str, detail: str | list[str]) -> None:
             nonlocal y
-            h = self._settings_drill_row_height(label, lines, inner_w)
+            h = self._settings_row_height_for(kind, label, detail, inner_w)
             setattr(self, attr, Rect(pad, y, inner_w, h))
-            self._software_lines[attr] = (label, lines)
+            self._software_kinds[attr] = kind
+            self._software_lines[attr] = (label, self._settings_row_lines(kind, label, detail, inner_w)[1])
             y += h + SETTINGS_ROW_GAP
 
-        place(
-            "software_version_rect",
-            "Version",
-            wrap_text_lines(self.font_sm, view.version_line, max(1, inner_w - 32)),
-        )
+        place("software_version_rect", "info", "Version", view.version_line)
         if view.is_image:
-            # Room is kept on the right for the spinner, checking or not.
-            check_w = max(1, inner_w - 32 - SOFTWARE_SPINNER_ROOM)
-            check_lines = wrap_text_lines(self.font_sm, reader.check_subtitle(), check_w)
             failure = reader.check_message()
-            if failure:
-                check_lines += wrap_text_lines(self.font_sm, failure, check_w)
             finish_main = view.finish_pending and not view.installing and view.finish_via != "usb"
             if finish_main:
                 # One button: the slot is written, so it reads Finish (or asks for the stick out).
-                place("software_check_rect", *self._software_finish_text(view, inner_w))
+                place("software_check_rect", "check", *self._software_finish_text(view))
             elif view.update_ready and not view.installing:
                 # One button: it reads "Install update" once a release is found.
-                version = str(view.available.get("version", ""))
-                lines = [f"Version {version} is ready"] if version else []
-                note = self._newer_note_for(view)
-                if note:
-                    lines.append(note)
-                summary = str(view.available.get("summary") or "")
-                if summary:
-                    lines += wrap_text_lines(self.font_sm, summary, check_w)
                 if reader.checking:
-                    lines = wrap_text_lines(self.font_sm, reader.check_subtitle(), check_w)
+                    paragraphs = [reader.check_subtitle()]
                 else:
-                    lines = [t for line in lines for t in wrap_text_lines(self.font_sm, line, check_w)]
+                    version = str(view.available.get("version", ""))
+                    paragraphs = [f"Version {version} is ready"] if version else []
+                    note = self._newer_note_for(view)
+                    if note:
+                        paragraphs.append(note)
+                    summary = str(view.available.get("summary") or "")
+                    if summary:
+                        paragraphs.append(summary)
                     if failure:
-                        lines += wrap_text_lines(self.font_sm, failure, check_w)
-                place("software_check_rect", "Install update", lines)
+                        paragraphs.append(failure)
+                place("software_check_rect", "check", "Install update", paragraphs)
             else:
-                place("software_check_rect", "Check for updates", check_lines)
+                paragraphs = [reader.check_subtitle()] + ([failure] if failure else [])
+                place("software_check_rect", "check", "Check for updates", paragraphs)
             if view.installing:
-                place("software_progress_rect", "Installing", [reader.progress_line() or ""])
+                place("software_progress_rect", "info", "Installing", reader.progress_line() or "")
                 if view.can_cancel:
                     h = self._settings_row_height("Cancel", inner_w)
                     self.software_cancel_rect = Rect(pad, y, inner_w, h)
@@ -873,26 +942,23 @@ class TouchBrowserSettingsMixin:
             else:
                 if view.finish_pending and view.finish_via == "usb":
                     # The row the user tapped changes state in place.
-                    place("software_usb_rect", *self._software_finish_text(view, inner_w))
+                    place("software_usb_rect", "info", *self._software_finish_text(view))
                 elif view.usb_offer is not None:
                     offer = view.usb_offer
-                    lines = ["Unsigned"] if view.usb_offer_unsigned else []
+                    paragraphs = ["Unsigned"] if view.usb_offer_unsigned else []
                     summary = str(offer.get("summary") or "")
                     if summary:
-                        lines += wrap_text_lines(self.font_sm, summary, max(1, inner_w - 32))
-                    place("software_usb_rect", view.usb_offer_label, lines)
+                        paragraphs.append(summary)
+                    place("software_usb_rect", "info", view.usb_offer_label, paragraphs)
                 if view.usb_key is not None:
                     place(
                         "software_key_rect",
+                        "info",
                         "Trust key from USB",
-                        wrap_text_lines(
-                            self.font_sm,
-                            fingerprint_groups(str(view.usb_key["fingerprint"])),
-                            max(1, inner_w - 32),
-                        ),
+                        fingerprint_groups(str(view.usb_key["fingerprint"])),
                     )
                 if view.outcome and not view.finish_pending:
-                    place("software_outcome_rect", "Last update", [view.outcome[1]])
+                    place("software_outcome_rect", "info", "Last update", view.outcome[1])
             y = self._layout_settings_section_header(pad, inner_w, y, "Advanced")
             for attr, label in (
                 ("software_beta_rect", "Beta updates"),
@@ -904,25 +970,20 @@ class TouchBrowserSettingsMixin:
         return y
 
     def _draw_settings_info_row(
-        self, rect: Rect, label: str, lines: list[str], *, pressed: bool = False
+        self,
+        rect: Rect,
+        label: str,
+        lines: str | list[str],
+        *,
+        kind: str = "info",
+        pressed: bool = False,
     ) -> None:
         """A row of text with no chevron (drill rows have one)."""
         bg = self.theme.accent if pressed else self.theme.surface
         text_color = self.theme.bg if pressed else self.theme.text
         sub_color = self.theme.bg if pressed else self.theme.muted
         pygame.draw.rect(self.screen, bg, rect.pygame_rect, border_radius=10)
-        label_surf = self.font_md.render(label, True, text_color)
-        self.screen.blit(label_surf, (rect.x + 16, rect.y + 12))
-        if lines:
-            blit_text_block(
-                self.screen,
-                self.font_sm,
-                lines,
-                rect.x + 16,
-                rect.y + 12 + label_surf.get_height() + SETTINGS_DRILL_SUBTITLE_GAP,
-                sub_color,
-                line_spacing=SETTINGS_DRILL_SUBTITLE_GAP,
-            )
+        self._draw_settings_row_text(rect, kind, label, lines, text_color, sub_color)
 
     def _draw_check_spinner(self, rect: Rect) -> None:
         """The splash's rotating-dot spinner, small, at the right of the row."""
@@ -962,6 +1023,7 @@ class TouchBrowserSettingsMixin:
                 screen_rect,
                 label,
                 detail,
+                kind=getattr(self, "_software_kinds", {}).get(attr, "info"),
                 pressed=bool(tappable and self._pressed(f"settings:{hit}")),
             )
             if attr == "software_check_rect" and self._update_status_reader().checking:
@@ -972,7 +1034,7 @@ class TouchBrowserSettingsMixin:
         ):
             rect = getattr(self, attr)
             if rect.h > 0:
-                self._draw_normalize_toggle(
+                self._draw_settings_toggle_row(
                     self._panel_local_to_screen(rect, scrolled=True), on, has_gain=True, label=label
                 )
         if self.software_cancel_rect.h > 0:
@@ -1074,10 +1136,10 @@ class TouchBrowserSettingsMixin:
             self._toast("Finishing the update…" if ok else message, 3.0)
             reader.refresh_now()
 
-    def _software_finish_text(self, view, inner_w: int) -> tuple[str, list[str]]:
+    def _software_finish_text(self, view) -> tuple[str, str]:
         label = "Remove the USB stick to finish" if view.finish_remove_stick else "Finish update"
         sub = f"Version {view.finish_version}" if view.finish_version else "Install interrupted"
-        return label, wrap_text_lines(self.font_sm, sub, max(1, inner_w - 32))
+        return label, sub
 
     def _software_finish_hit_name(self, view) -> str:
         return "software_finish_wait" if view.finish_remove_stick else "software_outcome"

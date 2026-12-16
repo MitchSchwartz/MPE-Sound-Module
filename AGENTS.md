@@ -243,6 +243,10 @@ Repo path on Pi: `~/MPE-Module` (override via `MPE_MODULE_REPO` in `/etc/mpe/mpe
 
 ---
 
+## Touch UI
+
+**Settings cards wrap their own text** (Mitch, 2026-12-16, after asking several times). Every label and subtitle in a settings row is wrapped to the card's width inside the shared row helpers; a caller passes plain text and never wraps or truncates it. Why: wrapping done per row was forgotten on each new row (the USB install row was the latest). `tests/test_settings_text_fits.py` draws every settings view and fails if any text runs past its card, so a new row cannot ship unwrapped.
+
 ## Tests
 
 ```bash
