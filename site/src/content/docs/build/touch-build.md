@@ -12,7 +12,7 @@ The touch build is the recommended way to build the module. A 5″ touch screen 
 
 - Raspberry Pi 5, 4 GB
 - Freenove 5″ IPS DSI touch panel, 800×480 (FNK0078A)
-- Creative Sound Blaster Play! 3 USB audio stick
+- A USB audio interface or DAC, such as the FiiO KA1 ([tested devices](/start-here/what-you-need/#tested-audio-interfaces))
 - Official 27 W power supply
 
 [What you need](/start-here/what-you-need/) has the full list. The controller and audio stick are the same as on the encoder build; there's no encoder or OLED.
