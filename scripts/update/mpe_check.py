@@ -95,6 +95,7 @@ class Paths:
     hud: Path
     api: str
     repo: str
+    dev_flag: Path = Path("/state/mpe/dev-mode")
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> "Paths":
@@ -111,7 +112,8 @@ class Paths:
             trusted_dir=update / "trusted-keys",
             tracker=run / TRACKER_NAME, meter=run / METER_NAME, hud=run / HUD_NAME,
             api=env.get("MPE_UPDATE_API", DEFAULT_API).rstrip("/"),
-            repo=env.get("MPE_UPDATE_REPO", DEFAULT_REPO))
+            repo=env.get("MPE_UPDATE_REPO", DEFAULT_REPO),
+            dev_flag=Path(env.get("MPE_DEV_FLAG", "/state/mpe/dev-mode")))
 
 
 # ------------------------------------------------------------------ small I/O
@@ -437,7 +439,11 @@ def run_check(paths: Paths, now_wall: float, now_mono: float) -> str:
     status = read_json(paths.update_dir / "status.json")
 
     installed = _installed(paths)
-    if not _is_image(paths) or installed is None:
+    if paths.dev_flag.exists():
+        # Dev mode (scripts/dev-mode.sh): the app runs from a checkout, so a release
+        # check would offer an image that cannot be installed. No request is made.
+        outcome = "dev-mode"
+    elif not _is_image(paths) or installed is None:
         outcome = "not-image"
     elif _update_open(paths):
         outcome = "update-open"

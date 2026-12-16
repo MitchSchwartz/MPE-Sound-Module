@@ -75,8 +75,11 @@ class _Files(_BrowserCase):
         self.cmdline = self.root / "cmdline"
         self.cmdline.write_text("console=tty1 mpe.slot=a quiet")
         self.now = [1000.0]
+        self.dev_flag = self.root / "dev-mode"
+        self.dev_checkout = self.root / "devco"
         self.paths = us.UpdatePaths(state_dir=self.state, run_dir=self.run,
                                     release_json=self.release, cmdline=self.cmdline,
+                                    dev_flag=self.dev_flag, dev_checkout=self.dev_checkout,
                                     dt_bootloader=self.root / "dt")
         self.reader = us.UpdateStatusReader(self.paths, clock=lambda: self.now[0])
 
@@ -1448,6 +1451,70 @@ class BetaStartsACheck(_Files):
             self.b._execute_settings_hit("software_beta", (0, 0))
         self.assertEqual(run.call_count, 1)
         self.assertFalse(self.reader.checking)
+
+
+class DevMode(_Files):
+    """Dev mode: the Software view says so, and nothing installs."""
+
+    def turn_on(self, branch="feat/x", sha="0123456789abcdef"):
+        git = self.dev_checkout / ".git"
+        (git / "refs" / "heads" / "feat").mkdir(parents=True)
+        (git / "HEAD").write_text(f"ref: refs/heads/{branch}\n")
+        (git / "refs" / "heads" / branch).write_text(sha + "\n")
+        self.dev_flag.write_text("")
+
+    def view(self, offers=()):
+        self.turn_on()
+        self.put("status.json", _status())
+        if offers:
+            self.put("usb-update.json", {"schema": 1, "updated": 1, "offers": list(offers), "keys": []},
+                     where=self.run)
+        b = self.browser()
+        self.open_software(b)
+        return b
+
+    def test_the_view_reads_the_branch_and_short_commit_from_the_checkout(self):
+        self.turn_on()
+        self.refresh()
+        v = self.reader.view
+        self.assertTrue(v.dev_mode)
+        self.assertEqual((v.dev_branch, v.dev_commit), ("feat/x", "0123456"))
+
+    def test_the_software_view_shows_a_dev_mode_line(self):
+        b = self.view()
+        self.assertGreater(b.software_dev_rect.h, 0)
+        text = " ".join(self.drawn_text(b, b._draw_settings))
+        self.assertIn("Dev mode", text)
+        self.assertIn("feat/x, 0123456", text)
+
+    def test_no_line_and_no_badge_without_dev_mode(self):
+        self.put("status.json", _status())
+        b = self.browser()
+        self.open_software(b)
+        self.assertEqual(b.software_dev_rect.h, 0)
+
+    def test_an_available_release_gives_no_badge_and_no_install_button(self):
+        self.turn_on()
+        self.put("status.json", _status())
+        self.refresh()
+        self.assertFalse(self.reader.view.update_ready)
+        self.assertFalse(self.reader.view.badge)
+
+    def test_the_install_tap_is_refused_with_the_message(self):
+        b = self.view()
+        with mock.patch("subprocess.run") as run, mock.patch.object(b, "_toast") as toast:
+            b._execute_settings_hit("software_install", (0, 0))
+        run.assert_not_called()
+        toast.assert_called_once()
+        self.assertEqual(toast.call_args.args[0], "Turn off dev mode to install updates")
+
+    def test_the_usb_install_tap_is_refused_with_the_message(self):
+        b = self.view(offers=[_offer()])
+        with mock.patch("subprocess.run") as run, mock.patch.object(b, "_toast") as toast:
+            b._execute_settings_hit("software_usb_install", (0, 0))
+        run.assert_not_called()
+        self.assertEqual(toast.call_args.args[0], "Turn off dev mode to install updates")
+        self.assertNotEqual(b.screen_state, Screen.CALIBRATE_CONFIRM)
 
 
 if __name__ == "__main__":

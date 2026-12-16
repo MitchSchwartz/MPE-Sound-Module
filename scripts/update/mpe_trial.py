@@ -979,6 +979,8 @@ def main(argv: list[str] | None = None) -> int:
                 return finish(ctx)
             if action != "start":
                 raise TrialError(EXIT_STATE, f"{a.request}: unknown action {action!r}")
+            if (Path(a.state_dir) / "mpe" / "dev-mode").exists():
+                raise TrialError(EXIT_STATE, "Turn off dev mode to install updates")
             source = a.source or request.get("source")
             if not isinstance(source, str) or not source:
                 raise TrialError(EXIT_STATE, f"no source in {a.request}")

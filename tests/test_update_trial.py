@@ -1372,6 +1372,11 @@ class UnitFileTests(unittest.TestCase):
         for path in CONFIG.glob("*.service"):
             if path.stem == "mpe-update-rollback-restore":
                 continue
+            if path.stem == "mpe-dev-mode":
+                # Runs before sysinit.target, the restore after it: ordering the
+                # restore first would be a cycle. Installs are refused in dev mode,
+                # so no trial is open while the flag is on.
+                continue
             self.assertIn(path.name, before, f"{path.name} may start before the restore")
 
     def test_the_health_check_waits_for_the_browser_and_boot(self) -> None:

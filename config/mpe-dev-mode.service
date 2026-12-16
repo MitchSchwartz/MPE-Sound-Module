@@ -1,0 +1,31 @@
+[Unit]
+Description=MPE dev mode: run the app from the checkout on /state instead of the image
+Documentation=file:@MPE_MODULE_REPO@/docs/GIT-WORKFLOW.md
+# Only with the flag AND a checkout. Without the flag this unit is skipped without
+# a fork and the image's own tree is what runs (scripts/dev-mode.sh on|off).
+ConditionPathExists=/state/mpe/dev-mode
+ConditionPathExists=/state/dev/MPE-Module/.git
+ConditionPathIsDirectory=/opt/mpe/MPE-Module
+# Before everything that reads the app tree. Units with default dependencies come
+# after sysinit.target, so ordering before it covers them all. The ones that turn
+# DefaultDependencies off are named, because sysinit.target does not hold them back.
+DefaultDependencies=no
+RequiresMountsFor=/state /opt/mpe
+After=local-fs.target
+Before=sysinit.target
+Before=mpe-audio-profile-sync.service mpe-cpu-governor.service mpe-irq-affinity.service
+Before=usb-audio-gadget.service touch-boot-animation.service
+Before=mpe-shutdown-splash.service shutdown-animation.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/mount --bind /state/dev/MPE-Module /opt/mpe/MPE-Module
+ExecStop=/usr/bin/umount /opt/mpe/MPE-Module
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=sysinit.target

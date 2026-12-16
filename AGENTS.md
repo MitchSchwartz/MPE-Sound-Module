@@ -216,6 +216,17 @@ Hard rules for agents:
 | Apply `main` on Pi | `scripts/configure-pi-paths.sh [--force]` (uses `PI_HOST` from `config/mpe.env`) |
 | Soak a feature branch | Laptop: merge to `dev`, then `ssh … 'cd ~/MPE-Module && git fetch && git checkout dev && git pull && ./scripts/configure-pi-paths.sh --local --force'` — **return Pi to `main` after soak** |
 
+**On the image** the app tree `/opt/mpe/MPE-Module` is read-only (inside the image), so a code change needs a build unless dev mode is on:
+
+| Step | Command (on the unit) |
+|------|-----------------------|
+| Turn on | `sudo /opt/mpe/MPE-Module/scripts/dev-mode.sh on [--branch X]`, then reboot |
+| Deploy | `mpe deploy`, or `sudo /opt/mpe/MPE-Module/scripts/dev-mode.sh deploy [--branch X]` (CI gate first, then fast-forward and restart) |
+| Turn off | `sudo /opt/mpe/MPE-Module/scripts/dev-mode.sh off`, then reboot |
+| Check | `scripts/dev-mode.sh status` |
+
+Dev mode binds the checkout `/state/dev/MPE-Module` over the app tree at boot. While it is on, the unit does not check for or install updates, and `deploy-all.sh` pulls into the checkout. Without it, `deploy-all.sh` refuses on an image.
+
 Repo path on Pi: `~/MPE-Module` (override via `MPE_MODULE_REPO` in `/etc/mpe/mpe.env`).
 
 **Archived Pi-only work:** `archive/yolo-looper-phase0-pi-snapshot` on origin (73 commits from retired `yolo/looper-phase0`; SooperLooper superseded it).
