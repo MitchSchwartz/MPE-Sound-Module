@@ -75,7 +75,7 @@ if mpe_offline; then
 elif [ "${total_mb:-0}" -ge 7000 ] 2>/dev/null; then
     echo "OK: ${total_mb}MB RAM — skip swap for Surge build on 8GB Pi 5"
 else
-    echo "NOTE: ${total_mb}MB RAM — see SURGE_ARM_BUILD.md swap section if build OOMs"
+    echo "NOTE: ${total_mb}MB RAM — if the build runs out of memory, see https://soundmodule.mitchschwartz.co/build/build-from-source/#if-the-build-runs-out-of-memory"
 fi
 
 echo ""
