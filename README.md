@@ -1,6 +1,6 @@
 # MPE Sound Module
 
-Turn your MPE controller into a standalone instrument. A Raspberry Pi running [Surge XT](https://surge-synthesizer.github.io/), a 5-inch touch screen, and no laptop.
+Turn your MPE controller or USB MIDI keyboard into a standalone instrument. A Raspberry Pi running [Surge XT](https://surge-synthesizer.github.io/), a 5-inch touch screen, and no laptop.
 
 Plug a Roli into a Raspberry Pi. Turn it on. Play. That's the whole interaction.
 

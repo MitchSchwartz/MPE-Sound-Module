@@ -6,7 +6,7 @@ sidebar:
   order: 1
 ---
 
-The MPE Sound Module turns an MPE controller, such as a Roli Seaboard or a LinnStrument, into an instrument that needs no laptop. You plug the controller into a Raspberry Pi, turn it on, and play.
+The MPE Sound Module turns an MPE controller, such as a Roli Seaboard or a LinnStrument, or a plain USB MIDI keyboard, into an instrument that needs no laptop. You plug the controller into a Raspberry Pi, turn it on, and play.
 
 ![The Rack: Surge and two samplers side by side, each with Level, Mod and FX faders](../../../assets/screens/rack.png)
 
