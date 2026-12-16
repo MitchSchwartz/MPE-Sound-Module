@@ -18,6 +18,7 @@ from patch_browser.surge_audio import (
 )
 from patch_browser.touch_ui_constants import (
     SETTINGS_DRILL_SUBTITLE_GAP,
+    SETTINGS_DRILL_VIEWS,
     SETTINGS_PANEL_FOOTER_H,
     SETTINGS_PANEL_HEADER_H,
     SETTINGS_ROW_GAP,
@@ -25,8 +26,10 @@ from patch_browser.touch_ui_constants import (
     SETTINGS_SECTION_GAP,
     SETTINGS_SECTION_HEADER_H,
 )
+from patch_browser.touch_ui_enums import Screen
 from patch_browser.ui_text import (
     blit_text_block,
+    wrap_text_lines,
     draw_wrapped_text_in_rect,
     normalize_settings_detail,
     settings_detail_height,
@@ -84,6 +87,7 @@ class TouchBrowserSettingsMixin:
     def _layout_settings_root_content(self, pad: int, inner_w: int) -> int:
         y = SETTINGS_ROW_GAP
         self._settings_section_headers = []
+        self._zero_software_rects(pad, y)
 
         y = self._layout_settings_section_header(pad, inner_w, y, "Sound")
         audio_h = self._settings_drill_row_height("Audio", self._audio_settings_summary_lines(), inner_w)
@@ -140,6 +144,13 @@ class TouchBrowserSettingsMixin:
         self.looper_hud_toggle_rect = Rect(pad, y, inner_w, tempo_h)
         y += tempo_h + SETTINGS_ROW_GAP
 
+        y = self._layout_settings_section_header(pad, inner_w, y, "Software")
+        software_h = self._settings_drill_row_height(
+            "Software", self._update_status_reader().view.root_subtitle, inner_w
+        )
+        self.settings_software_drill_rect = Rect(pad, y, inner_w, software_h)
+        y += software_h + SETTINGS_ROW_GAP
+
         self.settings_advanced_header_rect = Rect(pad, y, inner_w, SETTINGS_ROW_H)
         y += SETTINGS_ROW_H + SETTINGS_ROW_GAP
 
@@ -183,6 +194,7 @@ class TouchBrowserSettingsMixin:
     def _layout_settings_audio_content(self, pad: int, inner_w: int) -> int:
         y = SETTINGS_ROW_GAP
         self._settings_section_headers = []
+        self._zero_software_rects(pad, y)
         self.settings_audio_drill_rect = Rect(pad, y, 0, 0)
         self.midi_routing_row_rect = Rect(pad, y, 0, 0)
         self.engine_toggle_rects = {}
@@ -258,8 +270,11 @@ class TouchBrowserSettingsMixin:
         pad = 20
         inner_w = self.settings_panel_rect.w - pad * 2
 
-        if getattr(self, "_settings_view", "root") == "audio":
+        view = getattr(self, "_settings_view", "root")
+        if view == "audio":
             y = self._layout_settings_audio_content(pad, inner_w)
+        elif view == "software":
+            y = self._layout_settings_software_content(pad, inner_w)
         else:
             y = self._layout_settings_root_content(pad, inner_w)
 
@@ -422,8 +437,9 @@ class TouchBrowserSettingsMixin:
 
         header_rect = Rect(panel.x, panel.y, panel.w, SETTINGS_PANEL_HEADER_H)
 
-        audio_view = getattr(self, "_settings_view", "root") == "audio"
-        title = "Audio" if audio_view else "System"
+        view = getattr(self, "_settings_view", "root")
+        drill_view = view in SETTINGS_DRILL_VIEWS
+        title = SETTINGS_DRILL_VIEWS.get(view, "System")
 
         scroll_vp = self._settings_scroll_viewport_screen()
         clip = self.screen.get_clip()
@@ -433,7 +449,9 @@ class TouchBrowserSettingsMixin:
             self, "_surge_audio_switching", False
         )
 
-        if audio_view:
+        if view == "software":
+            self._draw_settings_software_rows()
+        elif view == "audio":
             profile_row = self._panel_local_to_screen(self.audio_profile_row_rect, scrolled=True)
             self._draw_settings_chevron_row(
                 profile_row,
@@ -587,6 +605,21 @@ class TouchBrowserSettingsMixin:
                 label="Show tempo bar",
             )
 
+            software_row = self._panel_local_to_screen(self.settings_software_drill_rect, scrolled=True)
+            self._draw_settings_drill_row(
+                software_row,
+                "Software",
+                self._update_status_reader().view.root_subtitle,
+                pressed=self._pressed("settings:software_drill"),
+            )
+            if self._update_status_reader().view.badge:
+                pygame.draw.circle(
+                    self.screen,
+                    self.theme.accent,
+                    (software_row.right - 48, software_row.y + software_row.h // 2),
+                    4,
+                )
+
             advanced_row = self._panel_local_to_screen(
                 self.settings_advanced_header_rect,
                 scrolled=True,
@@ -650,7 +683,7 @@ class TouchBrowserSettingsMixin:
             header_rect.right - 16,
         )
         title_x = panel.x + 20
-        if audio_view:
+        if drill_view:
             back_screen = self._panel_local_to_screen(self._settings_back_btn)
             if self._pressed("settings:settings_back"):
                 pygame.draw.rect(
@@ -695,3 +728,226 @@ class TouchBrowserSettingsMixin:
             pad_x=16,
             max_lines=1,
         )
+
+    # -- Software view (update status, install warning) ---------------------
+
+    def _update_status_reader(self):
+        """The reader of the update files; built on first use."""
+        reader = getattr(self, "_update_reader", None)
+        if reader is None:
+            from patch_browser.update_status import UpdateStatusReader
+
+            reader = self._update_reader = UpdateStatusReader()
+        return reader
+
+    def _poll_update_status(self) -> None:
+        """Frame-loop hook: a clock compare, with a few stat() calls every 2 s."""
+        self._update_status_reader().poll(
+            software_open=getattr(self, "_settings_view", "root") == "software"
+            and self.screen_state in (Screen.SETTINGS, Screen.CALIBRATE_CONFIRM)
+        )
+
+    def _zero_software_rects(self, pad: int, y: int) -> None:
+        self.settings_software_drill_rect = Rect(pad, y, 0, 0)
+        self.software_version_rect = Rect(pad, y, 0, 0)
+        self.software_check_rect = Rect(pad, y, 0, 0)
+        self.software_update_rect = Rect(pad, y, 0, 0)
+        self.software_install_rect = Rect(pad, y, 0, 0)
+        self.software_progress_rect = Rect(pad, y, 0, 0)
+        self.software_cancel_rect = Rect(pad, y, 0, 0)
+        self.software_outcome_rect = Rect(pad, y, 0, 0)
+
+    def _layout_settings_software_content(self, pad: int, inner_w: int) -> int:
+        y = SETTINGS_ROW_GAP
+        self._settings_section_headers = []
+        self._zero_software_rects(pad, y)
+        for name in (
+            "settings_audio_drill_rect", "midi_routing_row_rect", "mod_wheel_row_rect",
+            "settings_advanced_header_rect", "brightness_row_rect", "theme_btn_rect",
+            "wifi_row_rect", "cpu_meter_toggle_rect", "peak_meter_toggle_rect",
+            "audio_profile_row_rect", "audio_output_row_rect", "poly_governor_toggle_rect",
+            "surge_buffer_row_rect", "surge_sample_rate_row_rect", "norm_global_toggle_rect",
+            "_calibrate_missing_btn", "_calibrate_force_btn",
+        ):
+            setattr(self, name, Rect(pad, y, 0, 0))
+        self.engine_toggle_rects = {}
+        self._surge_restart_btn = None
+        self._restart_bench_btn = None
+
+        reader = self._update_status_reader()
+        view = reader.view
+        self._software_lines = {}
+
+        def place(attr: str, label: str, lines: list[str]) -> None:
+            nonlocal y
+            h = self._settings_drill_row_height(label, lines, inner_w)
+            setattr(self, attr, Rect(pad, y, inner_w, h))
+            self._software_lines[attr] = (label, lines)
+            y += h + SETTINGS_ROW_GAP
+
+        place(
+            "software_version_rect",
+            "Version",
+            wrap_text_lines(self.font_sm, view.version_line, max(1, inner_w - 32)),
+        )
+        if view.is_image:
+            place("software_check_rect", "Check for updates", [reader.check_subtitle()])
+            if view.installing:
+                place("software_progress_rect", "Installing", [reader.progress_line() or ""])
+                if view.can_cancel:
+                    h = self._settings_row_height("Cancel", inner_w)
+                    self.software_cancel_rect = Rect(pad, y, inner_w, h)
+                    y += h + SETTINGS_ROW_GAP
+            else:
+                if view.update_ready:
+                    summary = str(view.available.get("summary") or "")
+                    lines = wrap_text_lines(self.font_sm, summary, max(1, inner_w - 32)) if summary else []
+                    place("software_update_rect", str(view.available.get("version", "")), lines)
+                    h = self._settings_row_height("Install", inner_w)
+                    self.software_install_rect = Rect(pad, y, inner_w, h)
+                    y += h + SETTINGS_ROW_GAP
+                if view.outcome:
+                    place("software_outcome_rect", "Last update", [view.outcome[1]])
+        return y
+
+    def _draw_settings_info_row(
+        self, rect: Rect, label: str, lines: list[str], *, pressed: bool = False
+    ) -> None:
+        """A row of text with no chevron (drill rows have one)."""
+        bg = self.theme.accent if pressed else self.theme.surface
+        text_color = self.theme.bg if pressed else self.theme.text
+        sub_color = self.theme.bg if pressed else self.theme.muted
+        pygame.draw.rect(self.screen, bg, rect.pygame_rect, border_radius=10)
+        label_surf = self.font_md.render(label, True, text_color)
+        self.screen.blit(label_surf, (rect.x + 16, rect.y + 12))
+        if lines:
+            blit_text_block(
+                self.screen,
+                self.font_sm,
+                lines,
+                rect.x + 16,
+                rect.y + 12 + label_surf.get_height() + SETTINGS_DRILL_SUBTITLE_GAP,
+                sub_color,
+                line_spacing=SETTINGS_DRILL_SUBTITLE_GAP,
+            )
+
+    def _draw_settings_software_rows(self) -> None:
+        lines = getattr(self, "_software_lines", {})
+        view = self._update_status_reader().view
+        for attr, hit in (
+            ("software_version_rect", None),
+            ("software_check_rect", "software_check"),
+            ("software_update_rect", None),
+            ("software_progress_rect", None),
+            ("software_outcome_rect", "software_outcome"),
+        ):
+            rect = getattr(self, attr)
+            if rect.h <= 0 or attr not in lines:
+                continue
+            label, detail = lines[attr]
+            tappable = hit == "software_check" or (hit == "software_outcome" and view.outcome and view.outcome[0] == "interrupted")
+            self._draw_settings_info_row(
+                self._panel_local_to_screen(rect, scrolled=True),
+                label,
+                detail,
+                pressed=bool(tappable and self._pressed(f"settings:{hit}")),
+            )
+        if self.software_install_rect.h > 0:
+            self._draw_settings_action_row(
+                self._panel_local_to_screen(self.software_install_rect, scrolled=True),
+                "Install",
+                pressed=self._pressed("settings:software_install"),
+            )
+        if self.software_cancel_rect.h > 0:
+            self._draw_settings_action_row(
+                self._panel_local_to_screen(self.software_cancel_rect, scrolled=True),
+                "Cancel",
+                muted=True,
+                pressed=self._pressed("settings:software_cancel"),
+            )
+
+    def _software_hit_at(self, local_pos: tuple[int, int]) -> str | None:
+        view = self._update_status_reader().view
+        for rect, name in (
+            (self.software_check_rect, "software_check"),
+            (self.software_install_rect, "software_install"),
+            (self.software_cancel_rect, "software_cancel"),
+        ):
+            if self._settings_rect_hit(rect, local_pos):
+                return name
+        if (
+            view.outcome
+            and view.outcome[0] == "interrupted"
+            and self._settings_rect_hit(self.software_outcome_rect, local_pos)
+        ):
+            return "software_outcome"
+        return None
+
+    def _execute_software_hit(self, hit: str) -> None:
+        from patch_browser import update_actions
+
+        reader = self._update_status_reader()
+        view = reader.view
+        paths = reader.paths
+        if hit == "software_check":
+            if reader.checking or view.installing:
+                return
+            ok, message, request_id = update_actions.request_check(paths)
+            if ok:
+                reader.note_check_tap(request_id)
+                reader.refresh_now()
+                self._layout_settings_content()
+            else:
+                self._toast(message, 3.0)
+        elif hit == "software_install":
+            # Only the warning opens here. Nothing is requested or started
+            # until "Install now" (Mitch, 2026-12-15).
+            if view.installing or not view.update_ready:
+                return
+            self._pending_update = {
+                "version": str(view.available.get("version", "")),
+                "build": _int_or_zero(view.available.get("build")),
+                "payload_bytes": _int_or_zero(view.available.get("payload_bytes")),
+                "manifest_sha256": str(view.available.get("manifest_sha256", "")),
+                "source": "online",
+                "location": str(view.available.get("mpeu_url", "")),
+                "unsigned": False,
+            }
+            self._pending_confirm_kind = "update_install"
+            self.screen_state = Screen.CALIBRATE_CONFIRM
+        elif hit == "software_cancel":
+            ok, message = update_actions.request_cancel(paths)
+            if not ok:
+                self._toast(message, 3.0)
+        elif hit == "software_outcome":
+            ok, message = update_actions.request_finish(paths)
+            self._toast("Finishing the update…" if ok else message, 3.0)
+            reader.refresh_now()
+
+    def _start_update_install(self) -> None:
+        """Install now: write request v2, then start the install unit."""
+        from patch_browser import update_actions
+
+        pending = self._pending_update
+        if not pending:
+            return
+        reader = self._update_status_reader()
+        ok, message = update_actions.request_install(
+            reader.paths,
+            source=pending["location"],
+            build=pending["build"],
+            manifest_sha256=pending["manifest_sha256"],
+        )
+        self._pending_update = None
+        if ok:
+            reader.refresh_now()
+            self._toast("Starting the update…", 3.0)
+        else:
+            self._toast(message, 4.0)
+
+
+def _int_or_zero(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
