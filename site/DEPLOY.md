@@ -15,11 +15,11 @@ Worker `mpe-sound-module-docs` → **Settings** → **Build**, connected to `Mit
 | Setting | Value |
 |---|---|
 | Production branch | `main` |
-| Root directory | `site` |
+| Root directory | `site` (no slashes or `*`; the dashboard may rewrite it when you edit watch paths, so check it after saving) |
 | Build command | `npm ci && npm run build` |
 | Deploy command | `npx wrangler deploy` (Cloudflare's default; leave it) |
 | Builds for non-production branches | On |
-| Non-production branch deploy command | `npx wrangler versions upload` (Cloudflare's default; leave it) |
+| Non-production branch deploy command | `npx wrangler preview` (Cloudflare's default; leave it) |
 | Build watch paths: include | `*` (paths count from the root directory, so this means everything under `site/`) |
 | Build watch paths: exclude | Cloudflare's pre-filled defaults are fine |
 
