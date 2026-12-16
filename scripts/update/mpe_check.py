@@ -269,13 +269,15 @@ def _available(cand: dict, manifest_raw: bytes, signature: str) -> dict:
 
 def choose_release(releases: list[dict], beta: bool, fetch: Callable[[str, int], bytes],
                    verify: Callable[[bytes, bytes], str | None],
-                   installed_build: int) -> dict | None:
+                   installed_build: int, incomplete: list | None = None) -> dict | None:
     """The `available` record of the highest verified build newer than the installed
     one, among the newest CANDIDATES complete releases; None when there is none.
 
     A network failure (OSError other than an HTTP status) propagates: the caller
     reports it as offline. A candidate that is unreadable, oversized, unsigned or
-    badly signed is skipped."""
+    badly signed is skipped. A candidate skipped because its files could not be
+    fetched (an HTTP error, an oversize file) is a transient failure: it is noted
+    by appending to INCOMPLETE, so the caller does not cache the answer."""
     cands = [c for c in (_candidate(r, beta) for r in releases if isinstance(r, dict)) if c]
     cands.sort(key=lambda c: c["published"], reverse=True)
     best: dict | None = None
@@ -283,9 +285,9 @@ def choose_release(releases: list[dict], beta: bool, fetch: Callable[[str, int],
         try:
             manifest = fetch(cand["urls"]["manifest.json"], MANIFEST_CAP)
             sig = fetch(cand["urls"]["manifest.json.sig"], SIG_CAP)
-        except urllib.error.HTTPError:
-            continue
-        except ValueError:
+        except (urllib.error.HTTPError, ValueError):
+            if incomplete is not None:
+                incomplete.append(cand["version"])
             continue
         signature = verify(manifest, sig)
         if signature is None:
@@ -360,8 +362,11 @@ def _fetch_outcome(paths: Paths, settings: dict, installed: dict, now_wall: floa
                     except mpe_update.InstallError:
                         return None
 
+            incomplete: list = []
             found = choose_release(releases, settings["beta"], fetch, verify,
-                                   installed["build"])
+                                   installed["build"], incomplete)
+            if incomplete:
+                etag = None  # a transient failure must not be cached behind a 304
     except (OSError, TimeoutError):
         return "offline", True
     except ValueError:

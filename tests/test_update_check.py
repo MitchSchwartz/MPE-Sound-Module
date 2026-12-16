@@ -51,6 +51,7 @@ class Host:
         self.etag = 'W/"one"'
         self.requests: list[tuple[str, dict]] = []
         self.status_override: int | None = None
+        self.fail_paths: set[str] = set()
         host = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -59,6 +60,11 @@ class Host:
 
             def do_GET(self):  # noqa: N802
                 host.requests.append((self.path, dict(self.headers)))
+                if self.path in host.fail_paths:
+                    self.send_response(503)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if host.status_override:
                     self.send_response(host.status_override)
                     self.send_header("Content-Length", "0")
@@ -333,6 +339,20 @@ class CheckerTest(unittest.TestCase):
         self.assertIsNone(done["available"])
         self.assertEqual(done["installed"]["build"], NEWER)
         self.assertEqual(len(self.host.api_requests()), 5)
+
+    def test_a_transient_asset_failure_is_not_cached_behind_a_304(self) -> None:
+        self.release()
+        self.host.fail_paths.add("/assets/mpe-2026.12.20.manifest.json")
+        self.run_check()
+        s = self.status()
+        self.assertEqual(s["result"], "current")
+        self.assertIsNone(s["etag"])
+        self.host.fail_paths.clear()
+        self.request()
+        self.run_check(NOW + 60)
+        self.assertNotIn("If-None-Match", self.host.requests[-4][1])
+        self.assertEqual(self.status()["result"], "available")
+        self.assertEqual(self.status()["etag"], self.host.etag)
 
     def test_a_changed_channel_does_not_send_the_stored_etag(self) -> None:
         self.release()
