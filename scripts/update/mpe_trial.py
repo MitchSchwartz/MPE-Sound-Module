@@ -751,7 +751,11 @@ def _start(ctx: Ctx, source: str, rate: int, expect_build: int | None,
     running = running_slot(ctx.cmdline)
     if running is None:
         raise TrialError(EXIT_STATE, f"{ctx.cmdline} names no running slot: not an A/B image")
-    if trial_flag(ctx) == 1:
+    # The trial flag stays set for the whole tryboot session, also after the
+    # health check has committed and closed the update (pending.json gone).
+    # Only an open update is "being checked"; refusing on the flag alone turned
+    # away every install until the next restart (2026-12-16, on hardware).
+    if trial_flag(ctx) == 1 and ctx.pending_path.exists():
         raise TrialError(EXIT_STATE, "this is a trial boot: an update is being checked")
     build, sha = release_identity(source)
     if expect_build is not None and build != expect_build:
