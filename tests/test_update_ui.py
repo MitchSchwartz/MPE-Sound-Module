@@ -482,7 +482,10 @@ class SoftwareView(_Files):
         self.put("pending.json", {"build": NEW_BUILD, "to_slot": "b"})
         b = self.browser()
         self.open_software(b)
-        self.assertEqual(self.hit_center(b, b.software_outcome_rect), "software_outcome")
+        # One button: the finish state sits on the main update button, no separate row.
+        self.assertEqual(b.software_outcome_rect.h, 0)
+        self.assertEqual(self.hit_center(b, b.software_check_rect), "software_outcome")
+        self.assertIn("Finish update", self.drawn_text(b, b._draw_settings))
         with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")) as run:
             b._execute_settings_hit("software_outcome", (0, 0))
         self.assertEqual(json.loads((self.run / "update-request.json").read_text()), {"action": "finish"})
@@ -1075,6 +1078,70 @@ class UsbOffer(_Files):
     def test_no_em_dashes_in_the_copy(self):
         title, body = us.trust_key_text(FPR)
         self.assertNotIn("\u2014", title + " ".join(body))
+
+
+class UsbFinishSameButton(UsbOffer):
+    """A USB install refused with code 11: the tapped row turns into the finish step."""
+
+    def refused(self, *, stick, source="usb"):
+        self.put("pending.json", {"build": NEW_BUILD + 1, "to_slot": "b"})
+        self.put("update-progress.json", {"schema": 1, "state": "failed", "source": source,
+                                          "error": {"code": 11, "message": "x"}}, where=self.run)
+        self.usb(offers=[_offer()] if stick else [])
+        b = self.browser()
+        self.open_software(b)
+        return b
+
+    def test_stick_attached_the_usb_row_asks_to_remove_it_and_installs_nothing(self):
+        b = self.refused(stick=True)
+        texts = self.drawn_text(b, b._draw_settings)
+        self.assertIn("Remove the USB stick to finish", texts)
+        self.assertNotIn("Last update", texts)
+        self.assertEqual(b.software_outcome_rect.h, 0)
+        hit = self.hit_center(b, b.software_usb_rect)
+        with mock.patch("subprocess.run") as run:
+            b._execute_settings_hit(hit, (0, 0))
+        run.assert_not_called()
+        self.assertNotEqual(b.screen_state, Screen.CALIBRATE_CONFIRM)
+        self.assertFalse((self.run / "update-request.json").exists())
+
+    def test_stick_removed_the_same_row_reads_finish_and_writes_the_finish_request(self):
+        b = self.refused(stick=False)
+        self.assertGreater(b.software_usb_rect.h, 0)
+        texts = self.drawn_text(b, b._draw_settings)
+        self.assertIn("Finish update", texts)
+        self.assertNotIn("Last update", texts)
+        self.assertEqual(b.software_outcome_rect.h, 0)
+        hit = self.hit_center(b, b.software_usb_rect)
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")) as run:
+            b._execute_settings_hit(hit, (0, 0))
+        self.assertEqual(json.loads((self.run / "update-request.json").read_text()), {"action": "finish"})
+        self.assertEqual(run.call_args.args[0], INSTALL_CMD)
+
+    def test_pulling_the_stick_flips_the_row_in_place(self):
+        b = self.refused(stick=True)
+        y = b.software_usb_rect.y
+        self.usb(offers=[])
+        self.refresh(software_open=True)
+        b._layout_settings_content()
+        self.assertEqual(b.software_usb_rect.y, y)
+        self.assertIn("Finish update", self.drawn_text(b, b._draw_settings))
+
+    def test_an_online_code_11_lands_on_the_main_update_button(self):
+        b = self.refused(stick=True, source="online")
+        self.assertIn("Remove the USB stick to finish", self.drawn_text(b, b._draw_settings))
+        self.assertEqual(b.software_outcome_rect.h, 0)
+        self.assertEqual(self.hit_center(b, b.software_check_rect), "software_finish_wait")
+
+    def test_other_failures_keep_the_last_update_row(self):
+        self.put("update-progress.json", {"schema": 1, "state": "failed", "source": "usb",
+                                          "error": {"code": 9, "message": "x"}}, where=self.run)
+        self.usb(offers=[_offer()])
+        b = self.browser()
+        self.open_software(b)
+        texts = self.drawn_text(b, b._draw_settings)
+        self.assertIn("Last update", texts)
+        self.assertIn("Install update from USB (2026.12.21)", texts)
 
 
 class CheckFailureMessage(_Files):

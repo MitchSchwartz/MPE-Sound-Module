@@ -841,7 +841,11 @@ class TouchBrowserSettingsMixin:
             failure = reader.check_message()
             if failure:
                 check_lines += wrap_text_lines(self.font_sm, failure, check_w)
-            if view.update_ready and not view.installing:
+            finish_main = view.finish_pending and not view.installing and view.finish_via != "usb"
+            if finish_main:
+                # One button: the slot is written, so it reads Finish (or asks for the stick out).
+                place("software_check_rect", *self._software_finish_text(view, inner_w))
+            elif view.update_ready and not view.installing:
                 # One button: it reads "Install update" once a release is found.
                 version = str(view.available.get("version", ""))
                 lines = [f"Version {version} is ready"] if version else []
@@ -867,7 +871,10 @@ class TouchBrowserSettingsMixin:
                     self.software_cancel_rect = Rect(pad, y, inner_w, h)
                     y += h + SETTINGS_ROW_GAP
             else:
-                if view.usb_offer is not None:
+                if view.finish_pending and view.finish_via == "usb":
+                    # The row the user tapped changes state in place.
+                    place("software_usb_rect", *self._software_finish_text(view, inner_w))
+                elif view.usb_offer is not None:
                     offer = view.usb_offer
                     lines = ["Unsigned"] if view.usb_offer_unsigned else []
                     summary = str(offer.get("summary") or "")
@@ -884,7 +891,7 @@ class TouchBrowserSettingsMixin:
                             max(1, inner_w - 32),
                         ),
                     )
-                if view.outcome:
+                if view.outcome and not view.finish_pending:
                     place("software_outcome_rect", "Last update", [view.outcome[1]])
             y = self._layout_settings_section_header(pad, inner_w, y, "Advanced")
             for attr, label in (
@@ -937,17 +944,18 @@ class TouchBrowserSettingsMixin:
         for attr, hit in (
             ("software_version_rect", None),
             ("software_check_rect", self._software_check_hit_name()),
-            ("software_usb_rect", "software_usb_install"),
+            ("software_usb_rect", self._software_usb_hit_name()),
             ("software_key_rect", "software_usb_key"),
             ("software_progress_rect", None),
-            ("software_outcome_rect", "software_outcome"),
+            ("software_outcome_rect", None),
         ):
             rect = getattr(self, attr)
             if rect.h <= 0 or attr not in lines:
                 continue
             label, detail = lines[attr]
-            tappable = hit in ("software_check", "software_install", "software_usb_install", "software_usb_key") or (
-                hit == "software_outcome" and view.outcome and view.outcome[0] == "interrupted"
+            tappable = hit in (
+                "software_check", "software_install", "software_usb_install", "software_usb_key",
+                "software_outcome",
             )
             screen_rect = self._panel_local_to_screen(rect, scrolled=True)
             self._draw_settings_info_row(
@@ -975,24 +983,24 @@ class TouchBrowserSettingsMixin:
                 pressed=self._pressed("settings:software_cancel"),
             )
 
+    def _software_usb_hit_name(self) -> str:
+        view = self._update_status_reader().view
+        if view.finish_pending and view.finish_via == "usb":
+            return self._software_finish_hit_name(view)
+        return "software_usb_install"
+
     def _software_hit_at(self, local_pos: tuple[int, int]) -> str | None:
         view = self._update_status_reader().view
         for rect, name in (
             (self.software_check_rect, self._software_check_hit_name()),
             (self.software_cancel_rect, "software_cancel"),
-            (self.software_usb_rect, "software_usb_install"),
+            (self.software_usb_rect, self._software_usb_hit_name()),
             (self.software_key_rect, "software_usb_key"),
             (self.software_beta_rect, "software_beta"),
             (self.software_unsigned_rect, "software_unsigned"),
         ):
             if self._settings_rect_hit(rect, local_pos):
                 return name
-        if (
-            view.outcome
-            and view.outcome[0] == "interrupted"
-            and self._settings_rect_hit(self.software_outcome_rect, local_pos)
-        ):
-            return "software_outcome"
         return None
 
     def _execute_software_hit(self, hit: str) -> None:
@@ -1059,13 +1067,25 @@ class TouchBrowserSettingsMixin:
                 # Turning it on asks first; nothing runs until confirmed.
                 self._pending_confirm_kind = "unsigned_toggle"
                 self.screen_state = Screen.CALIBRATE_CONFIRM
+        elif hit == "software_finish_wait":
+            self._toast("Remove the USB stick first", 3.0)
         elif hit == "software_outcome":
             ok, message = update_actions.request_finish(paths)
             self._toast("Finishing the update…" if ok else message, 3.0)
             reader.refresh_now()
 
+    def _software_finish_text(self, view, inner_w: int) -> tuple[str, list[str]]:
+        label = "Remove the USB stick to finish" if view.finish_remove_stick else "Finish update"
+        sub = f"Version {view.finish_version}" if view.finish_version else "Install interrupted"
+        return label, wrap_text_lines(self.font_sm, sub, max(1, inner_w - 32))
+
+    def _software_finish_hit_name(self, view) -> str:
+        return "software_finish_wait" if view.finish_remove_stick else "software_outcome"
+
     def _software_check_hit_name(self) -> str:
         view = self._update_status_reader().view
+        if view.finish_pending and not view.installing and view.finish_via != "usb":
+            return self._software_finish_hit_name(view)
         return "software_install" if view.update_ready and not view.installing else "software_check"
 
     def _newer_note_for(self, view) -> str | None:

@@ -156,6 +156,22 @@ class UpdateView:
     check_outcome: str | None = None
     beta: bool = False
     allow_unsigned: bool = False
+    # The slot is written and waits for a restart (interrupted, or the installer
+    # refused the restart with code 11 because a bootable stick is attached).
+    finish_pending: bool = False
+    finish_via: str | None = None  # "usb" when a USB install was refused
+    usb_present: bool = False
+    finish_version: str | None = None
+
+    @property
+    def finish_remove_stick(self) -> bool:
+        """Finishing waits for the stick to come out."""
+        return self.finish_pending and self.usb_present and self.finish_code11
+
+    @property
+    def finish_code11(self) -> bool:
+        error = (self.progress or {}).get("error")
+        return isinstance(error, dict) and _as_int(error.get("code")) == 11
 
     @property
     def installing(self) -> bool:
@@ -266,6 +282,7 @@ class UpdateStatusReader:
         self._tap_id: str | None = None
         self._tap_at = 0.0
         self.rounds = 0
+        self._last_offer_version: str | None = None
 
     @property
     def view(self) -> UpdateView:
@@ -335,7 +352,29 @@ class UpdateStatusReader:
         if outcome is None and "pending" in files:
             outcome = self._record_outcome(files, version, build)
 
+        code11 = (
+            bool(progress)
+            and progress.get("state") == "failed"
+            and isinstance(progress.get("error"), dict)
+            and _as_int(progress["error"].get("code")) == 11
+        )
+        finish_pending = bool(outcome) and (outcome[0] == "interrupted" or (outcome[0] == "failed" and code11))
+        usb_present = any(bool(usb.get(k)) for k in ("offers", "keys", "devices"))
+        if offer is not None:
+            self._last_offer_version = str(offer.get("version", "")) or None
+        finish_version = None
+        if finish_pending:
+            for src in (offer, available):
+                if isinstance(src, dict) and src.get("version"):
+                    finish_version = str(src["version"])
+                    break
+            finish_version = finish_version or self._last_offer_version
+
         return UpdateView(
+            finish_pending=finish_pending,
+            finish_via=(str((progress or {}).get("source")) if code11 else None),
+            usb_present=usb_present,
+            finish_version=finish_version,
             is_image=is_image,
             installed_version=version,
             installed_build=build,
