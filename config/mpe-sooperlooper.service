@@ -68,14 +68,12 @@ StandardError=journal
 # The experiment changed two variables and so cannot cleanly answer the crowding
 # question -- it refuted the CONFIGURATION, not the hypothesis. But on four cores
 # no arrangement gives audio three interrupt-free cores, and this was the only
-# alternative split, so 2 IRQ cores + 2 audio cores stands as the best available.
-# docs/measurements/e1-three-cores-T1-2026-08-20.md
+# alternative split, so 2 IRQ cores + 2 audio cores stands as the best available
+# (measured on the Pi 4, 2026-08-20).
 #
 # sooperlooper is included because it is a JACK graph client -- its callback
 # runs in the process chain, so leaving it on cores 0-1 puts graph work back
 # next to the interrupts.
-#
-# docs/measurements/low-latency-step0-step1-2026-08-19.md
 CPUAffinity=2 3
 
 [Install]

@@ -1,6 +1,6 @@
 """The measured latency model behind the looper-grid MIDI offset.
 
-Anchored on docs/measurements/midi-audio-latency-phase{1,2}-2026-09-02.md. If a
+Anchored on the 2026-09-02 MIDI-to-audio and DAC loopback measurements. If a
 number here changes, a measurement has to change with it -- these are not
 preferences.
 """

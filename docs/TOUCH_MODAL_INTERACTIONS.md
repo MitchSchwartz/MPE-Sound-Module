@@ -93,4 +93,3 @@ Future: a single `TouchModalHost` mixin that registers `{Screen → scroll + han
 - [`patch_browser/touch_press.py`](../patch_browser/touch_press.py) — pressed-state tracker
 - [`patch_browser/scroll_widgets.py`](../patch_browser/scroll_widgets.py) — scroll + action sheet primitives
 - [`patch_browser/touch_ui_enums.py`](../patch_browser/touch_ui_enums.py) — `Screen` states
-- [`Documents/specs/touch-browser-browse-carousel-spec.md`](../Documents/specs/touch-browser-browse-carousel-spec.md) — browse carousel + filter pane spec

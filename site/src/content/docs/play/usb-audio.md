@@ -161,7 +161,7 @@ sudo MPE_AUDIO_PROFILE=usb-host ./scripts/setup-usb-audio-gadget.sh start --dry-
 | `scripts/usb-host-verify.sh` | The checks above |
 | `scripts/setup-host-usb-monitor.sh` | The optional Linux tweak |
 
-Plans for sending separate stems over the same cable are in [`docs/USB-MULTICHANNEL-STEMS.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/USB-MULTICHANNEL-STEMS.md). The research behind USB audio is in [`docs/USB-AUDIO-PASSTHROUGH-PLAN.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/USB-AUDIO-PASSTHROUGH-PLAN.md) and [`docs/USB-AUDIO-PASSTHROUGH-SPIKE.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/USB-AUDIO-PASSTHROUGH-SPIKE.md).
+Plans for sending separate stems over the same cable are in [`docs/USB-MULTICHANNEL-STEMS.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/USB-MULTICHANNEL-STEMS.md).
 
 ## Record a looping session
 

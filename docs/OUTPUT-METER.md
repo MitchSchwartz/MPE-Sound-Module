@@ -4,7 +4,7 @@
 
 **The ask:** a normal output meter on the touch UI showing total system output in dBFS, so patch levels can be set by eye and clipping is visible before it is audible.
 
-**Related:** [`LATENCY-SPIKE.md`](LATENCY-SPIKE.md) · [`AGENTS.md`](../AGENTS.md) §Audio output safety
+**Related:** [`AGENTS.md`](../AGENTS.md) §Audio output safety
 
 ## As built (updated 2026-10-11)
 

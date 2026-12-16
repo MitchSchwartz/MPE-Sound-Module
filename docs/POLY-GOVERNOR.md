@@ -43,7 +43,7 @@ A **continuous curve** maps normalized jack load → voice limit between a rest 
 
 **Static bounds** (still applied on patch load): `MPE_POLY_CEILING`, `MPE_POLY_FLOOR`, emergency floor on xruns (`MPE_POLY_EMERGENCY`, `MPE_POLY_EMERGENCY_XRUN_ONLY`; the rule is below).
 
-BASELINE, HARD and REST_CAP have one authority, the defaults in `patch_browser/surge_poly_governor.py`, with their derivation from [`capacity-fx-96x2-pi5-2026-10-12.md`](measurements/capacity-fx-96x2-pi5-2026-10-12.md) beside them. Leave them out of `/etc/mpe/mpe.env`; an env value there overrides the derivation. The controller steps down from raw `BASELINE + 9` (49), which is the number that sets where a held chord settles: Crystals at 10 voices, Cloud Horn at 17 to 18 (`tests/test_governor_response.py` replays it).
+BASELINE, HARD and REST_CAP have one authority, the defaults in `patch_browser/surge_poly_governor.py`, with their derivation from the 2026-10-12 capacity run (Pi 5, 96 x 2, FX host on) beside them. Leave them out of `/etc/mpe/mpe.env`; an env value there overrides the derivation. The controller steps down from raw `BASELINE + 9` (49), which is the number that sets where a held chord settles: Crystals at 10 voices, Cloud Horn at 17 to 18 (`tests/test_governor_response.py` replays it).
 
 ### Emergency rule (2026-10-12)
 
@@ -202,8 +202,7 @@ reproducible on faster-releasing patches.
 **That signature is not voice stealing.** Stealing kills *old* notes to free a slot for a new
 one. Silent-new / sustained-old is the opposite, and it identifies **allocation denial**.
 
-**Mechanism**, from this project's own instrumentation
-([`poly-governor-instrumentation-2026-08-21.md`](measurements/poly-governor-instrumentation-2026-08-21.md) §143-147):
+**Mechanism**, read from the Surge XT source (2026-08-21):
 
 > `setParameter01()` for `polyphony_limit` updates storage; **`softkillVoice()` is not called**.
 > Lowering `/param/global/polyphony_limit` via OSC **does not immediately cull** sounding voices.
@@ -270,8 +269,8 @@ Backup of the pre-session values: `/etc/mpe/mpe.env.bak-20260825-160932` on `<pi
 
 | Platform | Status |
 |---|---|
-| **Pi 4** | G2 recalibration closed 2026-08-23 — governor thresholds aligned to jack meter; see [`docs/measurements/PI4-CLOSEOUT-2026-08-23.md`](measurements/PI4-CLOSEOUT-2026-08-23.md) |
-| **Pi 5** | Ear tune **paused** — best tune 97/3/7 + ramp apply; step-attack crackle open; pre-engaged cap @ 48 under test. Cooler + 27 W PSU gate before promotion. See [`docs/measurements/poly-governor-v2-always-on-pi5-2026-08-23.md`](measurements/poly-governor-v2-always-on-pi5-2026-08-23.md) |
+| **Pi 4** | G2 recalibration closed 2026-08-23 — governor thresholds aligned to jack meter |
+| **Pi 5** | Ear tune **paused** — best tune 97/3/7 + ramp apply; step-attack crackle open; pre-engaged cap @ 48 under test. Cooler + 27 W PSU gate before promotion (2026-08-23) |
 
 Do not copy Pi 5 experimental env wholesale to Pi 4 player images until Gate B closes on stable hardware.
 
@@ -286,5 +285,4 @@ cat /run/mpe/meter.state    # dsp_percent, xruns
 python3 scripts/manual/test-poly-governor-osc.py   # OSC smoke (laptop or Pi)
 ```
 
-**Spec:** [`Documents/specs/poly-governor-v2-progressive-spec.md`](../Documents/specs/poly-governor-v2-progressive-spec.md)  
 **Env reference:** [`config/mpe.env.example`](../config/mpe.env.example) (search `MPE_POLY_`)

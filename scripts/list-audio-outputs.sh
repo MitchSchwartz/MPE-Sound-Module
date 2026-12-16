@@ -11,8 +11,8 @@
 #
 # This exists so the touch UI and mpe-cli read the SAME enumeration the graph
 # start uses, rather than each growing their own. That divergence is the bug
-# Documents/specs/audio-output-selection-spec.md exists to prevent, and it had
-# already happened four ways with the buffer list.
+# this file exists to prevent, and it had already happened four ways with the
+# buffer list.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"

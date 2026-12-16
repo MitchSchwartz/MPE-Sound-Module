@@ -1,7 +1,7 @@
 #!/bin/bash
 # Physical audio OUTPUT identity and explicit selection.
 #
-# Written 2026-09-01 for Documents/specs/audio-output-selection-spec.md, after a
+# Written 2026-09-01 for audio output selection, after a
 # day lost to three bugs that were one bug: the output device was chosen
 # IMPLICITLY, by whichever heuristic was nearest to hand.
 #

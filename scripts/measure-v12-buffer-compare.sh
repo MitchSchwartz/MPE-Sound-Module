@@ -5,8 +5,8 @@
 # --governor on for G2/B3 governor-on path. Between arms: jack+surge restart
 # and loaded preflight for the next buffer (2026-08-23 handoff fix).
 #
-# Orchestrates two measure-soak-instrument arms. Does NOT emit PASS/FAIL — see
-# docs/measurements/PROMPT-V12-certify-buffer.md.
+# Orchestrates two measure-soak-instrument arms. Does NOT emit PASS/FAIL; the
+# comparison is read by a person.
 #
 # Usage:
 #   sudo ./scripts/measure-v12-buffer-compare.sh [--minutes 30] [--order random|alternate|1024-first|512-first] \

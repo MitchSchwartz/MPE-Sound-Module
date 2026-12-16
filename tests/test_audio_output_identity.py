@@ -1,7 +1,5 @@
 """Output device identity: what names a device, and what must never name one.
 
-Spec: Documents/specs/audio-output-selection-spec.md section 2.
-
 The assumption these tests exist to kill is that an ALSA card id or index
 identifies anything. Measured on the appliance 2026-09-01: the card ids are
 `USB` (Scarlett 4i4), `A` (Apple dongle) and `KA1` (FiiO KA1). `hw:0` was the

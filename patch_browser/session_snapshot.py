@@ -63,7 +63,7 @@ MPE_ENV_STATUS_KEYS = ("MPE_UI_MODE", "MPE_AUDIO_PROFILE")
 # `enabled` is a CONFIGURATION fact that changes only on `systemctl enable/disable`
 # or a deploy, so sampling it at publish rate was the original mistake — measured at
 # 31-43 ms for 11 units no matter the transport, because systemd walks the enablement
-# symlink tree on disk. See docs/measurements/systemd-liveness-cost-2026-08-19.md.
+# symlink tree on disk (measured 2026-08-19).
 SERVICES_PROBE_TTL_S = float(os.environ.get("MPE_SNAPSHOT_SERVICES_TTL_S", "5"))
 ENABLED_PROBE_TTL_S = float(os.environ.get("MPE_SNAPSHOT_ENABLED_TTL_S", "30"))
 
@@ -380,7 +380,7 @@ def build_services(
 
     `active` comes from one batched probe (D-Bus where available, otherwise a single
     fork); `enabled` is per-unit on a long TTL because it is configuration, not
-    runtime. See docs/measurements/systemd-liveness-cost-2026-08-19.md.
+    runtime.
     """
     if unit_enabled is None:
         enabled_batch = _batched_enabled_cache()

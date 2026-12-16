@@ -360,7 +360,7 @@ class TailUnderConcurrencyTests(unittest.TestCase):
 class RingOutCapTests(unittest.TestCase):
     """The cap is one CYCLE, end to end through the gesture.
 
-    `looper-timing-model-spec.md` §6. Pinned here as well as in
+    Pinned here as well as in
     `test_tail_phase` because the regression was not in `cap_for`'s arithmetic
     — it was in what the caller handed it. `_begin_tail` passed `grid.bpm` and
     the cycle stopped being one bar underneath it on the same day.

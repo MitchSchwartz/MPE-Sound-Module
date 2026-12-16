@@ -7,7 +7,7 @@
 # Usage:
 #   taskset -c 1 nice -n 19 ./scripts/mpe-fill-poller.sh STATUS_FILE LOG SECONDS
 #
-# Poll rate: 10 Hz (sleep 0.1). Pin/off-audio-core per PROMPT-W1-instrumented-window.md.
+# Poll rate: 10 Hz (sleep 0.1). Pin it off the audio cores.
 
 set -euo pipefail
 

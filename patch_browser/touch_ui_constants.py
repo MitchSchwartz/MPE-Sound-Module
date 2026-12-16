@@ -24,7 +24,7 @@ SETTINGS_PANEL_ANIM_SPEED = 10.0
 # button (right - 114) runs into the All button (ends at x + 126).
 LEFT_NAV_WIDTH = 250
 LEFT_NAV_COLLAPSED_WIDTH = 36
-# Browse carousel track (touch-browser-browse-carousel-spec.md). The panes
+# Browse carousel track. The panes
 # are sized to the 800 px DSI panel.
 DSI_SCREEN_W = 800
 BROWSE_EDGE_GRAB_W = 48

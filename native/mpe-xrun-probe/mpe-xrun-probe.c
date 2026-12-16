@@ -6,7 +6,6 @@
  *
  * Usage: mpe-xrun-probe /path/to/events.log
  *
- * See Documents/specs/low-latency-512-256-spec.md Step 0.
  */
 
 #define _GNU_SOURCE

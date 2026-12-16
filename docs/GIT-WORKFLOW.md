@@ -127,4 +127,4 @@ feature/yolo/*  ──merge──►  dev  ──soak on Pi (checkout dev)──
 **Integration test:** checkout `dev`  
 **Feature test:** checkout `yolo/*` or the PR head branch  
 
-See also: [PATHS.md](PATHS.md) · [STABLE-SETUP.md](STABLE-SETUP.md) · [PI-BOOT-RECOVERY.md](PI-BOOT-RECOVERY.md)
+See also: [PATHS.md](PATHS.md) · [PI-BOOT-RECOVERY.md](PI-BOOT-RECOVERY.md)

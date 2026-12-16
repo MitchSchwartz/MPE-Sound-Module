@@ -14,10 +14,9 @@ RuntimeDirectoryPreserve=yes
 WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 Environment=PYTHONUNBUFFERED=1
-# Measured 2026-08-19 on raspberrypi2: 0.39% of a core at 1 Hz, 0.53% at 2 Hz.
+# Measured 2026-08-19 on the Pi 4: 0.39% of a core at 1 Hz, 0.53% at 2 Hz.
 # `active` liveness is batched over D-Bus on a 5 s TTL, `enabled` on 30 s, and every
-# cached field publishes its own age. See
-# docs/measurements/systemd-liveness-cost-2026-08-19.md before changing the interval.
+# cached field publishes its own age. Re-measure the cost before changing the interval.
 ExecStart=/usr/bin/python3 @MPE_MODULE_REPO@/scripts/session-snapshot-publisher.py
 Restart=on-failure
 RestartSec=5

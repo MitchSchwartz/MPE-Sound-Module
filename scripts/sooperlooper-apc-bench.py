@@ -265,7 +265,7 @@ def run_bench(argv: list[str] | None = None, *, osc_session=None) -> int:
         Until now every loop had sync=0 so the defining take could record
         instantly. From here clips count in to the next CYCLE boundary — the
         first take's own length, which is one bar only when the take read as
-        one (`looper-timing-model-spec.md` §1).
+        one.
         """
         apply_established_grid(
             _send, grid, num_loops=num_loops, now=time.monotonic(), arm_loops=True
@@ -286,8 +286,8 @@ def run_bench(argv: list[str] | None = None, *, osc_session=None) -> int:
         `_bpm` is the gesture's freshly re-derived tempo and is deliberately
         NOT used. This used to send that value with `bars=grid.bars`, which is a
         tempo from one reading paired with a bar count from another — an engine
-        cycle belonging to neither. The grid was captured once and stands
-        (`looper-timing-model-spec.md` §2); the owner's numbers are the grid.
+        cycle belonging to neither. The grid was captured once and stands;
+        the owner's numbers are the grid.
         The log prints what was actually sent, for the same reason `cap_for`
         returns its own source string.
         """

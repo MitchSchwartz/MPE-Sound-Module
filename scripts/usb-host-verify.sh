@@ -96,7 +96,7 @@ cat <<'EOF'
   PulseAudio/PipeWire: pavucontrol → Recording tab → select gadget input.
 
   Open issue: host capture may stay silent while Surge is playing user patches
-  (tone/generator tests can work). See docs/USB-AUDIO-PASSTHROUGH-SPIKE.md.
+  (tone/generator tests can work).
 
   speaker-test on Pi without a host capturing the UAC2 stream may show I/O error -5 — expected.
 EOF

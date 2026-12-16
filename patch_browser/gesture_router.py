@@ -1,8 +1,7 @@
 """Pointer-down zone classification for the browser screen.
 
 Zone is decided once, at pointer-down, for the entire contact — no
-mid-gesture reclassification. See
-Documents/specs/touch-browser-browse-carousel-spec.md §Gesture architecture.
+mid-gesture reclassification.
 """
 
 from __future__ import annotations

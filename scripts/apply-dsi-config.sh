@@ -13,8 +13,6 @@
 # Usage (on Pi, root):
 #   sudo ./scripts/apply-dsi-config.sh [--dry-run] [--verify]
 #
-# See docs/PI5-PLAYER-SETUP-LOG.md §C3
-#
 # Test hooks: MPE_BOOT_DIR, MPE_STATE_ROOT, MPE_STATE_MOUNTED (boot-fragment.sh),
 # MPE_DT_MODEL_FILE (detect-pi-platform.sh).
 

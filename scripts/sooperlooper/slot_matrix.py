@@ -1,7 +1,5 @@
 """Ableton-style slot matrix — what a cell press means, as pure functions.
 
-Spec: `Documents/specs/multi-clip-per-track-spec.md` (rev 3).
-
 Columns are **tracks** (SooperLooper loop indices 0–15, contiguous since the
 seam-weld scratch loop was deleted). Rows are **slots**. At most one slot per
 track is audible: launching slot B on a track playing slot A always schedules

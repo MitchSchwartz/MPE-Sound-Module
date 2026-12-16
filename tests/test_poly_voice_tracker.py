@@ -1,6 +1,6 @@
 """Note ledger, the shed policy, and the governor/remapper shed hand-off.
 
-The measured failure (docs/measurements/capacity-fx-96x2-pi5-2026-10-12.md):
+The measured failure (Pi 5, 96 x 2, 2026-10-12):
 the governor lowered Surge's limit 48 -> 26 -> 3 on Crystals and the load stayed
 at 70, because a lower limit does not stop sounding voices. Shedding releases
 the oldest notes when a step-down lands below the sounding count.

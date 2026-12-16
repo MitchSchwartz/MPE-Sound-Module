@@ -222,7 +222,7 @@ def plan_gesture(
         # action on the surface, and this used to be the second place that
         # answered it -- off a `quantized` flag the bench set ONCE at startup
         # from MPE_SL_SYNC_MODE and never updated afterwards. That is the
-        # mode, not the state, and `looper-transport-clock-spec.md` named
+        # mode, not the state, and the looper transport clock design named
         # tracking the setting instead of the state as "the recurring bug
         # shape" before this line was ever written.
         wait = not timing.when(

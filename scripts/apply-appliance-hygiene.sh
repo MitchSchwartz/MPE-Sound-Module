@@ -157,7 +157,7 @@ CMDLINE_FILE="/boot/firmware/cmdline.txt"
 [ -f "$CMDLINE_FILE" ] || CMDLINE_FILE="/boot/cmdline.txt"
 if [ -f "$CMDLINE_FILE" ]; then
     # irqaffinity=0,1 is asserted by mpe-jackd ExecStartPre (boot-assert-cmdline.sh):
-    # without it JACK refuses to start. threadirqs goes with it (PI5-PLAYER-SETUP-LOG C1).
+    # without it JACK refuses to start. threadirqs goes with it.
     ADD=(irqaffinity=0,1 threadirqs video=HDMI-A-1:d video=HDMI-A-2:d)
     content="$(cat "$CMDLINE_FILE")"
     # A different irqaffinity= value is someone's deliberate choice: report it, don't stack a second.

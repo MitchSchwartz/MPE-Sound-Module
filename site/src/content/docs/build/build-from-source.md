@@ -22,7 +22,7 @@ These steps have been done start to finish on the reference Pi 5. The Pi 4 notes
 
 ## 1. Flash the operating system
 
-1. Install [Raspberry Pi Imager](https://www.raspberrypi.com/software/) on your computer. On Ubuntu or Kubuntu, `sudo apt install rpi-imager` works, or download the AppImage.
+1. Install [Raspberry Pi Imager](https://www.raspberrypi.com/software/) 2.0.10 or newer on your computer. Older versions (1.8.x) write a Trixie card but silently skip the settings in step 3: user, Wi‑Fi and SSH. Check with `rpi-imager --version`. On Ubuntu or Kubuntu, `sudo apt install rpi-imager` works if it gives you 2.0.10 or newer; otherwise download the AppImage.
 2. Choose **Raspberry Pi OS Lite (64-bit)**. Current releases are based on Debian Trixie. The module needs no desktop, even for the touch screen.
 3. In the Imager's advanced options (the gear icon), set a hostname, a username and password, your Wi‑Fi, and turn on SSH with a key.
 4. Write the card, put it in the Pi and boot.
@@ -116,16 +116,17 @@ The project's own Pi 5 binary is built in CI; see [The Surge build in CI](/contr
 sudo apt update
 sudo apt install -y python3-pip python3-pygame \
   libsdl2-2.0-0 libsdl2-image-2.0-0 libsdl2-mixer-2.0-0 libsdl2-ttf-2.0-0
+sudo apt install -y libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri mesa-vulkan-drivers
 pip3 install --break-system-packages -r requirements.txt
 ```
+
+The second `apt` line is the graphics stack the touch screen draws with. Raspberry Pi OS Lite leaves it out, and without it the screen's software stops with `EGL not initialized`. The encoder build doesn't need it.
 
 On current Raspberry Pi OS, install pygame with `apt` rather than `pip`; Trixie's Python is managed by the system (PEP 668). On an older release without that rule, `pip3 install -r requirements.txt` is enough.
 
 ## 5. Connect the hardware
 
 For the touch build, follow [Touch build](/build/touch-build/). For the encoder and OLED prototype, follow [Encoder and OLED prototype](/build/encoder-build/), and check the OLED shows up at `3c` with `sudo i2cdetect -y 1`.
-
-Bringing up a Pi 5 beside an existing Pi 4? [`docs/PI5-PLAYER-SETUP-LOG.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI5-PLAYER-SETUP-LOG.md) lists the extra Trixie packages, settings and Pi 4 state that the setup scripts still miss.
 
 ## 6. Set up the services
 
@@ -206,7 +207,7 @@ You'll need `config/mpe.env` on the laptop, or one file per board (`~/.config/mp
 
 Surge comes from your private assets (`deploy-all.sh`) or is built on the Pi. A Pi 5 should use `build-surge.sh --arch a76` and `install-surge-from-build.sh --arch a76` at commit `253f8d86`, not the Pi 4 binary. The capture records where the binary came from, in `MANIFEST.md` and `surge-provenance.json`.
 
-For a full-card image, run `capture-golden.sh --platform pi4|pi5|auto` on the reference Pi before copying the card, and `bake-golden.sh --platform pi4|pi5 verify` on the laptop. [`docs/PI4-GOLDEN-IMAGE.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-GOLDEN-IMAGE.md) has the workflows and [`docs/PI4-CLONE-SD.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-CLONE-SD.md) the cloned-card path. [`docs/PI5-BRINGUP-RUNBOOK.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI5-BRINGUP-RUNBOOK.md) covers the Pi 5 measurement runs.
+For a full-card image, run `capture-golden.sh --platform pi4|pi5|auto` on the reference Pi before copying the card, and `bake-golden.sh --platform pi4|pi5 verify` on the laptop. [`docs/PI4-GOLDEN-IMAGE.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-GOLDEN-IMAGE.md) has the workflows and [`docs/PI4-CLONE-SD.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-CLONE-SD.md) the cloned-card path.
 
 ## Still to come
 

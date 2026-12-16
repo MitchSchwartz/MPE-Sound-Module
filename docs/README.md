@@ -1,39 +1,60 @@
 # MPE Sound Module documentation
 
-This is the index for everything that doesn't fit on the front page. A docs site is being built to replace it; until then, start here.
+This is the index for the engineering docs that live in the repo.
 
-New to the project? Read the [README](../README.md) first, then [BUILD-FROM-ZERO.md](BUILD-FROM-ZERO.md).
+New to the project? Read the [README](../README.md) first, then [Build from source](https://soundmodule.mitchschwartz.co/build/build-from-source/).
 
 ## Documentation map
 
-| Doc                                                                  | For                                                   |
-| -------------------------------------------------------------------- | ----------------------------------------------------- |
-| [docs/POLY-GOVERNOR.md](POLY-GOVERNOR.md)                       | Dynamic voice limit (poly governor) behaviour and env |
-| [Documents/DIRECTION.md](../Documents/DIRECTION.md)                     | Phase 2 looper direction and locked decisions         |
-| [docs/BUILD-FROM-ZERO.md](BUILD-FROM-ZERO.md)                   | Full walkthrough: blank Pi → working module           |
-| [docs/PI5-PLAYER-SETUP-LOG.md](PI5-PLAYER-SETUP-LOG.md)         | Pi 5 player bring-up from an existing Pi 4            |
-| [docs/LAPTOP-MPE-CLI.md](LAPTOP-MPE-CLI.md)                     | Laptop `mpe` CLI — multi-Pi configs                   |
-| [docs/GIT-WORKFLOW.md](GIT-WORKFLOW.md)                         | Branches, Pi deploy, promotion                        |
-| [docs/CODE-MAP.md](CODE-MAP.md)                                 | Boot/lifecycle map for builders                       |
-| [REFERENCE_BOM.md](../REFERENCE_BOM.md)                                 | Building the hardware                                 |
-| [docs/HARDWARE_WIRING.md](HARDWARE_WIRING.md)                   | Wiring the OLED + encoder                             |
-| [docs/PATCH_BROWSER_UI.md](PATCH_BROWSER_UI.md)                 | How the encoder/button navigation actually works      |
-| [docs/TOUCH_PATCH_BROWSER.md](TOUCH_PATCH_BROWSER.md)           | Freenove 5″ touch browser setup and interaction       |
-| [docs/PATCH_NORMALIZATION.md](PATCH_NORMALIZATION.md)           | Per-patch loudness calibration and Norm toggle        |
-| [docs/USB-AUDIO-HOST.md](USB-AUDIO-HOST.md)                     | USB desk-tether audio (route synth to a laptop/PC)    |
-| [docs/USB-SESSION-RECORD.md](USB-SESSION-RECORD.md)             | USB session record (full loop mix to PC)              |
-| [docs/PATCH-EDITING-WORKFLOW.md](PATCH-EDITING-WORKFLOW.md)     | Editing sounds, pushing to the Pi                     |
-| [docs/FOOT_PEDAL.md](FOOT_PEDAL.md)                             | USB footswitch setup + remapping                      |
-| [docs/MIDI-CLOCK.md](MIDI-CLOCK.md)                             | MIDI clock out for Boss RC-5 / external sync          |
-| [docs/CLASSIC-MIDI-PLAN.md](CLASSIC-MIDI-PLAN.md)               | Classic (non-MPE) keyboard support — design and gates |
-| [docs/POWER_BUTTON_SETUP.md](POWER_BUTTON_SETUP.md)             | Shutdown/power-on via the encoder button              |
-| [docs/measurements/README.md](measurements/README.md)           | Pi 4/5 validation and measurement index               |
-| [COMMANDS.md](../COMMANDS.md)                                           | Backup, deploy, restore, day-to-day ops               |
-| [docs/BACKUP_GUIDE.md](BACKUP_GUIDE.md)                         | Full disaster recovery                                |
-| [FAQ.md](../FAQ.md)                                                     | Alternatives, troubleshooting, "can I use X instead"  |
-| [docs/SURGE_CLI_HEADLESS_SETUP.md](SURGE_CLI_HEADLESS_SETUP.md) | Full technical deep dive                              |
-| [docs/WHATS-NEW.md](WHATS-NEW.md)                               | Recent feature updates, in plain English              |
-| [CHANGELOG.md](../CHANGELOG.md)                                         | Full engineering log                                  |
+User-facing guides (building, wiring, playing, settings) are on the [docs site](https://soundmodule.mitchschwartz.co). Measured latency and capacity are summarised on [Latency and measurements](https://soundmodule.mitchschwartz.co/reference/measurements/).
+
+### Running a unit
+
+| Doc | For |
+| --- | --- |
+| [COMMANDS.md](../COMMANDS.md) | Backup, deploy, restore, day-to-day ops |
+| [docs/LAPTOP-MPE-CLI.md](LAPTOP-MPE-CLI.md) | Laptop `mpe` CLI, multi-Pi configs |
+| [docs/PATHS.md](PATHS.md) | Paths, env vars and configuration |
+| [docs/UPDATES.md](UPDATES.md) | Updating the unit |
+| [docs/RESTORE.md](RESTORE.md) | Restoring an appliance |
+| [docs/BACKUP_GUIDE.md](BACKUP_GUIDE.md) | Full disaster recovery |
+| [docs/LIBRARY-MIGRATION.md](LIBRARY-MIGRATION.md) | Wiring a device to a personal patch library |
+| [docs/PI-BOOT-RECOVERY.md](PI-BOOT-RECOVERY.md) | Boot recovery (DSI, USB gadget, cmdline) |
+| [FAQ.md](../FAQ.md) | Alternatives, troubleshooting, "can I use X instead" |
+
+### Images and storage
+
+| Doc | For |
+| --- | --- |
+| [docs/IMAGE-LAYOUT.md](IMAGE-LAYOUT.md) | A/B image layout contract |
+| [docs/BOOT-MPE.md](BOOT-MPE.md) | Booting the A/B image |
+| [docs/STATE-PARTITION.md](STATE-PARTITION.md) | The `/state` partition |
+| [docs/STORAGE-ROBUSTNESS.md](STORAGE-ROBUSTNESS.md) | Storage design background |
+| [docs/PI4-GOLDEN-IMAGE.md](PI4-GOLDEN-IMAGE.md) | Capture, bake and flash a golden image (Pi 4 and Pi 5) |
+| [docs/PI4-CLONE-SD.md](PI4-CLONE-SD.md) | Cloning a configured card |
+
+### How it works
+
+| Doc | For |
+| --- | --- |
+| [docs/CODE-MAP.md](CODE-MAP.md) | Boot and lifecycle map, and which looper module answers which question |
+| [docs/POLY-GOVERNOR.md](POLY-GOVERNOR.md) | Dynamic voice limit (poly governor) behaviour and env |
+| [docs/OUTPUT-METER.md](OUTPUT-METER.md) | Output dB meter, design and cost |
+| [docs/SHUTDOWN.md](SHUTDOWN.md) | Shutdown splash on the touch screen |
+| [docs/TOUCH_MODAL_INTERACTIONS.md](TOUCH_MODAL_INTERACTIONS.md) | Touch modal interaction contract |
+| [docs/CLASSIC-MIDI-PLAN.md](CLASSIC-MIDI-PLAN.md) | Classic (non-MPE) keyboard support, design and gates |
+| [docs/SURGE_CLI_HEADLESS_SETUP.md](SURGE_CLI_HEADLESS_SETUP.md) | Building Surge XT CLI by hand |
+| [docs/USB-DUAL-OUTPUT-CLOCK.md](USB-DUAL-OUTPUT-CLOCK.md) | USB dual-output monitoring (design, not built) |
+| [docs/USB-MULTICHANNEL-STEMS.md](USB-MULTICHANNEL-STEMS.md) | USB multichannel stems (design, not built) |
+| [docs/ENCODER_NO_VCC.md](ENCODER_NO_VCC.md) | Running the rotary encoder without VCC |
+| [docs/APC-BANK-HARDWARE-TEST.md](APC-BANK-HARDWARE-TEST.md) | APC bank switching hardware test |
+
+### Contributing
+
+| Doc | For |
+| --- | --- |
+| [docs/GIT-WORKFLOW.md](GIT-WORKFLOW.md) | Branches, Pi deploy, promotion |
+| [AGENTS.md](../AGENTS.md) | Rules for maintainers and AI agents working in this repo |
 
 ## Feature list
 
@@ -61,7 +82,7 @@ Grid/free-form looping via **SooperLooper** on the JACK graph, alongside Surge �
 - **APC MINI** transport/scene control when the looper is enabled
 - **Song save/load** from the touch UI
 - **Tempo readout** and looper-aware navigation
-- Seam/overdub behaviour is under active polish. **The code is the source of truth** — no document here describes what the looper does, and the older specs state the opposite in places. [Documents/looper-audit-2026-09-07.md](../Documents/looper-audit-2026-09-07.md) maps which module answers which question. No standalone user guide yet.
+- Seam/overdub behaviour is under active polish. **The code is the source of truth** — no document here describes what the looper does, and the older specs state the opposite in places. [docs/CODE-MAP.md](CODE-MAP.md) maps which module answers which question. No standalone user guide yet.
 
 Enable via `MPE_LOOPER_ENABLED=1` in `/etc/mpe/mpe.env` (Pi 5 only in practice).
 
@@ -94,7 +115,7 @@ Enable via `MPE_LOOPER_ENABLED=1` in `/etc/mpe/mpe.env` (Pi 5 only in practice).
 | **Role today**       | **Primary player platform** — daily use, looper, lower buffers                                                                                                                                             | **Legacy / measurement baseline** — still documented, not recommended for new builds                                                                                                                        |
 | **Touch UI + synth** | Playable at 64×2 @ 48 kHz on reference unit (ear-validated; no xrun soak)                                                                                                                                  | Worked for the original stack; **borderline** once you add governor, touch polish, or looper                                                                                                                |
 | **Looper**           | Reference stack runs here                                                                                                                                                                                  | Not a supported target for Phase 2 looper work                                                                                                                                                              |
-| **Validation**       | Player tuning in progress — [docs/measurements/PI5-SESSION-CLOSEOUT-2026-08-23.md](measurements/PI5-SESSION-CLOSEOUT-2026-08-23.md), [docs/PI5-PLAYER-SETUP-LOG.md](PI5-PLAYER-SETUP-LOG.md) | Latency arc closed for synth-only claims — [docs/measurements/PI4-CLOSEOUT-2026-08-23.md](measurements/PI4-CLOSEOUT-2026-08-23.md), clone-SD baseline [docs/PI4-CLONE-SD.md](PI4-CLONE-SD.md) |
+| **Validation**       | Player tuning in progress — [measurement summary](https://soundmodule.mitchschwartz.co/reference/measurements/) | Could not be certified at 512×2; see the [measurement summary](https://soundmodule.mitchschwartz.co/reference/measurements/). Clone-SD baseline [docs/PI4-CLONE-SD.md](PI4-CLONE-SD.md) |
 
 Pi 4 got this project off the ground and remains useful as a measurement control and golden-image baseline. **It is no longer supported for playing:** the samplers and layering have never been tested on it. Build on a Pi 5.
 
