@@ -148,6 +148,7 @@ class UpdateView:
     installed_build: int | None = None
     available: dict | None = None
     checked_at: str | None = None
+    check_result: str | None = None  # status.json "result": current, available, ...
     usb_offer: dict | None = None
     usb_key: dict | None = None
     progress: dict | None = None
@@ -380,6 +381,7 @@ class UpdateStatusReader:
             installed_build=build,
             available=available,
             checked_at=status.get("checked_at") if isinstance(status.get("checked_at"), str) else None,
+            check_result=status.get("result") if isinstance(status.get("result"), str) else None,
             usb_offer=offer,
             usb_key=key,
             progress=progress,
@@ -523,4 +525,15 @@ class UpdateStatusReader:
             when = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone()
         except ValueError:
             return "Not checked yet"
-        return f"Last checked {when.strftime('%Y-%m-%d %H:%M')}"
+        # Phones say so on the page after a check finds nothing (iOS "iOS is up
+        # to date", Android "Your system is up to date"), with when it checked.
+        today = datetime.now().astimezone().date()
+        if when.date() == today:
+            stamp_text = f"today {when.strftime('%H:%M')}"
+        elif (today - when.date()).days == 1:
+            stamp_text = f"yesterday {when.strftime('%H:%M')}"
+        else:
+            stamp_text = when.strftime('%Y-%m-%d %H:%M')
+        if self._view.check_result == "current":
+            return f"Up to date. Checked {stamp_text}"
+        return f"Last checked {stamp_text}"
