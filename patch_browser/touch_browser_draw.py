@@ -458,8 +458,11 @@ class TouchBrowserDrawMixin:
     def _row_touch_feedback(self, index: int) -> tuple[bool, float]:
         """Pressed highlight + long-press progress (0–1) for nav list row index."""
         pending = getattr(self, "_long_press_pending", None)
-        if pending and pending.get("index") == index and not getattr(
-            self.nav_list, "_pointer_scrolled", False
+        if (
+            pending
+            and pending.get("index") == index
+            and self.nav_list.pressed_index == index  # not before the press delay
+            and not getattr(self.nav_list, "_pointer_scrolled", False)
         ):
             elapsed = time.time() - pending["started"]
             return True, min(1.0, elapsed / LONG_PRESS_S)

@@ -648,7 +648,11 @@ class TouchBrowserWifiModalMixin:
                         "origin": pos,
                         "index": index,
                     }
-            self._modal_press_hit(pos, f"wifi:{hit}")
+            self._modal_press_hit(
+                pos,
+                f"wifi:{hit}",
+                delayed=self._scroll_delays_press(getattr(self, "_wifi_scroll", None), pos),
+            )
         scroll_vp = getattr(self, "_wifi_scroll", None)
         if scroll_vp is not None and scroll_vp.viewport.contains(*pos):
             scroll_vp.pointer_down(pos)
@@ -665,7 +669,7 @@ class TouchBrowserWifiModalMixin:
         if scroll_vp is not None:
             scroll_vp.pointer_move(pos)
             if scroll_vp.scroll_gesture_active:
-                self._touch_press.clear()
+                self._touch_press.cancel()
                 self._cancel_wifi_long_press()
 
     def _handle_wifi_modal_pointer_up(self, pos: tuple[int, int]) -> None:
@@ -692,6 +696,7 @@ class TouchBrowserWifiModalMixin:
                 list_hit = self._wifi_list_hit_at(pos)
                 hit = f"wifi:{list_hit}" if list_hit else None
             self._cancel_wifi_long_press()
+            self._touch_press.release()
             self._clear_modal_pointer()
             if hit == "wifi:forget:cancel":
                 self._wifi_view = WIFI_VIEW_LIST
