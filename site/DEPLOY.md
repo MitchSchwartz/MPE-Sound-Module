@@ -12,6 +12,8 @@ No Cloudflare token goes in GitHub or on disk. Workers Builds holds its own conn
 
 Worker `mpe-sound-module-docs` → **Settings** → **Build**, connected to `MitchSchwartz/MPE-Sound-Module`:
 
+The production and preview tabs each keep their own copy of these settings: enter them in both. If a build keeps running with old settings after saving, disconnect the repo and connect it again.
+
 | Setting | Value |
 |---|---|
 | Production branch | `main` |
@@ -20,6 +22,7 @@ Worker `mpe-sound-module-docs` → **Settings** → **Build**, connected to `Mit
 | Deploy command | `npx wrangler deploy` (Cloudflare's default; leave it) |
 | Builds for non-production branches | On |
 | Non-production branch deploy command | `npx wrangler preview` (Cloudflare's default; leave it) |
+| Build variable | `SKIP_DEPENDENCY_INSTALL` = `1` (otherwise Cloudflare sees the appliance's `requirements.txt` at the repo root and tries to pip-install it; the build command installs the site's own packages) |
 | Build watch paths: include | `site/*, config/mpe.env.example` |
 | Build watch paths: exclude | Cloudflare's pre-filled defaults are fine |
 
