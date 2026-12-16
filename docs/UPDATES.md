@@ -20,7 +20,7 @@ Tap **Install** under the new version. A confirmation says how long the unit wil
 
 What follows:
 
-- The unit downloads the update. It can't be used for playing meanwhile, and a download can take 25 minutes on Wi-Fi.
+- The unit downloads the update. It can't be used for playing meanwhile. The confirmation gives the longest it should take, currently up to 25 minutes over Wi-Fi.
 - When the update is ready, a countdown of 10 seconds starts. **Cancel** stops it, and the install can be finished later.
 - The unit restarts by itself and is back in about 2 minutes.
 - It runs the new version as a trial. If the health check fails, it returns to the old version by itself and the screen says "Rolled back".
@@ -62,12 +62,12 @@ MPE-Update/
 
 ## Your own key
 
-To install builds you made yourself, sign the manifest with your own key and tell the unit to trust that key. This is the safer route than leaving unsigned updates on.
+To install builds you made yourself, sign them with your own key and tell the unit to trust that key. This is safer than leaving unsigned updates on.
 
 On your computer:
 
 1. Make a key if you don't have one: `gpg --quick-generate-key "you@example.com"`.
-2. Sign each release's manifest: `gpg --detach-sign -o manifest.json.sig manifest.json`.
+2. Build the release parts (`scripts/image/build-image.sh`, or the image-build workflow on your fork), then sign and pack them with your key: `sudo ./scripts/image/sign-release.sh DIR --key KEYID`. The signature has to be inside the `.mpeu`, so sign with this script, not by hand.
 3. Export the public key onto the stick: `gpg --export KEYID > MPE-Update/keys/mine.gpg`.
 
 On the unit, trust the key (once the USB part above ships) from the **Trust key from USB** row. The key is then copied to `/state/mpe/update/trusted-keys/` under its fingerprint. The unit checks signatures against `/usr/share/mpe/keys/` first, then `trusted-keys`.
