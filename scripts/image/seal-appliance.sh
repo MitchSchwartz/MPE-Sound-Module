@@ -21,7 +21,8 @@
 #   5  move code to /opt/mpe/MPE-Module and Surge to /opt/mpe/surge (root-owned,
 #      no .git, Python precompiled); ~/MPE-Module and ~/surge become symlinks
 #   6  /etc/mpe/mpe.env rewritten for the /opt paths (configure-pi-paths.sh
-#      --env-only), and its owned keys saved as /usr/share/mpe/mpe.env.image
+#      --env-only), and its owned keys saved as /usr/share/mpe/mpe.env.image;
+#      the release public keys (config/image/keys/*.gpg) in /usr/share/mpe/keys/
 #   7  units and udev rules re-rendered for /opt (install-units.sh,
 #      install-udev-rules.sh); sudoers.d paths rewritten; refuses if any file in
 #      /etc, /usr/local or the crontabs still names the old checkout
@@ -282,6 +283,19 @@ seal_strip_credentials() {
     fi
 }
 
+# seal_install_keys SRC_DIR: the release public keys (*.gpg) into $R/usr/share/mpe/keys/.
+# Refuses when SRC_DIR holds none: an image with no key verifies no update.
+seal_install_keys() {
+    local src="$1" k n=0
+    install -d -m 755 "$R/usr/share/mpe/keys"
+    for k in "$src"/*.gpg; do
+        [ -f "$k" ] || continue
+        install -m 644 "$k" "$R/usr/share/mpe/keys/${k##*/}"
+        n=$((n + 1))
+    done
+    [ "$n" -gt 0 ] || _die "no release keys in $src"
+}
+
 # seal_owned_env RENDERED_ENV: the owned-key block of a configure-pi-paths.sh
 # rendering (everything before the "Carried forward" section).
 seal_owned_env() {
@@ -540,6 +554,11 @@ _seal_main() {
         echo "  would write $ENV_IMAGE_IN_SYSTEM: the owned keys of the rewritten mpe.env"
     fi
     rm -f "$tmp_env"
+    if [ "$DRY" = false ]; then
+        seal_install_keys "$repo/config/image/keys"
+    else
+        echo "  would copy config/image/keys/*.gpg to /usr/share/mpe/keys/"
+    fi
 
     # ---------------------------------------------------------------- 7
     _step 7 "Units and udev rules for $OPT_IN_SYSTEM"

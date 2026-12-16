@@ -14,6 +14,11 @@ To check now, open Settings > Software and tap **Check for updates**.
 
 An online check only ever offers releases signed by the release key or by a key you trusted (see below). A release with no valid signature is never offered.
 
+The release keys are built into the image at `/usr/share/mpe/keys/` (sources: `config/image/keys/`). Fingerprints:
+
+- Release key: `763D F464 8D28 33DF 38B2  B05E 9B19 0395 BAC1 D568`
+- Backup key: `1C57 3F87 D807 3A2D 4372  EEC5 15BA B6DC 1A92 DB2B`
+
 ## Installing
 
 Tap **Install** under the new version. A confirmation says how long the unit will be unusable and what happens next. Nothing is downloaded until you tap **Install now**.

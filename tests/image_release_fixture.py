@@ -276,8 +276,9 @@ class Fixture:
 
     def sign_release(self, parts: Path, *extra: str, env: dict | None = None,
                      check: bool = False) -> subprocess.CompletedProcess:
+        channel = [] if "--channel" in extra else ["--channel", "beta"]
         cmd = ["bash", str(SIGN_RELEASE), str(parts), "--key", self.key,
-               "--gnupghome", str(self.gnupg), *extra]
+               "--gnupghome", str(self.gnupg), *channel, *extra]
         return run(cmd, env={**self.env, **(env or {})}, check=check)
 
     def set_release(self, **fields) -> None:

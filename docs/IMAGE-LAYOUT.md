@@ -247,12 +247,14 @@ The runtime state the base image itself ships (`NetworkManager.state`, the rfkil
 The release key never leaves the laptop, so the build signs nothing.
 
 1. The build (CI) runs `make-release.sh --no-sign`. It makes every check above and writes the loose parts, `mpe-<version>.` + `system.squashfs`, `boot.tar`, `manifest.json`, `surge-source.tar.gz`, `SOURCES.md`, `packages.txt` and `base-files.txt`. It writes no signature and no `.mpeu`: the container always holds a signature (`read_container` requires all four members).
-2. On the laptop, `sign-release.sh DIR --key KEYID [--denylist FILE] [--attest-repo OWNER/REPO]`:
+2. On the laptop, `sign-release.sh DIR --key KEYID --channel beta|stable [--denylist FILE] [--attest-repo OWNER/REPO]`:
    - checks each part's build attestation with `gh attestation verify` when `--attest-repo` is given, and says plainly that it did not when it is not
    - checks every part against `manifest.json` (`mpe_release.py check-parts`: sizes, sha256, chunk hashes, and the offsets the container will give the payloads)
    - unpacks the squashfs and `boot.tar`, and runs again, on the laptop: the release identity (with the pin from the laptop's own repository, and the manifest naming the same release), the credential check, the allowlist guard with the release's base list, and the leak scan with the private denylist
    - signs `manifest.json` and packs the `.mpeu` with `mpe_release.py pack` in the member order above, then verifies it
-3. Publishing stays a manual `gh release create`.
+3. Publishing stays a manual `gh release create`, printed by `sign-release.sh`: `--channel beta` adds `--prerelease` (a GitHub pre-release, seen only by units with beta updates on), `--channel stable` publishes a normal release. The channel has no default.
+
+The release public keys are `config/image/keys/*.gpg` (binary exports, no email in the user ID). `build-image.sh` and `seal-appliance.sh` copy them to `/usr/share/mpe/keys/`.
 
 `make-release.sh` without `--no-sign` still does all of it in one run, signing with `--key`.
 

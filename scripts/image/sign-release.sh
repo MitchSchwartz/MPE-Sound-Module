@@ -2,13 +2,17 @@
 # Check, sign and pack a release's unsigned parts (make-release.sh --no-sign, as CI
 # makes them). Runs on the laptop: the release key never leaves it.
 #
-#   sudo ./scripts/image/sign-release.sh DIR --key KEYID [--gnupghome DIR] \
-#       [--denylist ~/private/mpe-denylist.txt] [--attest-repo OWNER/REPO]
+#   sudo ./scripts/image/sign-release.sh DIR --key KEYID --channel beta|stable \
+#       [--gnupghome DIR] [--denylist ~/private/mpe-denylist.txt] [--attest-repo OWNER/REPO]
 #
 # DIR      the parts, all named mpe-<version>.*: system.squashfs, boot.tar,
 #          manifest.json, surge-source.tar.gz, SOURCES.md, packages.txt,
 #          base-files.txt (the CI workflow artifact, downloaded)
 # --key    the gpg key that signs manifest.json (as the invoking user under sudo)
+# --channel  where the release is published: beta is a GitHub pre-release (only
+#          units with beta updates on see it), stable a normal release (every unit).
+#          Required, so a stable release is never the default. Only changes the
+#          printed gh command; nothing is published by this script.
 # --denylist  private strings that must appear nowhere (one per line, # comments);
 #          refused if it lives inside this repo, as with make-release.sh
 # --attest-repo  check each part's build attestation with
@@ -47,9 +51,10 @@ KEY=""
 GNUPGHOME_ARG=""
 DENYLIST=""
 ATTEST_REPO=""
+CHANNEL=""
 
 usage() {
-    sed -n '2,17p' "$0" >&2
+    sed -n '2,20p' "$0" >&2
     exit 2
 }
 
@@ -57,6 +62,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --key) KEY="${2:?}"; shift 2 ;;
         --gnupghome) GNUPGHOME_ARG="${2:?}"; shift 2 ;;
+        --channel) CHANNEL="${2:?}"; shift 2 ;;
         --denylist) DENYLIST="${2:?}"; shift 2 ;;
         --attest-repo) ATTEST_REPO="${2:?}"; shift 2 ;;
         -h | --help) usage ;;
@@ -72,6 +78,11 @@ die() { echo "sign-release: REFUSED — $*" >&2; exit 1; }
 step() { echo ""; echo "[$1] $2"; }
 
 [ -n "$DIR" ] && [ -n "$KEY" ] || { echo "sign-release: DIR and --key are required" >&2; usage; }
+case "$CHANNEL" in
+    beta | stable) ;;
+    '') echo "sign-release: --channel beta|stable is required" >&2; usage ;;
+    *) echo "sign-release: --channel must be beta or stable, got $CHANNEL" >&2; usage ;;
+esac
 for tool in unsquashfs gpg tar python3 git; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
 done
@@ -241,5 +252,7 @@ fi
 chmod 644 "$SIG" "$MPEU"
 echo ""
 echo "sign-release: done -> $MPEU"
-echo "  Publish (by hand): gh release create v$VERSION $MPEU ${P}.manifest.json $SIG \\"
+PRE=""
+[ "$CHANNEL" = beta ] && PRE=" --prerelease"
+echo "  Publish ($CHANNEL, by hand): gh release create v$VERSION$PRE $MPEU ${P}.manifest.json $SIG \\"
 echo "      ${P}.surge-source.tar.gz ${P}.SOURCES.md ${P}.packages.txt ${P}.base-files.txt"
