@@ -22,11 +22,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      # pygame (real, not the tests' fake) for tests/test_docs_capture.py, which
-      # renders one docs screenshot headless; it skips without it.
       - name: Install test dependencies
         timeout-minutes: 3
-        run: pip install python-osc numpy pygame
+        run: pip install python-osc numpy
       # The release pipeline tests (tests/test_image_release.py,
       # tests/test_flash_image.py, tests/test_update_install.py) build a
       # squashfs, sign with a throwaway gpg key and assemble FAT/ext4
@@ -36,7 +34,7 @@ jobs:
         timeout-minutes: 3
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends squashfs-tools gnupg mtools dosfstools e2fsprogs fdisk fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends squashfs-tools gnupg mtools dosfstools e2fsprogs fdisk
           for t in mksquashfs unsquashfs gpg gpgv mcopy mmd mkfs.vfat mke2fs debugfs sfdisk; do
             command -v "$t" >/dev/null || { echo "missing $t"; exit 1; }
           done
@@ -54,6 +52,26 @@ jobs:
           FX_SELFTEST_SKIP: "1"
           MPE_REQUIRE_SANDBOX: "1"
         run: python3 -m unittest discover -s tests
+
+  # tools/docs-capture renders the touch UI headless with real pygame (the
+  # unittest job above uses the tests' fake). Its own job on a Python that has
+  # a pygame wheel; the clip half of the test skips here (no ffmpeg).
+  docs-capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        timeout-minutes: 3
+        run: |
+          pip install python-osc numpy pygame
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+      - name: Render a still twice
+        timeout-minutes: 5
+        run: python3 -m unittest tests.test_docs_capture -v
 
   # The FX DSP self-test (native/mpe-fx-host/fx_selftest.c), run only when
   # what it tests changes: the FX host's C, its Python protocol and tests, or
