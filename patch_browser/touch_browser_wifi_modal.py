@@ -33,6 +33,11 @@ WIFI_VIEW_LIST = "list"
 WIFI_VIEW_PASSWORD = "password"
 WIFI_VIEW_FORGET = "forget"
 WIFI_KEY_FLASH_S = 0.15
+# Settings-row status cache: refreshed off the frame loop, at most once per TTL
+# while the row is on screen, and again after a connect/forget.
+WIFI_LABEL_TTL_S = 60.0
+WIFI_LABEL_PENDING = "Wi‑Fi — checking…"
+WIFI_LABEL_UNAVAILABLE = "Wi‑Fi — unavailable"
 
 
 def _wifi_password_char_visible(ch: str) -> str:
@@ -43,7 +48,49 @@ class TouchBrowserWifiModalMixin:
     """Mixin — expects TouchPatchBrowser host attributes."""
 
     def wifi_settings_row_label(self) -> str:
-        return wifi_settings_row_label()
+        """Cached Settings-row label. Never runs nmcli on the frame loop.
+
+        Returns the last known value and, when it is stale, starts one
+        background refresh; the result is applied from `_poll_wifi_work`.
+        """
+        self._maybe_refresh_wifi_label()
+        return getattr(self, "_wifi_label_cache", WIFI_LABEL_PENDING)
+
+    def _maybe_refresh_wifi_label(self, *, force: bool = False) -> None:
+        if getattr(self, "_wifi_label_inflight", False):
+            return
+        now = time.monotonic()
+        last = getattr(self, "_wifi_label_checked", None)
+        if not force and last is not None and now - last < WIFI_LABEL_TTL_S:
+            return
+        self._wifi_label_inflight = True
+        self._wifi_label_checked = now
+        if not hasattr(self, "_wifi_label_queue"):
+            self._wifi_label_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
+        result_queue = self._wifi_label_queue
+
+        def _worker() -> None:
+            try:
+                label = wifi_settings_row_label()
+            except Exception:  # noqa: BLE001 - a status read must never kill the UI
+                label = WIFI_LABEL_UNAVAILABLE
+            result_queue.put(label)
+
+        threading.Thread(target=_worker, daemon=True, name="WifiLabel").start()
+
+    def _poll_wifi_label(self) -> None:
+        result_queue = getattr(self, "_wifi_label_queue", None)
+        if result_queue is None:
+            return
+        try:
+            label = result_queue.get_nowait()
+        except queue.Empty:
+            return
+        self._wifi_label_inflight = False
+        changed = label != getattr(self, "_wifi_label_cache", None)
+        self._wifi_label_cache = label
+        if changed and self.screen_state == Screen.SETTINGS:
+            self._layout_settings_content()
 
     def _open_wifi_modal(self) -> None:
         if getattr(self, "_wifi_busy", False):
@@ -90,12 +137,16 @@ class TouchBrowserWifiModalMixin:
         self._wifi_busy_hint = "Scanning Wi‑Fi…"
 
         def _worker() -> None:
-            networks, error = scan_wifi()
+            try:
+                networks, error = scan_wifi()
+            except Exception:  # noqa: BLE001
+                networks, error = [], "Scan failed"
             self._wifi_result_queue.put((networks, error))
 
         threading.Thread(target=_worker, daemon=True, name="WifiScan").start()
 
     def _poll_wifi_work(self) -> None:
+        self._poll_wifi_label()
         if getattr(self, "_wifi_forgetting", False):
             try:
                 ok, message = self._wifi_forget_queue.get_nowait()
@@ -134,6 +185,7 @@ class TouchBrowserWifiModalMixin:
     def _finish_wifi_connect(self, ok: bool, message: str) -> None:
         self._wifi_connecting = False
         self._wifi_busy = False
+        self._wifi_label_checked = None
         if ok:
             self._toast(message, 3.0)
             self._close_wifi_modal()
@@ -162,7 +214,10 @@ class TouchBrowserWifiModalMixin:
         self._wifi_busy_hint = f"Forgetting {ssid}…"
 
         def _worker() -> None:
-            ok, message = forget_wifi(ssid)
+            try:
+                ok, message = forget_wifi(ssid)
+            except Exception:  # noqa: BLE001
+                ok, message = False, "Could not forget network"
             self._wifi_forget_queue.put((ok, message))
 
         threading.Thread(target=_worker, daemon=True, name="WifiForget").start()
@@ -172,6 +227,7 @@ class TouchBrowserWifiModalMixin:
         self._wifi_busy = False
         self._wifi_view = WIFI_VIEW_LIST
         self._wifi_forget_ssid = None
+        self._wifi_label_checked = None
         if ok:
             self._toast(message, 3.0)
             self._wifi_busy_started = time.monotonic()
@@ -225,7 +281,10 @@ class TouchBrowserWifiModalMixin:
         self._wifi_busy_hint = f"Connecting to {ssid}…"
 
         def _worker() -> None:
-            ok, message = connect_wifi(ssid, password, bssid=bssid)
+            try:
+                ok, message = connect_wifi(ssid, password, bssid=bssid)
+            except Exception:  # noqa: BLE001
+                ok, message = False, "Connect failed"
             self._wifi_connect_queue.put((ok, message))
 
         threading.Thread(target=_worker, daemon=True, name="WifiConnect").start()

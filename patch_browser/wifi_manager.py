@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 SCAN_TIMEOUT_S = 25.0
 CONNECT_TIMEOUT_S = 45.0
+NMCLI_TIMEOUT_RC = 124
+NMCLI_UNAVAILABLE_RC = 127
 
 
 @dataclass(frozen=True)
@@ -29,14 +31,29 @@ def _run_nmcli(
     timeout: float,
     use_sudo: bool = False,
 ) -> subprocess.CompletedProcess[str]:
+    """Run nmcli; never raises.
+
+    A hung NetworkManager, a missing binary or any OS error comes back as a
+    CompletedProcess with a non-zero returncode, so every caller's existing
+    "returncode != 0" path is the failure path.
+    """
     prefix = ["sudo", "-n", "nmcli"] if use_sudo else ["nmcli"]
-    return subprocess.run(
-        [*prefix, *args],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    try:
+        return subprocess.run(
+            [*prefix, *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            [*prefix, *args], NMCLI_TIMEOUT_RC, "", "nmcli timed out"
+        )
+    except OSError as exc:
+        return subprocess.CompletedProcess(
+            [*prefix, *args], NMCLI_UNAVAILABLE_RC, "", f"nmcli unavailable: {exc.__class__.__name__}"
+        )
 
 
 def known_connection_names() -> set[str]:
