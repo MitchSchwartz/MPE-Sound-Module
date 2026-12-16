@@ -69,6 +69,7 @@ BI_GID=1000
 BI_GROUPS=(users adm dialout audio netdev video plugdev cdrom games input gpio spi i2c render sudo)
 BI_SUDOERS_SRC="$BI_REPO/config/image/sudoers.d/010_pi-nopasswd"
 BI_NM_WIRED_SRC="$BI_REPO/config/image/NetworkManager/conf.d/10-mpe-wired-default.conf"
+BI_KEYS_SRC="$BI_REPO/config/image/keys"
 BI_SURGE_URL=https://github.com/surge-synthesizer/surge.git
 BI_PUBLIC_URL=https://github.com/MitchSchwartz/MPE-Sound-Module.git
 #: Root-relative files the installers leave behind (install-pi5-player-tier3.sh).
@@ -513,6 +514,22 @@ bi_step_imager() {
     # The image ships no NetworkManager profiles (the release scan refuses any), so
     # the wired port's defaults are a global default, not a profile.
     install -D -m 644 "$BI_NM_WIRED_SRC" "$ROOT_MNT/etc/NetworkManager/conf.d/10-mpe-wired-default.conf"
+    bi_install_keys "$ROOT_MNT"
+}
+
+# bi_install_keys ROOT: the release public keys (config/image/keys/*.gpg, binary
+# exports) into ROOT/usr/share/mpe/keys/, where mpe_update.py and mpe_check.py look
+# first. Refuses an empty source: an image with no key verifies nothing.
+bi_install_keys() {
+    local root="$1" k n=0
+    install -d -m 755 "$root/usr/share/mpe/keys"
+    for k in "$BI_KEYS_SRC"/*.gpg; do
+        [ -f "$k" ] || continue
+        install -m 644 "$k" "$root/usr/share/mpe/keys/${k##*/}"
+        n=$((n + 1))
+    done
+    [ "$n" -gt 0 ] || bi_die "no release keys in $BI_KEYS_SRC"
+    bi_log "$n release key(s) in /usr/share/mpe/keys"
 }
 
 # ------------------------------------------------------------------- step 6
