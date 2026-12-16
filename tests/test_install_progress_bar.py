@@ -36,7 +36,7 @@ class InstallBar(_Files):
         self.pg.draw.rect.reset_mock()
         with mock.patch("patch_browser.touch_browser_settings.time.monotonic", return_value=t):
             b._draw_settings_panel()
-        track = b._panel_local_to_screen(b.software_progress_rect, scrolled=True)
+        track = b._panel_local_to_screen(b.software_check_rect, scrolled=True)
         calls = [c for c in self.pg.draw.rect.call_args_list if len(c.args) > 2 and c.kwargs.get("border_radius") == pb.PROGRESS_BAR_H // 2]
         return track, [(c.args[1], c.args[2]) for c in calls]
 
@@ -74,7 +74,6 @@ class InstallBar(_Files):
         self.put("status.json", _status())
         b = self.browser()
         self.open_software(b)
-        self.assertEqual(b.software_progress_rect.h, 0)
         _, drawn = self.bar_rects(b, 100.0)
         self.assertEqual(drawn, [])
 

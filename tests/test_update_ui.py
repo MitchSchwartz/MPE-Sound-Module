@@ -470,7 +470,10 @@ class SoftwareView(_Files):
                                           "restart_at": time.time() + 9}, where=self.run)
         b = self.browser()
         self.open_software(b)
-        self.assertEqual(self.hit_center(b, b.software_check_rect), "software_check")
+        # The card reads Installing and has no action; Cancel sits right under it.
+        self.assertEqual(b._software_lines["software_check_rect"][0], "Installing")
+        self.assertIsNone(self.hit_center(b, b.software_check_rect))
+        self.assertEqual(b.software_cancel_rect.y, b.software_check_rect.bottom + 8)
         self.assertGreater(b.software_cancel_rect.h, 0)
         self.assertEqual(self.hit_center(b, b.software_cancel_rect), "software_cancel")
 
@@ -1294,13 +1297,13 @@ class LiveRefresh(_Files):
                                           "chunk": 1, "of": 4}, where=self.run)
         b = self.browser()
         self.open_software(b)
-        self.assertEqual(b._software_lines["software_progress_rect"][1], ["Downloading 1 of 4"])
+        self.assertEqual(b._software_lines["software_check_rect"][1][-1:], ["Downloading 1 of 4"])
         path = self.put("update-progress.json", {"schema": 1, "state": "downloading", "source": "online",
                                                  "chunk": 3, "of": 4, "pad": "x"}, where=self.run)
         import os
         os.utime(path, ns=(10**18 + 7,) * 2)
         self.frame(b)
-        self.assertEqual(b._software_lines["software_progress_rect"][1], ["Downloading 3 of 4"])
+        self.assertEqual(b._software_lines["software_check_rect"][1][-1:], ["Downloading 3 of 4"])
 
     def test_the_restart_countdown_ticks_and_cancel_appears_with_no_tap(self):
         self.put("status.json", _status())
@@ -1316,10 +1319,10 @@ class LiveRefresh(_Files):
         with mock.patch("patch_browser.update_status.time.time", return_value=1_000_001.0):
             self.frame(b)
         self.assertGreater(b.software_cancel_rect.h, 0)
-        self.assertEqual(b._software_lines["software_progress_rect"][1], ["Restarting in 9 s"])
+        self.assertEqual(b._software_lines["software_check_rect"][1][-1:], ["Restarting in 9 s"])
         with mock.patch("patch_browser.update_status.time.time", return_value=1_000_002.0):
             self.assertTrue(b._poll_update_status())
-        self.assertEqual(b._software_lines["software_progress_rect"][1], ["Restarting in 8 s"])
+        self.assertEqual(b._software_lines["software_check_rect"][1][-1:], ["Restarting in 8 s"])
 
     def test_an_offer_that_arrives_while_the_view_is_open_gets_its_row(self):
         self.put("status.json", _status("current"))

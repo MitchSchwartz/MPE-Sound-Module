@@ -565,6 +565,10 @@ class UpdateStatusReader:
             return None
         return max(0.0, min(1.0, chunk / total))
 
+    def now(self) -> float:
+        """The reader's clock, so the update card's timers run on the same one."""
+        return self._clock()
+
     def refresh_now(self) -> None:
         """Make the next poll a round (after a tap that changes the files)."""
         self._next_round = float("-inf")

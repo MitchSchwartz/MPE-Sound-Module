@@ -796,6 +796,8 @@ class TouchBrowserInputMixin:
             self._clear_modal_pointer()
             return
         if self._modal_pending_index == 0:
+            if str(getattr(self, "_pending_confirm_kind", "")).startswith("update_install"):
+                self._update_card_controller().cancel_confirm()
             self.screen_state = Screen.SETTINGS
         elif getattr(self, "_pending_confirm_kind", "calibrate") == "terminal":
             self._open_terminal()
