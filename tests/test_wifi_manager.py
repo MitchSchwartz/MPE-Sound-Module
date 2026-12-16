@@ -131,11 +131,6 @@ class WifiManagerTests(unittest.TestCase):
         self.assertEqual(potato.signal, 70)
         self.assertEqual(potato.bssid, "E0:63:DA:EA:B2:6D")
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class NmcliFailureTests(unittest.TestCase):
     """A hung or missing NetworkManager must never raise into the UI."""
 
@@ -163,3 +158,7 @@ class NmcliFailureTests(unittest.TestCase):
 
         self.assertEqual(wm.current_wifi_label(), "Unavailable")
         self.assertEqual(wm.scan_wifi()[0], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
