@@ -484,6 +484,23 @@ class UserTests(BuildImageCase):
         allowed = (REPO / "config/image/allowed-paths.txt").read_text().splitlines()
         self.assertIn("/etc/sudoers.d/010_pi-nopasswd", allowed)
 
+    def test_imager_step_installs_wired_dhcp_default_not_a_profile(self) -> None:
+        # No profile ships (make-release.sh refuses system-connections), so the wired
+        # port's "keep trying DHCP, hold a link-local address" is a global default.
+        root = self.tmp / "root"
+        (root / "etc/ssh/sshd_config.d").mkdir(parents=True)
+        p = self.bash(f'ROOT_MNT="{root}"; bi_chroot_root() {{ :; }}; bi_step_imager')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        conf = root / "etc/NetworkManager/conf.d/10-mpe-wired-default.conf"
+        self.assertTrue(conf.is_file())
+        self.assertFalse((root / "etc/NetworkManager/system-connections").exists())
+        lines = [ln.strip() for ln in conf.read_text().splitlines()
+                 if ln.strip() and not ln.startswith("#")]
+        self.assertEqual(lines, ["[connection-mpe-wired]", "match-device=type:ethernet",
+                                 "ipv4.dhcp-timeout=2147483647", "ipv4.link-local=4"])
+        allowed = (REPO / "config/image/allowed-paths.txt").read_text().splitlines()
+        self.assertIn("/etc/NetworkManager/conf.d/10-mpe-wired-default.conf", allowed)
+
     def test_imager_step_removes_the_new_user_ssh_banner(self) -> None:
         # userconf-pi's drop-in prints "SSH may not work until a valid user has been
         # set up" on every login; its first-boot service, masked here, deleted it.
