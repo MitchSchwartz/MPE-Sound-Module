@@ -8,6 +8,8 @@ sidebar:
 
 The faders are performance controls on top of the patch. They never change the patch file.
 
+![Surge's Patch screen: the browser on the left, and Level, Mod, the effect fader (here Tube), Oct, Tail, Touch and Norm on the right](../../../assets/screens/patch.png)
+
 ## Using a fader
 
 - Put your finger anywhere on the fader's track and drag. The value follows your finger from where it was; a press alone never moves it, and nothing changes until your finger has moved a few pixels.
@@ -29,8 +31,10 @@ The same grab rule applies to every slider: brightness, the colour picker and th
 | **FX** | Depth of the patch's effects. See [Effects](/play/effects/) | 0 to full | The patch's saved depth | 0 |
 | **Oct** | Shifts the slot by whole octaves. See [Routing and layering](/play/routing-and-layering/) | −3 to +3 | 0 | The loaded scene's octave, or 0 |
 | **Tail** | Makes the patch's sustain, decay and release longer or shorter | −50 to +50 | 0, the patch as it was made | 0 |
-| **Touch** | How much a light press does: the pressure floor for MPE | −50 to +50 | The calibrated value | The calibrated value |
-| **Norm** | Trims the patch's loudness-matched level. Shows only while **Norm.** is ticked | −30 to +30 dB | 0, the measured level | The measured level |
+| **Touch** | How much a light press does: the pressure floor for MPE | −50 to +50 | The floor [calibration](/your-sounds/calibrate-loudness/) set for this patch | That floor |
+| **Norm** | Trims the patch's loudness-matched level. Shows only while **Norm.** is ticked | −30 to +30 dB | 0, the level [calibration](/your-sounds/calibrate-loudness/) matched this patch to | 0 |
+
+**Touch** and **Norm** both start from the same [calibration](/your-sounds/calibrate-loudness/) run, which plays each patch and stores two numbers. One is the level that brings the patch in line with the others: **Norm** trims up or down from it. The other is how much lift the patch needs under a light press: **Touch** starts there.
 
 A Rack card shows **Level**, **Mod** and **FX**. Open the card, or the Patch screen, for the rest. They're always in this order: Level, Mod, FX, Oct, then Tail, Touch and Norm.
 
