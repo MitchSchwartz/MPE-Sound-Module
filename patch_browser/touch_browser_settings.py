@@ -192,7 +192,8 @@ class TouchBrowserSettingsMixin:
         expandable: bool = False,
     ) -> int:
         lines = self._settings_section_header_lines(label, inner_w, expandable=expandable)
-        h = max(SETTINGS_SECTION_HEADER_H, text_block_height(self.font_sm, len(lines), line_spacing=2) + 8)
+        # One line keeps the fixed header height; only a wrapped header grows.
+        h = SETTINGS_SECTION_HEADER_H if len(lines) <= 1 else text_block_height(self.font_sm, len(lines), line_spacing=2) + 8
         rect = Rect(pad, y, inner_w, h)
         self._settings_section_headers.append((rect, label, expandable))
         return y + h + SETTINGS_SECTION_GAP
