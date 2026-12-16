@@ -52,7 +52,11 @@ class ScrollableActionListTests(unittest.TestCase):
             sheet.scroll_viewport.x + first_row.content_rect.w // 2,
             sheet.scroll_viewport.y + first_row.content_rect.h // 2,
         )
+        now = [0.0]
+        sheet._press.clock = lambda: now[0]
         sheet.pointer_down(pos)
+        self.assertIsNone(sheet.pressed_action_id)  # a scrollable sheet waits out the press delay
+        now[0] = 0.11
         self.assertEqual(sheet.pressed_action_id, first_row.action_id)
         sheet.pointer_up(pos)
         self.assertIsNone(sheet.pressed_action_id)

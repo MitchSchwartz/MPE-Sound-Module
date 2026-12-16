@@ -436,10 +436,23 @@ class TouchPatchBrowser(
         self._modal_pending_key = None
         self._touch_press.clear()
 
-    def _modal_press_hit(self, pos: tuple[int, int], hit: str | None) -> None:
+    def _modal_press_hit(
+        self, pos: tuple[int, int], hit: str | None, *, delayed: bool = False
+    ) -> None:
+        """`delayed`: the press began inside a scrollable area, so it is drawn only
+        after PRESS_DELAY_S with no scroll (see touch_press.py)."""
         self._modal_pointer_down_pos = pos
         self._modal_pending_key = hit
-        self._touch_press.set(hit)
+        self._touch_press.set(hit, delayed=delayed)
+
+    @staticmethod
+    def _scroll_delays_press(scroll, pos: tuple[int, int]) -> bool:
+        """True when a press at `pos` is inside a scroll area that can scroll."""
+        return (
+            scroll is not None
+            and scroll.viewport.contains(*pos)
+            and scroll._max_scroll_pixels() > 0
+        )
 
     def _modal_release_hit(self, pos: tuple[int, int]) -> str | None:
         if (
@@ -450,8 +463,23 @@ class TouchPatchBrowser(
             self._clear_modal_pointer()
             return None
         hit = self._modal_pending_key
+        self._touch_press.release()
         self._clear_modal_pointer()
         return hit
+
+    def _press_feedback_pending(self) -> bool:
+        """A delayed highlight is about to appear, or a quick tap's flash is about
+        to end: those frames must run at the active rate, like a spinner's."""
+        presses = [self._touch_press]
+        for owner in (
+            getattr(self, "nav_list", None),
+            getattr(self, "_looper_list", None),
+            getattr(self, "_context_action_sheet", None),
+        ):
+            press = getattr(owner, "_press", None)
+            if press is not None:
+                presses.append(press)
+        return any(press.needs_frames() for press in presses)
 
     def _pressed(self, target_id: str) -> bool:
         return self._touch_press.is_pressed(target_id)
@@ -696,6 +724,7 @@ class TouchPatchBrowser(
                     scroll.tick_edge_hints(dt)
                     busy |= bool(scroll.tick(dt))
             busy |= self._tick_nav_frame(dt)
+            busy |= self._press_feedback_pending()
             busy |= self._tick_scenes_screen(dt)
             self._tick_engine_slot_press()
             self._draw()
