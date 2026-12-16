@@ -73,3 +73,10 @@ const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': grap
 
 <Default />
 <script type="application/ld+json" set:html={jsonLd} />
+{/* Google tag (GTM container for the site's own Analytics account). */}
+<script is:inline async src="https://www.googletagmanager.com/gtm.js?id=GTM-PFQ89Q2S"></script>
+<script is:inline>
+	window.dataLayer = window.dataLayer || [];
+	function gtag(){dataLayer.push(arguments);}
+	gtag('js', new Date());
+</script>
