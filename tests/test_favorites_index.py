@@ -123,7 +123,7 @@ class FavoritesIndexTests(unittest.TestCase):
 
     def test_version_1_loads_as_pointers_and_stays_version_1(self) -> None:
         self.path.write_text(json.dumps({"version": 1, "folders": ["Gig"], "entries": {
-            "factory:Bass/Acid": {"folder": "Gig", "dest_path": "/x/Quick Access/Gig/Acid.fxp", "added_at": "t"},
+            "factory:Bass/Acid": {"folder": "Gig", "dest_path": "/x/Quick Select/Gig/Acid.fxp", "added_at": "t"},
         }}))
         index = FavoritesIndex(self.path)
         self.assertTrue(index.legacy)
@@ -146,10 +146,10 @@ class FavoritesIndexTests(unittest.TestCase):
 
     def test_imported_survives_a_save(self) -> None:
         index = FavoritesIndex(self.path)
-        index.mark_imported("user:Quick Access/Pc")
+        index.mark_imported("user:Quick Select/Pc")
         index.save()
-        self.assertTrue(FavoritesIndex(self.path).was_imported("user:Quick Access/Pc"))
-        self.assertFalse(FavoritesIndex(self.path).was_imported("user:Quick Access/Other"))
+        self.assertTrue(FavoritesIndex(self.path).was_imported("user:Quick Select/Pc"))
+        self.assertFalse(FavoritesIndex(self.path).was_imported("user:Quick Select/Other"))
 
     def test_is_favorited_handles_none(self) -> None:
         index = FavoritesIndex(self.path)
@@ -165,10 +165,10 @@ class ScannerCase(unittest.TestCase):
         self.patches = self.root / "Patches"
         self.patches.mkdir(parents=True)
         self.factory.mkdir()
-        self.qa = self.patches / "Quick Access"
+        self.qa = self.patches / "Quick Select"
         self._env_patch = mock.patch.dict(
             "os.environ",
-            {"MPE_SURGE_DOCS": str(self.root), "MPE_FAVORITES_NAME": "Quick Access"},
+            {"MPE_SURGE_DOCS": str(self.root), "MPE_FAVORITES_NAME": "Quick Select"},
             clear=False,
         )
         self._env_patch.start()
@@ -395,12 +395,12 @@ class PcWorkflow(ScannerCase):
         self._touch("Gig/Deep Pad.fxp", root=self.qa)
         self.scanner.scan_patches()
         index = self.scanner.favorites_index
-        self.assertTrue(index.is_favorited("user:Quick Access/Pc Saved"))
-        self.assertEqual(index.folder_for("user:Quick Access/Gig/Deep Pad"), "Gig")
+        self.assertTrue(index.is_favorited("user:Quick Select/Pc Saved"))
+        self.assertEqual(index.folder_for("user:Quick Select/Gig/Deep Pad"), "Gig")
         self.assertTrue(json.loads(self.index_path.read_text())["entries"])  # saved
         # a user patch like any other: a real file, its own key, not the favorites category
-        row = self.scanner.get_patch_by_stable_key("user:Quick Access/Pc Saved")
-        self.assertEqual(row["category"], "Quick Access")
+        row = self.scanner.get_patch_by_stable_key("user:Quick Select/Pc Saved")
+        self.assertEqual(row["category"], "Quick Select")
         self.assertFalse(favorites_folder_matches(row["category"]))
         names = sorted(p["name"] for p in self.fav_rows())
         self.assertEqual(names, ["Deep Pad", "Pc Saved"])
@@ -409,9 +409,9 @@ class PcWorkflow(ScannerCase):
     def test_removing_it_is_not_undone_by_the_next_scan(self) -> None:
         self._touch("Pc Saved.fxp", root=self.qa)
         self.scanner.scan_patches()
-        self.scanner.remove_patch_from_favorites({"stable_key": "user:Quick Access/Pc Saved"})
+        self.scanner.remove_patch_from_favorites({"stable_key": "user:Quick Select/Pc Saved"})
         self.scanner.scan_patches()
-        self.assertFalse(self.scanner.favorites_index.is_favorited("user:Quick Access/Pc Saved"))
+        self.assertFalse(self.scanner.favorites_index.is_favorited("user:Quick Select/Pc Saved"))
         self.assertTrue((self.qa / "Pc Saved.fxp").exists())
 
     def test_a_second_scan_adds_nothing(self) -> None:
@@ -426,7 +426,7 @@ class PcWorkflow(ScannerCase):
         self.scanner.scan_patches()
         self._touch("Second.fxp", root=self.qa)
         self.scanner.scan_patches()
-        self.assertTrue(self.scanner.favorites_index.is_favorited("user:Quick Access/Second"))
+        self.assertTrue(self.scanner.favorites_index.is_favorited("user:Quick Select/Second"))
 
     def test_other_user_folders_are_not_favorited(self) -> None:
         self._touch("Mine/Thing.fxp", root=self.patches)
@@ -435,22 +435,22 @@ class PcWorkflow(ScannerCase):
 
     def test_a_legacy_index_does_not_import_the_old_copies(self) -> None:
         self.index_path.write_text(json.dumps({"version": 1, "folders": [], "entries": {
-            "factory:Bass/Acid": {"folder": "", "dest_path": "/x/Quick Access/Acid.fxp"}}}))
+            "factory:Bass/Acid": {"folder": "", "dest_path": "/x/Quick Select/Acid.fxp"}}}))
         self.scanner.favorites_index = FavoritesIndex(self.index_path)
         self._touch("Bass/Acid.fxp")
         self._touch("Acid.fxp", root=self.qa)  # the old copy
         self.scanner.scan_patches()
         # one favorite, shown through its copy (see LegacyIndexWindowTests); the copy is not
         # imported as a second one and the index stays version 1 with its one entry
-        self.assertEqual([p["stable_key"] for p in self.fav_rows()], ["user:Quick Access/Acid"])
+        self.assertEqual([p["stable_key"] for p in self.fav_rows()], ["user:Quick Select/Acid"])
         self.assertEqual(list(self.scanner.favorites_index.entries), ["factory:Bass/Acid"])
         self.assertEqual(json.loads(self.index_path.read_text())["version"], 1)
 
     def test_import_skips_a_folder_only_matching_by_the_bang(self) -> None:
         """The virtual label has a leading !; the folder on disk does not."""
-        self.assertTrue(favorites_folder_matches("!Quick Access"))
-        self.assertFalse(favorites_folder_matches("Quick Access"))
-        self.assertFalse(favorites_folder_matches("Quick Access (old)"))
+        self.assertTrue(favorites_folder_matches("!Quick Select"))
+        self.assertFalse(favorites_folder_matches("Quick Select"))
+        self.assertFalse(favorites_folder_matches("Quick Select (old)"))
 
 
 class Persistence(ScannerCase):
@@ -473,8 +473,8 @@ class LegacyIndexWindowTests(ScannerCase):
         super().setUp()
         self._touch("Bass/Acid.fxp")
         self._touch("Bass/Other.fxp", data=b"other")
-        self.copy = self._touch("Quick Access/Acid.fxp", root=self.patches)  # tuned copy, v1 style
-        self._touch("Quick Access/Kick.fxp", root=self.patches, data=b"kick")  # a copy no entry names
+        self.copy = self._touch("Quick Select/Acid.fxp", root=self.patches)  # tuned copy, v1 style
+        self._touch("Quick Select/Kick.fxp", root=self.patches, data=b"kick")  # a copy no entry names
         self.index_path.write_text(
             json.dumps(
                 {
@@ -483,7 +483,7 @@ class LegacyIndexWindowTests(ScannerCase):
                     "entries": {
                         "factory:Bass/Acid": {
                             "folder": "",
-                            "dest_path": f"/anywhere/Quick Access/Acid.fxp",
+                            "dest_path": f"/anywhere/Quick Select/Acid.fxp",
                             "added_at": "t",
                         }
                     },
@@ -496,7 +496,7 @@ class LegacyIndexWindowTests(ScannerCase):
 
     def test_the_row_plays_the_copy_so_calibration_and_the_tuned_sound_stay(self) -> None:
         rows = self.fav_rows()
-        self.assertEqual([r["stable_key"] for r in rows], ["user:Quick Access/Acid"])
+        self.assertEqual([r["stable_key"] for r in rows], ["user:Quick Select/Acid"])
         self.assertEqual(Path(rows[0]["path"]), self.copy)
         self.assertFalse(rows[0]["missing"])
 
@@ -510,9 +510,9 @@ class LegacyIndexWindowTests(ScannerCase):
         self.assertEqual(self.fav_rows(), [])
 
     def test_hearting_an_unindexed_copy_files_it_under_the_copys_key_for_the_migration(self) -> None:
-        kick = self.entry(self.patches / "Quick Access" / "Kick.fxp")
+        kick = self.entry(self.patches / "Quick Select" / "Kick.fxp")
         self.assertTrue(self.scanner.add_patch_to_favorites(kick))
-        self.assertIn("user:Quick Access/Kick", self.scanner.favorites_index.entries)
+        self.assertIn("user:Quick Select/Kick", self.scanner.favorites_index.entries)
         self.assertTrue(self.scanner.favorites_index.legacy)  # still saved as version 1
         self.assertEqual(json.loads(self.index_path.read_text())["version"], 1)
 

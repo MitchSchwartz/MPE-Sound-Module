@@ -15,5 +15,8 @@
 	// branch its own workers.dev address.
 	"workers_dev": false,
 	"routes": [{ "pattern": "soundmodule.mitchschwartz.co", "custom_domain": true }],
-	"preview_urls": true
+	"preview_urls": true,
+	// Needed by `wrangler preview`, the branch-build deploy command. Empty: the
+	// site has no bindings, and assets stay at the top level.
+	"previews": {}
 }

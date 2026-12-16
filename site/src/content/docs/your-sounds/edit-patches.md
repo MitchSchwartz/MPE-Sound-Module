@@ -85,7 +85,7 @@ Use your own clone path if it isn't in your home folder. On the touch build the 
 
 Make a folder for Quick Select in Surge XT's user patches. Patches you save there join [Quick Select](/play/patches/) on the device after its next scan.
 
-The folder's name comes from `MPE_FAVORITES_NAME` on the Pi. The default is `!Quick Access`; the reference unit sets it to `Quick Select`. A leading `!` makes the folder sort first in Surge's own browser.
+The folder's name comes from `MPE_FAVORITES_NAME` on the Pi. The default is `Quick Select`. A leading `!` makes the folder sort first in Surge's own browser.
 
 Favourites you make on the device are entries in its Quick Select list, not files in this folder.
 

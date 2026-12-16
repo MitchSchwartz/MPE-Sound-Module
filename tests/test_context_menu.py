@@ -51,7 +51,7 @@ class ContextMenuTests(unittest.TestCase):
     def test_qa_folder_liked_only_new(self) -> None:
         target = ContextTarget(
             kind="qa_folder",
-            category="!Quick Access",
+            category="!Quick Select",
             inner_segments=("Liked",),
             folder_name="Liked",
         )
@@ -61,7 +61,7 @@ class ContextMenuTests(unittest.TestCase):
     def test_qa_folder_remove_all_when_populated(self) -> None:
         target = ContextTarget(
             kind="qa_folder",
-            category="!Quick Access",
+            category="!Quick Select",
             inner_segments=("Gigs",),
             folder_name="Gigs",
         )
@@ -71,7 +71,7 @@ class ContextMenuTests(unittest.TestCase):
     def test_qa_folder_user_actions(self) -> None:
         target = ContextTarget(
             kind="qa_folder",
-            category="!Quick Access",
+            category="!Quick Select",
             inner_segments=("Gigs",),
             folder_name="Gigs",
         )
@@ -83,7 +83,7 @@ class ContextMenuTests(unittest.TestCase):
     def test_nested_qa_folder_no_rename(self) -> None:
         target = ContextTarget(
             kind="qa_folder",
-            category="!Quick Access",
+            category="!Quick Select",
             inner_segments=("Gigs", "Live"),
             folder_name="Live",
         )
@@ -103,7 +103,7 @@ class ContextMenuTests(unittest.TestCase):
         from patch_browser.engine_provider import SurgeProvider
 
         provider = SurgeProvider(None, lambda patch: True)
-        self.assertTrue(provider.is_favorites_folder("!Quick Access"))
+        self.assertTrue(provider.is_favorites_folder("!Quick Select"))
         self.assertFalse(provider.is_favorites_folder("Bass"))
 
 

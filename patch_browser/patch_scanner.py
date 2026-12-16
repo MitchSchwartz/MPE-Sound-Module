@@ -29,7 +29,7 @@ from patch_browser.favorites_index import (
 @dataclass
 class ScannerConfig:
     favorites_name: str = field(
-        default_factory=lambda: os.environ.get("MPE_FAVORITES_NAME", "!Quick Access")
+        default_factory=lambda: os.environ.get("MPE_FAVORITES_NAME", "Quick Select")
     )
 
 

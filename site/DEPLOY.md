@@ -12,19 +12,22 @@ No Cloudflare token goes in GitHub or on disk. Workers Builds holds its own conn
 
 Worker `mpe-sound-module-docs` → **Settings** → **Build**, connected to `MitchSchwartz/MPE-Sound-Module`:
 
+The production and preview tabs each keep their own copy of these settings: enter them in both. If a build keeps running with old settings after saving, disconnect the repo and connect it again.
+
 | Setting | Value |
 |---|---|
 | Production branch | `main` |
 | Root directory | `site` |
 | Build command | `npm ci && npm run build` |
-| Deploy command | `npx wrangler deploy` |
+| Deploy command | `npx wrangler deploy` (Cloudflare's default; leave it) |
 | Builds for non-production branches | On |
-| Non-production branch deploy command | `npx wrangler versions upload` |
-| Build watch paths | `site/*`, `config/mpe.env.example` |
+| Non-production branch deploy command | `npx wrangler preview` (Cloudflare's default; leave it) |
+| Build watch paths: include | `*` (paths count from the root directory, so this is everything under `site/`) |
+| Build watch paths: exclude | Cloudflare's pre-filled defaults are fine |
 
 Node comes from `site/.node-version` (24). Wrangler is pinned in `site/package.json`, so `npx wrangler` uses that version.
 
-The watch paths matter: without them, every push to the repo (appliance code included) would build the site. `config/mpe.env.example` is there because the reference page is built from it.
+The watch paths matter: without them, every push to the repo (appliance code included) would build the site. A change to `config/mpe.env.example` alone does not trigger a build, because the file is outside the root directory; the reference page built from it catches up on the next site build. Keep the root directory at `site`: at the repo root, Cloudflare finds the player's `requirements.txt` and fails trying to install it.
 
 ## 2. One-time setup
 
