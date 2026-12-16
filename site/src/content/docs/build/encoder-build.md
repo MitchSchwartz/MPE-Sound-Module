@@ -8,6 +8,8 @@ sidebar:
 
 The first version of the module used a small OLED screen and one rotary encoder. It still works, but scrolling misses and doubles steps, so build the [touch version](/build/touch-build/) if you can.
 
+[Watch the encoder and OLED build in use](https://github.com/user-attachments/assets/74652240-74af-48be-9db1-608f54805d25) (video on GitHub).
+
 ## Parts
 
 | Part | What to get | Amazon ID |
