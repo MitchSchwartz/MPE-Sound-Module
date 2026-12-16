@@ -436,7 +436,7 @@ class SoftwareView(_Files):
                                           "error": {"code": 5, "message": "x"}}, where=self.run)
         b = self.browser()
         self.open_software(b)
-        self.assertIn("No network. Tap Install to resume", self.drawn_text(b, b._draw_settings))
+        self.assertIn("No network. Tap Install to resume", " ".join(self.drawn_text(b, b._draw_settings)))
         self.assertEqual(self.hit_center(b, b.software_check_rect), "software_install")
 
     def test_progress_replaces_the_install_row_and_cancel_shows_in_the_countdown(self):
@@ -913,13 +913,14 @@ class UsbOffer(_Files):
         b = self.view(offers=[_offer()])
         self.assertGreater(b.software_usb_rect.h, 0)
         self.assertEqual(self.hit_center(b, b.software_usb_rect), "software_usb_install")
+        # The label wraps inside the card, so it is drawn in pieces.
         texts = self.drawn_text(b, b._draw_settings)
-        self.assertIn("Install update from USB (2026.12.21)", texts)
+        self.assertIn("Install update from USB (2026.12.21)", " ".join(texts))
         self.assertNotIn("Unsigned", texts)
 
     def test_the_newest_offer_is_the_one_shown(self):
         b = self.view(offers=[_offer(build=NEW_BUILD + 1), _offer(build=NEW_BUILD + 5, version="2026.12.25")])
-        self.assertIn("Install update from USB (2026.12.25)", self.drawn_text(b, b._draw_settings))
+        self.assertIn("Install update from USB (2026.12.25)", " ".join(self.drawn_text(b, b._draw_settings)))
 
     def test_an_unchecked_offer_says_unsigned(self):
         self.put("settings.json", {"schema": 1, "beta": False, "allow_unsigned": True})
@@ -1129,7 +1130,7 @@ class UsbFinishSameButton(UsbOffer):
 
     def test_an_online_code_11_lands_on_the_main_update_button(self):
         b = self.refused(stick=True, source="online")
-        self.assertIn("Remove the USB stick to finish", self.drawn_text(b, b._draw_settings))
+        self.assertIn("Remove the USB stick to finish", " ".join(self.drawn_text(b, b._draw_settings)))
         self.assertEqual(b.software_outcome_rect.h, 0)
         self.assertEqual(self.hit_center(b, b.software_check_rect), "software_finish_wait")
 
@@ -1141,7 +1142,7 @@ class UsbFinishSameButton(UsbOffer):
         self.open_software(b)
         texts = self.drawn_text(b, b._draw_settings)
         self.assertIn("Last update", texts)
-        self.assertIn("Install update from USB (2026.12.21)", texts)
+        self.assertIn("Install update from USB (2026.12.21)", " ".join(texts))
 
 
 class CheckFailureMessage(_Files):
@@ -1370,9 +1371,7 @@ class LiveRefresh(_Files):
         b = self.browser()
         self.open_software(b)
         inner_w = b.settings_panel_rect.w - 40
-        with mock.patch.object(type(self.reader.view), "root_subtitle",
-                               new_callable=mock.PropertyMock, return_value="Update available: 2026.12.20.1234567"):
-            lines = b._software_root_lines(inner_w)
+        lines = b._settings_row_lines("chevron", "Software", "Update available: 2026.12.20.1234567", inner_w)[1]
         self.assertGreater(len(lines), 1)
         for line in lines:
             self.assertLessEqual(b.font_sm.size(line)[0], inner_w - 32)

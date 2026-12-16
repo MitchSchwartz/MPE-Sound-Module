@@ -24,6 +24,7 @@ from patch_browser.touch_ui_constants import (
     COMPACT_TOGGLE_H,
     COMPACT_TOGGLE_W,
     MOD_WHEEL_LABEL_GAP,
+    SETTINGS_ROW_H,
     SETTINGS_TOGGLE_H,
     SETTINGS_TOGGLE_W,
 )
@@ -128,7 +129,10 @@ class TouchBrowserNormalizationMixin:
         tw = COMPACT_TOGGLE_W if compact else SETTINGS_TOGGLE_W
         th = COMPACT_TOGGLE_H if compact else SETTINGS_TOGGLE_H
         pad = (row.h - th) // 2
-        return Rect(row.right - pad - tw, row.y + pad, tw, th)
+        # A row grown tall by a wrapped label keeps its switch where a normal row
+        # has it, so the label's room at the right does not depend on the height.
+        pad_x = min(pad, (SETTINGS_ROW_H - th) // 2)
+        return Rect(row.right - pad_x - tw, row.y + pad, tw, th)
 
     def _toggle_label_budget(self, rect: Rect, *, compact: bool | None = None) -> tuple:
         """(font, max width in px) for a toggle row's label: the one budget the
@@ -147,6 +151,7 @@ class TouchBrowserNormalizationMixin:
         label: str = "Norm.",
         compact: bool | None = None,
         label_max_w: int | None = None,
+        max_lines: int | None = 2,
     ) -> None:
         """`compact` and `label_max_w` are for a row sized to its label (the mod
         switch): the row is narrower than its label budget, so both come from
@@ -161,7 +166,7 @@ class TouchBrowserNormalizationMixin:
 
         text_color = self.theme.muted if disabled else self.theme.text
         label_font, budget_w = self._toggle_label_budget(rect, compact=compact)
-        lines = wrap_text_lines(label_font, label, label_max_w or budget_w, max_lines=2)
+        lines = wrap_text_lines(label_font, label, label_max_w or budget_w, max_lines=max_lines)
         block_h = text_block_height(label_font, len(lines), line_spacing=2)
         start_y = rect.y + max(0, (rect.h - block_h) // 2)
         text_x = rect.x + 16 if not compact else rect.x + 12

@@ -1469,19 +1469,8 @@ class TouchBrowserDrawMixin:
             bg = self.theme.surface_alt if muted else self.theme.surface
             text_color = self.theme.muted if muted else self.theme.text
         pygame.draw.rect(self.screen, bg, rect.pygame_rect, border_radius=10)
-        draw_wrapped_text_in_rect(
-            self.screen,
-            self.font_md,
-            label,
-            rect.x,
-            rect.y,
-            rect.w,
-            rect.h,
-            text_color,
-            pad_x=16,
-            line_spacing=2,
-            max_lines=2,
-        )
+        self._draw_settings_row_text(rect, "action", label, None, text_color, text_color, center_alone=True)
+
     def _draw_settings(self) -> None:
         self._draw_browser()
         self._draw_settings_panel()
