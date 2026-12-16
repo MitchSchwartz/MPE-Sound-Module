@@ -114,7 +114,7 @@ The project's own Pi 5 binary is built in CI; see [The Surge build in CI](/contr
 
 ```bash
 sudo apt update
-sudo apt install -y python3-pip python3-pygame \
+sudo apt install -y python3-pip python3-pygame python3-rtmidi \
   libsdl2-2.0-0 libsdl2-image-2.0-0 libsdl2-mixer-2.0-0 libsdl2-ttf-2.0-0
 sudo apt install -y libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri mesa-vulkan-drivers
 pip3 install --break-system-packages -r requirements.txt
@@ -122,7 +122,7 @@ pip3 install --break-system-packages -r requirements.txt
 
 The second `apt` line is the graphics stack the touch screen draws with. Raspberry Pi OS Lite leaves it out, and without it the screen's software stops with `EGL not initialized`. The encoder build doesn't need it.
 
-On current Raspberry Pi OS, install pygame with `apt` rather than `pip`; Trixie's Python is managed by the system (PEP 668). On an older release without that rule, `pip3 install -r requirements.txt` is enough.
+pygame and rtmidi come from `apt`, not `pip`, so they match the system's Python. `requirements.txt` holds only what the touch build needs from `pip`; the encoder build has its own list, `requirements-encoder.txt`. On an older release without Trixie's managed-Python rule (PEP 668), `pip3 install -r requirements.txt` is enough.
 
 ## 5. Connect the hardware
 

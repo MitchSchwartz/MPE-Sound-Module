@@ -52,7 +52,8 @@ sudo apt install -y \
     libsdl2-image-2.0-0 \
     libsdl2-mixer-2.0-0 \
     libsdl2-ttf-2.0-0 \
-    python3-pip
+    python3-pip \
+    python3-rtmidi
 
 echo "[2/4] Installing Python dependencies (OSC, etc.)..."
 if pip3 install --break-system-packages -r "$MPE_MODULE_REPO/requirements.txt"; then

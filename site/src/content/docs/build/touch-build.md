@@ -48,9 +48,9 @@ sudo reboot
 
 ```bash
 sudo apt update
-sudo apt install -y python3-pygame libsdl2-2.0-0 libsdl2-image-2.0-0 libsdl2-mixer-2.0-0 libsdl2-ttf-2.0-0
+sudo apt install -y python3-pygame python3-rtmidi libsdl2-2.0-0 libsdl2-image-2.0-0 libsdl2-mixer-2.0-0 libsdl2-ttf-2.0-0
 cd ~/MPE-Module
-pip3 install -r requirements.txt
+pip3 install --break-system-packages -r requirements.txt
 ```
 
 After the reboot, the touch screen should start full screen. Check:
