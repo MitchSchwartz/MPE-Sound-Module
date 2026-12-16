@@ -431,6 +431,7 @@ class TouchBrowserLayoutMixin:
         )
         return wrapped_row_height(self.font_md, label, max_w)
     def _open_settings_panel(self, *, focus: str | None = None) -> None:
+        self._refresh_wifi_label()
         self._reset_settings_navigation()
         if focus == "audio_profile":
             self._settings_view = "audio"
