@@ -37,14 +37,17 @@ mpe_native_require mpe-fx-host "$BIN" "$MPE_MODULE_REPO/scripts/build-mpe-fx-hos
 # ignores the `gain` datagram while the browser has stopped cutting in Surge,
 # which plays every normalization cut and the Vol fader at full. Rebuild
 # whenever a source is newer, and refuse to start a binary that failed to.
-# A read-only tree cannot rebuild: there `make -q` only asks whether the binary
-# is current (it writes nothing), and a stale one is refused, loudly.
+# A read-only tree (the image's code tree) cannot rebuild, and the image ships
+# no `make`: there the binary counts as current unless a C source or header
+# beside it is newer, and a stale one is refused, loudly. Until 2026-12-16 this
+# asked `make -q`, which on the image failed for want of `make`, so the stage
+# gain never started there (570 restarts in one boot).
 if mpe_native_dir_writable "$FX_DIR"; then
     if ! make -s -C "$FX_DIR" all; then
         echo "mpe-fx-host: rebuild failed; not starting a possibly stale binary" >&2
         exit 1
     fi
-elif ! make -q -s -C "$FX_DIR" all 2>/dev/null; then
+elif [ -n "$(find "$FX_DIR" -maxdepth 1 -type f \( -name '*.c' -o -name '*.h' \) -newer "$BIN" -print -quit)" ]; then
     echo "mpe-fx-host: $BIN is older than its sources and $FX_DIR is not writable (read-only code tree); not starting a possibly stale binary" >&2
     exit 1
 fi
