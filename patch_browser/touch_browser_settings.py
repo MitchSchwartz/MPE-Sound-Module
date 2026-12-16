@@ -767,6 +767,7 @@ class TouchBrowserSettingsMixin:
             software_open=getattr(self, "_settings_view", "root") == "software"
             and self.screen_state in (Screen.SETTINGS, Screen.CALIBRATE_CONFIRM)
         )
+        rebuilt = self._resolve_install_verify() or rebuilt
         signature = self._update_text_signature()
         if rebuilt or signature != getattr(self, "_update_text_sig", None):
             self._update_text_sig = signature
@@ -791,8 +792,6 @@ class TouchBrowserSettingsMixin:
         self.settings_software_drill_rect = Rect(pad, y, 0, 0)
         self.software_version_rect = Rect(pad, y, 0, 0)
         self.software_check_rect = Rect(pad, y, 0, 0)
-        self.software_update_rect = Rect(pad, y, 0, 0)
-        self.software_install_rect = Rect(pad, y, 0, 0)
         self.software_progress_rect = Rect(pad, y, 0, 0)
         self.software_cancel_rect = Rect(pad, y, 0, 0)
         self.software_outcome_rect = Rect(pad, y, 0, 0)
@@ -841,7 +840,25 @@ class TouchBrowserSettingsMixin:
             failure = reader.check_message()
             if failure:
                 check_lines += wrap_text_lines(self.font_sm, failure, check_w)
-            place("software_check_rect", "Check for updates", check_lines)
+            if view.update_ready and not view.installing:
+                # One button: it reads "Install update" once a release is found.
+                version = str(view.available.get("version", ""))
+                lines = [f"Version {version} is ready"] if version else []
+                note = self._newer_note_for(view)
+                if note:
+                    lines.append(note)
+                summary = str(view.available.get("summary") or "")
+                if summary:
+                    lines += wrap_text_lines(self.font_sm, summary, check_w)
+                if reader.checking:
+                    lines = wrap_text_lines(self.font_sm, reader.check_subtitle(), check_w)
+                else:
+                    lines = [t for line in lines for t in wrap_text_lines(self.font_sm, line, check_w)]
+                    if failure:
+                        lines += wrap_text_lines(self.font_sm, failure, check_w)
+                place("software_check_rect", "Install update", lines)
+            else:
+                place("software_check_rect", "Check for updates", check_lines)
             if view.installing:
                 place("software_progress_rect", "Installing", [reader.progress_line() or ""])
                 if view.can_cancel:
@@ -849,13 +866,6 @@ class TouchBrowserSettingsMixin:
                     self.software_cancel_rect = Rect(pad, y, inner_w, h)
                     y += h + SETTINGS_ROW_GAP
             else:
-                if view.update_ready:
-                    summary = str(view.available.get("summary") or "")
-                    lines = wrap_text_lines(self.font_sm, summary, max(1, inner_w - 32)) if summary else []
-                    place("software_update_rect", str(view.available.get("version", "")), lines)
-                    h = self._settings_row_height("Install", inner_w)
-                    self.software_install_rect = Rect(pad, y, inner_w, h)
-                    y += h + SETTINGS_ROW_GAP
                 if view.usb_offer is not None:
                     offer = view.usb_offer
                     lines = ["Unsigned"] if view.usb_offer_unsigned else []
@@ -925,8 +935,7 @@ class TouchBrowserSettingsMixin:
         view = self._update_status_reader().view
         for attr, hit in (
             ("software_version_rect", None),
-            ("software_check_rect", "software_check"),
-            ("software_update_rect", None),
+            ("software_check_rect", self._software_check_hit_name()),
             ("software_usb_rect", "software_usb_install"),
             ("software_key_rect", "software_usb_key"),
             ("software_progress_rect", None),
@@ -936,7 +945,7 @@ class TouchBrowserSettingsMixin:
             if rect.h <= 0 or attr not in lines:
                 continue
             label, detail = lines[attr]
-            tappable = hit in ("software_check", "software_usb_install", "software_usb_key") or (
+            tappable = hit in ("software_check", "software_install", "software_usb_install", "software_usb_key") or (
                 hit == "software_outcome" and view.outcome and view.outcome[0] == "interrupted"
             )
             screen_rect = self._panel_local_to_screen(rect, scrolled=True)
@@ -957,12 +966,6 @@ class TouchBrowserSettingsMixin:
                 self._draw_normalize_toggle(
                     self._panel_local_to_screen(rect, scrolled=True), on, has_gain=True, label=label
                 )
-        if self.software_install_rect.h > 0:
-            self._draw_settings_action_row(
-                self._panel_local_to_screen(self.software_install_rect, scrolled=True),
-                "Install",
-                pressed=self._pressed("settings:software_install"),
-            )
         if self.software_cancel_rect.h > 0:
             self._draw_settings_action_row(
                 self._panel_local_to_screen(self.software_cancel_rect, scrolled=True),
@@ -974,8 +977,7 @@ class TouchBrowserSettingsMixin:
     def _software_hit_at(self, local_pos: tuple[int, int]) -> str | None:
         view = self._update_status_reader().view
         for rect, name in (
-            (self.software_check_rect, "software_check"),
-            (self.software_install_rect, "software_install"),
+            (self.software_check_rect, self._software_check_hit_name()),
             (self.software_cancel_rect, "software_cancel"),
             (self.software_usb_rect, "software_usb_install"),
             (self.software_key_rect, "software_usb_key"),
@@ -1003,21 +1005,21 @@ class TouchBrowserSettingsMixin:
                 return
             self._start_manual_check()
         elif hit == "software_install":
-            # Only the warning opens here. Nothing is requested or started
-            # until "Install now" (Mitch, 2026-12-15).
-            if view.installing or not view.update_ready:
+            # Ask the network again first (Mitch, 2026-12-16): a newer build may
+            # have been published since the one on screen was found. The warning
+            # opens from the poll once the answer is in.
+            if view.installing or not view.update_ready or reader.checking:
                 return
-            self._pending_update = {
-                "version": str(view.available.get("version", "")),
+            self._install_verify = {
                 "build": _int_or_zero(view.available.get("build")),
-                "payload_bytes": _int_or_zero(view.available.get("payload_bytes")),
-                "manifest_sha256": str(view.available.get("manifest_sha256", "")),
-                "source": "online",
-                "location": str(view.available.get("mpeu_url", "")),
-                "unsigned": False,
+                "version": str(view.available.get("version", "")),
+                "request_id": None,
             }
-            self._pending_confirm_kind = "update_install"
-            self.screen_state = Screen.CALIBRATE_CONFIRM
+            if self._start_manual_check():
+                self._install_verify["request_id"] = reader._tap_id
+            else:
+                self._install_verify = None
+                self._open_install_warning()
         elif hit == "software_usb_install":
             offer = view.usb_offer
             if view.installing or offer is None or not view.is_image:
@@ -1060,6 +1062,59 @@ class TouchBrowserSettingsMixin:
             ok, message = update_actions.request_finish(paths)
             self._toast("Finishing the update…" if ok else message, 3.0)
             reader.refresh_now()
+
+    def _software_check_hit_name(self) -> str:
+        view = self._update_status_reader().view
+        return "software_install" if view.update_ready and not view.installing else "software_check"
+
+    def _newer_note_for(self, view) -> str | None:
+        note = getattr(self, "_newer_note", None)
+        if note and _int_or_zero(view.available.get("build")) == note[0]:
+            return note[1]
+        return None
+
+    def _open_install_warning(self) -> None:
+        """Only the warning opens. Nothing is requested or started until "Install now"."""
+        view = self._update_status_reader().view
+        if view.installing or not view.update_ready:
+            return
+        self._pending_update = {
+            "version": str(view.available.get("version", "")),
+            "build": _int_or_zero(view.available.get("build")),
+            "payload_bytes": _int_or_zero(view.available.get("payload_bytes")),
+            "manifest_sha256": str(view.available.get("manifest_sha256", "")),
+            "source": "online",
+            "location": str(view.available.get("mpeu_url", "")),
+            "unsigned": False,
+        }
+        self._pending_confirm_kind = "update_install"
+        self.screen_state = Screen.CALIBRATE_CONFIRM
+
+    def _resolve_install_verify(self) -> bool:
+        """Finish the check an Install tap started. Returns True when it did."""
+        verify = getattr(self, "_install_verify", None)
+        if not verify:
+            return False
+        reader = self._update_status_reader()
+        if reader.checking:
+            return False
+        self._install_verify = None
+        view = reader.view
+        answered = view.check_request_id == verify["request_id"]
+        if answered and view.update_ready and _int_or_zero(view.available.get("build")) > verify["build"]:
+            self._newer_note = (
+                _int_or_zero(view.available.get("build")),
+                f"Newer than {verify['version']}, found just now",
+            )
+            self._update_layout_stale = True
+            return True
+        if answered and not view.update_ready:
+            # The release was withdrawn: the button is back to "Check for updates".
+            self._update_layout_stale = True
+            return True
+        # Same build, or the check failed (the build already found is still valid).
+        self._open_install_warning()
+        return True
 
     def _start_manual_check(self) -> bool:
         """Ask for a check now and show "Checking…". The tap and the beta toggle share it."""
