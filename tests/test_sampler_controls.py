@@ -532,7 +532,7 @@ class LongPressAndAllInTheSampler(Case):
 
     def test_surges_folders_are_unchanged(self):
         b = self.sampler_browser()
-        self.assertTrue(b.provider.is_favorites_folder("!Quick Access"))
+        self.assertTrue(b.provider.is_favorites_folder("!Quick Select"))
         self.assertFalse(b.provider.is_favorites_folder("Favourites"))
 
     def test_the_all_button_is_lit_when_the_a_to_z_list_is_open(self):
