@@ -21,7 +21,7 @@ The Amazon IDs below are Canadian listings (amazon.ca). The same ID often works 
 | Power | Official Raspberry Pi 27 W (5 V, 5 A) supply | An undersized supply causes audio glitches |
 | Cooling | An active cooler for the Pi 5 | Pi 5 testing stalled on a 5 V, 3 A supply with no active cooler |
 | Cable | USB cable for your controller | |
-| Case (optional) | [SmartiPi Touch](https://smarticase.com/) case, for a Pi 4 or Pi 5 | The Freenove stand also works |
+| Case (optional) | [SmartiPi Touch](https://smarticase.com/) case, for a Pi 5 | The Freenove stand also works |
 
 You'll also need an MPE controller, or any USB MIDI keyboard, and headphones or speakers.
 
@@ -44,11 +44,9 @@ The panel's touch controller is an EDT FT5x06. Linux drives it with `edt_ft5x06`
 
 ### Raspberry Pi 4
 
-The Pi 4 isn't supported any more. It ran the early synth-only versions, but the samplers and layering have never been tested on one. Build on a Pi 5.
+The Pi 4 isn't supported. It ran the early synth-only versions, but the samplers and layering have never been tested on one, and these docs don't cover setting one up. Build on a Pi 5.
 
-The Pi 4 Model B with 4 GB stays the project's reference board for measurements and for the cloned SD card ([`docs/PI4-CLONE-SD.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-CLONE-SD.md)) until the Pi 5's own measurements are finished.
-
-The Pi 5 is the better player: it has more headroom and runs smaller audio buffers day to day. The reference Pi 5 runs at a 128-sample buffer, two periods, 48 kHz. [`docs/PI5-PLAYER-SETUP-LOG.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI5-PLAYER-SETUP-LOG.md) records how the Pi 5 was brought up from the Pi 4.
+The reference Pi 5 runs at a 128-sample buffer, two periods, 48 kHz.
 
 ## For playing into a computer
 

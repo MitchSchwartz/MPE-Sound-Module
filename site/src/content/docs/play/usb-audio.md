@@ -20,33 +20,11 @@ USB audio is fine for recording. It isn't fast enough to monitor through while y
 
 ## Before you start
 
-- You'll need a Pi 4 or Pi 5. A Pi 3 can't do this. Your controller and audio stick stay on the USB-A ports.
-- Use a data-capable USB cable from the computer to the Pi's USB-C port. On a Pi 4, a USB-A (computer) to USB-C (Pi) cable is the one to use.
-- Power the Pi through its GPIO 5 V pins or the official supply, not through the same USB-C port. A USB-C dock that powers the Pi on the data port can leave the link stuck at `not attached` (check with `cat /sys/class/udc/*/state` on the Pi), even while MIDI reaches Surge. That's a Pi 4 hardware limit.
-- On a Pi 4, boot with the USB-C cable unplugged and plug it in once the Pi is up. A computer connected during boot can hang the Pi at the four raspberries, before SSH starts. [`docs/PI-BOOT-RECOVERY.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI-BOOT-RECOVERY.md) has the recovery steps.
+- You'll need a Pi 5. Your controller and audio stick stay on the USB-A ports.
+- Use a data-capable USB cable from the computer to the Pi's USB-C port.
+- Power the Pi through its GPIO 5 V pins or the official supply, not through the same USB-C port. A USB-C dock that powers the Pi on the data port can leave the link stuck at `not attached` (check with `cat /sys/class/udc/*/state` on the Pi), even while MIDI reaches Surge.
 
-## One-time setup on a Pi 4
-
-The Pi's USB-C port has to be switched to device mode in `/boot/firmware/config.txt`. On a Pi 4 it goes in a `[pi4]` section:
-
-```ini
-[pi4]
-dtoverlay=dwc2,dr_mode=peripheral
-```
-
-Don't put it under `[all]`: that turns off the USB-A ports your controller and audio stick use. Don't load the old `g_audio` or `g_midi` modules either; the module sets the USB device up itself.
-
-Then:
-
-1. Unplug the USB-C cable from the computer.
-2. Add the `[pi4]` lines above.
-3. Set `MPE_AUDIO_PROFILE=usb-host` in `/etc/mpe/mpe.env`.
-4. Run `./scripts/configure-pi-paths.sh --local --force` and `sudo systemctl enable usb-audio-gadget.service`.
-5. Reboot, and wait for SSH (about 90 seconds).
-6. Check: `ls /sys/class/udc/` lists something, `./scripts/setup-usb-audio-gadget.sh status` says bound, and `aplay -l` shows **UAC2Gadget**.
-7. Only now plug the computer into the Pi's USB-C port. On the computer, `lsusb` should list `1d6b:0104` (USB Audio Passthrough).
-
-## One-time setup on a Pi 5
+## One-time setup
 
 One script does it, with the Pi powered from GPIO or the official supply:
 
@@ -102,7 +80,7 @@ In USB direct mode, Surge plays to USB only while the computer is actually recor
 
 | The computer is | Surge plays to |
 |---|---|
-| Not recording (track disarmed) | The audio stick if one is plugged in; otherwise the Pi 4's headphone jack, or a silent stand-in device |
+| Not recording (track disarmed) | The audio stick if one is plugged in; otherwise a silent stand-in device |
 | Recording, at 48 kHz | The computer, over USB |
 
 Each change restarts Surge, a gap of about 3 to 5 seconds with **Sync** on the badge. Your recording software stays open throughout.

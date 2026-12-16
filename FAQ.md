@@ -12,7 +12,7 @@
 
 ### Q: Will this work on Pi 3?
 
-**A:** Not tested, not recommended. The reference build is Pi 4 (**4 GB**) or Pi 5 (**4 GB** recommended). Surge XT plus the patch browser UI is more CPU than a Pi 3 comfortably has to spare.
+**A:** Not tested, not recommended. The module needs a Pi 5 (**4 GB**). The Pi 4 isn't supported either. Surge XT plus the patch browser UI is more CPU than a Pi 3 comfortably has to spare.
 
 ### Q: Can I add more encoders/buttons?
 
@@ -26,7 +26,7 @@
 
 ### Q: How much RAM do I need?
 
-**A:** **4 GB** on the reference Pi 4 — that is what the certified player stack was built and measured on (not 8 GB; some older measurement logs incorrectly reported 7.6 GiB).
+**A:** **4 GB** on a Pi 5. That is what the reference unit runs.
 
 | Config | 2 GB | 4 GB |
 |--------|------|------|

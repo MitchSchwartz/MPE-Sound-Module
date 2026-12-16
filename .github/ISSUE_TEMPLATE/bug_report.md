@@ -24,7 +24,6 @@ For touch UI glitches, toasts, or layout issues — attach if you can.
 
 **Appliance**
 
-- [ ] Pi 4
 - [ ] Pi 5
 - [ ] Other (describe)
 - UI: [ ] Touch (Freenove DSI)  [ ] Encoder + OLED

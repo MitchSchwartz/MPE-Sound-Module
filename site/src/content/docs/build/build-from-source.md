@@ -18,7 +18,7 @@ You don't need a private assets repo for this. That's an optional place to back 
 - A computer to flash the card and to SSH in from.
 - Your MPE controller (a Roli Seaboard or Lightpad, for example), for the last steps.
 
-These steps have been done start to finish on the reference Pi 4 and Pi 5.
+These steps have been done start to finish on the reference Pi 5.
 
 ## 1. Flash the operating system
 
@@ -54,9 +54,7 @@ The build scripts in this repo use the same settings the project's own builds do
 ./scripts/install-surge-from-build.sh --arch a76
 ```
 
-On a Pi 4, install the packages listed in the manual build below, and use `--arch a72`.
-
-The install step copies the binary to `~/surge/build/surge_xt_products/surge-xt-cli` and writes a provenance file beside it, naming the commit and build flags. The build log is `~/surge-build-a76.log` (or `-a72`). Check the result:
+The install step copies the binary to `~/surge/build/surge_xt_products/surge-xt-cli` and writes a provenance file beside it, naming the commit and build flags. The build log is `~/surge-build-a76.log`. Check the result:
 
 ```bash
 ~/surge/build/surge_xt_products/surge-xt-cli --version
@@ -75,7 +73,6 @@ The reference units were last checked with:
 | Version reported | `1.4.main.253f8d86` or `1.4.HEAD.253f8d86` |
 | Source commit | `253f8d86` on Surge's `main` branch (2025-12-24) |
 | Latest stable release at the time | Surge XT 1.3.4 |
-| Pi 4 binary | A plain build, no `-mcpu` (sha256 starts `c3680d6b`) |
 | Pi 5 binary | Built with `-mcpu=cortex-a76` by `build-surge.sh --arch a76` (sha256 starts `0ac9456c`) |
 
 That's newer than 1.3.4, a pre-1.4 nightly. Other versions may work but haven't been checked. For a more conservative build, check out `release_xt/1.3.4` before building, then test MPE and patch loading the same way.
@@ -98,7 +95,7 @@ sudo swapon /swapfile
 - To start again cleanly, empty `~/surge/build` and build again with fewer jobs.
 - To keep a long build running if your SSH session drops, start it inside `tmux` or `screen` (`screen -S surge-build`; detach with Ctrl+A then D, come back with `screen -r surge-build`).
 
-Rough build times: 30 to 45 minutes on a Pi 4, 20 to 30 on a Pi 5, and 40 to 50 on a Pi 4 that's using swap.
+A build takes roughly 20 to 30 minutes on a Pi 5.
 
 ### Other ways to get Surge
 
@@ -124,8 +121,6 @@ On current Raspberry Pi OS, install pygame with `apt` rather than `pip`; Trixie'
 ## 5. Connect the hardware
 
 For the touch build, follow [Touch build](/build/touch-build/). For the encoder and OLED prototype, follow [Encoder and OLED prototype](/build/encoder-build/), and check the OLED shows up at `3c` with `sudo i2cdetect -y 1`.
-
-Bringing up a Pi 5 beside an existing Pi 4? [`docs/PI5-PLAYER-SETUP-LOG.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI5-PLAYER-SETUP-LOG.md) lists the extra Trixie packages, settings and Pi 4 state that the setup scripts still miss.
 
 ## 6. Set up the services
 
@@ -185,34 +180,32 @@ Once the module works, you'll edit patches in Surge XT on your computer and send
 
 There's a second way to build a module: capture a working one, then rebuild new cards from that capture and your private assets from a laptop. The scripts work and were used for the reference captures, but a full restore rehearsal hasn't been done yet ([`docs/RESTORE.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/RESTORE.md)). Until it has, use the steps above, and fall back to them if anything here feels off.
 
-You'll need `config/mpe.env` on the laptop, or one file per board (`~/.config/mpe/mpe.env.pi4` and `.pi5`, see [`docs/LAPTOP-MPE-CLI.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/LAPTOP-MPE-CLI.md)), and optionally your assets repo beside this one ([`docs/BACKUP_GUIDE.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/BACKUP_GUIDE.md)).
+You'll need `config/mpe.env` on the laptop, or one file per board (such as `~/.config/mpe/mpe.env.pi5`, see [`docs/LAPTOP-MPE-CLI.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/LAPTOP-MPE-CLI.md)), and optionally your assets repo beside this one ([`docs/BACKUP_GUIDE.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/BACKUP_GUIDE.md)).
 
 1. Flash Raspberry Pi OS Lite 64-bit with the Imager, with SSH on and your username set.
 2. Capture a working module, once:
 
    ```bash
-   MPE_CLI_CONFIG=~/.config/mpe/mpe.env.pi4 ./scripts/provision/capture-external-state.sh
-   # Pi 5: MPE_CLI_CONFIG=~/.config/mpe/mpe.env.pi5 ...
+   MPE_CLI_CONFIG=~/.config/mpe/mpe.env.pi5 ./scripts/provision/capture-external-state.sh
    ```
 
 3. Build a fresh module from your assets and that capture:
 
    ```bash
-   ./scripts/image/build-appliance.sh --platform pi4 --state state/<host>-<date>
    ./scripts/image/build-appliance.sh --platform pi5 --state state/<host>-<date>
    ```
 
 4. Add your SSH key, and Wi‑Fi or VPN if you need them, reboot and test.
 
-Surge comes from your private assets (`deploy-all.sh`) or is built on the Pi. A Pi 5 should use `build-surge.sh --arch a76` and `install-surge-from-build.sh --arch a76` at commit `253f8d86`, not the Pi 4 binary. The capture records where the binary came from, in `MANIFEST.md` and `surge-provenance.json`.
+Surge comes from your private assets (`deploy-all.sh`) or is built on the Pi. Build it with `build-surge.sh --arch a76` and `install-surge-from-build.sh --arch a76` at commit `253f8d86`. The capture records where the binary came from, in `MANIFEST.md` and `surge-provenance.json`.
 
-For a full-card image, run `capture-golden.sh --platform pi4|pi5|auto` on the reference Pi before copying the card, and `bake-golden.sh --platform pi4|pi5 verify` on the laptop. [`docs/PI4-GOLDEN-IMAGE.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-GOLDEN-IMAGE.md) has the workflows and [`docs/PI4-CLONE-SD.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-CLONE-SD.md) the cloned-card path. [`docs/PI5-BRINGUP-RUNBOOK.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI5-BRINGUP-RUNBOOK.md) covers the Pi 5 measurement runs.
+For a full-card image, run `capture-golden.sh --platform pi5` on the reference Pi before copying the card, and `bake-golden.sh --platform pi5 verify` on the laptop. [`docs/PI5-BRINGUP-RUNBOOK.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI5-BRINGUP-RUNBOOK.md) covers the Pi 5 measurement runs.
 
 ## Still to come
 
 These would make the build easier for people who'd rather not use a terminal. None is ready yet:
 
-- A cloned Pi 4 SD card, already set up ([`docs/PI4-CLONE-SD.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-CLONE-SD.md)).
+- A ready-to-flash card image, already set up.
 - A prebuilt `surge-xt-cli` for the Pi as a GitHub release, with an install script, to skip the compile.
 - A patch library bundle, so you can get the factory and third-party patches without building Surge.
 - Sending patches from a computer without git and SSH.
