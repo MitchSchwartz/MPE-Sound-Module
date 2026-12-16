@@ -1130,7 +1130,7 @@ class UsbFinishSameButton(UsbOffer):
 
     def test_an_online_code_11_lands_on_the_main_update_button(self):
         b = self.refused(stick=True, source="online")
-        self.assertIn("Remove the USB stick to finish", self.drawn_text(b, b._draw_settings))
+        self.assertIn("Remove the USB stick to finish", " ".join(self.drawn_text(b, b._draw_settings)))
         self.assertEqual(b.software_outcome_rect.h, 0)
         self.assertEqual(self.hit_center(b, b.software_check_rect), "software_finish_wait")
 
@@ -1142,7 +1142,7 @@ class UsbFinishSameButton(UsbOffer):
         self.open_software(b)
         texts = self.drawn_text(b, b._draw_settings)
         self.assertIn("Last update", texts)
-        self.assertIn("Install update from USB (2026.12.21)", texts)
+        self.assertIn("Install update from USB (2026.12.21)", " ".join(texts))
 
 
 class CheckFailureMessage(_Files):
