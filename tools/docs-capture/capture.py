@@ -24,6 +24,8 @@ REPO = HERE.parents[1]
 
 #: Seconds the UI is left alone before a still is saved (animations settle).
 SETTLE_S = 0.6
+#: Space kept round a label that extends a crop.
+LABEL_MARGIN = 6
 #: H.264 settings. Fixed, single-threaded and bit-exact, so an unchanged shot
 #: encodes to the same bytes and git stores nothing new.
 X264 = ["-c:v", "libx264", "-preset", "slow", "-crf", "26", "-tune", "animation",
@@ -69,12 +71,28 @@ def run_worker(name: str, out_root: Path) -> None:
         driver.run(touch.events(browser, driver.finger, clock, shot.steps))
         driver.idle(round(SETTLE_S * H.FPS))
         frame = browser.screen.copy()
-        if shot.markup:
-            touch.draw_markup(frame, browser, shot.markup, browser.theme.accent)
+        screen_rect = frame.get_rect()
+        box = screen_rect
         if shot.crop:
             r = touch.rect_of(browser, shot.crop)
-            box = pygame.Rect(r.x - shot.pad, r.y - shot.pad, r.w + 2 * shot.pad, r.h + 2 * shot.pad)
-            frame = frame.subsurface(box.clip(frame.get_rect())).copy()
+            box = pygame.Rect(r.x - shot.pad, r.y - shot.pad, r.w + 2 * shot.pad, r.h + 2 * shot.pad).clip(screen_rect)
+        if shot.markup:
+            layout = touch.layout_markup(browser, shot.markup, screen_rect)
+            if shot.crop:
+                # A label outside the crop widens it onto plain background,
+                # so it never sits on a half-cut piece of the screen.
+                grown = box.copy()
+                for _text, label in layout[1]:
+                    grown.union_ip(label.inflate(2 * LABEL_MARGIN, 2 * LABEL_MARGIN))
+                grown = grown.clip(screen_rect)
+                if grown != box:
+                    kept = frame.subsurface(box).copy()
+                    frame.fill(browser.theme.bg, grown)
+                    frame.blit(kept, box.topleft)
+                    box = grown
+            touch.draw_markup(frame, browser, layout)
+        if shot.crop:
+            frame = frame.subsurface(box).copy()
         pygame.image.save(frame, str(target))
         print(f"{name}: {target.relative_to(out_root)}")
         return

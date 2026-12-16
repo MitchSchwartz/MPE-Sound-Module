@@ -6,6 +6,8 @@ sidebar:
   order: 5
 ---
 
+import Walkthrough from '../../../components/Walkthrough.astro';
+
 Each patch keeps its own effects. One **FX** fader sets how much of them you hear.
 
 ![Effects: each effect on or off with its own level](../../../assets/screens/effects.png)
@@ -18,6 +20,8 @@ Surge's effects are opt-in. They need `MPE_FX_HOST` switched on in `/etc/mpe/mpe
 2. Tick each effect you want. Untick one to switch it off.
 3. Drag an effect's slider to set its level, from 0 to 100 %. You'll hear the change as you drag.
 4. Tap the check button at the top right, or anywhere outside the list, to close it.
+
+<Walkthrough name="choose-effects" alt="Surge's Patch screen. A tap on Tube under the third fader opens Effects, with Tube drive ticked. A tap on Chorus ticks it, and dragging its slider to the left sets it to 45%. A tap on the check closes the list, and the fader's label now reads 2 FX." />
 
 Surge's effects run in this order, one row each: Tube drive, Auto-wah, Phaser, Flanger, Chorus, Rotary, Tremolo.
 

@@ -6,6 +6,8 @@ sidebar:
   order: 3
 ---
 
+import Walkthrough from '../../../components/Walkthrough.astro';
+
 Surge patches are made at very different volumes. Calibrating measures each one once and stores a level for it, so changing patches doesn't make you reach for the volume.
 
 The same run measures how loud each patch is under a light touch. That sets the default for the **Touch** fader.
@@ -33,6 +35,8 @@ The progress line reads `patch N / total · saved N`. **Saved** counts the patch
 
 - For one patch: tick or untick **Norm.** under its faders.
 - For every patch at once: the **Patch normalization** switch in **⋯** › **Audio…**.
+
+<Walkthrough name="patch-normalization" alt="The Audio screen. Dragging the list up shows Sample rate, Dynamic voice limit and Patch normalization. A tap on Patch normalization switches it off, and a message says Patch normalization off." />
 
 Switching it off keeps the measurements, so turning it back on needs no new run. While the master switch is off, each patch's **Norm.** is greyed out; turning it back on restores each patch's own setting.
 

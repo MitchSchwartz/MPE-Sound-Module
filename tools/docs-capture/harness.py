@@ -28,6 +28,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
@@ -135,6 +136,7 @@ def prepare() -> Paths:
         "MPE_SCREEN_RECORD_PIPE": str(root / "no-pipe"),
         "MPE_TOUCH_EVDEV": "0",
         "MPE_FX_HOST": "1",
+        "MPE_ENV_FILE": "",  # never the laptop's /etc/mpe/mpe.env
         "PYGAME_HIDE_SUPPORT_PROMPT": "1",
         "TZ": "UTC",
     }
@@ -150,7 +152,9 @@ def prepare() -> Paths:
 
 #: Canned answers for the system commands the UI asks, by the command's first
 #: words. Anything else answers "failed", with no output. Nothing is executed.
-COMMAND_ANSWERS: dict[tuple[str, ...], tuple[int, str]] = {
+#: An answer can be a function of the whole command, returning (code, output),
+#: for a shot that stands in for a script (see `script_succeeds`).
+COMMAND_ANSWERS: dict[tuple[str, ...], object] = {
     ("nmcli", "-t", "-f", "active,ssid"): (0, "yes:Studio\n"),
 }
 
@@ -167,7 +171,7 @@ class FakePopen:
         code, out = 1, ""
         for prefix, answer in COMMAND_ANSWERS.items():
             if tuple(argv[: len(prefix)]) == prefix:
-                code, out = answer
+                code, out = answer(argv) if callable(answer) else answer
                 break
         self.args = args
         self.pid = 0
@@ -271,6 +275,59 @@ class Clock:
         time.perf_counter = self.monotonic  # type: ignore[assignment]
 
 
+# --- background work -------------------------------------------------------------
+
+#: Seconds a stood-in background job (an audio switch) takes on the fake clock.
+#: Shorter than the 3 to 5 s the appliance takes to restart Surge, to keep clips small.
+JOB_S = 2.0
+
+#: (due time, function) for the background jobs started and not yet run.
+JOBS: list[tuple[float, object]] = []
+
+
+class DeferredThread:
+    """threading.Thread's surface for the UI's background jobs: the target runs
+    on the main thread once the fake clock has moved on JOB_S, between two
+    frames. A real thread would finish at a different frame each run."""
+
+    def __init__(self, target=None, args=(), kwargs=None, daemon=None, name=None, **_k):
+        self._call = (target, tuple(args), dict(kwargs or {}))
+
+    def start(self) -> None:
+        target, args, kwargs = self._call
+        JOBS.append((_CLOCK[0].t + JOB_S, lambda: target(*args, **kwargs)))
+
+    def join(self, *_a) -> None:
+        pass
+
+    def is_alive(self) -> bool:
+        return False
+
+
+_CLOCK: list = [None]
+
+
+def run_due_jobs(clock) -> None:
+    due = [job for job in JOBS if job[0] <= clock.t]
+    for job in due:
+        JOBS.remove(job)
+        job[1]()
+
+
+def script_succeeds(script: str, effect=None) -> None:
+    """Answer `sudo <repo>/scripts/<script> ...` with success, as the appliance
+    would, after calling effect(argv) for what the script changes (an env var
+    the UI then reads back). Nothing runs."""
+    path = str(REPO / "scripts" / script)
+
+    def answer(argv):
+        if effect is not None:
+            effect(argv)
+        return 0, ""
+
+    COMMAND_ANSWERS[("sudo", path)] = answer
+
+
 # --- the app -------------------------------------------------------------------
 
 class FakeOsc:
@@ -290,11 +347,17 @@ def build(paths: Paths, clock: Clock):
     pygame.init()
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
 
-    from patch_browser import midi_routing
+    from patch_browser import midi_routing, surge_audio, touch_browser_prefs
     from patch_browser import touch_browser_app as app
     from patch_browser import engine_slots, patch_loader, soundfont_catalog
     from patch_browser.engine_state_monitor import EngineStateMonitor
     from patch_browser.looper_clock_monitor import LooperClockMonitor
+
+    # The audio switches' background jobs run on the fake clock (DeferredThread),
+    # and audio settings never come from the laptop's /etc/mpe/mpe.env.
+    _CLOCK[0] = clock
+    touch_browser_prefs.threading = SimpleNamespace(Thread=DeferredThread)
+    surge_audio.MPE_ENV_PATH = paths.root / "no-mpe.env"
 
     # The Sampler's SoundFonts come from the fixture only, never the laptop's.
     roots = (("system", paths.sf2),)
@@ -416,6 +479,7 @@ class Driver:
                     if on_frame is not None:
                         on_frame(driver)
                 driver.clock.advance(1.0 / FPS)
+                run_due_jobs(driver.clock)
                 return int(1000 / FPS)
 
             def get_time(self):

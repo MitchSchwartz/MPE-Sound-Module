@@ -21,7 +21,7 @@ Check for clipping first, because it's the quicker test. The rest of this sectio
 
 Watch the **CPU** meter in the top bar while you play: it shows when dense playing is pushing the Pi towards that point.
 
-![The top bar with the CPU meter ringed, near the right end](../../../assets/screens/cpu-meter.png)
+![The top bar with the CPU meter outlined, near the right end](../../../assets/screens/cpu-meter.png)
 
 
 Before making the buffer bigger, rule out the parts of the audio chain one at a time. A bigger buffer hides a part that's running late; it doesn't fix it.

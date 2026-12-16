@@ -6,6 +6,8 @@ sidebar:
   order: 1
 ---
 
+import Walkthrough from '../../../components/Walkthrough.astro';
+
 The settings panel opens from **⋯** at the top right of the screen. It slides in from the right.
 
 ![The settings panel over the Rack: the Sound section with Audio, MIDI routing and Mod wheel, and Power… at the bottom](../../../assets/screens/settings.png)
@@ -29,7 +31,7 @@ The **Sampler** and **Looper** switches stay as you left them through a reboot.
 
 ### Audio…
 
-![The Audio… screen: Output mode, Audio device and Buffer, each with its current value](../../../assets/screens/settings-audio.png)
+<Walkthrough name="open-audio-settings" alt="The Rack. A tap on the three dots at the top right opens the settings panel, and a tap on Audio opens the Audio screen: Output mode, Audio device and Buffer, each with its current value." />
 
 
 | Row | What it does |
@@ -42,6 +44,10 @@ The **Sampler** and **Looper** switches stay as you left them through a reboot.
 | **Patch normalization** | Loudness matching for every patch at once. See [Calibrate loudness](/your-sounds/calibrate-loudness/) |
 | **Calibrate missing patches**, **Force full re-calibration** | Measure patch loudness. Each asks you to confirm first |
 
+To change the buffer, tap **Buffer** and pick a size. The screen shows that it's applying the change while Surge restarts, then the row shows the new size.
+
+<Walkthrough name="change-buffer" alt="The Audio screen with Buffer at 256 × 3, 16 ms. A tap on Buffer opens the Audio buffer list, and a tap on 128 × 3, 8 ms closes it. Applying audio settings shows while Surge restarts, then a message says Buffer 128 and the row reads 128 × 3, 8 ms." />
+
 ## Display
 
 | Row | What it does |
@@ -49,9 +55,13 @@ The **Sampler** and **Looper** switches stay as you left them through a reboot.
 | **Brightness** | Shows the current percentage. Tap for a large slider with 25, 50, 75 and 100 % presets and **Reset** |
 | **Theme** | The look of the screen (below) |
 
+![The Brightness popup: the level at 100 % on a wide slider, presets for 25, 50, 75 and 100 %, Reset, and Done](../../../assets/screens/settings-brightness.png)
+
 ### Theme
 
 The **Theme** popup has three choices, and changes show as you make them. **Done** saves them; **Cancel** throws them away.
+
+![The Theme popup: Soft chosen as the base theme, Minimal accent as the accent style, the purple accent colour with Choose color… under it, and Cancel and Done](../../../assets/screens/settings-theme.png)
 
 | Choice | Options |
 |---|---|
