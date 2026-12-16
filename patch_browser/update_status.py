@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -57,6 +58,23 @@ UNSIGNED_WARNING = (
 )
 
 NOT_AN_IMAGE = "Development checkout"
+
+_FPR_RE = re.compile(r"[0-9A-Fa-f]{40}")
+
+
+def fingerprint_groups(fingerprint: str) -> str:
+    """A 40 hex fingerprint as ten groups of four, upper case."""
+    fpr = fingerprint.upper()
+    return " ".join(fpr[i : i + 4] for i in range(0, len(fpr), 4))
+
+
+def trust_key_text(fingerprint: str) -> tuple[str, list[str]]:
+    """(title, paragraphs) of the "Trust this key?" confirmation."""
+    return "Trust this key", [
+        fingerprint_groups(fingerprint),
+        "Updates signed with this key will install on this unit without a warning. "
+        "Only trust a key you made yourself.",
+    ]
 
 
 def estimate_unavailable_s(payload_bytes: int, source: Literal["online", "usb"]) -> int:
@@ -158,6 +176,14 @@ class UpdateView:
         return self.update_ready or self.usb_offer is not None
 
     @property
+    def usb_offer_label(self) -> str:
+        return f"Install update from USB ({(self.usb_offer or {}).get('version', 'new')})"
+
+    @property
+    def usb_offer_unsigned(self) -> bool:
+        return bool(self.usb_offer) and self.usb_offer.get("signature") == "unchecked"
+
+    @property
     def can_cancel(self) -> bool:
         return self.installing and (self.progress or {}).get("state") == "restarting"
 
@@ -255,6 +281,7 @@ class UpdateStatusReader:
             "progress": p.run_dir / "update-progress.json",
             "usb": p.run_dir / "usb-update.json",
             "settings": p.state_dir / "settings.json",
+            "trusted": p.state_dir / "trusted-keys",
         }
         if software_open:
             files["pending"] = p.state_dir / "pending.json"
@@ -298,9 +325,9 @@ class UpdateStatusReader:
         progress = _read_json(files["progress"])
         usb = _read_json(files["usb"]) or {}
         settings = _read_json(files["settings"]) or {}
-        offer = self._usb_offer(usb, build)
-        keys = usb.get("keys")
-        key = keys[0] if isinstance(keys, list) and keys and isinstance(keys[0], dict) else None
+        allow_unsigned = settings.get("allow_unsigned") is True
+        offer = self._usb_offer(usb, build, allow_unsigned)
+        key = self._usb_key(usb, files["trusted"])
 
         outcome = None
         if progress and progress.get("state") not in NON_TERMINAL:
@@ -321,18 +348,44 @@ class UpdateStatusReader:
             check_request_id=check.get("request_id"),
             check_outcome=check.get("outcome") if isinstance(check.get("outcome"), str) else None,
             beta=settings.get("beta") is True,
-            allow_unsigned=settings.get("allow_unsigned") is True,
+            allow_unsigned=allow_unsigned,
         )
 
     @staticmethod
-    def _usb_offer(usb: dict, installed_build: int | None) -> dict | None:
+    def _usb_offer(usb: dict, installed_build: int | None, allow_unsigned: bool = False) -> dict | None:
+        """The newest offer above the installed build. An unchecked one counts only
+        while "Allow unsigned updates" is on: the list can outlive the setting."""
         offers = usb.get("offers")
         if not isinstance(offers, list):
             return None
-        usable = [o for o in offers if isinstance(o, dict) and (_as_int(o.get("build")) or 0) > (installed_build or 0)]
+        usable = [
+            o
+            for o in offers
+            if isinstance(o, dict)
+            and (_as_int(o.get("build")) or 0) > (installed_build or 0)
+            and isinstance(o.get("path"), str)
+            and (o.get("signature") != "unchecked" or allow_unsigned)
+        ]
         if not usable:
             return None
         return max(usable, key=lambda o: _as_int(o.get("build")) or 0)
+
+    @staticmethod
+    def _usb_key(usb: dict, trusted_dir: Path) -> dict | None:
+        """The first key on a stick that this unit does not trust yet."""
+        keys = usb.get("keys")
+        if not isinstance(keys, list):
+            return None
+        for key in keys:
+            if not isinstance(key, dict) or not isinstance(key.get("path"), str):
+                continue
+            fpr = key.get("fingerprint")
+            if not isinstance(fpr, str) or not _FPR_RE.fullmatch(fpr):
+                continue
+            if (trusted_dir / f"{fpr.upper()}.gpg").exists():
+                continue
+            return key
+        return None
 
     @staticmethod
     def _progress_outcome(progress: dict) -> tuple[str, str] | None:

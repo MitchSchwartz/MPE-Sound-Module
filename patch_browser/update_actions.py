@@ -67,6 +67,27 @@ def set_toggle(name: str, on: bool) -> tuple[bool, str]:
     return True, ""
 
 
+USB_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "update" / "mpe_usb_offer.py"
+
+
+def trust_key(path: str) -> tuple[bool, str]:
+    """Run ``mpe_usb_offer.py trust-key PATH`` as root, once per tap. The script
+    accepts only a key file under /run/mpe/usb and works out the fingerprint itself."""
+    try:
+        proc = subprocess.run(
+            ["sudo", "-n", "python3", "-I", str(USB_SCRIPT), "trust-key", path],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"Could not trust the key: {exc}"[:80]
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip().splitlines()
+        return False, f"Could not trust the key: {detail[0] if detail else 'unknown'}"[:80]
+    return True, ""
+
+
 def request_check(paths: UpdatePaths) -> tuple[bool, str, str]:
     """Ask for a check now. Returns (ok, message, request_id)."""
     request_id = f"{time.time():.3f}"

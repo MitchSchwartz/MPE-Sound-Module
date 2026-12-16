@@ -755,6 +755,215 @@ class Toggles(_Files):
         self.assertEqual(b.software_unsigned_rect.h, 0)
 
 
+USB_SCRIPT = REPO_ROOT / "scripts" / "update" / "mpe_usb_offer.py"
+USB_PATH = "/run/mpe/usb/sda1/MPE-Update/mpe-2026.12.21.mpeu"
+KEY_PATH = "/run/mpe/usb/sda1/MPE-Update/keys/mine.gpg"
+FPR = "40D2B7F1A9C3E58B6D14F0A2C79E3B58A1D6F4C0"
+FPR_GROUPS = "40D2 B7F1 A9C3 E58B 6D14 F0A2 C79E 3B58 A1D6 F4C0"
+
+
+def _offer(signature="release-key", build=NEW_BUILD + 1, version="2026.12.21"):
+    return {"device": "sda1", "path": USB_PATH, "version": version, "build": build,
+            "summary": "Own build for the demo unit.", "signature": signature,
+            "payload_bytes": 1_253_000_000, "manifest_sha256": SHA}
+
+
+class UsbOffer(_Files):
+    """Task 4.5: the USB offer and the own-key rows of the Software view."""
+
+    def usb(self, offers=(), keys=()):
+        self.put("usb-update.json", {"schema": 1, "updated": 1, "offers": list(offers),
+                                     "keys": list(keys)}, where=self.run)
+
+    def key(self):
+        return {"device": "sda1", "path": KEY_PATH, "fingerprint": FPR, "uid": "Own Builds"}
+
+    def view(self, **kw):
+        self.usb(**kw)
+        b = self.browser()
+        self.open_software(b)
+        return b
+
+    def tap(self, b, hit):
+        with mock.patch("subprocess.run") as run:
+            b._execute_settings_hit(hit, (0, 0))
+        return run
+
+    def test_no_rows_without_an_offer_or_key(self):
+        b = self.view()
+        self.assertEqual((b.software_usb_rect.h, b.software_key_rect.h), (0, 0))
+
+    def test_the_offer_row_names_the_version_and_is_hit_testable(self):
+        b = self.view(offers=[_offer()])
+        self.assertGreater(b.software_usb_rect.h, 0)
+        self.assertEqual(self.hit_center(b, b.software_usb_rect), "software_usb_install")
+        texts = self.drawn_text(b, b._draw_settings)
+        self.assertIn("Install update from USB (2026.12.21)", texts)
+        self.assertNotIn("Unsigned", texts)
+
+    def test_the_newest_offer_is_the_one_shown(self):
+        b = self.view(offers=[_offer(build=NEW_BUILD + 1), _offer(build=NEW_BUILD + 5, version="2026.12.25")])
+        self.assertIn("Install update from USB (2026.12.25)", self.drawn_text(b, b._draw_settings))
+
+    def test_an_unchecked_offer_says_unsigned(self):
+        self.put("settings.json", {"schema": 1, "beta": False, "allow_unsigned": True})
+        b = self.view(offers=[_offer("unchecked")])
+        self.assertIn("Unsigned", self.drawn_text(b, b._draw_settings))
+
+    def test_an_unchecked_offer_is_hidden_when_unsigned_is_off(self):
+        b = self.view(offers=[_offer("unchecked")])
+        self.assertEqual(b.software_usb_rect.h, 0)
+        self.assertFalse(self.reader.view.badge)
+
+    def test_an_offer_that_is_not_newer_is_not_shown(self):
+        b = self.view(offers=[_offer(build=INSTALLED_BUILD)])
+        self.assertEqual(b.software_usb_rect.h, 0)
+
+    def test_rows_are_hidden_on_a_non_image_unit_and_during_an_install(self):
+        self.cmdline.write_text("quiet")
+        b = self.view(offers=[_offer()], keys=[self.key()])
+        self.assertEqual((b.software_usb_rect.h, b.software_key_rect.h), (0, 0))
+        self.cmdline.write_text("console=tty1 mpe.slot=a quiet")
+        self.put("update-progress.json", {"schema": 1, "state": "reading", "source": "usb",
+                                          "chunk": 1, "of": 36, "restart_at": None, "error": None},
+                 where=self.run)
+        self.refresh(software_open=True)
+        b._layout_settings_content()
+        self.assertEqual((b.software_usb_rect.h, b.software_key_rect.h), (0, 0))
+
+    def test_tapping_the_offer_opens_the_usb_confirmation_and_starts_nothing(self):
+        b = self.view(offers=[_offer()])
+        run = self.tap(b, "software_usb_install")
+        run.assert_not_called()
+        self.assertEqual(b.screen_state, Screen.CALIBRATE_CONFIRM)
+        self.assertEqual(b._pending_confirm_kind, "update_install_usb")
+        self.assertFalse((self.run / "update-request.json").exists())
+        text = " ".join(self.drawn_text(b, b._draw_calibrate_confirm))
+        self.assertIn("Install 2026.12.21?", text)
+        self.assertIn("Installing from the USB stick takes up to 10 minutes", text)
+        self.assertIn("restarts by itself", text)
+        self.assertIn("Install now", text)
+        self.assertNotIn("not signed", text)
+
+    def test_install_now_writes_request_v2_with_the_stick_path_and_starts_once(self):
+        b = self.view(offers=[_offer()])
+        self.tap(b, "software_usb_install")
+        b._draw_calibrate_confirm()
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")) as run:
+            self.tap_confirm(b, "yes")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], INSTALL_CMD)
+        self.assertEqual(json.loads((self.run / "update-request.json").read_text()),
+                         {"action": "start", "source": USB_PATH, "build": NEW_BUILD + 1,
+                          "manifest_sha256": SHA})
+
+    def test_cancel_leaves_everything_untouched(self):
+        b = self.view(offers=[_offer()])
+        self.tap(b, "software_usb_install")
+        b._draw_calibrate_confirm()
+        with mock.patch("subprocess.run") as run:
+            self.tap_confirm(b, "no")
+        run.assert_not_called()
+        self.assertFalse((self.run / "update-request.json").exists())
+
+    def test_an_unchecked_offer_confirms_with_the_unsigned_wording(self):
+        self.put("settings.json", {"schema": 1, "beta": False, "allow_unsigned": True})
+        b = self.view(offers=[_offer("unchecked")])
+        self.tap(b, "software_usb_install")
+        self.assertEqual(b._pending_confirm_kind, "update_install_unsigned")
+        text = " ".join(self.drawn_text(b, b._draw_calibrate_confirm))
+        self.assertIn("This update is not signed by a key this unit trusts.", text)
+        self.assertIn("Installing from the USB stick", text)
+
+    def test_the_key_row_shows_the_fingerprint_in_groups_of_four(self):
+        b = self.view(keys=[self.key()])
+        self.assertGreater(b.software_key_rect.h, 0)
+        self.assertEqual(self.hit_center(b, b.software_key_rect), "software_usb_key")
+        text = " ".join(self.drawn_text(b, b._draw_settings))
+        self.assertIn("Trust key from USB", text)
+        self.assertEqual(us.fingerprint_groups(FPR), FPR_GROUPS)
+        self.assertEqual(us.fingerprint_groups(FPR.lower()), FPR_GROUPS)
+        for group in FPR_GROUPS.split():
+            self.assertIn(group, text)
+
+    def test_a_key_that_is_not_a_fingerprint_is_not_offered(self):
+        bad = {**self.key(), "fingerprint": "zz" * 20}
+        b = self.view(keys=[bad])
+        self.assertEqual(b.software_key_rect.h, 0)
+
+    def test_an_already_trusted_key_is_not_offered_again(self):
+        (self.state / "trusted-keys").mkdir()
+        (self.state / "trusted-keys" / f"{FPR}.gpg").write_bytes(b"x")
+        b = self.view(keys=[self.key()])
+        self.assertEqual(b.software_key_rect.h, 0)
+
+    def test_tapping_the_key_shows_the_fingerprint_and_runs_nothing(self):
+        b = self.view(keys=[self.key()])
+        run = self.tap(b, "software_usb_key")
+        run.assert_not_called()
+        self.assertEqual(b.screen_state, Screen.CALIBRATE_CONFIRM)
+        self.assertEqual(b._pending_confirm_kind, "trust_key")
+        text = " ".join(self.drawn_text(b, b._draw_calibrate_confirm))
+        self.assertIn("Trust this key?", text)
+        for group in FPR_GROUPS.split():
+            self.assertIn(group, text)
+        self.assertIn("Trust", text)
+        self.assertIn("Cancel", text)
+
+    def test_cancelling_the_key_confirmation_runs_nothing(self):
+        b = self.view(keys=[self.key()])
+        self.tap(b, "software_usb_key")
+        b._draw_calibrate_confirm()
+        with mock.patch("subprocess.run") as run:
+            self.tap_confirm(b, "no")
+        run.assert_not_called()
+        self.assertEqual(b.screen_state, Screen.SETTINGS)
+
+    def test_confirming_runs_trust_key_once_and_the_row_goes(self):
+        b = self.view(keys=[self.key()])
+        self.tap(b, "software_usb_key")
+        b._draw_calibrate_confirm()
+
+        def trusted(cmd, **kw):
+            (self.state / "trusted-keys").mkdir(exist_ok=True)
+            (self.state / "trusted-keys" / f"{FPR}.gpg").write_bytes(b"x")
+            return mock.Mock(returncode=0, stderr="")
+
+        with mock.patch("subprocess.run", side_effect=trusted) as run:
+            self.tap_confirm(b, "yes")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0],
+                         ["sudo", "-n", "python3", "-I", str(USB_SCRIPT), "trust-key", KEY_PATH])
+        self.assertEqual(b.screen_state, Screen.SETTINGS)
+        self.refresh(software_open=True)
+        b._layout_settings_content()
+        self.assertEqual(b.software_key_rect.h, 0)
+
+    def test_a_failed_trust_says_so(self):
+        b = self.view(keys=[self.key()])
+        self.tap(b, "software_usb_key")
+        b._draw_calibrate_confirm()
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=1, stderr="refused")):
+            self.tap_confirm(b, "yes")
+        self.assertIn("Could not trust the key", b.toast_message)
+
+    def test_both_themes_draw_the_rows_and_confirmations(self):
+        for mode in (ui_theme.THEME_MODE_STANDARD, ui_theme.THEME_MODE_SOFT):
+            b = self.view(offers=[_offer()], keys=[self.key()])
+            b.theme_mode = mode
+            b.theme = ui_theme.theme_for_mode(mode)
+            b._layout_settings_content()
+            b._draw_settings()
+            for hit in ("software_usb_install", "software_usb_key"):
+                self.tap(b, hit)
+                b._draw_calibrate_confirm()
+                b.screen_state = Screen.SETTINGS
+
+    def test_no_em_dashes_in_the_copy(self):
+        title, body = us.trust_key_text(FPR)
+        self.assertNotIn("\u2014", title + " ".join(body))
+
+
 class CheckFailureMessage(_Files):
     """Owner decision 2026-12-15: a manual check that fails says so; background ones stay silent."""
 

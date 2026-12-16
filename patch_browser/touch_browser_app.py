@@ -287,6 +287,7 @@ class TouchPatchBrowser(
         # Update status files, read by mtime from the frame loop (update_status.py).
         self._update_reader = None
         self._pending_update: dict | None = None
+        self._pending_key: dict | None = None
         self._settings_slide = 0.0
         self._settings_view = "root"
         self._settings_advanced_open = False

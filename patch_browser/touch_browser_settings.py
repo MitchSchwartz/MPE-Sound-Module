@@ -27,6 +27,7 @@ from patch_browser.touch_ui_constants import (
     SETTINGS_SECTION_HEADER_H,
 )
 from patch_browser.touch_ui_enums import Screen
+from patch_browser.update_status import fingerprint_groups
 from patch_browser.ui_text import (
     blit_text_block,
     wrap_text_lines,
@@ -758,6 +759,8 @@ class TouchBrowserSettingsMixin:
         self.software_outcome_rect = Rect(pad, y, 0, 0)
         self.software_beta_rect = Rect(pad, y, 0, 0)
         self.software_unsigned_rect = Rect(pad, y, 0, 0)
+        self.software_usb_rect = Rect(pad, y, 0, 0)
+        self.software_key_rect = Rect(pad, y, 0, 0)
 
     def _layout_settings_software_content(self, pad: int, inner_w: int) -> int:
         y = SETTINGS_ROW_GAP
@@ -812,6 +815,23 @@ class TouchBrowserSettingsMixin:
                     h = self._settings_row_height("Install", inner_w)
                     self.software_install_rect = Rect(pad, y, inner_w, h)
                     y += h + SETTINGS_ROW_GAP
+                if view.usb_offer is not None:
+                    offer = view.usb_offer
+                    lines = ["Unsigned"] if view.usb_offer_unsigned else []
+                    summary = str(offer.get("summary") or "")
+                    if summary:
+                        lines += wrap_text_lines(self.font_sm, summary, max(1, inner_w - 32))
+                    place("software_usb_rect", view.usb_offer_label, lines)
+                if view.usb_key is not None:
+                    place(
+                        "software_key_rect",
+                        "Trust key from USB",
+                        wrap_text_lines(
+                            self.font_sm,
+                            fingerprint_groups(str(view.usb_key["fingerprint"])),
+                            max(1, inner_w - 32),
+                        ),
+                    )
                 if view.outcome:
                     place("software_outcome_rect", "Last update", [view.outcome[1]])
             y = self._layout_settings_section_header(pad, inner_w, y, "Advanced")
@@ -852,6 +872,8 @@ class TouchBrowserSettingsMixin:
             ("software_version_rect", None),
             ("software_check_rect", "software_check"),
             ("software_update_rect", None),
+            ("software_usb_rect", "software_usb_install"),
+            ("software_key_rect", "software_usb_key"),
             ("software_progress_rect", None),
             ("software_outcome_rect", "software_outcome"),
         ):
@@ -859,7 +881,9 @@ class TouchBrowserSettingsMixin:
             if rect.h <= 0 or attr not in lines:
                 continue
             label, detail = lines[attr]
-            tappable = hit == "software_check" or (hit == "software_outcome" and view.outcome and view.outcome[0] == "interrupted")
+            tappable = hit in ("software_check", "software_usb_install", "software_usb_key") or (
+                hit == "software_outcome" and view.outcome and view.outcome[0] == "interrupted"
+            )
             self._draw_settings_info_row(
                 self._panel_local_to_screen(rect, scrolled=True),
                 label,
@@ -895,6 +919,8 @@ class TouchBrowserSettingsMixin:
             (self.software_check_rect, "software_check"),
             (self.software_install_rect, "software_install"),
             (self.software_cancel_rect, "software_cancel"),
+            (self.software_usb_rect, "software_usb_install"),
+            (self.software_key_rect, "software_usb_key"),
             (self.software_beta_rect, "software_beta"),
             (self.software_unsigned_rect, "software_unsigned"),
         ):
@@ -940,6 +966,29 @@ class TouchBrowserSettingsMixin:
             }
             self._pending_confirm_kind = "update_install"
             self.screen_state = Screen.CALIBRATE_CONFIRM
+        elif hit == "software_usb_install":
+            offer = view.usb_offer
+            if view.installing or offer is None or not view.is_image:
+                return
+            unsigned = view.usb_offer_unsigned
+            self._pending_update = {
+                "version": str(offer.get("version", "")),
+                "build": _int_or_zero(offer.get("build")),
+                "payload_bytes": _int_or_zero(offer.get("payload_bytes")),
+                "manifest_sha256": str(offer.get("manifest_sha256", "")),
+                "source": "usb",
+                "location": str(offer["path"]),
+                "unsigned": unsigned,
+            }
+            self._pending_confirm_kind = "update_install_unsigned" if unsigned else "update_install_usb"
+            self.screen_state = Screen.CALIBRATE_CONFIRM
+        elif hit == "software_usb_key":
+            key = view.usb_key
+            if view.installing or key is None or not view.is_image:
+                return
+            self._pending_key = {"path": str(key["path"]), "fingerprint": str(key["fingerprint"])}
+            self._pending_confirm_kind = "trust_key"
+            self.screen_state = Screen.CALIBRATE_CONFIRM
         elif hit == "software_cancel":
             ok, message = update_actions.request_cancel(paths)
             if not ok:
@@ -964,6 +1013,24 @@ class TouchBrowserSettingsMixin:
         ok, message = update_actions.set_toggle(name, on)
         if not ok:
             self._toast(message, 3.0)
+        reader = self._update_status_reader()
+        reader.refresh_now()
+        reader.poll(software_open=True)
+        self._layout_settings_content()
+
+    def _trust_usb_key(self) -> None:
+        """Trust key from USB: one root call, after the fingerprint was shown."""
+        from patch_browser import update_actions
+
+        pending = self._pending_key
+        self._pending_key = None
+        if not pending:
+            return
+        ok, message = update_actions.trust_key(pending["path"])
+        if ok:
+            self._toast("Key trusted", 3.0)
+        else:
+            self._toast(message, 4.0)
         reader = self._update_status_reader()
         reader.refresh_now()
         reader.poll(software_open=True)
