@@ -278,17 +278,19 @@ def _draw_spinner(
     center_x: int,
     center_y: int,
     phase: float,
+    *,
+    radius: int = 16,
+    dot: int = 5,
 ) -> None:
     """Rotating dot spinner (*phase* 0..1)."""
     dot_count = 8
-    radius = 16
     active = int(phase * dot_count) % dot_count
     for index in range(dot_count):
         angle = (2 * math.pi * index / dot_count) - (math.pi / 2)
         x = int(center_x + radius * math.cos(angle))
         y = int(center_y + radius * math.sin(angle))
         trail = (active - index) % dot_count
-        dot_radius = 5 if trail == 0 else max(2, 5 - trail)
+        dot_radius = dot if trail == 0 else max(2, dot - trail)
         color = theme.accent if trail <= 1 else theme.muted
         pygame.draw.circle(screen, color, (x, y), dot_radius)
 
