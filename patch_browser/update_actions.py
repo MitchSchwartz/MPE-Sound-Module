@@ -43,6 +43,30 @@ def _start_unit(unit: str) -> tuple[bool, str]:
     return True, ""
 
 
+SET_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "update" / "mpe_check.py"
+
+
+def set_toggle(name: str, on: bool) -> tuple[bool, str]:
+    """Run ``mpe_check.py set <name> on|off`` as root, once per tap.
+
+    ``name`` is ``beta`` or ``allow-unsigned``. The script writes settings.json
+    (root-owned); the UI sees the change through its mtime-gated reader.
+    """
+    try:
+        proc = subprocess.run(
+            ["sudo", "-n", "python3", "-I", str(SET_SCRIPT), "set", name, "on" if on else "off"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"Could not change the setting: {exc}"[:80]
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip().splitlines()
+        return False, f"Could not change the setting: {detail[0] if detail else 'unknown'}"[:80]
+    return True, ""
+
+
 def request_check(paths: UpdatePaths) -> tuple[bool, str, str]:
     """Ask for a check now. Returns (ok, message, request_id)."""
     request_id = f"{time.time():.3f}"

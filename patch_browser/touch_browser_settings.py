@@ -756,6 +756,8 @@ class TouchBrowserSettingsMixin:
         self.software_progress_rect = Rect(pad, y, 0, 0)
         self.software_cancel_rect = Rect(pad, y, 0, 0)
         self.software_outcome_rect = Rect(pad, y, 0, 0)
+        self.software_beta_rect = Rect(pad, y, 0, 0)
+        self.software_unsigned_rect = Rect(pad, y, 0, 0)
 
     def _layout_settings_software_content(self, pad: int, inner_w: int) -> int:
         y = SETTINGS_ROW_GAP
@@ -791,7 +793,11 @@ class TouchBrowserSettingsMixin:
             wrap_text_lines(self.font_sm, view.version_line, max(1, inner_w - 32)),
         )
         if view.is_image:
-            place("software_check_rect", "Check for updates", [reader.check_subtitle()])
+            check_lines = [reader.check_subtitle()]
+            failure = reader.check_message()
+            if failure:
+                check_lines.append(failure)
+            place("software_check_rect", "Check for updates", check_lines)
             if view.installing:
                 place("software_progress_rect", "Installing", [reader.progress_line() or ""])
                 if view.can_cancel:
@@ -808,6 +814,14 @@ class TouchBrowserSettingsMixin:
                     y += h + SETTINGS_ROW_GAP
                 if view.outcome:
                     place("software_outcome_rect", "Last update", [view.outcome[1]])
+            y = self._layout_settings_section_header(pad, inner_w, y, "Advanced")
+            for attr, label in (
+                ("software_beta_rect", "Beta updates"),
+                ("software_unsigned_rect", "Allow unsigned updates"),
+            ):
+                h = self._settings_row_height(label, inner_w, toggle=True)
+                setattr(self, attr, Rect(pad, y, inner_w, h))
+                y += h + SETTINGS_ROW_GAP
         return y
 
     def _draw_settings_info_row(
@@ -852,6 +866,15 @@ class TouchBrowserSettingsMixin:
                 detail,
                 pressed=bool(tappable and self._pressed(f"settings:{hit}")),
             )
+        for attr, label, on in (
+            ("software_beta_rect", "Beta updates", view.beta),
+            ("software_unsigned_rect", "Allow unsigned updates", view.allow_unsigned),
+        ):
+            rect = getattr(self, attr)
+            if rect.h > 0:
+                self._draw_normalize_toggle(
+                    self._panel_local_to_screen(rect, scrolled=True), on, has_gain=True, label=label
+                )
         if self.software_install_rect.h > 0:
             self._draw_settings_action_row(
                 self._panel_local_to_screen(self.software_install_rect, scrolled=True),
@@ -872,6 +895,8 @@ class TouchBrowserSettingsMixin:
             (self.software_check_rect, "software_check"),
             (self.software_install_rect, "software_install"),
             (self.software_cancel_rect, "software_cancel"),
+            (self.software_beta_rect, "software_beta"),
+            (self.software_unsigned_rect, "software_unsigned"),
         ):
             if self._settings_rect_hit(rect, local_pos):
                 return name
@@ -919,10 +944,30 @@ class TouchBrowserSettingsMixin:
             ok, message = update_actions.request_cancel(paths)
             if not ok:
                 self._toast(message, 3.0)
+        elif hit == "software_beta":
+            self._set_update_toggle("beta", not view.beta)
+        elif hit == "software_unsigned":
+            if view.allow_unsigned:
+                self._set_update_toggle("allow-unsigned", False)
+            else:
+                # Turning it on asks first; nothing runs until confirmed.
+                self._pending_confirm_kind = "unsigned_toggle"
+                self.screen_state = Screen.CALIBRATE_CONFIRM
         elif hit == "software_outcome":
             ok, message = update_actions.request_finish(paths)
             self._toast("Finishing the update…" if ok else message, 3.0)
             reader.refresh_now()
+
+    def _set_update_toggle(self, name: str, on: bool) -> None:
+        from patch_browser import update_actions
+
+        ok, message = update_actions.set_toggle(name, on)
+        if not ok:
+            self._toast(message, 3.0)
+        reader = self._update_status_reader()
+        reader.refresh_now()
+        reader.poll(software_open=True)
+        self._layout_settings_content()
 
     def _start_update_install(self) -> None:
         """Install now: write request v2, then start the install unit."""

@@ -668,3 +668,159 @@ class InstallWarning(_Files):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SET_BASE = ["sudo", "-n", "python3", "-I", str(REPO_ROOT / "scripts" / "update" / "mpe_check.py"), "set"]
+
+
+class Toggles(_Files):
+    """Task 4.6: Beta updates and Allow unsigned updates, in the Software view."""
+
+    def setUp(self):
+        super().setUp()
+        self.b = self.browser()
+        self.open_software(self.b)
+
+    def tap(self, hit):
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")) as run:
+            self.b._execute_settings_hit(hit, (0, 0))
+        return run
+
+    def test_both_toggles_are_hit_testable(self):
+        self.assertEqual(self.hit_center(self.b, self.b.software_beta_rect), "software_beta")
+        self.assertEqual(self.hit_center(self.b, self.b.software_unsigned_rect), "software_unsigned")
+
+    def test_the_labels_are_drawn(self):
+        text = " ".join(self.drawn_text(self.b, self.b._draw_settings_panel))
+        self.assertIn("Beta updates", text)
+        self.assertIn("Allow unsigned updates", text)
+
+    def test_state_is_read_from_settings_json(self):
+        self.assertEqual((self.reader.view.beta, self.reader.view.allow_unsigned), (False, False))
+        self.put("settings.json", {"schema": 1, "beta": True, "allow_unsigned": True})
+        self.refresh(software_open=True)
+        self.assertEqual((self.reader.view.beta, self.reader.view.allow_unsigned), (True, True))
+
+    def test_beta_runs_set_once_per_tap(self):
+        run = self.tap("software_beta")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], SET_BASE + ["beta", "on"])
+        self.assertEqual(self.b.screen_state, Screen.SETTINGS)
+
+    def test_beta_off_when_it_is_on(self):
+        self.put("settings.json", {"schema": 1, "beta": True, "allow_unsigned": False})
+        self.refresh(software_open=True)
+        run = self.tap("software_beta")
+        self.assertEqual(run.call_args.args[0], SET_BASE + ["beta", "off"])
+
+    def test_unsigned_on_asks_first_and_runs_nothing(self):
+        run = self.tap("software_unsigned")
+        run.assert_not_called()
+        self.assertEqual(self.b.screen_state, Screen.CALIBRATE_CONFIRM)
+        text = " ".join(self.drawn_text(self.b, self.b._draw_calibrate_confirm))
+        self.assertIn("could break it or contain anything", text)
+        self.assertIn("Only turn this on to install your own builds.", text)
+
+    def test_cancelling_the_unsigned_confirmation_runs_nothing(self):
+        self.tap("software_unsigned")
+        self.b._draw_calibrate_confirm()
+        with mock.patch("subprocess.run") as run:
+            self.tap_confirm(self.b, "no")
+        run.assert_not_called()
+        self.assertEqual(self.b.screen_state, Screen.SETTINGS)
+
+    def test_confirming_runs_set_allow_unsigned_on_once(self):
+        self.tap("software_unsigned")
+        self.b._draw_calibrate_confirm()
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")) as run:
+            self.tap_confirm(self.b, "yes")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], SET_BASE + ["allow-unsigned", "on"])
+        self.assertEqual(self.b.screen_state, Screen.SETTINGS)
+
+    def test_turning_unsigned_off_needs_no_confirmation(self):
+        self.put("settings.json", {"schema": 1, "beta": False, "allow_unsigned": True})
+        self.refresh(software_open=True)
+        run = self.tap("software_unsigned")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], SET_BASE + ["allow-unsigned", "off"])
+        self.assertEqual(self.b.screen_state, Screen.SETTINGS)
+
+    def test_a_failed_set_says_so(self):
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=1, stderr="root only\n")):
+            self.b._execute_settings_hit("software_beta", (0, 0))
+        self.assertIn("Could not", self.b.toast_message)
+
+    def test_the_toggles_are_hidden_on_a_non_image_unit(self):
+        self.cmdline.write_text("console=tty1 quiet")
+        b = self.browser()
+        self.open_software(b)
+        self.assertEqual(b.software_beta_rect.h, 0)
+        self.assertEqual(b.software_unsigned_rect.h, 0)
+
+
+class CheckFailureMessage(_Files):
+    """Owner decision 2026-12-15: a manual check that fails says so; background ones stay silent."""
+
+    def tap_and_reply(self, outcome, request_id=None):
+        b = self.browser()
+        self.open_software(b)
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")):
+            b._execute_settings_hit("software_check", (0, 0))
+        sent = json.loads((self.run / "update-check-request.json").read_text())["request_id"]
+        self.put("update-check.json", {"schema": 1, "request_id": sent if request_id is None else request_id,
+                                       "attempt_at": "x", "outcome": outcome}, where=self.run)
+        self.refresh(software_open=True)
+        b._layout_settings_content()
+        return b
+
+    def shown(self, b):
+        return " ".join(self.drawn_text(b, b._draw_settings_panel))
+
+    def test_offline_reads_no_connection(self):
+        b = self.tap_and_reply("offline")
+        self.assertIn("No connection", self.shown(b))
+
+    def test_error_reads_couldnt_check(self):
+        b = self.tap_and_reply("error")
+        self.assertIn("Couldn't check for updates", self.shown(b))
+
+    def test_ok_shows_neither(self):
+        b = self.tap_and_reply("ok")
+        text = self.shown(b)
+        self.assertNotIn("No connection", text)
+        self.assertNotIn("Couldn't check", text)
+
+    def test_a_background_attempt_stays_silent(self):
+        b = self.browser()
+        self.open_software(b)
+        self.put("update-check.json", {"schema": 1, "request_id": None, "attempt_at": "x", "outcome": "offline"},
+                 where=self.run)
+        self.refresh(software_open=True)
+        b._layout_settings_content()
+        self.assertNotIn("No connection", self.shown(b))
+
+    def test_an_attempt_for_another_request_stays_silent(self):
+        b = self.tap_and_reply("offline", request_id="not-mine")
+        self.assertNotIn("No connection", self.shown(b))
+
+    def test_a_new_tap_clears_it_until_the_answer_arrives(self):
+        b = self.tap_and_reply("offline")
+        self.now[0] += 20
+        self.refresh(software_open=True)
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")):
+            b._execute_settings_hit("software_check", (0, 0))
+        self.assertIsNone(self.reader.check_message())
+
+
+class UpdatesDoc(unittest.TestCase):
+    def test_the_doc_exists_and_names_the_key_paths(self):
+        doc = REPO_ROOT / "docs" / "UPDATES.md"
+        self.assertTrue(doc.is_file())
+        text = doc.read_text(encoding="utf-8")
+        self.assertIn("MPE-Update/keys", text)
+        self.assertIn("trusted-keys", text)
+        self.assertIn("gpg --export KEYID > MPE-Update/keys/mine.gpg", text)
+        self.assertIn("SOURCES.md", text)
+        self.assertIn("GPLv3", text)
+        self.assertNotIn("—", text)

@@ -2061,6 +2061,13 @@ class TouchBrowserDrawMixin:
             )
             confirm_label = "Install now"
             confirm_disabled = False
+        elif kind == "unsigned_toggle":
+            from patch_browser.update_status import UNSIGNED_WARNING
+
+            title = "Allow unsigned updates"
+            body_raw = (UNSIGNED_WARNING,)
+            confirm_label = "Allow"
+            confirm_disabled = False
         elif kind == "restart_bench":
             title = "Restart everything"
             body_raw = (
