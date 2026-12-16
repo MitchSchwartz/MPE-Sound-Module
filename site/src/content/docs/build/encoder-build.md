@@ -128,7 +128,7 @@ These tests need the screen's libraries:
 ```bash
 sudo apt-get update
 sudo apt-get install -y python3-pip python3-pil i2c-tools
-pip3 install luma.oled gpiozero RPi.GPIO pillow
+pip3 install --break-system-packages luma.oled gpiozero RPi.GPIO pillow
 ```
 
 ### If the OLED isn't found
@@ -158,6 +158,14 @@ Check the 3.3 V supply and the grounds. The Pi 5's 3.3 V rail gives about 500 mA
 ## Set up the software
 
 Follow [Build from source](/build/build-from-source/), leaving out the `MPE_UI_MODE=touch` line. The encoder interface is the default.
+
+In step 4, install the encoder's own list instead of the touch screen's packages:
+
+```bash
+sudo apt install -y python3-pip python3-rtmidi
+cd ~/MPE-Module
+pip3 install --break-system-packages -r requirements-encoder.txt
+```
 
 ## Use it
 
