@@ -35,7 +35,7 @@ Any USB audio device that works on Linux without a driver (class-compliant) shou
 |---|---|
 | FiiO KA1 (USB DAC dongle) | The reference unit's output today. Output only |
 | Focusrite Scarlett (USB interface) | Works |
-| Creative Sound Blaster Play! 3 (SB1730, Amazon [B06XBZ38ZJ](https://www.amazon.ca/dp/B06XBZ38ZJ)) | The earlier reference stick. It has a mic input, which one recording mode in [USB audio](/play/usb-audio/) uses |
+| Creative Sound Blaster Play! 3 (SB1730, Amazon [B06XBZ38ZJ](https://www.amazon.ca/dp/B06XBZ38ZJ)) | The earlier reference stick. It has a mic input, which [session record](/play/usb-audio/#record-a-looping-session) uses |
 
 ### The screen's touch chip
 
