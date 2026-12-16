@@ -284,6 +284,9 @@ class TouchPatchBrowser(
         self._terminal_esc_armed = False
         self._term_font = None
         self._restart_bench_toast_shown = False
+        # Update status files, read by mtime from the frame loop (update_status.py).
+        self._update_reader = None
+        self._pending_update: dict | None = None
         self._settings_slide = 0.0
         self._settings_view = "root"
         self._settings_advanced_open = False
@@ -644,6 +647,7 @@ class TouchPatchBrowser(
             self._poll_engine_recovery_toast()
             self._poll_engine_load()
             self._poll_restart_bench_result()
+            self._poll_update_status()
             terminal_dirty = self._poll_terminal()
             self._tick_loader_toast()
             self._poll_midi_sync_switch()

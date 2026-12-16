@@ -1024,6 +1024,12 @@ class TouchBrowserDrawMixin:
         glyph = self.font_sm.render("⋯", True, colour)
         self.screen.blit(glyph, (rect.centerx - glyph.get_width() // 2, rect.centery - glyph.get_height() // 2))
 
+    def _draw_update_badge(self, rect: Rect) -> None:
+        """An update is waiting: an accent dot at the top right of the Settings button.
+        The only notice there is. Hidden while an install is running."""
+        if self._update_status_reader().view.badge:
+            pygame.draw.circle(self.screen, self.theme.accent, (rect.right - 9, rect.y + 9), 4)
+
     def _draw_status_bar_widgets(self) -> None:
         if self.rack_home_on:
             if self._looper_tab_on():
@@ -1050,6 +1056,7 @@ class TouchBrowserDrawMixin:
                 muted=True,
                 pressed=self._pressed("header:settings"),
             )
+        self._draw_update_badge(self.system_settings_btn)
         self._draw_hairline(
             self.status_rect.bottom - 1,
             self.status_rect.x + 12,
@@ -2042,6 +2049,18 @@ class TouchBrowserDrawMixin:
             )
             confirm_label = "Open"
             confirm_disabled = False
+        elif kind.startswith("update_install") and self._pending_update:
+            from patch_browser.update_status import confirmation_text
+
+            pending = self._pending_update
+            title, body_raw = confirmation_text(
+                pending["version"],
+                pending["payload_bytes"],
+                pending["source"],
+                unsigned=kind == "update_install_unsigned" or pending.get("unsigned", False),
+            )
+            confirm_label = "Install now"
+            confirm_disabled = False
         elif kind == "restart_bench":
             title = "Restart everything"
             body_raw = (
@@ -2065,6 +2084,8 @@ class TouchBrowserDrawMixin:
         body_max_w = panel_w - 48
         body_lines: list[str] = []
         for paragraph in body_raw:
+            if body_lines and kind.startswith("update_install"):
+                body_lines.append("")  # a visible gap between the ideas
             body_lines.extend(wrap_text_lines(self.font_sm, paragraph, body_max_w))
 
         title_surf = self.font_md.render(f"{title}?", True, self.theme.text)

@@ -12,6 +12,7 @@ from patch_browser.geometry import Rect
 from patch_browser.lift_rollback import Grab, lift_tracker, touch_time
 from patch_browser.shutdown_trace import begin_shutdown_session, log_shutdown_event
 from patch_browser.touch_ui_constants import (
+    SETTINGS_DRILL_VIEWS,
     SETTINGS_PANEL_HEADER_H,
     TAP_MOVE_THRESHOLD_PX,
 )
@@ -366,7 +367,7 @@ class TouchBrowserInputMixin:
         if close.contains(*pos):
             return "close"
 
-        if getattr(self, "_settings_view", "root") == "audio":
+        if getattr(self, "_settings_view", "root") in SETTINGS_DRILL_VIEWS:
             back = self._panel_local_to_screen(self._settings_back_btn)
             if back.contains(*pos):
                 return "settings_back"
@@ -376,9 +377,12 @@ class TouchBrowserInputMixin:
             return "power"
 
         local_pos = self._settings_local_pos(pos)
-        audio_view = getattr(self, "_settings_view", "root") == "audio"
+        view = getattr(self, "_settings_view", "root")
 
-        if audio_view:
+        if view == "software":
+            return self._software_hit_at(local_pos)
+
+        if view == "audio":
             if self._settings_rect_hit(self.audio_profile_row_rect, local_pos):
                 return "audio_profile"
             if self._settings_rect_hit(self.audio_output_row_rect, local_pos):
@@ -399,6 +403,8 @@ class TouchBrowserInputMixin:
 
         if self._settings_rect_hit(self.settings_audio_drill_rect, local_pos):
             return "audio_drill"
+        if self._settings_rect_hit(self.settings_software_drill_rect, local_pos):
+            return "software_drill"
         if self._settings_rect_hit(self.midi_routing_row_rect, local_pos):
             return "midi_routing"
         for engine, rect in self.engine_toggle_rects.items():
@@ -436,11 +442,13 @@ class TouchBrowserInputMixin:
             self._layout_settings_content()
             self._settings_content_scroll.reset()
             self._sync_settings_scroll_viewport()
-        elif hit == "audio_drill":
-            self._settings_view = "audio"
+        elif hit in ("audio_drill", "software_drill"):
+            self._settings_view = hit.removesuffix("_drill")
             self._layout_settings_content()
             self._settings_content_scroll.reset()
             self._sync_settings_scroll_viewport()
+        elif hit.startswith("software_"):
+            self._execute_software_hit(hit)
         elif hit == "advanced_toggle":
             self._settings_advanced_open = not getattr(self, "_settings_advanced_open", False)
             self._layout_settings_content()
@@ -785,6 +793,9 @@ class TouchBrowserInputMixin:
             self.screen_state = Screen.SETTINGS
         elif getattr(self, "_pending_confirm_kind", "calibrate") == "terminal":
             self._open_terminal()
+        elif getattr(self, "_pending_confirm_kind", "calibrate").startswith("update_install"):
+            self._start_update_install()
+            self.screen_state = Screen.SETTINGS
         elif getattr(self, "_pending_confirm_kind", "calibrate") == "restart_bench":
             from patch_browser.restart_bench import trigger
 
