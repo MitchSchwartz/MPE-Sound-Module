@@ -12,7 +12,12 @@ Until this page is complete, more answers are in [`FAQ.md`](https://github.com/M
 
 ## Crackle when you hold many notes
 
-Static or crackle under lots of held keys is usually the audio running late (an xrun), not clipping. It's most common on the Pi with the Sound Blaster stick.
+Static or crackle under lots of held keys has two usual causes:
+
+- **Clipping.** Many voices add up and the output goes over full scale. Turn down **Level** on the slot's card or the master volume. If the crackle goes, that was it.
+- **The audio running late (an xrun).** The Pi can't keep up with dense playing. This is most common with the Sound Blaster stick.
+
+Check for clipping first, because it's the quicker test. The rest of this section is about xruns.
 
 Watch the **CPU** meter in the top bar while you play: it shows when dense playing is pushing the Pi towards that point.
 
@@ -30,7 +35,6 @@ If crackle stays with loudness matching off and moderate playing, raise the buff
 
 ## Known issues
 
-- After you change the buffer, sample rate or output mode, the audio takes about 5 seconds to recover and the right patch reloads (**Patch loaded**). The sound can still cut out once more while that patch reloads.
-- There's no text search or folder chips in the browser yet; the All list with its A to Z letters is the way to find a patch by name.
-- Portrait screens aren't supported.
+- After you change the buffer, sample rate or output mode, the audio takes about 5 seconds to recover and the right patch reloads (**Patch loaded**).
+- Many of Surge's drum patches crackle and have never worked on the module, kicks and snares above all. Some drum patches are fine. Try any drum patch at home before you rely on it live.
 - Very large patches, such as **Bowed String** (about 8 MB), may need a second try when calibrating. Run the calibration again with `--patch "Bowed String"`, or with `--force`.
