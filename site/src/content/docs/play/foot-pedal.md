@@ -6,6 +6,10 @@ sidebar:
   order: 8
 ---
 
+:::caution[Untested lately]
+The foot pedal hasn't been tested in a long time. It may need fixing, or remapping for your pedal. It only controls Surge: it isn't set up for the FluidSynth samplers yet, though it probably could be.
+:::
+
 A three-pedal USB footswitch gives you sustain, reverb and chorus while you play.
 
 The reference pedal is an iKKEGOL USB triple foot pedal (optical switches, three programmable keys). On the Pi it shows up as a PCsensor FootSwitch, USB ID `1a86:e026`, at `/dev/input/by-id/usb-PCsensor_FootSwitch-event-kbd`.

@@ -18,7 +18,7 @@ You don't need a private assets repo for this. That's an optional place to back 
 - A computer to flash the card and to SSH in from.
 - Your MPE controller (a Roli Seaboard or Lightpad, for example), for the last steps.
 
-These steps have been done start to finish on the reference Pi 4 and Pi 5.
+These steps have been done start to finish on the reference Pi 5. The Pi 4 notes below are for running Surge on its own: most other features have never been tested on a Pi 4 and probably don't work there (see [What you need](/start-here/what-you-need/#raspberry-pi-4)).
 
 ## 1. Flash the operating system
 
@@ -212,7 +212,7 @@ For a full-card image, run `capture-golden.sh --platform pi4|pi5|auto` on the re
 
 These would make the build easier for people who'd rather not use a terminal. None is ready yet:
 
-- A cloned Pi 4 SD card, already set up ([`docs/PI4-CLONE-SD.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-CLONE-SD.md)).
+- A ready-to-flash card image, already set up.
 - A prebuilt `surge-xt-cli` for the Pi as a GitHub release, with an install script, to skip the compile.
 - A patch library bundle, so you can get the factory and third-party patches without building Surge.
 - Sending patches from a computer without git and SSH.

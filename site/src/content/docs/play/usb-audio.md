@@ -27,6 +27,10 @@ USB audio is fine for recording. It isn't fast enough to monitor through while y
 
 ## One-time setup on a Pi 4
 
+:::caution
+The Pi 4 isn't supported, and this hasn't been tested on one recently. See [What you need](/start-here/what-you-need/#raspberry-pi-4).
+:::
+
 The Pi's USB-C port has to be switched to device mode in `/boot/firmware/config.txt`. On a Pi 4 it goes in a `[pi4]` section:
 
 ```ini
