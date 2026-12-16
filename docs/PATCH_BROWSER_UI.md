@@ -2,6 +2,10 @@
 
 One encoder (rotate + push button) and a 1.3" OLED. This doc is the reference for **gestures**, **config**, and honest limits. Hold timings are in `patch_browser_ui.py` (`Config` dataclass); folder name is **`MPE_FAVORITES_NAME`** in `/etc/mpe/mpe.env`.
 
+Demo of the encoder and OLED build:
+
+https://github.com/user-attachments/assets/74652240-74af-48be-9db1-608f54805d25
+
 ## Honest status
 
 The on-device UI is **not good yet**. Scrolling is unreliable — missed steps and double steps are common on the reference KY-040. The debounce stack mostly **removed false presses** (ghost scrolls when you touch the button, accidental short taps firing actions). It did **not** make navigation feel tight or predictable.
