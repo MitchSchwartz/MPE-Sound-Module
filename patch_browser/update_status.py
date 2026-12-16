@@ -49,6 +49,13 @@ FAILURE_MESSAGES = {
     11: "Remove the USB stick, then tap Finish",
 }
 
+CHECK_FAILURES = {"offline": "No connection", "error": "Couldn't check for updates"}
+
+UNSIGNED_WARNING = (
+    "Updates not signed by a key this unit trusts could break it or contain anything. "
+    "Only turn this on to install your own builds."
+)
+
 NOT_AN_IMAGE = "Development checkout"
 
 
@@ -128,6 +135,9 @@ class UpdateView:
     progress: dict | None = None
     outcome: tuple[str, str] | None = None
     check_request_id: str | None = None
+    check_outcome: str | None = None
+    beta: bool = False
+    allow_unsigned: bool = False
 
     @property
     def installing(self) -> bool:
@@ -244,6 +254,7 @@ class UpdateStatusReader:
             "check": p.run_dir / "update-check.json",
             "progress": p.run_dir / "update-progress.json",
             "usb": p.run_dir / "usb-update.json",
+            "settings": p.state_dir / "settings.json",
         }
         if software_open:
             files["pending"] = p.state_dir / "pending.json"
@@ -286,6 +297,7 @@ class UpdateStatusReader:
         check = _read_json(files["check"]) or {}
         progress = _read_json(files["progress"])
         usb = _read_json(files["usb"]) or {}
+        settings = _read_json(files["settings"]) or {}
         offer = self._usb_offer(usb, build)
         keys = usb.get("keys")
         key = keys[0] if isinstance(keys, list) and keys and isinstance(keys[0], dict) else None
@@ -307,6 +319,9 @@ class UpdateStatusReader:
             progress=progress,
             outcome=outcome,
             check_request_id=check.get("request_id"),
+            check_outcome=check.get("outcome") if isinstance(check.get("outcome"), str) else None,
+            beta=settings.get("beta") is True,
+            allow_unsigned=settings.get("allow_unsigned") is True,
         )
 
     @staticmethod
@@ -395,6 +410,16 @@ class UpdateStatusReader:
         if self._clock() - self._tap_at >= CHECK_CAP_S:
             return False
         return self._view.check_request_id != self._tap_id
+
+    def check_message(self) -> str | None:
+        """Why the last MANUAL check failed, or None.
+
+        Only an attempt that answers this session's own tap counts (matching
+        request_id), so background checks, which carry no id, stay silent.
+        """
+        if self._tap_id is None or self._view.check_request_id != self._tap_id:
+            return None
+        return CHECK_FAILURES.get(self._view.check_outcome)
 
     def check_subtitle(self) -> str:
         if self.checking:
