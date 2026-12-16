@@ -113,7 +113,7 @@ echo "  6. Arm a track — badge shows Sync briefly; audio goes to PC (DAC headp
 echo ""
 echo "Toggle back: touch settings → Analog, or sudo ./scripts/set-audio-profile.sh standalone"
 echo ""
-echo "Full doc: docs/USB-AUDIO-HOST.md"
+echo "Full doc: https://soundmodule.mitchschwartz.co/play/usb-audio/"
 
 if [ "$DO_REBOOT" = true ]; then
     echo ""
