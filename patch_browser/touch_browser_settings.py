@@ -53,7 +53,8 @@ class TouchBrowserSettingsMixin:
 
     def _audio_settings_summary_lines(self) -> list[str]:
         return settings_detail_lines(
-            output_settings_label(),
+            # The summary has no row title of its own, so the device keeps its name.
+            f"Audio device — {output_settings_label()}",
             profile_settings_label(),
             graph_buffer_option_label(),
             sample_rate_option_label(current_sample_rate()),

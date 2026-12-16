@@ -1823,9 +1823,17 @@ class TouchBrowserDrawMixin:
         self._theme_accent_preview_rect = Rect(inner_x, y, preview_h, preview_h)
         self._draw_theme_swatch(self._theme_accent_preview_rect, draft.accent_rgb, selected=True)
         hex_label = self.font_md.render(rgb_to_hex(draft.accent_rgb), True, self.theme.text)
-        self.screen.blit(hex_label, (self._theme_accent_preview_rect.right + 16, y + 8))
+        self.screen.blit(
+            hex_label,
+            (self._theme_accent_preview_rect.right + 16, y + (preview_h - hex_label.get_height()) // 2),
+        )
+        # On the swatch's own row, right-aligned: below it, the button all but
+        # touched Cancel and Done on the 480-px panel.
         choose_h = 44
-        self._theme_choose_color_btn = Rect(inner_x, y + preview_h + 10, inner_w, choose_h)
+        choose_w = min(inner_w // 2, self.font_md.size("Choose color…")[0] + 48)
+        self._theme_choose_color_btn = Rect(
+            inner_x + inner_w - choose_w, y + (preview_h - choose_h) // 2, choose_w, choose_h
+        )
         self._draw_button(
             self._theme_choose_color_btn,
             "Choose color…",
@@ -2151,6 +2159,16 @@ class TouchBrowserDrawMixin:
             and self.screen_state == Screen.BROWSER
         )
 
+    def _toast_region(self) -> tuple[int, int]:
+        """(left x, width) a toast is centred in. With the settings panel open,
+        that's the strip to its left: a toast centred on the whole screen
+        landed on the panel's footer and hid **Power…**."""
+        if self.screen_state == Screen.SETTINGS:
+            panel_x = self._settings_panel_x()
+            if panel_x >= 240:
+                return 0, panel_x
+        return 0, self.width
+
     def _toast_layout(self):
         """(toast rect, text lines, button rect or None): the one geometry the
         draw and the hit test share."""
@@ -2159,7 +2177,8 @@ class TouchBrowserDrawMixin:
         button_w = 0
         if button:
             button_w = self.font_sm.size(self.toast_action[0])[0] + TOAST_ACTION_PAD_X * 2
-        max_w = min(560, self.width - 48) - button_w
+        region_x, region_w = self._toast_region()
+        max_w = min(560, region_w - 48) - button_w
         lines = wrap_text_lines(self.font_sm, self.toast_message, max_w, max_lines=3)
         text_w = max(self.font_sm.size(line)[0] for line in lines)
         block_h = text_block_height(self.font_sm, len(lines), line_spacing=2)
@@ -2167,7 +2186,7 @@ class TouchBrowserDrawMixin:
         if button:
             h = max(h, TOAST_ACTION_H)
         w = text_w + pad_x * 2 + button_w
-        rect = Rect((self.width - w) // 2, self.height - 80 - max(0, h - 40), w, h)
+        rect = Rect(region_x + (region_w - w) // 2, self.height - 80 - max(0, h - 40), w, h)
         button_rect = Rect(rect.right - button_w, rect.y, button_w, rect.h) if button else None
         return rect, lines, button_rect
 
@@ -2224,7 +2243,8 @@ class TouchBrowserDrawMixin:
             base_surf = self.font_sm.render(base, True, color)
             w = base_surf.get_width() + pad_x * 2
             h = base_surf.get_height() + pad_y * 2
-            rect = pygame.Rect((self.width - w) // 2, self.height - 80, w, h)
+            region_x, region_w = self._toast_region()
+            rect = pygame.Rect(region_x + (region_w - w) // 2, self.height - 80, w, h)
             pygame.draw.rect(self.screen, self.theme.surface_alt, rect, border_radius=10)
             self.screen.blit(base_surf, (rect.x + pad_x, rect.y + pad_y))
             return
@@ -2236,7 +2256,8 @@ class TouchBrowserDrawMixin:
         dots_surf = self.font_sm.render("." * dot_count, True, color)
         w = layout_w + pad_x * 2
         h = max(base_surf.get_height(), dots_surf.get_height()) + pad_y * 2
-        rect = pygame.Rect((self.width - w) // 2, self.height - 80, w, h)
+        region_x, region_w = self._toast_region()
+        rect = pygame.Rect(region_x + (region_w - w) // 2, self.height - 80, w, h)
         pygame.draw.rect(self.screen, self.theme.surface_alt, rect, border_radius=10)
         text_y = rect.y + pad_y
         text_x = rect.x + pad_x

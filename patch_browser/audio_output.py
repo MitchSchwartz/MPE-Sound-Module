@@ -199,15 +199,17 @@ def menu_rows(
 
 
 def output_settings_label() -> str:
+    """The Audio device row's value. The row's title already says "Audio
+    device", so this is the device alone."""
     selection, label = current_selection()
     if selection == AUTO:
-        return "Audio device — Automatic"
+        return "Automatic"
     if selection == SILENT:
-        return "Audio device — Silent"
+        return "Silent"
     for device in list_outputs():
         if device.key == selection:
-            return f"Audio device — {device.product}"
-    return f"Audio device — {label or selection} (not connected)"
+            return device.product
+    return f"{label or selection} (not connected)"
 
 
 def apply_output(key: str, label: str = "") -> tuple[bool, str]:
