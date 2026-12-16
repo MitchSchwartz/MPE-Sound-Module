@@ -16,7 +16,7 @@ The Amazon IDs below are Canadian listings (amazon.ca). The same ID often works 
 |---|---|---|
 | Computer | Raspberry Pi 5, 4 GB | The board the project is built and tested on |
 | Screen | Freenove 5″ IPS DSI touch panel, 800×480, 5-point capacitive (FNK0078A, Amazon [B0B455LDKH](https://www.amazon.ca/dp/B0B455LDKH)) | Connects by ribbon cable, not HDMI. Comes with cables and a stand |
-| Audio out | Creative Sound Blaster Play! 3 (SB1730, Amazon [B06XBZ38ZJ](https://www.amazon.ca/dp/B06XBZ38ZJ)) | A USB stick, not a DAC HAT |
+| Audio out | A USB audio interface or DAC. The reference unit uses a FiiO KA1 | Most class-compliant USB audio devices work. See [Tested audio interfaces](#tested-audio-interfaces) |
 | Storage | microSD card, 32 GB or more, UHS-I | See [`docs/STORAGE-ROBUSTNESS.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/STORAGE-ROBUSTNESS.md) |
 | Power | Official Raspberry Pi 27 W (5 V, 5 A) supply | An undersized supply causes audio glitches |
 | Cooling | An active cooler for the Pi 5 | Pi 5 testing stalled on a 5 V, 3 A supply with no active cooler |
@@ -27,13 +27,25 @@ You'll also need an MPE controller, or any USB MIDI keyboard, and headphones or 
 
 There's no OLED or rotary encoder on the touch build.
 
+### Tested audio interfaces
+
+Any USB audio device that works on Linux without a driver (class-compliant) should work. These have been used with the module:
+
+| Device | Notes |
+|---|---|
+| FiiO KA1 (USB DAC dongle) | The reference unit's output today. Output only |
+| Focusrite Scarlett (USB interface) | Works |
+| Creative Sound Blaster Play! 3 (SB1730, Amazon [B06XBZ38ZJ](https://www.amazon.ca/dp/B06XBZ38ZJ)) | The earlier reference stick. It has a mic input, which [session record](/play/usb-audio/#record-a-looping-session) uses |
+
 ### The screen's touch chip
 
 The panel's touch controller is an EDT FT5x06. Linux drives it with `edt_ft5x06`, and the touch screen software reads it straight from `/dev/input/event*`.
 
 ### Raspberry Pi 4
 
-A Pi 4 Model B with 4 GB also works (not the 8 GB model). It stays the project's reference board for measurements and for the cloned SD card ([`docs/PI4-CLONE-SD.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-CLONE-SD.md)) until the Pi 5's own measurements are finished. A 3 A supply is enough for a Pi 4.
+The Pi 4 isn't supported any more. It ran the early synth-only versions, but the samplers and layering have never been tested on one. Build on a Pi 5.
+
+The Pi 4 Model B with 4 GB stays the project's reference board for measurements and for the cloned SD card ([`docs/PI4-CLONE-SD.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI4-CLONE-SD.md)) until the Pi 5's own measurements are finished.
 
 The Pi 5 is the better player: it has more headroom and runs smaller audio buffers day to day. The reference Pi 5 runs at a 128-sample buffer, two periods, 48 kHz. [`docs/PI5-PLAYER-SETUP-LOG.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI5-PLAYER-SETUP-LOG.md) records how the Pi 5 was brought up from the Pi 4.
 
@@ -58,13 +70,13 @@ On a board with little memory, copy in a Surge binary built elsewhere rather tha
 
 - 7″ panels, including Freenove's own 7″ models: the screen layout is drawn for 800×480 landscape.
 - HDMI touch monitors, with USB touch: not tested with this software.
-- DAC HATs such as HiFiBerry: the reference audio is a USB stick.
+- DAC HATs such as HiFiBerry: audio goes out through a USB device.
 
 ## Optional extras
 
 - A three-pedal USB footswitch. See [Foot pedal](/play/foot-pedal/).
 - A looper pedal that sends MIDI clock, such as the Boss RC-5. See [MIDI clock](/play/midi-clock/).
 
-## Older build: encoder and OLED
+## The encoder and OLED prototype
 
-A 1.3″ OLED and one rotary encoder replace the touch screen in the original build. It still works but isn't polished. [Encoder and OLED build](/build/encoder-build/) lists its parts and part numbers.
+The first prototype used a 1.3″ OLED and one rotary encoder instead of the touch screen. It's no longer developed and only browses Surge patches. [Encoder and OLED prototype](/build/encoder-build/) keeps its parts list for anyone who already has one.

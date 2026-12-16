@@ -17,7 +17,8 @@
 }
 
 /* Screenshots are 800×480; keep them at their own size on wide screens. */
-.sl-markdown-content img {
+.sl-markdown-content img,
+.screen {
 	max-width: min(100%, 800px);
 	height: auto;
 	border-radius: 6px;
@@ -30,4 +31,15 @@
 .env-table .env-note {
 	white-space: pre-line;
 	font-size: var(--sl-text-sm);
+}
+
+/* The home page's full-size screen, under the hero. */
+.screen {
+	display: block;
+	margin-bottom: 1.5rem;
+}
+
+/* Scrolling the sidebar stops at its ends instead of moving the page. */
+.sidebar-pane {
+	overscroll-behavior: contain;
 }

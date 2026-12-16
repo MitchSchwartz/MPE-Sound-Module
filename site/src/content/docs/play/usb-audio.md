@@ -14,7 +14,7 @@ There are three audio modes, set by `MPE_AUDIO_PROFILE` in `/etc/mpe/mpe.env`:
 |---|---|---|---|
 | `standalone` (default) | **Analog** | The audio stick's 3.5 mm output | Nothing |
 | `usb-host` | **USB direct** | The computer, over USB-C, while it's recording | The synth |
-| `usb-host-session` | Not in the menu | The audio stick, as usual | What comes back from your looper pedal |
+| `usb-host-session` | Not in the menu | The audio device, as usual | Whatever comes into the audio device's input, such as a looper pedal's return ([details](#record-a-looping-session)) |
 
 USB audio is fine for recording. It isn't fast enough to monitor through while you play, so keep your headphones on the audio stick, or monitor through your recording software.
 
@@ -161,9 +161,13 @@ Plans for sending separate stems over the same cable are in [`docs/USB-MULTICHAN
 
 ## Record a looping session
 
-The `usb-host-session` mode records the whole loop mix (synth, looper pedal and its return) on the computer, over the same one cable. Surge keeps playing to the audio stick.
+In `usb-host-session` mode the computer doesn't record the synth. It records whatever comes into the audio device's input, sent over the same USB cable. Surge keeps playing to the audio device as usual.
 
-It's hidden from the **Output mode** menu for now: it records from the mic input of a Sound Blaster stick, matched by its product name, which isn't on every unit. [#136](https://github.com/MitchSchwartz/MPE-Sound-Module/issues/136) tracks what it needs to come back.
+It's meant for a looper pedal. The synth goes out to the pedal, the pedal's mix comes back into the input, and the computer records the whole session: synth, loops and all.
+
+:::caution[Untested lately]
+This mode hasn't been tested recently. It needs an audio device with an input: the FiiO KA1 is output only. It was built around the Sound Blaster Play! 3's mic input, matched by its product name, which is why it's hidden from the **Output mode** menu. [#136](https://github.com/MitchSchwartz/MPE-Sound-Module/issues/136) tracks what it needs to come back.
+:::
 
 ```text
 Controller → Pi (Surge) → audio stick OUT ──→ looper IN

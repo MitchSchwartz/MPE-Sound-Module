@@ -1,13 +1,10 @@
 ---
 title: MPE Sound Module
-description: A Raspberry Pi sound module for MPE controllers. Surge XT runs headless, always in MPE mode, with a touch screen to pick and shape your sounds.
+description: A Raspberry Pi sound module for MPE controllers and USB MIDI keyboards. Surge XT runs headless, always in MPE mode, with a touch screen to pick and shape your sounds.
 type: landing
 template: splash
 hero:
-  tagline: Plug an MPE controller into a Raspberry Pi, turn it on, and play. Surge XT runs headless in MPE mode, and a 5″ touch screen picks and shapes the sounds.
-  image:
-    file: ../../assets/screens/rack.png
-    alt: The Rack, the home screen, with Surge and two samplers side by side.
+  tagline: Plug an MPE controller or a USB MIDI keyboard into a Raspberry Pi, turn it on, and play. Surge XT runs headless in MPE mode, and a 5″ touch screen picks and shapes the sounds.
   actions:
     - text: Start here
       link: /start-here/what-it-is/
@@ -18,8 +15,13 @@ hero:
 ---
 
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { Image } from 'astro:assets';
+import rack from '../../assets/screens/rack.png';
 
-This is a DIY project for people who are comfortable with a terminal. There is no installer yet, and you use it at your own risk.
+{/* Full size, not in the hero: Starlight crops hero images to a 400×400 square. */}
+<Image src={rack} alt="The Rack, the home screen, with Surge and two samplers side by side." class="screen" />
+
+This is a DIY project for people who are comfortable with a terminal. It needs a Raspberry Pi 5. There is no installer yet, and you use it at your own risk.
 
 <CardGrid>
 	<LinkCard title="Play it" href="/play/the-rack/" description="The Rack, patches, scenes, layering and effects." />
