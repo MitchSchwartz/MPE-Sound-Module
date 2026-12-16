@@ -1,6 +1,6 @@
 ---
-title: Patches and Quick Access
-description: Browse the patch library on the Patch screen, filter it by instrument, and keep your favourites in Quick Access.
+title: Patches and Quick Select
+description: Browse the patch library on the Patch screen, filter it by instrument, and keep your favourites in Quick Select.
 type: how-to
 sidebar:
   order: 2
@@ -29,9 +29,9 @@ While you're in a folder, swipe right from the left edge of the screen. The filt
 
 Tap a chip and the list changes behind it. The pane stays open, so you can try another. Tap **All** to clear the filter, and swipe left to close the pane.
 
-## Quick Access
+## Quick Select
 
-Quick Access is your shortlist. It sits at the top of the folder list, grouped by instrument.
+Quick Select is your shortlist. It sits at the top of the folder list, grouped by instrument.
 
 - To add the patch that's playing, tap the heart under its faders.
 - To add a whole folder, long-press the folder and pick **Add all to Quick Select**.
@@ -43,7 +43,7 @@ A favourite points to the patch in your library; nothing is copied. If the patch
 
 Hold a patch in the list for about half a second:
 
-- **Add/remove Quick Access**
+- **Add/remove Quick Select**
 - **Move to folder…**
 - **Set instrument…** changes the instrument it's filed under. The toast that confirms it has an **Undo** button for 10 seconds.
 

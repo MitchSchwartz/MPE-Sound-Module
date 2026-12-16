@@ -12,15 +12,15 @@ MPE assignments live in the patch file (`.fxp`), so they travel with it. There's
 
 ## What you can route
 
-Surge reads five kinds of expression from an MPE controller. In its mod matrix, any of them can drive almost any parameter.
+Surge reads five kinds of expression from an MPE controller, named here as Roli names them. In its mod matrix, any of them can drive almost any parameter.
 
 | Expression | Comes from | Often routed to |
 |---|---|---|
-| Strike | Note velocity | Level, brightness, attack |
-| Pressure | Aftertouch (pressing into the key) | Filter cutoff, resonance, drive, volume |
-| Timbre | The Y axis, CC 74 (moving up and down the key) | Wavetable position, FM amount, morph |
-| Pitch | Per-note bend | Detune, pitch glides |
-| Slide | The X axis (moving sideways) | Pan, detune, tone |
+| Strike | How hard you hit the key (note-on velocity) | Level, brightness, attack |
+| Press | Pressing into the key after the strike (pressure) | Filter cutoff, resonance, drive, volume |
+| Glide | Moving sideways along the key (per-note pitch bend, up to ±48 semitones) | Vibrato, bends, detune |
+| Slide | Moving up and down the key (CC 74, which MPE calls timbre) | Wavetable position, FM amount, morph |
+| Lift | How fast you let go (release velocity) | Release time, tail brightness |
 
 ## How patches reach the device
 
@@ -43,11 +43,11 @@ If your folders aren't where the script expects, set `MPE_PERSONAL_REPO` and `SU
 
 The deploy script reads `PI_HOST`, `PI_USER` and `SSH_KEY` from `config/mpe.env` on your computer.
 
-## Put patches straight into Quick Access
+## Put patches straight into Quick Select
 
-Make a folder named `!Quick Access` in Surge XT's user patches (the `!` sorts it first). Patches you save there show in [Quick Access](/play/patches/) on the device after its next scan.
+Make a folder named `Quick Select` in Surge XT's user patches. Patches you save there show in [Quick Select](/play/patches/) on the device after its next scan.
 
-To use another name, set `MPE_FAVORITES_NAME` on the Pi.
+The folder's name comes from `MPE_FAVORITES_NAME` on the Pi; the reference unit sets it to `Quick Select`.
 
 ## Start from a factory patch
 

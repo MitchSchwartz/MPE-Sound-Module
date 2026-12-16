@@ -35,6 +35,6 @@ The **Norm** fader shows while **Norm.** is ticked. Drag it to nudge that patch'
 
 ## Run it over SSH
 
-On the Pi, `./scripts/calibrate-with-loader.sh` runs the same thing with the progress screen. Add `--force` to measure everything again, or `--favorites-only` to measure only Quick Access.
+On the Pi, `./scripts/calibrate-with-loader.sh` runs the same thing with the progress screen. Add `--force` to measure everything again, or `--favorites-only` to measure only Quick Select.
 
 All the options, and how the measurement works, are in [`docs/PATCH_NORMALIZATION.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PATCH_NORMALIZATION.md).
