@@ -55,13 +55,12 @@ NOT_AN_IMAGE = "Development checkout"
 def estimate_unavailable_s(payload_bytes: int, source: Literal["online", "usb"]) -> int:
     """Seconds the unit may be unusable, rounded up to a whole 5 minutes.
 
-    The whole install counts as unavailable (spec decision 5). The spec's
-    formula says ceil of the minutes, but its own check wants a 1.253 GB USB
-    install to read 300 s, and 305 s ceils to 10 minutes. The minutes are
-    rounded to the nearest whole minute first, so both of its figures hold.
+    The whole install counts as unavailable (spec decision 5). This is a
+    warning, so it never understates: a true ceiling to the minute, then up to
+    the next multiple of 5 (1.253 GB: 25 minutes online, 10 from USB).
     """
     rate = ONLINE_BYTES_PER_S if source == "online" else USB_BYTES_PER_S
-    minutes = int((max(0, payload_bytes) / rate + FIXED_S) / 60 + 0.5)
+    minutes = math.ceil((max(0, payload_bytes) / rate + FIXED_S) / 60)
     return max(1, math.ceil(minutes / ROUND_TO_MIN)) * ROUND_TO_MIN * 60
 
 
@@ -93,6 +92,7 @@ class UpdatePaths:
     run_dir: Path
     release_json: Path
     cmdline: Path
+    dt_bootloader: Path | None = None  # tests only; the installer's default otherwise
 
     @classmethod
     def from_env(cls) -> "UpdatePaths":
@@ -168,6 +168,20 @@ class UpdateView:
         if self.usb_offer is not None:
             return f"Update available: {self.usb_offer.get('version', 'new')}"
         return f"Version {self.installed_version}" if self.installed_version else "Version unknown"
+
+
+def _load_trial():
+    """The installer's ``mpe_trial`` module, from this checkout (None if absent)."""
+    import importlib
+    import sys
+
+    here = str(Path(__file__).resolve().parents[1] / "scripts" / "update")
+    if here not in sys.path:
+        sys.path.append(here)
+    try:
+        return importlib.import_module("mpe_trial")
+    except ImportError:
+        return None
 
 
 def _as_int(value) -> int | None:
@@ -280,9 +294,7 @@ class UpdateStatusReader:
         if progress and progress.get("state") not in NON_TERMINAL:
             outcome = self._progress_outcome(progress)
         if outcome is None and "pending" in files:
-            outcome = self._record_outcome(
-                _read_json(files["pending"]), _read_json(files["result"]), version, build
-            )
+            outcome = self._record_outcome(files, version, build)
 
         return UpdateView(
             is_image=is_image,
@@ -320,19 +332,30 @@ class UpdateStatusReader:
             return "failed", FAILURE_MESSAGES[code]
         return "failed", f"Install failed (code {code if code is not None else '?'})"
 
-    @staticmethod
-    def _record_outcome(pending, result, version, build) -> tuple[str, str] | None:
-        if pending is not None and not pending.get("tryboot_at"):
-            if result is None or result.get("build") != pending.get("build"):
-                return "interrupted", "Install interrupted. Tap to finish"
-        if result is None:
+    def _record_outcome(self, files, version, build) -> tuple[str, str] | None:
+        """The verdict of ``mpe_trial.status`` (the installer's own state machine,
+        so the two cannot drift): file reads only, no fork."""
+        trial = _load_trial()
+        if trial is None:
             return None
-        if result.get("result") == "ok":
+        paths = self.paths
+        kwargs = {"state_dir": paths.state_dir.parent.parent, "cmdline": paths.cmdline}
+        if paths.dt_bootloader is not None:
+            kwargs["dt_bootloader"] = paths.dt_bootloader
+        try:
+            verdict = trial.status(trial.Ctx(**kwargs))
+        except Exception:  # a record this module cannot read is no outcome
+            return None
+        state = verdict.get("state")
+        if state == "interrupted":
+            return "interrupted", "Install interrupted. Tap to finish"
+        if state == "rolled_back":
+            reason = str(verdict.get("message") or "Rolled back")
+            return "rolled_back", reason
+        if state == "ok":
+            result = _read_json(files["result"]) or {}
             shown = result.get("version") or (version if _as_int(result.get("build")) == build else None)
             return "updated", f"Updated to {shown}" if shown else "Updated"
-        if result.get("result") == "rolled_back":
-            reason = str(result.get("reason") or "").strip()
-            return "rolled_back", f"Rolled back: {reason}" if reason else "Rolled back"
         return None
 
     # -- derived text ----------------------------------------------------

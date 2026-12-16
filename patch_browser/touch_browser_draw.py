@@ -2084,6 +2084,8 @@ class TouchBrowserDrawMixin:
         body_max_w = panel_w - 48
         body_lines: list[str] = []
         for paragraph in body_raw:
+            if body_lines and kind.startswith("update_install"):
+                body_lines.append("")  # a visible gap between the ideas
             body_lines.extend(wrap_text_lines(self.font_sm, paragraph, body_max_w))
 
         title_surf = self.font_md.render(f"{title}?", True, self.theme.text)

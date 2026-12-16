@@ -57,9 +57,10 @@ class _Files(_BrowserCase):
 
     def setUp(self):
         super().setUp()
-        self.state = self.root / "state"
+        self.state = self.root / "state" / "mpe" / "update"
         self.run = self.root / "run"
-        self.state.mkdir()
+        self.state.mkdir(parents=True)
+        (self.root / "dt").mkdir()
         self.run.mkdir()
         self.release = self.root / "release.json"
         self.release.write_text(json.dumps({"version": "2026.12.15.11", "build": INSTALLED_BUILD}))
@@ -67,7 +68,8 @@ class _Files(_BrowserCase):
         self.cmdline.write_text("console=tty1 mpe.slot=a quiet")
         self.now = [1000.0]
         self.paths = us.UpdatePaths(state_dir=self.state, run_dir=self.run,
-                                    release_json=self.release, cmdline=self.cmdline)
+                                    release_json=self.release, cmdline=self.cmdline,
+                                    dt_bootloader=self.root / "dt")
         self.reader = us.UpdateStatusReader(self.paths, clock=lambda: self.now[0])
 
     def put(self, name, data, where=None):
@@ -117,7 +119,7 @@ class _Files(_BrowserCase):
 class Estimate(unittest.TestCase):
     def test_the_spec_figures(self):
         self.assertEqual(us.estimate_unavailable_s(1_253_000_000, "online"), 1500)
-        self.assertEqual(us.estimate_unavailable_s(1_253_000_000, "usb"), 300)
+        self.assertEqual(us.estimate_unavailable_s(1_253_000_000, "usb"), 600)
 
     def test_constants_are_cited_in_one_place(self):
         self.assertEqual(us.ONLINE_BYTES_PER_S, 1_000_000)
@@ -305,6 +307,37 @@ class ViewModel(_Files):
         self.assertFalse(self.reader.view.is_image)
         self.assertFalse(self.reader.view.badge)
         self.assertEqual(self.reader.view.version_line, "Development checkout")
+
+
+class OutcomeParity(_Files):
+    """The outcome row is the installer's own verdict (mpe_trial.status)."""
+
+    def verdicts(self):
+        trial = us._load_trial()
+        ctx = trial.Ctx(state_dir=self.root / "state", cmdline=self.cmdline, dt_bootloader=self.root / "dt")
+        self.refresh(software_open=True)
+        return trial.status(ctx)["state"], self.reader.view.outcome
+
+    def test_the_fixture_table_matches_mpe_trial_status(self):
+        pending = {"build": NEW_BUILD, "to_slot": "b"}
+        table = [
+            ("idle", None, None, "idle", None),
+            ("ok", None, {"result": "ok", "build": NEW_BUILD, "version": "2026.12.20"}, "ok", "updated"),
+            ("rolled_back", None, {"result": "rolled_back", "build": NEW_BUILD, "reason": "audio check failed"},
+             "rolled_back", "rolled_back"),
+            ("interrupted", pending, None, "interrupted", "interrupted"),
+            ("in-progress", dict(pending, tryboot_at=5), None, "in-progress", None),
+        ]
+        for name, pend, result, want_state, want_kind in table:
+            for f in ("pending.json", "last-result.json"):
+                (self.state / f).unlink(missing_ok=True)
+            if pend is not None:
+                self.put("pending.json", pend)
+            if result is not None:
+                self.put("last-result.json", result)
+            state, outcome = self.verdicts()
+            self.assertEqual(state, want_state, name)
+            self.assertEqual(outcome[0] if outcome else None, want_kind, name)
 
 
 class SoftwareView(_Files):
@@ -584,12 +617,40 @@ class InstallWarning(_Files):
         title, body = us.confirmation_text("2026.12.20", 1_253_000_000, "usb", unsigned=True)
         joined = " ".join(body)
         self.assertEqual(title, "Install 2026.12.20")
-        self.assertIn("Installing from the USB stick takes up to 5 minutes", joined)
+        self.assertIn("Installing from the USB stick takes up to 10 minutes", joined)
         self.assertIn("restarts by itself", joined)
         self.assertIn("This update is not signed by a key this unit trusts.", joined)
         online = " ".join(us.confirmation_text("1", 1_253_000_000, "online")[1])
         self.assertIn("Downloading and installing takes up to 25 minutes", online)
         self.assertNotIn("not signed", online)
+
+    def test_the_body_is_three_paragraphs(self):
+        self.assertEqual(len(us.confirmation_text("1", 5, "online")[1]), 3)
+        self.assertEqual(len(us.confirmation_text("1", 5, "usb", unsigned=True)[1]), 4)
+
+    def test_the_paragraphs_are_separated_and_fit_in_both_themes(self):
+        for mode in (ui_theme.THEME_MODE_STANDARD, ui_theme.THEME_MODE_SOFT):
+            b = self.browser()
+            b.theme_mode = mode
+            b.theme = ui_theme.theme_for_mode(mode)
+            self.open_software(b)
+            self.tap_install_on(b)
+            captured = []
+            import patch_browser.touch_browser_draw as draw
+            real = draw.blit_text_block
+            with mock.patch.object(draw, "blit_text_block",
+                                   side_effect=lambda s, f, lines, *a, **k: (captured.append(list(lines)), real(s, f, lines, *a, **k))[1]):
+                b._draw_calibrate_confirm()
+            lines = captured[0]
+            self.assertEqual(lines.count(""), 2, mode)
+            groups = " ".join(lines).split("  ")
+            self.assertEqual(len([g for g in groups if g.strip()]), 3, mode)
+            self.assertLessEqual(b._calibrate_confirm_yes.bottom, b.height, mode)
+            self.assertGreaterEqual(b._calibrate_confirm_yes.y, 0, mode)
+
+    def tap_install_on(self, b):
+        with mock.patch("subprocess.run"):
+            b._execute_settings_hit("software_install", (0, 0))
 
     def test_no_em_dashes_in_the_copy(self):
         for source in ("online", "usb"):
