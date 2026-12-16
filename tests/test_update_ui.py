@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -57,6 +58,13 @@ class _Files(_BrowserCase):
 
     def setUp(self):
         super().setUp()
+        # One pygame for every browser module: another test module may have left
+        # a different (mock) pygame bound in some of them (as test_rack_faders does).
+        for name, module in list(sys.modules.items()):
+            if name.startswith("patch_browser.") and hasattr(module, "pygame") and module.pygame is not sys.modules["pygame"]:
+                p = mock.patch.object(module, "pygame", sys.modules["pygame"])
+                p.start()
+                self.addCleanup(p.stop)
         self.state = self.root / "state" / "mpe" / "update"
         self.run = self.root / "run"
         self.state.mkdir(parents=True)
