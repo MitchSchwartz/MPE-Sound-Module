@@ -37,6 +37,8 @@ export default defineConfig({
 				baseUrl: 'https://github.com/MitchSchwartz/MPE-Sound-Module/edit/main/site/',
 			},
 			customCss: ['./src/styles/custom.css'],
+			// Adds schema.org JSON-LD to every page.
+			components: { Head: './src/components/Head.astro' },
 			lastUpdated: false,
 			sidebar: groups.map(([label, directory]) => ({
 				label,
