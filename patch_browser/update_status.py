@@ -364,7 +364,7 @@ class UpdateStatusReader:
             self._last_offer_version = str(offer.get("version", "")) or None
         finish_version = None
         if finish_pending:
-            for src in (offer, available):
+            for src in (progress, offer, available):
                 if isinstance(src, dict) and src.get("version"):
                     finish_version = str(src["version"])
                     break
