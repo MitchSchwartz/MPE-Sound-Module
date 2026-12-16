@@ -2061,6 +2061,12 @@ class TouchBrowserDrawMixin:
             )
             confirm_label = "Install now"
             confirm_disabled = False
+        elif kind == "trust_key" and self._pending_key:
+            from patch_browser.update_status import trust_key_text
+
+            title, body_raw = trust_key_text(self._pending_key["fingerprint"])
+            confirm_label = "Trust"
+            confirm_disabled = False
         elif kind == "unsigned_toggle":
             from patch_browser.update_status import UNSIGNED_WARNING
 
@@ -2091,7 +2097,7 @@ class TouchBrowserDrawMixin:
         body_max_w = panel_w - 48
         body_lines: list[str] = []
         for paragraph in body_raw:
-            if body_lines and kind.startswith("update_install"):
+            if body_lines and (kind.startswith("update_install") or kind == "trust_key"):
                 body_lines.append("")  # a visible gap between the ideas
             body_lines.extend(wrap_text_lines(self.font_sm, paragraph, body_max_w))
 

@@ -16,6 +16,7 @@ Before=sl-watchdog.service surge-poly-governor.service surge-watchdog.service
 Before=surge-xt-cli.service touch-boot-animation.service touch-patch-browser.service
 Before=uac2-stall-watchdog.service usb-audio-gadget.service
 Before=mpe-update-check.service mpe-update-health.service mpe-update-install.service
+Before=mpe-usb-update.service
 
 [Service]
 Type=oneshot

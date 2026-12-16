@@ -796,6 +796,9 @@ class TouchBrowserInputMixin:
         elif getattr(self, "_pending_confirm_kind", "calibrate").startswith("update_install"):
             self._start_update_install()
             self.screen_state = Screen.SETTINGS
+        elif getattr(self, "_pending_confirm_kind", "calibrate") == "trust_key":
+            self._trust_usb_key()
+            self.screen_state = Screen.SETTINGS
         elif getattr(self, "_pending_confirm_kind", "calibrate") == "unsigned_toggle":
             self._set_update_toggle("allow-unsigned", True)
             self.screen_state = Screen.SETTINGS
