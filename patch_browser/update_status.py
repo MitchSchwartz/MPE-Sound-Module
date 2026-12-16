@@ -44,13 +44,19 @@ NON_TERMINAL = frozenset(
     {"preparing", "downloading", "reading", "waiting-network", "verifying", "writing-boot", "restarting"}
 )
 
+DEV_MODE_REFUSAL = "Turn off dev mode to install updates"
+
 FAILURE_MESSAGES = {
     5: "No network. Tap Install to resume",
     4: "The update's signature is not trusted",
     11: "Remove the USB stick, then tap Finish",
 }
 
-CHECK_FAILURES = {"offline": "No connection", "error": "Couldn't check for updates"}
+CHECK_FAILURES = {
+    "offline": "No connection",
+    "error": "Couldn't check for updates",
+    "dev-mode": "Dev mode is on",
+}
 
 UNSIGNED_WARNING = (
     "Updates not signed by a key this unit trusts could break it or contain anything. "
@@ -117,6 +123,8 @@ class UpdatePaths:
     run_dir: Path
     release_json: Path
     cmdline: Path
+    dev_flag: Path = Path("/state/mpe/dev-mode")
+    dev_checkout: Path = Path("/state/dev/MPE-Module")
     dt_bootloader: Path | None = None  # tests only; the installer's default otherwise
 
     @classmethod
@@ -126,6 +134,8 @@ class UpdatePaths:
             run_dir=Path(os.environ.get("MPE_RUN_DIR", "/run/mpe")),
             release_json=Path(os.environ.get("MPE_RELEASE_JSON", "/usr/lib/mpe/release.json")),
             cmdline=Path("/proc/cmdline"),
+            dev_flag=Path(os.environ.get("MPE_DEV_FLAG", "/state/mpe/dev-mode")),
+            dev_checkout=Path(os.environ.get("MPE_DEV_CHECKOUT", "/state/dev/MPE-Module")),
         )
 
     @property
@@ -163,6 +173,15 @@ class UpdateView:
     finish_via: str | None = None  # "usb" when a USB install was refused
     usb_present: bool = False
     finish_version: str | None = None
+    dev_mode: bool = False
+    dev_branch: str | None = None
+    dev_commit: str | None = None
+
+    @property
+    def dev_line(self) -> str:
+        """The detail of the Dev mode row."""
+        parts = [p for p in (self.dev_branch, self.dev_commit) if p]
+        return ", ".join(parts) if parts else "Checkout not readable"
 
     @property
     def finish_remove_stick(self) -> bool:
@@ -181,14 +200,14 @@ class UpdateView:
     @property
     def update_ready(self) -> bool:
         """A newer signed release is on offer from the network."""
-        if not self.is_image or not self.available:
+        if self.dev_mode or not self.is_image or not self.available:
             return False
         build = _as_int(self.available.get("build"))
         return build is not None and build > (self.installed_build or 0)
 
     @property
     def badge(self) -> bool:
-        if not self.is_image or self.installing:
+        if self.dev_mode or not self.is_image or self.installing:
             return False
         return self.update_ready or self.usb_offer is not None
 
@@ -221,6 +240,32 @@ class UpdateView:
         if self.usb_offer is not None:
             return f"Update available: {self.usb_offer.get('version', 'new')}"
         return f"Version {self.installed_version}" if self.installed_version else "Version unknown"
+
+
+def _read_head(git_dir: Path) -> tuple[str | None, str | None]:
+    """(branch, short commit) from a .git directory, read as files (no fork).
+
+    A detached HEAD has no branch. A ref only in packed-refs is looked up there.
+    """
+    try:
+        head = (git_dir / "HEAD").read_text().strip()
+    except OSError:
+        return None, None
+    if not head.startswith("ref: "):
+        return None, head[:7] or None
+    ref = head[5:].strip()
+    branch = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+    sha = None
+    try:
+        sha = (git_dir / ref).read_text().strip()
+    except OSError:
+        try:
+            for line in (git_dir / "packed-refs").read_text().splitlines():
+                if line.endswith(" " + ref):
+                    sha = line.split()[0]
+        except OSError:
+            pass
+    return branch, (sha[:7] if sha else None)
 
 
 def _load_trial():
@@ -300,6 +345,10 @@ class UpdateStatusReader:
             "usb": p.run_dir / "usb-update.json",
             "settings": p.state_dir / "settings.json",
             "trusted": p.state_dir / "trusted-keys",
+            "dev": p.dev_flag,
+            "dev_head": p.dev_checkout / ".git" / "HEAD",
+            # A pull moves the branch's ref, not HEAD; the reflog changes with both.
+            "dev_log": p.dev_checkout / ".git" / "logs" / "HEAD",
         }
         if software_open:
             files["pending"] = p.state_dir / "pending.json"
@@ -371,7 +420,15 @@ class UpdateStatusReader:
                     break
             finish_version = finish_version or self._last_offer_version
 
+        dev_mode = files["dev"].exists()
+        dev_branch = dev_commit = None
+        if dev_mode:
+            dev_branch, dev_commit = _read_head(files["dev_head"].parent)
+
         return UpdateView(
+            dev_mode=dev_mode,
+            dev_branch=dev_branch,
+            dev_commit=dev_commit,
             finish_pending=finish_pending,
             finish_via=(str((progress or {}).get("source")) if code11 else None),
             usb_present=usb_present,

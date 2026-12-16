@@ -24,6 +24,8 @@ class DeployGuardTests(unittest.TestCase):
             '#!/usr/bin/env bash\n'
             'case "$*" in\n'
             f'  *"bash -s"*) echo "ssh bash-s" >> {self.log}; payload="$(cat)"\n'
+            # the dev-mode guard: this laptop is not an image, so it answers 20
+            '     case "$payload" in *"Runs on the unit"*) printf "%s\\n" "$payload" | bash -s; exit $? ;; esac\n'
             '     case "$payload" in *"Refuse a tarball patch deploy"*) printf "%s\\n" "$payload" | bash -s; exit $? ;; esac ;;\n'
             # the third-party extraction runs here for real, against the copy scp kept
             f'  *"tar xzf /tmp/patches_3rdparty.tar.gz"*) echo "ssh $*" >> {self.log}\n'

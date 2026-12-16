@@ -36,10 +36,20 @@ if ! { echo "$(mpe_pi_source_line) || exit 2"; /bin/cat "$SCRIPT_DIR/lib/refuse-
 fi
 
 echo "Step 1/7: git pull MPE-Module on Pi..."
+# An image's app tree is read-only. In dev mode the pull goes into the checkout that
+# is bound over it; without dev mode an image refuses. A development checkout (not an
+# image) exits 20 and pulls as before. See scripts/lib/dev-deploy-guard.sh.
+DEV_RC=0
+mpe_pi_ssh bash -s < "$SCRIPT_DIR/lib/dev-deploy-guard.sh" || DEV_RC=$?
+if [ "$DEV_RC" = 20 ]; then
 if [ -n "$PI_MPE_MODULE" ]; then
     mpe_pi_ssh "cd '$PI_MPE_MODULE' && git pull" || echo "⚠️  git pull failed — ensure repo exists on Pi"
 else
     mpe_pi_ssh 'cd "${MPE_MODULE_REPO:-$HOME/MPE-Module}" && git pull' || echo "⚠️  git pull failed — ensure repo exists on Pi"
+fi
+elif [ "$DEV_RC" != 0 ]; then
+    echo "❌ Deploy stopped (dev mode check, code $DEV_RC)."
+    exit 1
 fi
 echo ""
 

@@ -31,7 +31,7 @@ from patch_browser.touch_ui_constants import (
 )
 from patch_browser.touch_ui_enums import Screen
 from patch_browser.progress_bar import PROGRESS_BAR_H, PROGRESS_BAR_ROOM, draw_progress_bar
-from patch_browser.update_status import fingerprint_groups
+from patch_browser.update_status import DEV_MODE_REFUSAL, fingerprint_groups
 from patch_browser.ui_text import (
     blit_text_block,
     wrap_text_lines,
@@ -880,6 +880,7 @@ class TouchBrowserSettingsMixin:
         self.software_unsigned_rect = Rect(pad, y, 0, 0)
         self.software_usb_rect = Rect(pad, y, 0, 0)
         self.software_key_rect = Rect(pad, y, 0, 0)
+        self.software_dev_rect = Rect(pad, y, 0, 0)
 
     def _layout_settings_software_content(self, pad: int, inner_w: int) -> int:
         y = SETTINGS_ROW_GAP
@@ -912,6 +913,8 @@ class TouchBrowserSettingsMixin:
             y += h + SETTINGS_ROW_GAP
 
         place("software_version_rect", "info", "Version", view.version_line)
+        if view.dev_mode:
+            place("software_dev_rect", "info", "Dev mode", view.dev_line)
         if view.is_image:
             failure = reader.check_message()
             finish_main = view.finish_pending and not view.installing and view.finish_via != "usb"
@@ -1020,6 +1023,7 @@ class TouchBrowserSettingsMixin:
         view = self._update_status_reader().view
         for attr, hit in (
             ("software_version_rect", None),
+            ("software_dev_rect", None),
             ("software_check_rect", self._software_check_hit_name()),
             ("software_usb_rect", self._software_usb_hit_name()),
             ("software_key_rect", "software_usb_key"),
@@ -1097,6 +1101,9 @@ class TouchBrowserSettingsMixin:
             # Ask the network again first (Mitch, 2026-12-16): a newer build may
             # have been published since the one on screen was found. The warning
             # opens from the poll once the answer is in.
+            if view.dev_mode:
+                self._toast(DEV_MODE_REFUSAL, 3.0)
+                return
             if view.installing or not view.update_ready or reader.checking:
                 return
             self._install_verify = {
@@ -1111,6 +1118,9 @@ class TouchBrowserSettingsMixin:
                 self._open_install_warning()
         elif hit == "software_usb_install":
             offer = view.usb_offer
+            if view.dev_mode and offer is not None:
+                self._toast(DEV_MODE_REFUSAL, 3.0)
+                return
             if view.installing or offer is None or not view.is_image:
                 return
             unsigned = view.usb_offer_unsigned

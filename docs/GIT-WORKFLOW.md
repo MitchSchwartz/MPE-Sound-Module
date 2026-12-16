@@ -60,6 +60,23 @@ git pull origin dev
 ./scripts/configure-pi-paths.sh --local --force
 ```
 
+### Test on an image unit (dev mode)
+
+An image's app tree is read-only, so the clone above does not exist there. Dev mode runs the app from a checkout on `/state` instead, with no image build:
+
+```bash
+# on the unit, once
+sudo /opt/mpe/MPE-Module/scripts/dev-mode.sh on --branch dev   # clones, sets the flag
+sudo reboot
+# after each push
+mpe deploy        # or: sudo /opt/mpe/MPE-Module/scripts/dev-mode.sh deploy --branch dev
+# when done
+sudo /opt/mpe/MPE-Module/scripts/dev-mode.sh off
+sudo reboot       # the image's own tree is back
+```
+
+`deploy` refuses a commit CI has not passed (exit 4), a checkout with local changes or a branch that cannot fast-forward (exit 3). While dev mode is on the Software view shows "Dev mode" with the branch and commit, and update checks and installs are off. `scripts/dev-mode.sh status` shows the flag, the checkout and whether the bind is active.
+
 ### Return to stable (release line)
 
 After soak passes and `dev` has been promoted to `main`:

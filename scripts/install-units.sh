@@ -27,6 +27,9 @@ DEST="/etc/systemd/system"
 
 # Units that must be enabled at boot.
 ENABLED=(
+    # Dev mode's bind of /state/dev/MPE-Module over the app tree. Skipped by
+    # ConditionPathExists unless /state/mpe/dev-mode exists (scripts/dev-mode.sh).
+    mpe-dev-mode
     mpe-irq-affinity
     mpe-jackd
     surge-xt-cli
