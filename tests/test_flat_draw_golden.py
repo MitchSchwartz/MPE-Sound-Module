@@ -16,6 +16,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -190,6 +191,10 @@ class FlatIsUnchanged(_FadersCase):
         b._open_scenes_screen()
         b._draw_scenes_screen()
         frames["scenes"] = rec.take()
+        # The Wi-Fi row reads a cache that a background nmcli call fills: pin it
+        # so the frame does not depend on the machine's network.
+        b._wifi_label_cache = "Wi‑Fi — Not connected"
+        b._wifi_label_checked = time.monotonic()
         b._open_settings_panel()
         b._draw_settings()
         frames["settings"] = rec.take()
