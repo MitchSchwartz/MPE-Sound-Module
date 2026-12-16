@@ -668,11 +668,23 @@ class StartTests(DeviceTestCase):
         self.assertNotIn("tryboot_at", p)
         self.assertEqual(mt.decide(p, 0, "a", None)[0], "interrupted")
 
-    def test_never_during_a_trial(self) -> None:
+    def test_never_while_a_trial_is_open(self) -> None:
         self.d.set_boot("a", 1)
+        self.d.write_pending()
         with self.assertRaisesRegex(mt.TrialError, "trial boot"):
             self.start()
         self.install.assert_not_called()
+
+    def test_a_committed_trial_session_still_installs(self) -> None:
+        """The tryboot flag stays 1 for the whole session after the commit closed
+        the update (pending.json gone). Refusing on the flag alone turned away
+        every install until a restart (2026-12-16, on hardware)."""
+        self.d.set_boot("a", 1)
+        mt.write_json(self.d.state / "mpe" / "update" / "last-result.json",
+                      {"result": "ok", "build": 1})
+        self.assertEqual(self.start(), 0)
+        self.install.assert_called_once()
+        self.assertEqual(self.d.pending()["to_slot"], "b")
 
 
 SHA = "a" * 64
