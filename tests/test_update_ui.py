@@ -290,7 +290,29 @@ class ViewModel(_Files):
         os.utime(self.run / "update-check.json", ns=(10**18 + 9,) * 2)
         self.refresh()
         self.assertFalse(self.reader.checking)
-        self.assertTrue(self.reader.check_subtitle().startswith("Last checked"))
+        self.assertTrue(self.reader.check_subtitle().startswith("Up to date. Checked"))
+
+    def test_a_check_that_finds_nothing_says_up_to_date(self):
+        # Mitch, 2026-12-16: the check finished and the row went back to
+        # "Check for updates" with no sign it had found nothing.
+        self.put("status.json", _status("current"))
+        self.refresh()
+        self.assertTrue(self.reader.check_subtitle().startswith("Up to date. Checked "))
+
+    def test_a_check_with_no_answer_yet_says_last_checked(self):
+        status = _status("current")
+        status["result"] = "error"
+        self.put("status.json", status)
+        self.refresh()
+        self.assertTrue(self.reader.check_subtitle().startswith("Last checked "))
+
+    def test_a_check_today_says_today(self):
+        from datetime import datetime, timezone
+        status = _status("current")
+        status["checked_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.put("status.json", status)
+        self.refresh()
+        self.assertIn("Checked today ", self.reader.check_subtitle())
 
     def test_checking_gives_up_after_30_seconds(self):
         self.reader.note_check_tap("222.5")
@@ -1243,7 +1265,7 @@ class LiveRefresh(_Files):
         self.answer_check(request_id)
         self.frame(b)
         self.assertNotIn("Checking", self.check_text(b))
-        self.assertIn("Last checked", self.check_text(b))
+        self.assertIn("Up to date", self.check_text(b))
 
     def test_a_failed_check_shows_its_message_without_a_tap(self):
         b = self.browser()
