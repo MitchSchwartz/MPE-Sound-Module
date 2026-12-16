@@ -175,7 +175,7 @@ Scrolling is unreliable: missed and doubled steps are common on the reference KY
 
 Two upgrades are planned: separate holds for Enter (about 1 second) and Back (about 3 seconds), and a second encoder. The known button issues are in [`ENCODER_BUTTON_REVIEW.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/ENCODER_BUTTON_REVIEW.md).
 
-## The quick-access folder
+## The Quick Select folder
 
 The browser pins one of your patch folders at the top of the list. It's named by `MPE_FAVORITES_NAME` in `/etc/mpe/mpe.env`, and the default is `!Quick Access`.
 
@@ -201,8 +201,10 @@ The folder lives at `~/Documents/Surge XT/Patches/<name>/`. Fill it from Surge X
 
 The encoder's button turns the module off and on:
 
-- **While running:** hold 8 seconds until the screen shows **RELEASE TO POWER OFF**, then release. The Pi shuts down cleanly with `sudo poweroff`.
-- **While off:** hold 3 seconds and the Pi starts, with its boot animation.
+| When the Pi is | Do | And |
+|---|---|---|
+| Running | Hold 8 seconds until the screen shows **RELEASE TO POWER OFF**, then release | The Pi shuts down cleanly with `sudo poweroff` |
+| Off | Hold 3 seconds | The Pi starts, with its boot animation |
 
 Power-off is handled by the patch browser. Power-on is done by the Pi's `gpio-shutdown` overlay, which watches GPIO 22 even while the Pi is off.
 

@@ -47,9 +47,11 @@ The **Sampler** and **Looper** switches stay as you left them through a reboot.
 
 The **Theme** popup has three choices, and changes show as you make them. **Done** saves them; **Cancel** throws them away.
 
-- **Base theme:** **Soft** (matte grey with soft shadows, the default), **Flat** (the plain dark panel) or **Black** (true black, for OLED-style contrast).
-- **Accent style:** **Monochrome** tints labels, chrome and the heart with the accent colour. **Minimal accent** keeps text white and grey, and uses the accent only on sliders, ticked boxes and main buttons.
-- **Accent colour:** tap **Choose color…** for the presets (Purple, Blue, Violet, Teal, Amber, Rose), your saved colours, and **+** for your own.
+| Choice | Options |
+|---|---|
+| Base theme | **Soft** (matte grey with soft shadows, the default), **Flat** (the plain dark panel) or **Black** (true black, for OLED-style contrast) |
+| Accent style | **Monochrome** tints labels, chrome and the heart with the accent colour. **Minimal accent** keeps text white and grey, and uses the accent only on sliders, ticked boxes and main buttons |
+| Accent colour | Tap **Choose color…** for the presets (Purple, Blue, Violet, Teal, Amber, Rose), your saved colours, and **+** for your own |
 
 The custom colour picker has red, green and blue sliders and a live preview. **Save** keeps the colour straight away, up to 12 of them; **×** on a saved colour, or **Delete** while editing it, removes it.
 

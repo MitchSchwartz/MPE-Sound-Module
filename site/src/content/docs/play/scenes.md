@@ -29,7 +29,9 @@ A tap while the list is still coasting only stops it. It doesn't load anything.
 
 Tap **+ Save current as scene**, always the first tile.
 
-The scene is named after what plays in it: the first patch and how many more, such as **Kick +2**. Its tile lists every patch. If that name is taken, a number is added, as in **Kick +2 (2)**. The new scene becomes the loaded one.
+The scene is named after what plays in it: the first patch and how many more, such as **Kick +2**. Its tile lists every patch.
+
+If that name is taken, a number is added, as in **Kick +2 (2)**. The new scene becomes the loaded one.
 
 Saving always works. If the scene's fonts come within 300 MB of the memory the sampler can use, it saves with a warning: **Saved. Close to the memory limit: it may not load later.**
 
