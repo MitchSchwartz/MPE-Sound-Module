@@ -7,3 +7,5 @@ sidebar:
 ---
 
 If the Pi hangs at boot, or you can't reach it over SSH, work through [`docs/PI-BOOT-RECOVERY.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PI-BOOT-RECOVERY.md).
+
+One cause is worth knowing in advance: on a Pi 4 set up for USB audio, a computer connected to the USB-C port during boot can stop it from starting. Boot with that cable unplugged.

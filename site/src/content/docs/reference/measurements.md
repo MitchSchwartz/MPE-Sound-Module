@@ -6,6 +6,6 @@ sidebar:
   order: 5
 ---
 
-Latency, xruns and CPU load have been measured on the reference Pi 5. Older records from the Pi 4 are kept as history; they don't mean a Pi 4 is supported. Each result is a dated record with the command that produced it.
+Latency, xruns and CPU load have been measured on the reference Pi 4 and Pi 5. The Pi 4 records are history: the Pi 4 isn't supported. Each result is a dated record with the command that produced it.
 
 The index is [`docs/measurements/README.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/measurements/README.md).

@@ -12,7 +12,7 @@
 
 ### Q: Will this work on Pi 3?
 
-**A:** Not tested, not recommended. The module needs a Pi 5 (**4 GB**). The Pi 4 isn't supported either. Surge XT plus the patch browser UI is more CPU than a Pi 3 comfortably has to spare.
+**A:** Not tested, not recommended. The module needs a Pi 5 (**4 GB**). A Pi 4 can run Surge on its own, but most other features are untested there and probably don't work. Surge XT plus the patch browser UI is more CPU than a Pi 3 comfortably has to spare.
 
 ### Q: Can I add more encoders/buttons?
 

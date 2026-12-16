@@ -21,7 +21,7 @@ The Amazon IDs below are Canadian listings (amazon.ca). The same ID often works 
 | Power | Official Raspberry Pi 27 W (5 V, 5 A) supply | An undersized supply causes audio glitches |
 | Cooling | An active cooler for the Pi 5 | Pi 5 testing stalled on a 5 V, 3 A supply with no active cooler |
 | Cable | USB cable for your controller | |
-| Case (optional) | [SmartiPi Touch](https://smarticase.com/) case, for a Pi 5 | The Freenove stand also works |
+| Case (optional) | [SmartiPi Touch](https://smarticase.com/) case, for a Pi 4 or Pi 5 | The Freenove stand also works |
 
 You'll also need an MPE controller, or any USB MIDI keyboard, and headphones or speakers.
 
@@ -44,9 +44,11 @@ The panel's touch controller is an EDT FT5x06. Linux drives it with `edt_ft5x06`
 
 ### Raspberry Pi 4
 
-The Pi 4 isn't supported. It ran the early synth-only versions, but the samplers and layering have never been tested on one, and these docs don't cover setting one up. Build on a Pi 5.
+:::caution[Not supported]
+Build on a Pi 5. A Pi 4 can run Surge on its own, and the build pages still show the Pi 4 steps for that. Most of the other features, the samplers and layering included, have never been tested on a Pi 4 and probably don't work.
+:::
 
-The reference Pi 5 runs at a 128-sample buffer, two periods, 48 kHz.
+Latency is the other reason. The reference Pi 5 runs at a 128-sample buffer, two periods, 48 kHz (about 5 ms). The Pi 4 couldn't be made reliable even at 512 samples, two periods (about 21 ms); the [Pi 4 close-out](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/measurements/PI4-CLOSEOUT-2026-08-23.md) has the measurements.
 
 ## For playing into a computer
 

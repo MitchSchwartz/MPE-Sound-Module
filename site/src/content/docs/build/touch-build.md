@@ -19,7 +19,7 @@ The touch build is the recommended way to build the module. A 5″ touch screen 
 
 ## Connect the screen
 
-1. Connect the panel's ribbon cable to the Pi's **CAM/DISP** connector. The panel doesn't use HDMI.
+1. Connect the panel's ribbon cable to the Pi's **CAM/DISP** connector (on a Pi 4, the **DISPLAY** connector). The panel doesn't use HDMI.
 2. Plug the audio stick and your controller into the USB ports.
 3. Mount it all on the Freenove stand, or in a SmartiPi Touch case.
 

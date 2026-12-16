@@ -22,8 +22,8 @@ It gets no new features. The steps stay here for anyone who already has one. For
 | Encoder | KY-040 rotary encoder module with a push button (WMYCONGCONG, pins CLK, DT, SW, +, GND; UPC 705169048923) | [B07FJQH1F7](https://www.amazon.ca/dp/B07FJQH1F7), a 5-pack with jumpers |
 | Wires | About 8 female-to-female jumpers, 2.54 mm (the encoder listing includes them) | |
 | Breadboard (optional) | For trying the wiring first | |
-| Pi | Raspberry Pi 5, 4 GB, Raspberry Pi OS Lite 64-bit | |
-| Audio, card, power | As for the touch build: see [What you need](/start-here/what-you-need/). The Pi 5 needs the 5 A supply | |
+| Pi | Raspberry Pi 5 (preferred) or Pi 4, 4 GB, Raspberry Pi OS Lite 64-bit | |
+| Audio, card, power | As for the touch build: see [What you need](/start-here/what-you-need/). A Pi 4 needs a 3 A supply, a Pi 5 the 5 A one | |
 | Cable | USB cable for your controller | |
 
 The screen and encoder cost about $12 to $23 together.
