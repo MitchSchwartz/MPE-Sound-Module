@@ -68,6 +68,7 @@ BI_GID=1000
 #: The appliance user's groups: the set the units were built with (Imager's).
 BI_GROUPS=(users adm dialout audio netdev video plugdev cdrom games input gpio spi i2c render sudo)
 BI_SUDOERS_SRC="$BI_REPO/config/image/sudoers.d/010_pi-nopasswd"
+BI_NM_WIRED_SRC="$BI_REPO/config/image/NetworkManager/conf.d/10-mpe-wired-default.conf"
 BI_SURGE_URL=https://github.com/surge-synthesizer/surge.git
 BI_PUBLIC_URL=https://github.com/MitchSchwartz/MPE-Sound-Module.git
 #: Root-relative files the installers leave behind (install-pi5-player-tier3.sh).
@@ -509,6 +510,9 @@ bi_step_imager() {
     # been set up" banner; its first-boot service deletes it once the user exists.
     # The user exists already (step 4) and that service is masked, so delete it here.
     rm -f "$ROOT_MNT/etc/ssh/sshd_config.d/rename_user.conf"
+    # The image ships no NetworkManager profiles (the release scan refuses any), so
+    # the wired port's defaults are a global default, not a profile.
+    install -D -m 644 "$BI_NM_WIRED_SRC" "$ROOT_MNT/etc/NetworkManager/conf.d/10-mpe-wired-default.conf"
 }
 
 # ------------------------------------------------------------------- step 6

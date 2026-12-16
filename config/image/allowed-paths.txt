@@ -29,6 +29,9 @@
 # scripts/image/build-image.sh (step 4): the appliance user's sudo rule,
 # from config/image/sudoers.d/
 /etc/sudoers.d/010_pi-nopasswd
+# scripts/image/build-image.sh (step 5): the wired-port NetworkManager defaults,
+# from config/image/NetworkManager/conf.d/ (a global default, not a profile)
+/etc/NetworkManager/conf.d/10-mpe-wired-default.conf
 # scripts/image/build-image.sh (step 5): systemctl enable ssh.service (stock
 # Lite ships it off); the unit's Alias= and its wants link
 /etc/systemd/system/sshd.service
