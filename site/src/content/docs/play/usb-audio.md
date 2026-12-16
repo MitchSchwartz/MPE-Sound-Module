@@ -66,6 +66,9 @@ Pi 5 and CM5 images often ship `dtoverlay=dwc2,dr_mode=host` under `[cm5]`. Leav
 ## Send the synth to a computer
 
 1. On the module, open **⋯** › **Audio…** › **Output mode** and choose **USB direct**. The audio badge in the top bar changes to **USB**.
+
+   ![The Audio output menu with Analog chosen and USB direct below it](../../../assets/screens/output-mode.png)
+
 2. On the computer, choose the module as an **input** (a recording device), not an output. It's named **MPE Sound Module** or **USB Audio Passthrough**, at 48 kHz stereo. On Linux it's in `arecord -l` and in REAPER's ALSA inputs (often as `hw:Passthrough`); in `pavucontrol` look under Recording. On Windows and macOS it's under Sound settings › Input.
 3. Arm a track in your recording software and play.
 

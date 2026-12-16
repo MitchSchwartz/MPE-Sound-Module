@@ -8,6 +8,9 @@ sidebar:
 
 The settings panel opens from **⋯** at the top right of the screen. It slides in from the right.
 
+![The settings panel over the Rack: the Sound section with Audio, MIDI routing and Mod wheel, and Power… at the bottom](../../../assets/screens/settings.png)
+
+
 To close it, tap outside it, swipe right, or tap **×**. Popups opened from it (theme, Wi‑Fi, brightness, audio pickers, power, calibration) also close when you tap the dimmed area around them.
 
 The panel scrolls, and a fade at the top or bottom edge means there are more rows that way. Rows act when you lift your finger, so you can scroll without setting anything off. **Power…** stays fixed at the bottom.
@@ -25,6 +28,9 @@ The panel scrolls, and a fade at the top or bottom edge means there are more row
 The **Sampler** and **Looper** switches stay as you left them through a reboot.
 
 ### Audio…
+
+![The Audio… screen: Output mode, Audio device and Buffer, each with its current value](../../../assets/screens/settings-audio.png)
+
 
 | Row | What it does |
 |---|---|

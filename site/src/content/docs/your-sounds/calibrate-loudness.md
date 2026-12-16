@@ -18,6 +18,9 @@ Only the level is matched. How the patch answers your velocity and pressure stay
 2. Tap **Calibrate missing patches** to measure only the patches that have no level yet. Tap **Force full re-calibration** to measure everything again.
 3. The confirmation says which you chose, roughly how long it'll take, and that the screen will hand over to the progress screen. Tap **Start**.
 
+![The confirmation for Calibrate missing patches: how many Quick Select patches it will measure, roughly how long it will take, and Cancel and Start](../../../assets/screens/calibrate-confirm.png)
+
+
 A progress screen takes over while it runs, with each patch name, how far it has got (`N / M`), the time so far and **Do not touch — Surge is measuring loudness**. Don't play while it measures. Your headphones stay silent during the run; that's expected.
 
 Each patch takes about 20 to 25 seconds, so a shortlist of 16 patches takes about 6 minutes. The whole library of 3,192 patches takes most of a day.

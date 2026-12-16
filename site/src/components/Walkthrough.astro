@@ -1,0 +1,80 @@
+---
+// A short screen recording of the touch UI, made by tools/docs-capture.
+// The clip and its poster are public/walkthroughs/<name>.mp4 and .png.
+//
+// Page weight: preload="none", so a page loads only the poster until the clip
+// is scrolled into view; it plays while in view and pauses when out. With
+// prefers-reduced-motion it never plays by itself: the poster shows, with
+// controls to play it.
+interface Props {
+	/** The clip's name: public/walkthroughs/<name>.mp4 */
+	name: string;
+	/** What the clip shows, for screen readers and as the fallback text. */
+	alt: string;
+}
+
+const { name, alt } = Astro.props;
+const src = `/walkthroughs/${name}.mp4`;
+const poster = `/walkthroughs/${name}.png`;
+---
+
+<video
+	class="walkthrough"
+	data-walkthrough
+	muted
+	loop
+	playsinline
+	preload="none"
+	poster={poster}
+	width="800"
+	height="480"
+	aria-label={alt}
+>
+	<source src={src} type="video/mp4" />
+	{alt}
+</video>
+
+<script>
+	const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+	const clips = Array.from(document.querySelectorAll<HTMLVideoElement>('video[data-walkthrough]'));
+
+	const seen = new IntersectionObserver(
+		(entries) => {
+			for (const { target, isIntersecting } of entries) {
+				const clip = target as HTMLVideoElement;
+				if (isIntersecting && !reduce.matches) {
+					clip.play().catch(() => {});
+				} else if (!reduce.matches) {
+					clip.pause();
+				}
+			}
+		},
+		{ threshold: 0.5 },
+	);
+
+	function apply() {
+		for (const clip of clips) {
+			clip.controls = reduce.matches;
+			if (reduce.matches) clip.pause();
+			// Observing again reports the clip's visibility now, so one already
+			// in view starts when reduced motion is turned off.
+			seen.unobserve(clip);
+			seen.observe(clip);
+		}
+	}
+
+	apply();
+	reduce.addEventListener('change', apply);
+</script>
+
+<style>
+	.walkthrough {
+		display: block;
+		width: 100%;
+		max-width: min(100%, 800px);
+		height: auto;
+		aspect-ratio: 800 / 480;
+		border-radius: 6px;
+		background: #1f1f24;
+	}
+</style>

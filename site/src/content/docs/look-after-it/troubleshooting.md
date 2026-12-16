@@ -21,6 +21,9 @@ Check for clipping first, because it's the quicker test. The rest of this sectio
 
 Watch the **CPU** meter in the top bar while you play: it shows when dense playing is pushing the Pi towards that point.
 
+![The top bar with the CPU meter ringed, near the right end](../../../assets/screens/cpu-meter.png)
+
+
 Before making the buffer bigger, rule out the parts of the audio chain one at a time. A bigger buffer hides a part that's running late; it doesn't fix it.
 
 1. Turn the output meter off: leave `MPE_PEAK_METER` unset (the default). The meter is part of the audio chain, so the audio waits for it. If the crackle goes, the buffer was never the problem.

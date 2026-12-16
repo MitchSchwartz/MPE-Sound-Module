@@ -6,6 +6,8 @@ sidebar:
   order: 1
 ---
 
+import Walkthrough from '../../../components/Walkthrough.astro';
+
 The Rack is where the module starts. Every slot in use (Surge, Sampler A, Sampler B) has a card, side by side.
 
 ![The Rack: Surge and two samplers, each with Level, Mod and FX](../../../assets/screens/rack.png)
@@ -16,12 +18,14 @@ Each card's **Patch ›** opens that slot's [Patch screen](/play/patches/), and 
 
 From left to right:
 
-- **Scenes** opens your saved scenes. It reads **Scenes ▾** until a scene is loaded, then the scene's name. A dot after the name means something the scene keeps has changed since it loaded. See [Scenes](/play/scenes/).
-- The Looper tab shows only while the looper is switched on. On the Rack, a tap opens the active slot's Patch screen with the looper songs pane open; closing the pane brings you back. See [Looper](/play/looper/).
-- The audio badge shows where the sound is going (**Analog** or **USB**). Tap it to open the audio settings.
-- **OUT** holds the master **Vol** and the level meter. Tap it for the **Vol** fader; tap anywhere else to close it. The cards have no Vol of their own.
-- **CPU** shows how hard the engine is working.
-- **⋯** opens the [settings](/reference/system-settings/).
+![The top bar with a numbered dot on each part: 1 the scene name Acid Reese +2, 2 the Looper tab, 3 the Analog badge, 4 the volume at -21 with its meter, 5 CPU, 6 the three dots](../../../assets/screens/top-bar.png)
+
+1. **Scenes** opens your saved scenes. It reads **Scenes ▾** until a scene is loaded, then the scene's name. A dot after the name means something the scene keeps has changed since it loaded. See [Scenes](/play/scenes/).
+2. The Looper tab shows only while the looper is switched on. On the Rack, a tap opens the active slot's Patch screen with the looper songs pane open; closing the pane brings you back. See [Looper](/play/looper/).
+3. The audio badge shows where the sound is going (**Analog** or **USB**). Tap it to open the audio settings.
+4. **OUT** holds the master **Vol** and the level meter. Tap it for the **Vol** fader; tap anywhere else to close it. The cards have no Vol of their own.
+5. **CPU** shows how hard the engine is working.
+6. **⋯** opens the [settings](/reference/system-settings/).
 
 ## On each card
 
@@ -36,6 +40,8 @@ The heading itself takes no tap.
 ## Show every fader for one slot
 
 Tap **⤢** on a card. It opens with every fader the slot has (plus **★**, **Norm.**, the **Mod knob** switch and the **FX** label), and the other slots shrink to strips beside it. Tap a strip to open that slot instead, or **⤡** to go back to the cards.
+
+<Walkthrough name="show-every-fader" alt="The Rack. A tap on the expand arrow on Surge's card opens it with all seven faders, and Sampler A and Sampler B shrink to strips with a Level fader each. A tap on the collapse arrow brings the three cards back." />
 
 With only one slot in use, its card is open all the time, with the routing chip at its bottom left. It has no **⤡**; when a second slot joins, the Rack goes back to cards.
 

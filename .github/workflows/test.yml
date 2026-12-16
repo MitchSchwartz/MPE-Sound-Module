@@ -22,9 +22,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      # pygame (real, not the tests' fake) for tests/test_docs_capture.py, which
+      # renders one docs screenshot headless; it skips without it.
       - name: Install test dependencies
         timeout-minutes: 3
-        run: pip install python-osc numpy
+        run: pip install python-osc numpy pygame
       # The release pipeline tests (tests/test_image_release.py,
       # tests/test_flash_image.py, tests/test_update_install.py) build a
       # squashfs, sign with a throwaway gpg key and assemble FAT/ext4
@@ -34,7 +36,7 @@ jobs:
         timeout-minutes: 3
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends squashfs-tools gnupg mtools dosfstools e2fsprogs fdisk
+          sudo apt-get install -y --no-install-recommends squashfs-tools gnupg mtools dosfstools e2fsprogs fdisk fonts-dejavu-core
           for t in mksquashfs unsquashfs gpg gpgv mcopy mmd mkfs.vfat mke2fs debugfs sfdisk; do
             command -v "$t" >/dev/null || { echo "missing $t"; exit 1; }
           done
