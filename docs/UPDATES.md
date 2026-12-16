@@ -80,6 +80,6 @@ Some software on the unit is licensed under the GNU General Public License versi
 
 - The release key is not needed to run your own build. You can trust your own key (above), or turn on **Allow unsigned updates**.
 - The update format, the signature check and the install steps are in this repository: `scripts/update/`, and `docs/IMAGE-LAYOUT.md`.
-- The corresponding source for each release, and the build instructions, are listed in `SOURCES.md`, which is meant to ship with every release. Until that file ships, the source and pinned commits are in `THIRD-PARTY-NOTICES.md`.
+- Every release ships `mpe-<version>.SOURCES.md` beside it. It names the commit of this code, publishes the complete Surge XT source as `mpe-<version>.surge-source.tar.gz` with the script and flags it was built with, and lists every Raspberry Pi OS package with its source package and version.
 
 The notices for every licence are in `THIRD-PARTY-NOTICES.md`.
