@@ -1,0 +1,11 @@
+[Unit]
+Description=MPE update: hourly check for a newer release
+Documentation=file:@MPE_MODULE_REPO@/docs/IMAGE-LAYOUT.md
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1h
+AccuracySec=5min
+
+[Install]
+WantedBy=timers.target

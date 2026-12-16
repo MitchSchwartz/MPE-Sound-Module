@@ -10,6 +10,7 @@
 #   /etc/systemd/system/<unit>            each config/*.service
 #   /usr/lib/systemd/system/<unit>        each config/boot-mpe/*.service
 #   /etc/systemd/system/<target>.wants/<unit>  each [Install] WantedBy=/RequiredBy=
+#   /etc/systemd/system/<timer>           each config/*.timer (and its timers.target.wants link)
 #   /etc/udev/rules.d/<rule>              each config/*.rules
 #   /etc/systemd/system/<unit> -> /dev/null    FIRSTBOOT_UNITS masks
 #   each /state bind mount point          config/platform/state-binds.list
@@ -73,3 +74,7 @@
 # configure-pi-paths.sh
 /etc/systemd/system/usb-audio-gadget.service.d
 /etc/systemd/system/usb-audio-gadget.service.d/home.conf
+
+# scripts/install-units.sh: the NetworkManager dispatcher that asks for an
+# update check when a network joins (config/nm-dispatcher/)
+/etc/NetworkManager/dispatcher.d/90-mpe-update

@@ -41,7 +41,7 @@ def _enabled_units() -> list[str]:
         line = raw.split("#", 1)[0].strip()
         if line.startswith(")"):
             break
-        if line:
+        if line and not line.endswith(".timer"):  # timers are checked in test_update_units.py
             names.append(line)
     return names
 
