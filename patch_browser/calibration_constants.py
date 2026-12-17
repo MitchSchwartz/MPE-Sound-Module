@@ -37,20 +37,26 @@ def estimate_calibration_duration_seconds(patch_count: int) -> float:
     return patch_count * CALIBRATION_SECONDS_PER_PATCH_ESTIMATE
 
 
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
 def format_calibration_duration_hint(patch_count: int) -> str:
-    """Human-readable duration for touch UI confirm modal."""
+    """How long a run of `patch_count` patches takes, for the confirm modal."""
     if patch_count <= 0:
-        return "Nothing to calibrate — all patches already have entries."
+        return "Nothing to measure."
     seconds = estimate_calibration_duration_seconds(patch_count)
     if seconds < 60:
-        return f"Approx. {int(seconds)} sec ({patch_count} patch(es))."
+        return f"Takes about {_plural(int(seconds), 'second')}."
     if seconds < 3600:
-        return f"Approx. {seconds / 60.0:.0f} min ({patch_count} patch(es))."
+        return f"Takes about {_plural(int(seconds / 60.0 + 0.5), 'minute')}."
     hours = int(seconds // 3600)
-    minutes = int(round((seconds % 3600) / 60.0))
+    minutes = int((seconds % 3600) / 60.0 + 0.5)
+    if minutes == 60:
+        hours, minutes = hours + 1, 0
     if minutes == 0:
-        return f"Approx. {hours} hr ({patch_count} patch(es))."
-    return f"Approx. {hours} hr {minutes} min ({patch_count} patch(es))."
+        return f"Takes about {_plural(hours, 'hour')}."
+    return f"Takes about {_plural(hours, 'hour')} {_plural(minutes, 'minute')}."
 
 
 def calibration_from_browser() -> bool:

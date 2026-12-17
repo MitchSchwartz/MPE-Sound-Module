@@ -299,7 +299,8 @@ SHOTS: list[Shot] = [
     Shot("looper-on", clip=True,
          prelude=[("call", looper_songs)] + TO_SETTINGS + [("reveal", "settings:brightness_row_rect")],
          steps=[("wait", 0.6), ("tap", "settings:engine_toggle_rects.looper"), ("wait", 1.0),
-                ("tap", "panel:_close_settings_btn"), ("wait", 0.8), ("tap", "looper_hud_rect"), ("wait", 1.4)]),
+                ("tap", "panel:_close_settings_btn"), ("wait", 0.8), ("tap", "looper_hud_rect"), ("wait", 1.4),
+                ("tap", "_looper_load_btn"), ("wait", 2.0), ("tap", "_looper_back_btn"), ("wait", 1.0)]),
     Shot("software", [("call", released_unit)] + TO_SETTINGS + [
         ("reveal", "settings:settings_software_drill_rect"), ("tap", "settings:settings_software_drill_rect"),
         ("wait", 0.6)], crop="settings_panel_rect"),

@@ -116,6 +116,9 @@ THEME_BASE_OPTIONS = (
 )
 #: The soft look's button and pill corner radius (rounder than the flat 8).
 SOFT_BUTTON_RADIUS = 14
+#: The Theme popup's header: its title row, above every view's content. A toast
+#: raised in the popup goes here, clear of the swatches and the buttons.
+THEME_HEADER_H = 56
 #: The strip's dividers are this tall.
 HEADER_DIVIDER_H = 20
 #: Between two slot tabs it spans the tab's height less this much top and bottom:
@@ -1574,7 +1577,7 @@ class TouchBrowserDrawMixin:
         self._power_option_rects = []
         y = panel.y + 70
         power_ids = ("power:shutdown", "power:restart", "power:cancel")
-        for i, option in enumerate(["Shutdown", "Restart", "Cancel"]):
+        for i, option in enumerate(["Shut down", "Restart", "Cancel"]):
             rect = Rect(panel.x + 24, y, panel.w - 48, SETTINGS_ROW_H)
             self._power_option_rects.append(rect)
             self._draw_touch_row(
@@ -1772,7 +1775,7 @@ class TouchBrowserDrawMixin:
         option_h = 44
         col_gap = 10
         col_w = (inner_w - col_gap) // 2
-        y = panel.y + 56
+        y = panel.y + THEME_HEADER_H
 
         self._draw_theme_section_label(inner_x, y, "Base theme")
         y += self.font_sm.get_height() + 8
@@ -1860,7 +1863,7 @@ class TouchBrowserDrawMixin:
         footer_y = panel.bottom - back_h - 20
         self._theme_colors_back_rect = Rect(inner_x, footer_y, inner_w, back_h)
 
-        scroll_top = panel.y + 56
+        scroll_top = panel.y + THEME_HEADER_H
         scroll_h = max(80, footer_y - scroll_top - 8)
         scroll_vp = Rect(inner_x, scroll_top, inner_w, scroll_h)
         self._theme_colors_scroll.viewport = scroll_vp
@@ -1939,7 +1942,7 @@ class TouchBrowserDrawMixin:
         inner_x = panel.x + 24
         inner_w = panel.w - 48
         rgb = getattr(self, "_picker_rgb", self._theme_draft().accent_rgb)
-        y = panel.y + 56
+        y = panel.y + THEME_HEADER_H
 
         preview_h = 64
         self._picker_preview_rect = Rect(inner_x, y, inner_w, preview_h)
@@ -1992,14 +1995,18 @@ class TouchBrowserDrawMixin:
         self._theme_cancel_rect = None
         self._theme_done_rect = None
 
+    def _theme_panel_rect(self) -> Rect:
+        """The Theme popup's panel, for its draw and for where a toast goes."""
+        panel_w = min(520, self.width - 48)
+        panel_h = min(456, self.height - 32)
+        return Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
+
     def _draw_theme_modal(self) -> None:
         self._draw_modal_backdrop(legacy_alpha=150)
 
         draft = self._theme_draft()
         view = self._theme_view()
-        panel_w = min(520, self.width - 48)
-        panel_h = min(456, self.height - 32)
-        panel = Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
+        panel = self._theme_panel_rect()
         self._draw_modal_shell(panel, border_radius=16)
 
         if view == THEME_VIEW_PICKER:
@@ -2088,9 +2095,8 @@ class TouchBrowserDrawMixin:
             title = self._calibration_mode_label(mode)
             body_raw = (
                 self._calibration_mode_description(mode, targets, total),
-                "Touch browser will stop; loader takes over the display.",
                 self._calibration_duration_hint(targets),
-                "Do not touch the screen during measurement.",
+                "A progress screen takes over while it runs. Don't touch the screen or play until it's done.",
             )
             confirm_label = "Start"
             confirm_disabled = mode == CalibrateMode.MISSING_ONLY and targets == 0
@@ -2101,7 +2107,9 @@ class TouchBrowserDrawMixin:
                 body_lines.append("")  # a visible gap between the ideas
             body_lines.extend(wrap_text_lines(self.font_sm, paragraph, body_max_w))
 
-        title_surf = self.font_md.render(f"{title}?", True, self.theme.text)
+        # A calibration confirm carries its button's label as is; the others ask.
+        title_text = title if kind == "calibrate" else f"{title}?"
+        title_surf = self.font_md.render(title_text, True, self.theme.text)
         body_h = text_block_height(self.font_sm, len(body_lines), line_spacing=6)
         btn_h = 52
         btn_gap = 12
@@ -2151,15 +2159,23 @@ class TouchBrowserDrawMixin:
             and self.screen_state == Screen.BROWSER
         )
 
-    def _toast_region(self) -> tuple[int, int]:
-        """(left x, width) a toast is centred in. With the settings panel open,
-        that's the strip to its left: a toast centred on the whole screen
-        landed on the panel's footer and hid **Power…**."""
+    def _toast_region(self) -> tuple[int, int, int | None]:
+        """(left x, width, top y or None) a toast is centred in; None puts it
+        at its usual height near the bottom.
+
+        With the settings panel open, that's the strip to its left: a toast
+        centred on the whole screen landed on the panel's footer and hid
+        **Power…**. With the Theme popup open, it's the popup's header, right
+        of the title: near the bottom it covered the popup's buttons."""
+        if self.screen_state == Screen.THEME:
+            panel = self._theme_panel_rect()
+            left = panel.x + panel.w // 3
+            return left, panel.right - 24 - left, panel.y + 10
         if self.screen_state == Screen.SETTINGS:
             panel_x = self._settings_panel_x()
             if panel_x >= 240:
-                return 0, panel_x
-        return 0, self.width
+                return 0, panel_x, None
+        return 0, self.width, None
 
     def _toast_layout(self):
         """(toast rect, text lines, button rect or None): the one geometry the
@@ -2169,7 +2185,7 @@ class TouchBrowserDrawMixin:
         button_w = 0
         if button:
             button_w = self.font_sm.size(self.toast_action[0])[0] + TOAST_ACTION_PAD_X * 2
-        region_x, region_w = self._toast_region()
+        region_x, region_w, region_top = self._toast_region()
         max_w = min(560, region_w - 48) - button_w
         lines = wrap_text_lines(self.font_sm, self.toast_message, max_w, max_lines=3)
         text_w = max(self.font_sm.size(line)[0] for line in lines)
@@ -2178,7 +2194,8 @@ class TouchBrowserDrawMixin:
         if button:
             h = max(h, TOAST_ACTION_H)
         w = text_w + pad_x * 2 + button_w
-        rect = Rect(region_x + (region_w - w) // 2, self.height - 80 - max(0, h - 40), w, h)
+        y = self.height - 80 - max(0, h - 40) if region_top is None else region_top
+        rect = Rect(region_x + (region_w - w) // 2, y, w, h)
         button_rect = Rect(rect.right - button_w, rect.y, button_w, rect.h) if button else None
         return rect, lines, button_rect
 
@@ -2235,8 +2252,9 @@ class TouchBrowserDrawMixin:
             base_surf = self.font_sm.render(base, True, color)
             w = base_surf.get_width() + pad_x * 2
             h = base_surf.get_height() + pad_y * 2
-            region_x, region_w = self._toast_region()
-            rect = pygame.Rect(region_x + (region_w - w) // 2, self.height - 80, w, h)
+            region_x, region_w, region_top = self._toast_region()
+            y = self.height - 80 if region_top is None else region_top
+            rect = pygame.Rect(region_x + (region_w - w) // 2, y, w, h)
             pygame.draw.rect(self.screen, self.theme.surface_alt, rect, border_radius=10)
             self.screen.blit(base_surf, (rect.x + pad_x, rect.y + pad_y))
             return
@@ -2248,8 +2266,9 @@ class TouchBrowserDrawMixin:
         dots_surf = self.font_sm.render("." * dot_count, True, color)
         w = layout_w + pad_x * 2
         h = max(base_surf.get_height(), dots_surf.get_height()) + pad_y * 2
-        region_x, region_w = self._toast_region()
-        rect = pygame.Rect(region_x + (region_w - w) // 2, self.height - 80, w, h)
+        region_x, region_w, region_top = self._toast_region()
+        y = self.height - 80 if region_top is None else region_top
+        rect = pygame.Rect(region_x + (region_w - w) // 2, y, w, h)
         pygame.draw.rect(self.screen, self.theme.surface_alt, rect, border_radius=10)
         text_y = rect.y + pad_y
         text_x = rect.x + pad_x

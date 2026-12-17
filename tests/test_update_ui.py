@@ -837,6 +837,19 @@ class Toggles(_Files):
         self.assertIn("Beta updates", text)
         self.assertIn("Allow unsigned updates", text)
 
+    def test_the_advanced_header_is_drawn_above_them(self):
+        """The layout leaves room for an Advanced header; the draw must fill it,
+        or a blank gap sits above Beta updates."""
+        drawn = []
+        real = self.b._draw_settings_section_header
+        with mock.patch.object(self.b, "_draw_settings_section_header",
+                               side_effect=lambda r, label, **k: (drawn.append((r, label)), real(r, label, **k))):
+            self.b._draw_settings_panel()
+        self.assertEqual([label for _r, label in drawn], ["Advanced"])
+        header = drawn[0][0]
+        beta = self.b._panel_local_to_screen(self.b.software_beta_rect, scrolled=True)
+        self.assertLessEqual(header.bottom, beta.y)
+
     def test_state_is_read_from_settings_json(self):
         self.assertEqual((self.reader.view.beta, self.reader.view.allow_unsigned), (False, False))
         self.put("settings.json", {"schema": 1, "beta": True, "allow_unsigned": True})

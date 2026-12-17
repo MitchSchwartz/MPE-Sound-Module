@@ -37,6 +37,45 @@ class LooperSongsPane(_RackCase):
                 self.assertGreaterEqual(b._looper_list.rect.y, hint.bottom)
 
 
+    def test_opening_a_list_from_the_menu_lays_it_out(self):
+        """The real flow: the pane opens on its menu, then Load song or Save
+        song switches the view. Back and the title must be placed for the new
+        view, not left at 0,0 over the top bar."""
+        from unittest import mock
+
+        for (action, view), path in (
+            (("load", "load_list"), "pygame"),
+            (("load", "load_list"), "evdev"),
+            (("save", "save_list"), "pygame"),
+            (("save", "save_list"), "evdev"),
+        ):
+            with self.subTest(view=view, path=path):
+                b = self.make()
+                b._show_patch_view()
+                b._open_browse_looper()
+                b._layout()
+                pane = b.browse_filter_rect
+                self.assertGreater(pane.w, 0)
+
+                def songs(b=b):
+                    b._looper_song_slugs = ["verse-loop"]
+                    b._looper_song_labels = ["Verse loop"]
+
+                with mock.patch.object(b, "_refresh_looper_song_list", side_effect=songs):
+                    b._apply_looper_menu_tap(action)
+                self.assertEqual(b._looper_pane_view, view)
+                back = b._looper_back_btn
+                self.assertGreater(back.w, 0, "no Back button")
+                self.assertTrue(pane.contains(back.x, back.y), "Back sits outside the pane")
+                tx, ty = b._looper_title_pos
+                self.assertTrue(pane.contains(tx, ty), "title drawn outside the pane")
+                self.assertGreaterEqual(b._looper_hint_y, pane.y)
+                # Back takes you to the menu, and the menu's buttons are placed.
+                self.tap(path, b, (back.centerx, back.centery))
+                self.assertEqual(b._looper_pane_view, "menu")
+                self.assertEqual(b._looper_back_btn.w, 0)
+
+
 class _TallFont:
     """A font with the heights the 800x480 panel's real fonts have."""
 
@@ -160,3 +199,106 @@ class KeyboardKeys(_RackCase):
         self.assertLessEqual(panel.bottom, b.height)
         for rect, _l in b._name_prompt_keyboard.keys:
             self.assertTrue(panel.x <= rect.x and rect.right <= panel.right and rect.y >= b._name_prompt_field.bottom)
+
+
+class CalibrationConfirm(_RackCase):
+    """The confirmation opened by Calibrate missing patches or Force full
+    re-calibration: titled as the button, in a player's words."""
+
+    def shown(self, b, mode, targets, total):
+        from unittest import mock
+
+        from patch_browser.touch_ui_enums import Screen
+
+        b._pending_confirm_kind = "calibrate"
+        b._pending_calibrate_mode = mode
+        b.screen_state = Screen.CALIBRATE_CONFIRM
+        seen = []
+        real = b.font_md.render, b.font_sm.render
+        with mock.patch.object(b, "_calibration_scope_stats", return_value=(targets, total)), \
+                mock.patch.object(b.font_md, "render", side_effect=lambda t, *a, **k: (seen.append(t), real[0](t, *a, **k))[1]), \
+                mock.patch.object(b.font_sm, "render", side_effect=lambda t, *a, **k: (seen.append(t), real[1](t, *a, **k))[1]):
+            b._draw_calibrate_confirm()
+        return seen
+
+    def test_title_is_the_button_label_and_the_body_is_plain(self):
+        from patch_browser.touch_ui_enums import CalibrateMode
+
+        b = self.make()
+        for mode, button in ((CalibrateMode.MISSING_ONLY, "Calibrate missing patches"),
+                             (CalibrateMode.FORCE_FULL, "Force full re-calibration")):
+            with self.subTest(mode=mode):
+                seen = self.shown(b, mode, 3, 8)
+                self.assertEqual(seen[0], button, "the title is the button that opened it")
+                text = " ".join(seen)
+                for word in ("gain_db", "(es)", "Normalize", "normalization", "loader"):
+                    self.assertNotIn(word, text)
+                self.assertIn("Takes about", text)
+
+    def test_counts_are_singular_or_plural(self):
+        from patch_browser.touch_ui_enums import CalibrateMode
+
+        b = self.make()
+        one = " ".join(self.shown(b, CalibrateMode.MISSING_ONLY, 1, 3))
+        self.assertIn("Measures 1 Quick Select patch that has no level yet.", one)
+        self.assertIn("2 already have one.", one)
+        self.assertIn("Takes about 45 seconds.", one)
+        many = " ".join(self.shown(b, CalibrateMode.MISSING_ONLY, 16, 17))
+        self.assertIn("Measures 16 Quick Select patches that have no level yet.", many)
+        self.assertIn("1 already has one.", many)
+        self.assertIn("Takes about 12 minutes.", many)
+        force = " ".join(self.shown(b, CalibrateMode.FORCE_FULL, 1, 1))
+        self.assertIn("Measures the 1 Quick Select patch again", force)
+        none = " ".join(self.shown(b, CalibrateMode.MISSING_ONLY, 0, 4))
+        self.assertIn("Every Quick Select patch already has a level.", none)
+        self.assertIn("Nothing to measure.", none)
+
+
+class ToastOverThemePopup(_RackCase):
+    """A toast raised inside the Theme popup ("Color saved") stays clear of the
+    popup's buttons, in every view; the browser's toast keeps its place."""
+
+    def test_the_toast_sits_above_each_views_button_row(self):
+        import time
+
+        from patch_browser.touch_browser_draw import THEME_HEADER_H
+        from patch_browser.touch_ui_enums import Screen
+
+        b = self.make()
+        default_rect, _l, _btn = (b._toast("Color saved", 5.0), b._toast_layout())[1]
+        b._open_theme_modal()
+        self.assertEqual(b.screen_state, Screen.THEME)
+        for opener, buttons in (
+            (lambda: None, ("_theme_cancel_rect", "_theme_done_rect")),
+            (b._open_theme_color_palette, ("_theme_colors_back_rect",)),
+            (b._open_theme_color_picker, ("_picker_back_rect", "_picker_save_rect", "_picker_delete_rect")),
+        ):
+            opener()
+            with self.subTest(buttons=buttons):
+                b._draw_theme_modal()
+                b._toast("Color saved", 5.0)
+                self.assertGreater(b.toast_until, time.time())
+                rect, _lines, _button = b._toast_layout()
+                for name in buttons:
+                    self.assertFalse(overlap(rect, getattr(b, name)), f"toast covers {name}")
+                # In the header, right of the title, inside the panel: clear of
+                # every view's content too (swatches, sliders).
+                panel = b._theme_panel_rect()
+                title_right = panel.x + 24 + max(b.font_md.size(t)[0] for t in ("Theme", "Accent color", "Custom color"))
+                self.assertLessEqual(rect.bottom, panel.y + THEME_HEADER_H)
+                self.assertGreaterEqual(rect.y, panel.y)
+                self.assertGreater(rect.x, title_right)
+                self.assertLessEqual(rect.right, panel.right)
+        b.screen_state = Screen.BROWSER
+        self.assertEqual(b._toast_layout()[0], default_rect, "the browser's toast has not moved")
+
+
+class PowerMenu(_RackCase):
+    def test_the_options_are_verbs(self):
+        from unittest import mock
+
+        b = self.make()
+        labels = []
+        with mock.patch.object(b, "_draw_touch_row", side_effect=lambda rect, label, **k: labels.append(label)):
+            b._draw_power_menu()
+        self.assertEqual(labels, ["Shut down", "Restart", "Cancel"])

@@ -541,6 +541,7 @@ class TouchBrowserSettingsMixin:
         )
 
         if view == "software":
+            self._draw_settings_section_headers()
             self._draw_settings_software_rows()
         elif view == "audio":
             profile_row = self._panel_local_to_screen(self.audio_profile_row_rect, scrolled=True)
@@ -612,14 +613,7 @@ class TouchBrowserSettingsMixin:
                 pressed=self._pressed("settings:cal_force"),
             )
         else:
-            for section_rect, label, expandable in getattr(self, "_settings_section_headers", []):
-                screen_rect = self._panel_local_to_screen(section_rect, scrolled=True)
-                self._draw_settings_section_header(
-                    screen_rect,
-                    label,
-                    expandable=expandable,
-                    expanded=False,
-                )
+            self._draw_settings_section_headers()
 
             audio_row = self._panel_local_to_screen(self.settings_audio_drill_rect, scrolled=True)
             self._draw_settings_drill_row(
@@ -1026,6 +1020,17 @@ class TouchBrowserSettingsMixin:
         draw_progress_bar(
             self.screen, self.theme, track, fraction, time.monotonic()
         )
+
+    def _draw_settings_section_headers(self) -> None:
+        """Every section header the current view's layout placed."""
+        for section_rect, label, expandable in getattr(self, "_settings_section_headers", []):
+            screen_rect = self._panel_local_to_screen(section_rect, scrolled=True)
+            self._draw_settings_section_header(
+                screen_rect,
+                label,
+                expandable=expandable,
+                expanded=False,
+            )
 
     def _draw_settings_software_rows(self) -> None:
         lines = getattr(self, "_software_lines", {})

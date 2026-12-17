@@ -297,6 +297,9 @@ class TouchBrowserInputMixin:
             self._open_fx_effect_modal()
             return
 
+        if self._try_looper_back_tap_at(pos):
+            return
+
         if self._try_looper_menu_tap_at(pos):
             return
 

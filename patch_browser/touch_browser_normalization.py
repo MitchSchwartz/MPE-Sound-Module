@@ -253,21 +253,27 @@ class TouchBrowserNormalizationMixin:
     def _calibration_duration_hint(self, targets: int) -> str:
         return format_calibration_duration_hint(targets)
     def _calibration_mode_label(self, mode: CalibrateMode) -> str:
+        """The Audio screen's button for `mode`; its confirmation has the same title."""
         if mode == CalibrateMode.FORCE_FULL:
-            return "Force full normalization"
-        return "Normalize missing only"
+            return "Force full re-calibration"
+        return "Calibrate missing patches"
     def _calibration_mode_description(self, mode: CalibrateMode, targets: int, total: int) -> str:
         if mode == CalibrateMode.FORCE_FULL:
+            which = "the 1 Quick Select patch" if total == 1 else f"all {total} Quick Select patches"
             return (
-                f"Re-measure loudness for all {total} Quick Select patches "
-                "(including subfolders; overwrites existing gain_db entries)."
+                f"Measures {which} again, including those in folders. "
+                "The new levels replace the old ones."
             )
         if targets == 0:
-            return "Every Quick Select patch already has a gain_db entry."
-        return (
-            f"Calibrate {targets} Quick Select patch(es) missing gain_db entries "
-            f"({total - targets} already done)."
-        )
+            return "Every Quick Select patch already has a level."
+        done = total - targets
+        if targets == 1:
+            measure = "Measures 1 Quick Select patch that has no level yet."
+        else:
+            measure = f"Measures {targets} Quick Select patches that have no level yet."
+        if done <= 0:
+            return measure
+        return f"{measure} {done} already {'has' if done == 1 else 'have'} one."
     def _launch_calibration_loader(self) -> None:
         argv = [sys.executable, "-u", str(CALIBRATION_LOADER_SCRIPT), "--favorites-only"]
         if self._pending_calibrate_mode == CalibrateMode.FORCE_FULL:

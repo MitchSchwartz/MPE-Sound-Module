@@ -360,6 +360,38 @@ class SceneLevels(_DotCase):
         self.double_tap_level(b, "surge")
         self.assertIsNone(b.providers["surge"].level_pin())
 
+    def drag_level(self, b, engine, *values):
+        """A Level drag: the values the handle reports as it moves, then the
+        release's save."""
+        from patch_browser.mixer_controls import SlotView, mixer_control_by_id
+
+        view = SlotView(b, engine)
+        control = mixer_control_by_id(view, "level")
+        for value in values:
+            control.write(view, value, persist=False)
+        control.persist(view)
+
+    def test_a_level_drag_that_cannot_change_the_level_leaves_no_dot(self):
+        """The scene follows Norm and the slot has no boost left: dragging up
+        clamps at +0.0 every step, the level never moves, so nothing is pinned
+        and the scene still matches."""
+        b, _scene = self.loaded()
+        surge = b.providers["surge"]
+        self.assertIsNone(surge.level_pin())
+        with mock.patch.object(type(surge), "level_headroom_db", return_value=0.0):
+            self.drag_level(b, "surge", 1.5, 3.0, 6.0)
+        self.settle(b)
+        self.assertIsNone(surge.level_pin(), "a drag that moved nothing pins nothing")
+        self.assertFalse(b.scene_modified)
+
+    def test_a_level_drag_that_moves_the_level_still_shows_the_dot(self):
+        b, _scene = self.loaded()
+        self.drag_level(b, "surge", -1.0, -2.5)
+        self.settle(b)
+        self.assertAlmostEqual(b.providers["surge"].level_pin() - b.providers["surge"].level_base_db(), -2.5,
+                               places=3)
+        self.assertTrue(b.scene_modified)
+
     def test_moving_level_shows_the_dot_and_overwriting_clears_it_and_stores_it(self):
         b, scene = self.loaded()
         self.assertFalse(b.scene_modified)

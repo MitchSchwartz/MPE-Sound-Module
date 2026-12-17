@@ -146,7 +146,7 @@ Only one interface should talk to Surge at a time.
 
 From power-on, `touch-boot-animation` shows the module's splash until the touch screen takes over, so the console never flashes up in between. The touch screen keeps a spinner up while it scans the patch library. `MPE_BOOT_SPLASH_SECONDS` sets how long the screen's own splash can last (default 3, at least 1.2).
 
-When you confirm **Power…** › shut down or restart, `mpe-shutdown-splash` shows a splash until the power goes. Other services are given a time limit to stop, so one stuck service can't hold shutdown for minutes.
+When you confirm **Power…** › **Shut down** or **Restart**, `mpe-shutdown-splash` shows a splash until the power goes. Other services are given a time limit to stop, so one stuck service can't hold shutdown for minutes.
 
 To see what slowed the last shutdown, run this after the next boot:
 

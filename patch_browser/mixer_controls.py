@@ -244,6 +244,11 @@ class LevelControl:
         if base is None:
             return
         rel = max(self.spec.min_value, min(self._top(browser), float(value)))
+        if abs(rel - self._relative(browser)) < 1e-9:
+            # The level would not move (an unpinned slot at +0.0, say, dragged
+            # up with no boost left): leave it, pinned or not, so a drag that
+            # changes nothing doesn't mark the scene changed.
+            return
         provider.pin_level(float(base) + rel, persist=persist)
 
     def reset(self, browser) -> None:
