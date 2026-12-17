@@ -46,7 +46,7 @@ The scripts expect the repo at `~/MPE-Module`. If you put it elsewhere, or your 
 
 Surge XT doesn't publish a ready-made command-line build for the Pi, so you'll compile it once. It takes 30 to 45 minutes.
 
-The build scripts in this repo use the same settings the project's own builds do. On a Pi 5, install the build packages first, then build:
+The build scripts in this repo use the same settings the project's own builds do. On a Pi 5, install the build packages first, then build. The package step also installs FluidSynth and its default SoundFont for the two samplers:
 
 ```bash
 ./scripts/install-pi5-day0-tier1.sh

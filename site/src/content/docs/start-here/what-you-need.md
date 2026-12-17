@@ -14,12 +14,12 @@ The Amazon IDs below are Canadian listings (amazon.ca). The same ID often works 
 
 | Part | What to get | Notes |
 |---|---|---|
-| Computer | Raspberry Pi 5, 4 GB | The board the project is built and tested on |
-| Screen | Freenove 5″ IPS DSI touch panel, 800×480, 5-point capacitive (FNK0078A, Amazon [B0B455LDKH](https://www.amazon.ca/dp/B0B455LDKH)) | Connects by ribbon cable, not HDMI. Comes with cables and a stand |
-| Audio out | A USB audio interface or DAC. The reference unit uses a FiiO KA1 | Most class-compliant USB audio devices work. See [Tested audio interfaces](#tested-audio-interfaces) |
+| Computer | [Raspberry Pi 5](https://www.raspberrypi.com/products/raspberry-pi-5/), 4 GB ([documentation](https://www.raspberrypi.com/documentation/computers/raspberry-pi-5.html)) | The board the project is built and tested on |
+| Screen | Freenove 5″ IPS DSI touch panel, 800×480, 5-point capacitive (FNK0078A, [maker's page](https://store.freenove.com/products/fnk0078), [setup guide](https://github.com/Freenove/Freenove_Touchscreen_Monitor_for_Raspberry_Pi), Amazon [B0B455LDKH](https://www.amazon.ca/dp/B0B455LDKH)) | Connects by ribbon cable, not HDMI. Comes with cables and a stand |
+| Audio out | A USB audio interface or DAC. The reference unit uses a [FiiO KA1](https://www.fiio.com/ka1) | Most class-compliant USB audio devices work. See [Tested audio interfaces](#tested-audio-interfaces) |
 | Storage | microSD card, 32 GB or more, UHS-I | See [`docs/STORAGE-ROBUSTNESS.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/STORAGE-ROBUSTNESS.md) |
-| Power | Official Raspberry Pi 27 W (5 V, 5 A) supply | An undersized supply causes audio glitches |
-| Cooling | An active cooler for the Pi 5 | Pi 5 testing stalled on a 5 V, 3 A supply with no active cooler |
+| Power | [Official Raspberry Pi 27 W (5 V, 5 A) supply](https://www.raspberrypi.com/products/27w-power-supply/) | An undersized supply causes audio glitches |
+| Cooling | An active cooler for the Pi 5, such as the [official one](https://www.raspberrypi.com/products/active-cooler/) | Pi 5 testing stalled on a 5 V, 3 A supply with no active cooler |
 | Cable | USB cable for your controller | |
 | Case (optional) | [SmartiPi Touch](https://smarticase.com/) case, for a Pi 4 or Pi 5 | The Freenove stand also works |
 
@@ -33,10 +33,10 @@ Any USB audio device that works on Linux without a driver (class-compliant) shou
 
 | Device | Notes |
 |---|---|
-| FiiO KA1 (USB DAC dongle) | The reference unit's output today. Output only |
-| Focusrite Scarlett (USB interface) | Works |
-| Moondrop ECHO-A (USB DAC dongle) | Works. Output only |
-| Creative Sound Blaster Play! 3 (SB1730, Amazon [B06XBZ38ZJ](https://www.amazon.ca/dp/B06XBZ38ZJ)) | The earlier reference stick. It has a mic input, which [session record](/play/usb-audio/#record-a-looping-session) uses |
+| [FiiO KA1](https://www.fiio.com/ka1) (USB DAC dongle) | The reference unit's output today. Output only |
+| [Focusrite Scarlett](https://focusrite.com/scarlett) (USB interface) | Works |
+| [Moondrop ECHO-A](https://moondroplab.com/en/products/echo-a) (USB DAC dongle) | Works. Output only |
+| [Creative Sound Blaster Play! 3](https://us.creative.com/p/sound-blaster/sound-blaster-play-3) (SB1730, Amazon [B06XBZ38ZJ](https://www.amazon.ca/dp/B06XBZ38ZJ)) | The earlier reference stick. It has a mic input, which [session record](/play/usb-audio/#record-a-looping-session) uses |
 
 ### The screen's touch chip
 
@@ -76,7 +76,7 @@ On a board with little memory, copy in a Surge binary built elsewhere rather tha
 ## Optional extras
 
 - A three-pedal USB footswitch. See [Foot pedal](/play/foot-pedal/).
-- A looper pedal that sends MIDI clock, such as the Boss RC-5. See [MIDI clock](/play/midi-clock/).
+- A looper pedal that sends MIDI clock, such as the [Boss RC-5](https://www.boss.info/global/products/rc-5/). See [MIDI clock](/play/midi-clock/).
 
 ## The encoder and OLED prototype
 

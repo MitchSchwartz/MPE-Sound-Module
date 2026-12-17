@@ -29,7 +29,7 @@ export default defineConfig({
 		starlight({
 			title: 'MPE Sound Module',
 			description:
-				'A Raspberry Pi sound module for MPE controllers and USB MIDI keyboards: Surge XT in MPE mode, with a touch screen to choose and shape the sounds.',
+				'A Raspberry Pi sound module for MPE controllers and USB MIDI keyboards: Surge XT in MPE mode and two FluidSynth SoundFont samplers, with a touch screen to choose and shape the sounds.',
 			social: [
 				{ icon: 'github', label: 'GitHub', href: 'https://github.com/MitchSchwartz/MPE-Sound-Module' },
 			],
