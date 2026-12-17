@@ -31,7 +31,6 @@ PATTERN = "|".join(TERMS)
 
 # term -> files where it is a real-English false positive
 CLAIMANT_FILES = {
-    "Documents/reviews/CHARTER-looper-ownership-2026-08-30.md",
     "scripts/sooperlooper/binding_table.py",
     "scripts/sooperlooper/control_registry.py",
     "scripts/sooperlooper/led_compositor.py",

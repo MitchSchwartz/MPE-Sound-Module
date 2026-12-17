@@ -939,5 +939,60 @@ class StartRebuildsAStaleBinary(unittest.TestCase):
         self.assertEqual(out.strip(), "RAN fresh")
 
 
+@unittest.skipUnless(shutil.which("bash") and shutil.which("find"), "needs bash and find")
+@unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes a read-only dir anyway")
+class StartOnAReadOnlyTreeWithoutMake(unittest.TestCase):
+    """The image's code tree is read-only and the image ships no `make`. The
+    staleness check there must not need `make`: until 2026-12-16 it asked
+    `make -q`, which failed for want of the tool, so the stage gain never
+    started on an image (570 restarts in one boot). A stale binary is still
+    refused."""
+
+    def _run(self, source_newer: bool) -> tuple[int, str, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts" / "lib").mkdir(parents=True)
+            shutil.copy(START, root / "scripts" / START.name)
+            for lib in (REPO_ROOT / "scripts" / "lib").glob("*.sh"):
+                shutil.copy(lib, root / "scripts" / "lib" / lib.name)
+            native = root / "native" / "mpe-fx-host"
+            native.mkdir(parents=True)
+            (native / "Makefile").write_text("all:\n\ttrue\n")
+            source = native / "fx_dsp.c"
+            source.write_text("/* source */\n")
+            binary = native / "mpe-fx-host"
+            binary.write_text("#!/bin/sh\necho RAN\n")
+            binary.chmod(0o755)
+            os.utime(source, (1_000_000_000, 1_000_000_000))
+            os.utime(binary, (1_000_000_000, 1_000_000_000))
+            if source_newer:
+                os.utime(source, (1_000_000_100, 1_000_000_100))
+            # No `make` on this PATH, as on the image: a shim that fails like a
+            # missing command, ahead of the real one.
+            shim = root / "bin"
+            shim.mkdir()
+            (shim / "make").write_text("#!/bin/sh\nexit 127\n")
+            (shim / "make").chmod(0o755)
+            native.chmod(0o555)
+            try:
+                env = {k: v for k, v in os.environ.items() if k != "MPE_MODULE_REPO"}
+                env["PATH"] = f"{shim}:{env.get('PATH', '')}"
+                done = subprocess.run(["bash", str(root / "scripts" / START.name)], cwd=root,
+                                      env=env, capture_output=True, text=True, timeout=30)
+            finally:
+                native.chmod(0o755)
+            return done.returncode, done.stdout, done.stderr
+
+    def test_a_current_binary_starts_without_make(self):
+        rc, out, err = self._run(source_newer=False)
+        self.assertEqual((rc, out.strip()), (0, "RAN"), err)
+
+    def test_a_stale_binary_is_still_refused(self):
+        rc, out, err = self._run(source_newer=True)
+        self.assertEqual(rc, 1)
+        self.assertNotIn("RAN", out)
+        self.assertIn("older than its sources", err)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,163 @@
+---
+title: Edit patches in Surge XT
+description: Design or change patches in the Surge XT app on your computer, then send them to the module.
+type: how-to
+sidebar:
+  order: 1
+---
+
+The module has no patch editor of its own. You edit in the normal Surge XT app on a Mac, Windows or Linux computer, with the whole editor, and send the result to the device.
+
+MPE assignments live in the patch file (`.fxp`), so they travel with it. There's nothing to remap on the device.
+
+## What you can route
+
+Surge reads five kinds of expression from an MPE controller, named here as Roli names them. In its mod matrix, any of them can drive almost any parameter.
+
+| Expression | Comes from | Often routed to |
+|---|---|---|
+| Strike | How hard you hit the key (note-on velocity) | Level, brightness, attack |
+| Press | Pressing into the key after the strike (pressure) | Filter cutoff, resonance, drive, volume |
+| Glide | Moving sideways along the key (per-note pitch bend, up to ±48 semitones) | Vibrato, bends, detune |
+| Slide | Moving up and down the key (CC 74, which MPE calls timbre) | Wavetable position, FM amount, morph |
+| Lift | How fast you let go (release velocity) | Release time, tail brightness |
+
+## How patches reach the device
+
+Two repos sit side by side in the same folder:
+
+| Repo | Holds |
+|---|---|
+| This one (MPE-Module) | The code, the docs and the deploy scripts |
+| Your assets repo | Your patches in `assets/user-data/Patches/`, and optionally a copy of the factory and third-party patches and the Surge binary. Keep it private |
+
+Surge on your computer saves into the assets repo through a link, and a script copies changes to the Pi. The scripts find the assets repo by itself as `../mpe-assets`, `../MPE-Library` or `../MPE-Personal`; anywhere else, set `MPE_PERSONAL_REPO`.
+
+### Set up once
+
+1. Clone this repo and your assets repo into the same folder.
+2. In this repo, run `./scripts/setup-windows-symlinks.sh`. It links Surge XT's `Patches` folder to `assets/user-data/Patches` in your assets repo. The script is written for Windows (Git Bash); on another system, make the same link yourself.
+3. Open Surge XT's patch browser. Your folders (such as `Live/`) should be there.
+
+If your folders aren't where the script expects, set them before running it (see [mpe.env settings](/reference/mpe-env/)):
+
+```bash
+export MPE_PERSONAL_REPO="../mpe-assets"
+export SURGE_XT_DIR="$HOME/Documents/Surge XT"
+./scripts/setup-windows-symlinks.sh
+```
+
+### Each time you edit
+
+1. Save the patch in Surge XT, in one of your folders. It lands in your assets repo through the link.
+2. Commit the change in your assets repo, not this one:
+
+   ```bash
+   cd ../mpe-assets
+   git add assets/user-data/Patches/
+   git commit -m "Update MyPatch.fxp: added chorus"
+   git push
+   ```
+
+3. From this repo, send it to the Pi. It takes about 5 to 10 seconds:
+
+   ```bash
+   cd ../MPE-Module
+   ./scripts/deploy-patches.sh
+   ```
+
+4. Load the patch on the device and play it.
+
+The deploy script reads `PI_HOST`, `PI_USER` and `SSH_KEY` from `config/mpe.env` on your computer.
+
+### Or let the Pi pull from git
+
+If the Pi's patch folders link to its own clone of your assets repo, push from your computer as above, then on the Pi:
+
+```bash
+cd ~/mpe-assets && git pull
+sudo systemctl restart surge-xt-cli patch-browser
+```
+
+Use your own clone path if it isn't in your home folder. On the touch build the screen's service is `touch-patch-browser`.
+
+## Put patches straight into Quick Select
+
+Make a folder for Quick Select in Surge XT's user patches. Patches you save there join [Quick Select](/play/patches/) on the device after its next scan.
+
+The folder's name comes from `MPE_FAVORITES_NAME` on the Pi. The default is `Quick Select`. A leading `!` makes the folder sort first in Surge's own browser.
+
+Favourites you make on the device are entries in its Quick Select list, not files in this folder.
+
+## Start from a factory patch
+
+Copy a factory patch into one of your folders, rename it, and edit the copy.
+
+The factory and third-party libraries come with any [Surge XT](https://surge-synthesizer.github.io/) install. Your assets repo can keep a copy too, in `assets/patches/patches_factory` and `assets/patches/third-party/patches_3rdparty`.
+
+## Copy changes back from the Pi
+
+To pull patches that changed on the Pi back into your assets repo:
+
+```bash
+cd MPE-Module
+./scripts/sync-from-device.sh
+cd ../mpe-assets
+git add -A && git commit -m "Sync from device $(date +%Y-%m-%d)"
+```
+
+Running this weekly is a good backup habit.
+
+## Set up a Pi, or move the repos
+
+When you first set up the Pi, or the clone paths change:
+
+1. Clone this repo and your assets repo on the Pi (both in your home folder by default).
+2. Run `./scripts/configure-pi-paths.sh`. It writes `/etc/mpe/mpe.env` and installs the services.
+3. Run `./scripts/setup-pi-symlinks.sh`. It points Surge's patch folders at your assets repo.
+4. Restart the services.
+
+[`docs/PATHS.md`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/docs/PATHS.md) has every path and setting.
+
+To redeploy everything at once (the Surge binary, the patch libraries, the settings and the services), run `./scripts/deploy-all.sh` from your computer. It takes 3 to 6 minutes.
+
+## Where things live
+
+On your computer (on Windows in Git Bash, `$HOME` is the folder above `Documents`):
+
+| What | Where |
+|---|---|
+| This repo | `MPE-Module/` |
+| Your assets repo | `../mpe-assets/`, or `MPE_PERSONAL_REPO` |
+| Surge XT's user data | `$SURGE_XT_DIR`, by default `$HOME/Documents/Surge XT` |
+| Your patches, through the link | `$SURGE_XT_DIR/Patches/` |
+| Your patches, in git | `../mpe-assets/assets/user-data/Patches/` |
+
+On the Pi:
+
+| What | Where |
+|---|---|
+| This repo | `$HOME/MPE-Module`, or `MPE_MODULE_REPO` |
+| Your assets repo | `$HOME/mpe-assets`, or `MPE_PERSONAL_REPO` |
+| Surge | `$HOME/surge/build/surge_xt_products/surge-xt-cli` |
+| Factory and third-party patches | `$HOME/surge/resources/data/patches_*`, often linked to your assets repo |
+| Your patches | `$HOME/Documents/Surge XT/Patches/` |
+| Surge's log | `/run/mpe/log/surge-cli.log` |
+
+## Quick reference
+
+```bash
+# Once, on your computer
+cd MPE-Module && ./scripts/setup-windows-symlinks.sh
+
+# Each edit
+cd ../mpe-assets && git add assets/user-data/Patches/ && git commit -m "patches"
+cd ../MPE-Module && ./scripts/deploy-patches.sh
+
+# Setting up the Pi's paths
+./scripts/configure-pi-paths.sh
+./scripts/setup-pi-symlinks.sh
+
+# Weekly backup
+./scripts/sync-from-device.sh
+```

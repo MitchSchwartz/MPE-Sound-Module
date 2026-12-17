@@ -1,6 +1,6 @@
 """The governor against the 2026-10-12 capacity measurement (96 x 2, Pi 5).
 
-docs/measurements/capacity-fx-96x2-pi5-2026-10-12.md. Two findings drive this:
+Two findings drive this:
 the always_on curve reached its floor at raw 90 while overruns began at 51-55,
 and one note-on overrun at raw 15 sent the limit 48 -> 3. The tests replay the
 measured loads through the real governor tick, with the meter, the clock, the

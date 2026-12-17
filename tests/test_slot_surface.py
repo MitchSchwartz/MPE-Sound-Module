@@ -578,7 +578,7 @@ class GridWaitLaunchTests(SurfaceCase):
     `repaint()` already reads `self._sl_states` itself, so the argument was
     redundant as well as fatal.
 
-    Canon: `Documents/specs/multi-clip-integration-plan.md` — a launch with
+    The rule: a launch with
     nothing playing lands on the grid bar line. That cannot happen if reaching
     the bar line kills the process.
     """

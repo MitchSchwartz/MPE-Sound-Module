@@ -1,8 +1,6 @@
 """Unit tests for patch_browser.browse_carousel offset/snap math.
 
-Phase A gate — see
-Documents/specs/touch-browser-browse-carousel-spec.md §Browse carousel
-interaction and §Acceptance criteria 2/3.
+Phase A gate: the carousel's offset and snap behaviour.
 """
 
 from __future__ import annotations

@@ -116,6 +116,9 @@ THEME_BASE_OPTIONS = (
 )
 #: The soft look's button and pill corner radius (rounder than the flat 8).
 SOFT_BUTTON_RADIUS = 14
+#: The Theme popup's header: its title row, above every view's content. A toast
+#: raised in the popup goes here, clear of the swatches and the buttons.
+THEME_HEADER_H = 56
 #: The strip's dividers are this tall.
 HEADER_DIVIDER_H = 20
 #: Between two slot tabs it spans the tab's height less this much top and bottom:
@@ -458,8 +461,11 @@ class TouchBrowserDrawMixin:
     def _row_touch_feedback(self, index: int) -> tuple[bool, float]:
         """Pressed highlight + long-press progress (0–1) for nav list row index."""
         pending = getattr(self, "_long_press_pending", None)
-        if pending and pending.get("index") == index and not getattr(
-            self.nav_list, "_pointer_scrolled", False
+        if (
+            pending
+            and pending.get("index") == index
+            and self.nav_list.pressed_index == index  # not before the press delay
+            and not getattr(self.nav_list, "_pointer_scrolled", False)
         ):
             elapsed = time.time() - pending["started"]
             return True, min(1.0, elapsed / LONG_PRESS_S)
@@ -1024,6 +1030,12 @@ class TouchBrowserDrawMixin:
         glyph = self.font_sm.render("⋯", True, colour)
         self.screen.blit(glyph, (rect.centerx - glyph.get_width() // 2, rect.centery - glyph.get_height() // 2))
 
+    def _draw_update_badge(self, rect: Rect) -> None:
+        """An update is waiting: an accent dot at the top right of the Settings button.
+        The only notice there is. Hidden while an install is running."""
+        if self._update_status_reader().view.badge:
+            pygame.draw.circle(self.screen, self.theme.accent, (rect.right - 9, rect.y + 9), 4)
+
     def _draw_status_bar_widgets(self) -> None:
         if self.rack_home_on:
             if self._looper_tab_on():
@@ -1050,6 +1062,7 @@ class TouchBrowserDrawMixin:
                 muted=True,
                 pressed=self._pressed("header:settings"),
             )
+        self._draw_update_badge(self.system_settings_btn)
         self._draw_hairline(
             self.status_rect.bottom - 1,
             self.status_rect.x + 12,
@@ -1462,19 +1475,8 @@ class TouchBrowserDrawMixin:
             bg = self.theme.surface_alt if muted else self.theme.surface
             text_color = self.theme.muted if muted else self.theme.text
         pygame.draw.rect(self.screen, bg, rect.pygame_rect, border_radius=10)
-        draw_wrapped_text_in_rect(
-            self.screen,
-            self.font_md,
-            label,
-            rect.x,
-            rect.y,
-            rect.w,
-            rect.h,
-            text_color,
-            pad_x=16,
-            line_spacing=2,
-            max_lines=2,
-        )
+        self._draw_settings_row_text(rect, "action", label, None, text_color, text_color, center_alone=True)
+
     def _draw_settings(self) -> None:
         self._draw_browser()
         self._draw_settings_panel()
@@ -1575,7 +1577,7 @@ class TouchBrowserDrawMixin:
         self._power_option_rects = []
         y = panel.y + 70
         power_ids = ("power:shutdown", "power:restart", "power:cancel")
-        for i, option in enumerate(["Shutdown", "Restart", "Cancel"]):
+        for i, option in enumerate(["Shut down", "Restart", "Cancel"]):
             rect = Rect(panel.x + 24, y, panel.w - 48, SETTINGS_ROW_H)
             self._power_option_rects.append(rect)
             self._draw_touch_row(
@@ -1773,7 +1775,7 @@ class TouchBrowserDrawMixin:
         option_h = 44
         col_gap = 10
         col_w = (inner_w - col_gap) // 2
-        y = panel.y + 56
+        y = panel.y + THEME_HEADER_H
 
         self._draw_theme_section_label(inner_x, y, "Base theme")
         y += self.font_sm.get_height() + 8
@@ -1816,9 +1818,17 @@ class TouchBrowserDrawMixin:
         self._theme_accent_preview_rect = Rect(inner_x, y, preview_h, preview_h)
         self._draw_theme_swatch(self._theme_accent_preview_rect, draft.accent_rgb, selected=True)
         hex_label = self.font_md.render(rgb_to_hex(draft.accent_rgb), True, self.theme.text)
-        self.screen.blit(hex_label, (self._theme_accent_preview_rect.right + 16, y + 8))
+        self.screen.blit(
+            hex_label,
+            (self._theme_accent_preview_rect.right + 16, y + (preview_h - hex_label.get_height()) // 2),
+        )
+        # On the swatch's own row, right-aligned: below it, the button all but
+        # touched Cancel and Done on the 480-px panel.
         choose_h = 44
-        self._theme_choose_color_btn = Rect(inner_x, y + preview_h + 10, inner_w, choose_h)
+        choose_w = min(inner_w // 2, self.font_md.size("Choose color…")[0] + 48)
+        self._theme_choose_color_btn = Rect(
+            inner_x + inner_w - choose_w, y + (preview_h - choose_h) // 2, choose_w, choose_h
+        )
         self._draw_button(
             self._theme_choose_color_btn,
             "Choose color…",
@@ -1853,7 +1863,7 @@ class TouchBrowserDrawMixin:
         footer_y = panel.bottom - back_h - 20
         self._theme_colors_back_rect = Rect(inner_x, footer_y, inner_w, back_h)
 
-        scroll_top = panel.y + 56
+        scroll_top = panel.y + THEME_HEADER_H
         scroll_h = max(80, footer_y - scroll_top - 8)
         scroll_vp = Rect(inner_x, scroll_top, inner_w, scroll_h)
         self._theme_colors_scroll.viewport = scroll_vp
@@ -1932,7 +1942,7 @@ class TouchBrowserDrawMixin:
         inner_x = panel.x + 24
         inner_w = panel.w - 48
         rgb = getattr(self, "_picker_rgb", self._theme_draft().accent_rgb)
-        y = panel.y + 56
+        y = panel.y + THEME_HEADER_H
 
         preview_h = 64
         self._picker_preview_rect = Rect(inner_x, y, inner_w, preview_h)
@@ -1985,14 +1995,18 @@ class TouchBrowserDrawMixin:
         self._theme_cancel_rect = None
         self._theme_done_rect = None
 
+    def _theme_panel_rect(self) -> Rect:
+        """The Theme popup's panel, for its draw and for where a toast goes."""
+        panel_w = min(520, self.width - 48)
+        panel_h = min(456, self.height - 32)
+        return Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
+
     def _draw_theme_modal(self) -> None:
         self._draw_modal_backdrop(legacy_alpha=150)
 
         draft = self._theme_draft()
         view = self._theme_view()
-        panel_w = min(520, self.width - 48)
-        panel_h = min(456, self.height - 32)
-        panel = Rect((self.width - panel_w) // 2, (self.height - panel_h) // 2, panel_w, panel_h)
+        panel = self._theme_panel_rect()
         self._draw_modal_shell(panel, border_radius=16)
 
         if view == THEME_VIEW_PICKER:
@@ -2042,6 +2056,31 @@ class TouchBrowserDrawMixin:
             )
             confirm_label = "Open"
             confirm_disabled = False
+        elif kind.startswith("update_install") and self._pending_update:
+            from patch_browser.update_status import confirmation_text
+
+            pending = self._pending_update
+            title, body_raw = confirmation_text(
+                pending["version"],
+                pending["payload_bytes"],
+                pending["source"],
+                unsigned=kind == "update_install_unsigned" or pending.get("unsigned", False),
+            )
+            confirm_label = "Install now"
+            confirm_disabled = False
+        elif kind == "trust_key" and self._pending_key:
+            from patch_browser.update_status import trust_key_text
+
+            title, body_raw = trust_key_text(self._pending_key["fingerprint"])
+            confirm_label = "Trust"
+            confirm_disabled = False
+        elif kind == "unsigned_toggle":
+            from patch_browser.update_status import UNSIGNED_WARNING
+
+            title = "Allow unsigned updates"
+            body_raw = (UNSIGNED_WARNING,)
+            confirm_label = "Allow"
+            confirm_disabled = False
         elif kind == "restart_bench":
             title = "Restart everything"
             body_raw = (
@@ -2056,18 +2095,21 @@ class TouchBrowserDrawMixin:
             title = self._calibration_mode_label(mode)
             body_raw = (
                 self._calibration_mode_description(mode, targets, total),
-                "Touch browser will stop; loader takes over the display.",
                 self._calibration_duration_hint(targets),
-                "Do not touch the screen during measurement.",
+                "A progress screen takes over while it runs. Don't touch the screen or play until it's done.",
             )
             confirm_label = "Start"
             confirm_disabled = mode == CalibrateMode.MISSING_ONLY and targets == 0
         body_max_w = panel_w - 48
         body_lines: list[str] = []
         for paragraph in body_raw:
+            if body_lines and (kind.startswith("update_install") or kind == "trust_key"):
+                body_lines.append("")  # a visible gap between the ideas
             body_lines.extend(wrap_text_lines(self.font_sm, paragraph, body_max_w))
 
-        title_surf = self.font_md.render(f"{title}?", True, self.theme.text)
+        # A calibration confirm carries its button's label as is; the others ask.
+        title_text = title if kind == "calibrate" else f"{title}?"
+        title_surf = self.font_md.render(title_text, True, self.theme.text)
         body_h = text_block_height(self.font_sm, len(body_lines), line_spacing=6)
         btn_h = 52
         btn_gap = 12
@@ -2117,6 +2159,24 @@ class TouchBrowserDrawMixin:
             and self.screen_state == Screen.BROWSER
         )
 
+    def _toast_region(self) -> tuple[int, int, int | None]:
+        """(left x, width, top y or None) a toast is centred in; None puts it
+        at its usual height near the bottom.
+
+        With the settings panel open, that's the strip to its left: a toast
+        centred on the whole screen landed on the panel's footer and hid
+        **Power…**. With the Theme popup open, it's the popup's header, right
+        of the title: near the bottom it covered the popup's buttons."""
+        if self.screen_state == Screen.THEME:
+            panel = self._theme_panel_rect()
+            left = panel.x + panel.w // 3
+            return left, panel.right - 24 - left, panel.y + 10
+        if self.screen_state == Screen.SETTINGS:
+            panel_x = self._settings_panel_x()
+            if panel_x >= 240:
+                return 0, panel_x, None
+        return 0, self.width, None
+
     def _toast_layout(self):
         """(toast rect, text lines, button rect or None): the one geometry the
         draw and the hit test share."""
@@ -2125,7 +2185,8 @@ class TouchBrowserDrawMixin:
         button_w = 0
         if button:
             button_w = self.font_sm.size(self.toast_action[0])[0] + TOAST_ACTION_PAD_X * 2
-        max_w = min(560, self.width - 48) - button_w
+        region_x, region_w, region_top = self._toast_region()
+        max_w = min(560, region_w - 48) - button_w
         lines = wrap_text_lines(self.font_sm, self.toast_message, max_w, max_lines=3)
         text_w = max(self.font_sm.size(line)[0] for line in lines)
         block_h = text_block_height(self.font_sm, len(lines), line_spacing=2)
@@ -2133,7 +2194,8 @@ class TouchBrowserDrawMixin:
         if button:
             h = max(h, TOAST_ACTION_H)
         w = text_w + pad_x * 2 + button_w
-        rect = Rect((self.width - w) // 2, self.height - 80 - max(0, h - 40), w, h)
+        y = self.height - 80 - max(0, h - 40) if region_top is None else region_top
+        rect = Rect(region_x + (region_w - w) // 2, y, w, h)
         button_rect = Rect(rect.right - button_w, rect.y, button_w, rect.h) if button else None
         return rect, lines, button_rect
 
@@ -2190,7 +2252,9 @@ class TouchBrowserDrawMixin:
             base_surf = self.font_sm.render(base, True, color)
             w = base_surf.get_width() + pad_x * 2
             h = base_surf.get_height() + pad_y * 2
-            rect = pygame.Rect((self.width - w) // 2, self.height - 80, w, h)
+            region_x, region_w, region_top = self._toast_region()
+            y = self.height - 80 if region_top is None else region_top
+            rect = pygame.Rect(region_x + (region_w - w) // 2, y, w, h)
             pygame.draw.rect(self.screen, self.theme.surface_alt, rect, border_radius=10)
             self.screen.blit(base_surf, (rect.x + pad_x, rect.y + pad_y))
             return
@@ -2202,7 +2266,9 @@ class TouchBrowserDrawMixin:
         dots_surf = self.font_sm.render("." * dot_count, True, color)
         w = layout_w + pad_x * 2
         h = max(base_surf.get_height(), dots_surf.get_height()) + pad_y * 2
-        rect = pygame.Rect((self.width - w) // 2, self.height - 80, w, h)
+        region_x, region_w, region_top = self._toast_region()
+        y = self.height - 80 if region_top is None else region_top
+        rect = pygame.Rect(region_x + (region_w - w) // 2, y, w, h)
         pygame.draw.rect(self.screen, self.theme.surface_alt, rect, border_radius=10)
         text_y = rect.y + pad_y
         text_x = rect.x + pad_x

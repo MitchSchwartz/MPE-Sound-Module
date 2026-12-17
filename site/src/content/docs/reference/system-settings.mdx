@@ -1,0 +1,130 @@
+---
+title: System settings
+description: Every row in the settings panel.
+type: reference
+sidebar:
+  order: 1
+---
+
+import Walkthrough from '../../../components/Walkthrough.astro';
+
+The settings panel opens from **⋯** at the top right of the screen. It slides in from the right.
+
+![The settings panel over the Rack: the Sound section with Audio, MIDI routing and Mod wheel, and Power… at the bottom](../../../assets/screens/settings.png)
+
+
+To close it, tap outside it, swipe right, or tap **×**. Popups opened from it (theme, Wi‑Fi, brightness, audio pickers, power, calibration) also close when you tap the dimmed area around them.
+
+The panel scrolls, and a fade at the top or bottom edge means there are more rows that way. Rows act when you lift your finger, so you can scroll without setting anything off. **Power…** stays fixed at the bottom.
+
+## Sound
+
+| Row | What it does |
+|---|---|
+| **Audio…** | Opens the audio settings (below). Its line shows the output mode, buffer and sample rate. Tapping the audio badge in the top bar opens the same screen |
+| **MIDI routing** | Which slot each controller plays. See [Routing and layering](/play/routing-and-layering/) |
+| **Mod wheel** | What the mod wheel drives on a patch you haven't set yourself: the patch, or the effects. See [Effects](/play/effects/) |
+| **Sampler** | Switches both sampler slots on or off; they share one engine. Shown only on a unit that has the sampler. On restarts it with the saved font. Tapping a sampler preset while it's off starts it too |
+| **Looper** | Switches the looper on or off. See [Looper](/play/looper/) |
+
+The **Sampler** and **Looper** switches stay as you left them through a reboot.
+
+### Audio…
+
+<Walkthrough name="open-audio-settings" alt="The Rack. A tap on the three dots at the top right opens the settings panel, and a tap on Audio opens the Audio screen: Output mode, Audio device and Buffer, each with its current value." />
+
+
+| Row | What it does |
+|---|---|
+| **Output mode** | **Analog** (the audio stick) or **USB direct** (a computer over USB). See [USB audio and session record](/play/usb-audio/). Switching happens in the background, with a message on screen |
+| **Audio device** | Which USB audio device the module plays through |
+| **Buffer** | The audio buffer, from 32 to 2,048 samples, with its rough latency. Changing it restarts Surge |
+| **Sample rate** | 44.1 or 48 kHz. Saved in `/etc/mpe/mpe.env`; changing it restarts Surge, and the USB link too in USB mode |
+| **Dynamic voice limit** | Lowers the number of voices when the Pi runs short of time. See [Dynamic voice limit](/under-the-hood/voice-limit/) |
+| **Patch normalization** | Loudness matching for every patch at once. See [Calibrate loudness](/your-sounds/calibrate-loudness/) |
+| **Calibrate missing patches**, **Force full re-calibration** | Measure patch loudness. Each asks you to confirm first |
+
+To change the buffer, tap **Buffer** and pick a size. The screen shows that it's applying the change while Surge restarts, then the row shows the new size.
+
+<Walkthrough name="change-buffer" alt="The Audio screen with Buffer at 256 × 3, 16 ms. A tap on Buffer opens the Audio buffer list, and a tap on 128 × 3, 8 ms closes it. Applying audio settings shows while Surge restarts, then a message says Buffer 128 and the row reads 128 × 3, 8 ms." />
+
+## Display
+
+| Row | What it does |
+|---|---|
+| **Brightness** | Shows the current percentage. Tap for a large slider with 25, 50, 75 and 100 % presets and **Reset** |
+| **Theme** | The look of the screen (below) |
+
+![The Brightness popup: the level at 100 % on a wide slider, presets for 25, 50, 75 and 100 %, Reset, and Done](../../../assets/screens/settings-brightness.png)
+
+
+<Walkthrough name="brightness" alt="The settings panel. A tap on Brightness opens the popup at 100 %. Dragging the slider to the left sets 65 %, and a tap on Done closes it. The row now reads 65%." />
+
+### Theme
+
+The **Theme** popup has three choices, and changes show as you make them. **Done** saves them; **Cancel** throws them away.
+
+![The Theme popup: Soft chosen as the base theme, Minimal accent as the accent style, the purple accent colour with Choose color… under it, and Cancel and Done](../../../assets/screens/settings-theme.png)
+
+| Choice | Options |
+|---|---|
+| Base theme | **Soft** (matte grey with soft shadows, the default), **Flat** (the plain dark panel) or **Black** (true black, for OLED-style contrast) |
+| Accent style | **Monochrome** tints labels, chrome and the heart with the accent colour. **Minimal accent** keeps text white and grey, and uses the accent only on sliders, ticked boxes and main buttons |
+| Accent colour | Tap **Choose color…** for the presets (Purple, Blue, Violet, Teal, Amber, Rose), your saved colours, and **+** for your own |
+
+The custom colour picker has red, green and blue sliders and a live preview. **Save** keeps the colour straight away, up to 12 of them; **×** on a saved colour, or **Delete** while editing it, removes it.
+
+
+<Walkthrough name="theme" alt="The settings panel. A tap on Theme opens the popup. A tap on Flat changes the base theme and a tap on Monochrome the accent style, both shown at once. Choose color… opens the presets, and a tap on the teal one makes it the accent. A tap on + opens Custom color with red, green and blue sliders; dragging Green to the right brightens it, and a tap on Save adds it under Saved, with a message that says Color saved." />
+
+Whatever the accent style, the dot that marks the loaded patch and success messages use the accent colour. Warnings and destructive buttons are red, and the CPU meter goes green, yellow, red.
+
+On **Soft**, each Rack slot uses its own shade of the accent: Sampler A the accent itself, Surge and Sampler B a step either side of it. Soft isn't offered with black.
+
+The theme also colours the start-up, shut-down and calibration screens.
+
+## Network
+
+| Row | What it does |
+|---|---|
+| **Wi‑Fi** | Shows the network you're on. Tap to scan and join one, with the on-screen keyboard for the password, so you can get on a venue's Wi‑Fi without SSH |
+
+
+<Walkthrough name="wifi" alt="The settings panel with Wi‑Fi showing Studio. A tap on Wi‑Fi opens Wi‑Fi networks, which scans, then lists Studio (the one in use, saved), Rehearsal Room, Venue Guest and Backstage, each with its signal. A tap on Rehearsal Room opens its password field and the on-screen keyboard." />
+
+## Looper
+
+| Row | What it does |
+|---|---|
+| **Sync & timing** | Quantize and timing against a looper pedal's clock. See [MIDI clock](/play/midi-clock/) |
+| **Show tempo bar** | Shows or hides the tempo in the Looper tab |
+
+## Software
+
+| Row | What it does |
+|---|---|
+| **Software** | The installed version and updates. See [Updates](/look-after-it/updates/) |
+
+
+![The Software screen on a unit installed from a release: Version 2026.12.01.1 (build 101), then Check for updates with Up to date and when it last checked, and Beta updates](../../../assets/screens/software.png)
+
+## Advanced
+
+Tap **Advanced** to open or close it.
+
+| Row | What it does |
+|---|---|
+| **CPU meter** | Shows the CPU meter in the top bar (on by default). It reads Surge's own CPU time about five times a second |
+| **Output meter** | Shows the level meter under **OUT** |
+| **Restart Surge** | Shown when Surge isn't healthy |
+| **Restart everything** | Restarts the whole audio chain and the screen; the result shows when the screen comes back. Always shown, for when the part that reports health is the part that's stuck |
+
+
+![Advanced opened under Software: the CPU meter and Output meter switches, both on, and Restart everything](../../../assets/screens/advanced.png)
+
+## Power…
+
+Shut down or restart. The shut-down screen stays up until the power goes.
+
+
+<Walkthrough name="power-menu" alt="The settings panel. A tap on Power… at the bottom opens the Power popup with Shut down, Restart and Cancel. A tap on Cancel closes it and nothing else happens." />

@@ -22,6 +22,7 @@ from patch_browser.touch_ui_constants import (
     SCROLL_VELOCITY_CAP,
     SCROLL_VELOCITY_DRAG_PX_S,
 )
+from patch_browser.touch_press import TouchPressState
 from patch_browser.ui_text import ellipsize_text
 from patch_browser.ui_theme import Theme
 
@@ -119,7 +120,7 @@ class ScrollList:
         self._scroll_anim_target: float | None = None
         self._scroll_anim_elapsed = 0.0
         self._scroll_anim_duration = 0.0
-        self.pressed_index: int | None = None
+        self._press = TouchPressState()
         self.row_touch_feedback: Callable[[int], tuple[bool, float]] | None = None
         # None = every row is row_height tall and selectable (the original list).
         # Set together by set_items(row_heights=..., selectable=...) for a list
@@ -164,8 +165,19 @@ class ScrollList:
         now = time.time()
         self._drag_start_time = now
         self._scroll_samples = [(now, self._scroll_pixels)]
-        self.pressed_index = self.item_at(pos[0], pos[1])
+        hit = self.item_at(pos[0], pos[1])
+        if hit is None:
+            self._press.clear()
+        else:
+            # Inside a list the highlight waits out PRESS_DELAY_S, scrolling or not.
+            self._press.set(str(hit), delayed=True)
         return True
+
+    @property
+    def pressed_index(self) -> int | None:
+        """The row to draw pressed now (after the press delay, or a quick tap's flash)."""
+        shown = self._press.pressed_id
+        return None if shown is None else int(shown)
 
     def pointer_move(self, pos: tuple[int, int]) -> bool:
         if self._drag_start_y is None:
@@ -187,6 +199,7 @@ class ScrollList:
             if move <= threshold and not velocity_bypass:
                 return True
             self._pointer_scrolled = True
+            self._press.cancel()
 
         delta = pos[1] - self._drag_start_y
         self._scroll_pixels = self._drag_scroll_pixels_start - float(delta)
@@ -226,6 +239,8 @@ class ScrollList:
             return None
         index = self.item_at(*self._pointer_down_pos)
         self._pending_tap_index = index
+        if index is not None:
+            self._press.release()  # a tap lifted inside the delay still flashes
         self._clear_pointer()
         return index
 
@@ -280,7 +295,7 @@ class ScrollList:
         self._pointer_down_pos = None
         self._pointer_scrolled = False
         self._drag_start_y = None
-        self.pressed_index = None
+        self._press.clear()
         self._was_momentum_on_down = False
         self._scroll_samples.clear()
 
@@ -859,7 +874,18 @@ class ScrollableActionList:
         self.scroll_viewport = Rect(0, 0, 0, 0)
         self.scroll = ContentScrollArea(Rect(0, 0, 1, 1))
         self.rows: list[ActionSheetRow] = []
-        self.pressed_action_id: str | None = None
+        self._press = TouchPressState()
+
+    @property
+    def pressed_action_id(self) -> str | None:
+        return self._press.pressed_id
+
+    @pressed_action_id.setter
+    def pressed_action_id(self, action_id: str | None) -> None:
+        if action_id is None:
+            self._press.cancel()
+        else:
+            self._press.set(action_id, delayed=True)
 
     @property
     def is_scrollable(self) -> bool:
@@ -942,12 +968,15 @@ class ScrollableActionList:
     def pointer_move(self, pos: tuple[int, int]) -> bool:
         moved = self.scroll.pointer_move(pos)
         if moved and self.scroll._pointer_scrolled:
-            self.pressed_action_id = None
+            self._press.cancel()
         return moved
 
     def pointer_up(self, pos: tuple[int, int]) -> bool:
         scrolled = self.scroll.pointer_up(pos)
-        self.pressed_action_id = None
+        if scrolled:
+            self._press.cancel()
+        else:
+            self._press.release()
         return scrolled
 
     def tick(self, dt: float) -> bool:

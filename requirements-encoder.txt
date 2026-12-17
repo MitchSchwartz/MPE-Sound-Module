@@ -1,0 +1,15 @@
+# Python packages for the encoder and OLED build.
+# Install with: pip3 install --break-system-packages -r requirements-encoder.txt
+# python3-rtmidi comes from apt (sudo apt install python3-rtmidi), not pip.
+
+# OSC: patch loading
+python-osc>=1.9.0
+
+# Rotary encoder and buttons
+gpiozero>=1.6.2
+RPi.GPIO>=0.7.1
+evdev>=1.6.0  # PyPI name is "evdev" (python-evdev does not exist there)
+
+# 1.3" OLED screen, boot and shutdown animations
+luma.oled>=3.12.0
+pillow>=10.0.0

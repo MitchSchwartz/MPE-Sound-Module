@@ -69,8 +69,11 @@ _is_never_capture() {
     return 1
 }
 
+# shellcheck source=../lib/secret-patterns.sh
+source "$SCRIPT_DIR/../lib/secret-patterns.sh"
+
 _credential_scan() {
-    if grep -rqiE 'ghp_|github_pat_|tskey-|tskey-auth|BEGIN .*PRIVATE KEY' "$1" 2>/dev/null; then
+    if grep -rqiE "$MPE_SECRET_REGEX" "$1" 2>/dev/null; then
         echo "ERROR: credential-shaped content in captured state — refusing to write." >&2
         echo "  (includes Tailscale auth keys and SSH/GitHub tokens)" >&2
         exit 1
@@ -109,6 +112,11 @@ _capture_boot_dsi_snippet() {
             {
                 echo "# source: $cfg"
                 grep -E 'dtoverlay=|display_auto_detect' "$cfg" 2>/dev/null || true
+                # Per-device overlays now live in the fragment config.txt includes.
+                if [ -f "$(dirname "$cfg")/mpe-device.txt" ]; then
+                    echo "# source: $(dirname "$cfg")/mpe-device.txt"
+                    cat "$(dirname "$cfg")/mpe-device.txt"
+                fi
             } >"$snip"
             echo "  captured boot DSI snippet from $cfg"
             return 0

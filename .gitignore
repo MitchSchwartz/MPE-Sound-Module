@@ -31,6 +31,8 @@ id_ed25519*
 config.local.ini
 config/mpe.env
 state/
+# ...but not the /state partition tooling (scripts/state/setup-state-partition.sh).
+!/scripts/state/
 artifacts/golden-pi4/
 artifacts/golden-pi5/
 *.img

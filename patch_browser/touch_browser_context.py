@@ -356,7 +356,7 @@ class TouchBrowserContextMixin:
                 ("unfavorite_confirm", f"Remove '{name}'"),
                 ("qa_cancel", "Cancel"),
             ]
-            self._context_menu_title = "Remove from Quick Access?"
+            self._context_menu_title = "Remove from Quick Select?"
             self._layout_context_menu()
             return
 
@@ -364,7 +364,7 @@ class TouchBrowserContextMixin:
             patch = target.patch
             if patch and self.scanner.remove_patch_from_favorites(patch):
                 self._sync_categories_after_favorites_change()
-                self._toast("Removed from Quick Access", 2.0)
+                self._toast("Removed from Quick Select", 2.0)
             else:
                 self._toast("Could not remove", 2.5)
             self._close_context_menu()
@@ -448,7 +448,7 @@ class TouchBrowserContextMixin:
                 self._sync_categories_after_favorites_change()
                 self._close_context_menu()
                 self._toast(
-                    f"Added to {folder}" if ok else "Could not add to Quick Access",
+                    f"Added to {folder}" if ok else "Could not add to Quick Select",
                     2.0,
                 )
             elif view == "move_patch_folder" and target.patch:

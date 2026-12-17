@@ -4,7 +4,7 @@
 
 ### Q: Why build this instead of using Zynthian?
 
-**A:** Zynthian is a great multi-engine workstation, but persistent, always-on MPE through its generalized preset architecture is a known friction point (confirmed on Zynthian's own forum as recently as 2025) — preset switching and MPE settings don't always survive a patch change. This project is narrow on purpose: one synth (Surge XT), MPE hardcoded on, nothing to reconfigure.
+**A:** Zynthian is a good multi-engine workstation. Keeping MPE on in Surge XT there used to need Surge's own window over VNC after every start; Zynthian announced MPE support in its own interface in August 2026, starting with Surge XT in its testing release. This project is narrower on purpose: one instrument built around an MPE controller and a 5" touch screen, with Surge XT for expressive sounds and FluidSynth samplers beside it. See [Why headless Surge](https://soundmodule.mitchschwartz.co/under-the-hood/why-headless-surge/).
 
 ### Q: Can I use a different synth instead of Surge XT?
 
@@ -12,7 +12,7 @@
 
 ### Q: Will this work on Pi 3?
 
-**A:** Not tested, not recommended. The reference build is Pi 4 (**4 GB**) or Pi 5 (**4 GB** recommended). Surge XT plus the patch browser UI is more CPU than a Pi 3 comfortably has to spare.
+**A:** Not tested, not recommended. The module needs a Pi 5 (**4 GB**). A Pi 4 can run Surge on its own, but most other features are untested there and probably don't work. Surge XT plus the patch browser UI is more CPU than a Pi 3 comfortably has to spare.
 
 ### Q: Can I add more encoders/buttons?
 
@@ -26,7 +26,7 @@
 
 ### Q: How much RAM do I need?
 
-**A:** **4 GB** on the reference Pi 4 — that is what the certified player stack was built and measured on (not 8 GB; some older measurement logs incorrectly reported 7.6 GiB).
+**A:** **4 GB** on a Pi 5. That is what the reference unit runs.
 
 | Config | 2 GB | 4 GB |
 |--------|------|------|

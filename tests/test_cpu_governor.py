@@ -1,6 +1,6 @@
 """Tests for CPU governor pinning and Surge realtime scheduling config.
 
-See docs/LATENCY-SPIKE.md (Arm A½) for why these knobs exist.
+These knobs exist for latency experiments on the Pi; both default to off.
 """
 
 from __future__ import annotations

@@ -1,8 +1,7 @@
 """Masonry packing for the browse carousel's filter pane tags.
 
 Pure geometry — no pygame — so packing can be unit tested without a
-display. See
-Documents/specs/touch-browser-browse-carousel-spec.md §Filter pane UI.
+display.
 """
 
 from __future__ import annotations

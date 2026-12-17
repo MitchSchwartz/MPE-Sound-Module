@@ -1,0 +1,48 @@
+name: Docs site
+
+# Build check for the docs site in site/. It never deploys: Cloudflare
+# Workers Builds builds and deploys the site from the repo itself
+# (site/DEPLOY.md), so no Cloudflare token lives in GitHub.
+#
+# config/mpe.env.example is listed because the mpe.env reference page is
+# generated from it at build time.
+on:
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'config/mpe.env.example'
+      - '.github/workflows/docs-site.yml'
+  push:
+    branches: [dev, main]
+    paths:
+      - 'site/**'
+      - 'config/mpe.env.example'
+      - '.github/workflows/docs-site.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and link check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: site/.node-version
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Generates the mpe.env page, then builds; starlight-links-validator
+      # fails the build on any broken internal link.
+      - name: Build
+        run: npm run build

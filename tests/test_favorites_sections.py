@@ -45,7 +45,7 @@ from patch_browser.touch_ui_constants import (  # noqa: E402
 from patch_browser.touch_ui_enums import LeftNavMode  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
-QA = "Quick Access"
+QA = "Quick Select"
 
 
 # --- the group authority ------------------------------------------------------
@@ -621,14 +621,14 @@ class PointerFavoritesInTheBrowser(_BrowserCase):
         # move one through the folder picker
         scanner.favorites_index.create_folder("Other")
         patch = scanner.get_patch_by_stable_key("user:Pack/Pack Patch 01")
-        b._open_context_menu(ContextTarget(kind="patch", category="!Quick Access", patch=dict(patch)))
+        b._open_context_menu(ContextTarget(kind="patch", category="!Quick Select", patch=dict(patch)))
         b._execute_context_action("move_pick_folder")
         self.assertIn("pick_folder:Other", [a[0] for a in b._context_menu_actions])
         b._execute_context_action("pick_folder:Other")
         self.assertEqual(scanner.favorites_index.folder_for("user:Pack/Pack Patch 01"), "Other")
         # remove the whole folder
         b._context_target = ContextTarget(
-            kind="qa_folder", category="!Quick Access", inner_segments=("Pack",), folder_name="Pack"
+            kind="qa_folder", category="!Quick Select", inner_segments=("Pack",), folder_name="Pack"
         )
         b._execute_context_action("qa_remove_all_confirm")
         # the 29 still in Pack go; the one moved to Other stays
@@ -641,14 +641,14 @@ class PointerFavoritesInTheBrowser(_BrowserCase):
         before = {p.name for p in self.library.lib.rglob("*")}
         from patch_browser.context_menu import ContextTarget
 
-        root = ContextTarget(kind="qa_folder", category="!Quick Access", inner_segments=())
+        root = ContextTarget(kind="qa_folder", category="!Quick Select", inner_segments=())
         b._context_target = root
         b._name_prompt_kind = "qa_new"
         b._name_prompt_text = "Gig"
         b._commit_name_prompt()
         self.assertEqual(index.folders, ["Gig"])
         b._context_target = ContextTarget(
-            kind="qa_folder", category="!Quick Access", inner_segments=("Gig",), folder_name="Gig"
+            kind="qa_folder", category="!Quick Select", inner_segments=("Gig",), folder_name="Gig"
         )
         b._name_prompt_kind = "qa_new"
         b._name_prompt_text = "Deep"
@@ -657,12 +657,12 @@ class PointerFavoritesInTheBrowser(_BrowserCase):
         b._name_prompt_kind = "qa_rename"
         b._name_prompt_text = "Show"
         b._context_target = ContextTarget(
-            kind="qa_folder", category="!Quick Access", inner_segments=("Gig",), folder_name="Gig"
+            kind="qa_folder", category="!Quick Select", inner_segments=("Gig",), folder_name="Gig"
         )
         b._commit_name_prompt()
         self.assertEqual(index.folders, ["Show", "Show/Deep"])
         b._context_target = ContextTarget(
-            kind="qa_folder", category="!Quick Access", inner_segments=("Show",), folder_name="Show"
+            kind="qa_folder", category="!Quick Select", inner_segments=("Show",), folder_name="Show"
         )
         b._delete_qa_folder(b._context_target)
         self.assertEqual(index.folders, [])
@@ -672,7 +672,7 @@ class PointerFavoritesInTheBrowser(_BrowserCase):
         b = self.browser
         from patch_browser.context_menu import ContextTarget
 
-        b._context_target = ContextTarget(kind="qa_folder", category="!Quick Access", inner_segments=())
+        b._context_target = ContextTarget(kind="qa_folder", category="!Quick Select", inner_segments=())
         for _ in range(2):
             b._name_prompt_kind = "qa_new"
             b._name_prompt_text = "Gig"

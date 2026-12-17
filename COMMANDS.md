@@ -131,8 +131,8 @@ ssh $PI_USER@$PI_HOST 'systemctl status surge-xt-cli patch-browser boot-animatio
 
 **Surge logs:**
 ```bash
-ssh $PI_USER@$PI_HOST 'tail -30 ~/surge-cli.log'         # Last 30 lines
-ssh $PI_USER@$PI_HOST 'tail -f ~/surge-cli.log'          # Follow in real-time
+ssh $PI_USER@$PI_HOST 'tail -30 /run/mpe/log/surge-cli.log'         # Last 30 lines
+ssh $PI_USER@$PI_HOST 'tail -f /run/mpe/log/surge-cli.log'          # Follow in real-time
 ```
 
 **System logs:**
@@ -155,7 +155,7 @@ Quick checks on the Pi:
 ```bash
 ss -ulnp | grep -E '53270|53280'
 pgrep -af surge-xt-cli
-tail -30 ~/surge-cli.log
+tail -30 /run/mpe/log/surge-cli.log
 ```
 
 If **53280** is not listening, Surge is not running or failed during audio/MIDI startup. If **53280** is up but Hold or patch queries fail, confirm `start-surge-cli.sh` passes `--osc-out-port=53270` and that nothing else bound 53270.
@@ -179,7 +179,7 @@ ssh $PI_USER@$PI_HOST 'sudo systemctl restart surge-xt-cli patch-browser boot-an
 ### Clear Logs
 
 ```bash
-ssh $PI_USER@$PI_HOST 'echo "" > ~/surge-cli.log'
+ssh $PI_USER@$PI_HOST 'echo "" > /run/mpe/log/surge-cli.log'
 ```
 
 ---
@@ -336,7 +336,7 @@ ssh $PI_USER@$PI_HOST 'killall surge-xt-cli'
 | **Weekly sync** | `bash scripts/sync-from-device.sh` |
 | **Deploy to Pi** | `bash scripts/deploy-all.sh` |
 | **Check status** | `ssh $PI_USER@$PI_HOST 'systemctl status surge-xt-cli'` |
-| **View logs** | `ssh $PI_USER@$PI_HOST 'tail -30 ~/surge-cli.log'` |
+| **View logs** | `ssh $PI_USER@$PI_HOST 'tail -30 /run/mpe/log/surge-cli.log'` |
 | **Restart Surge** | `ssh $PI_USER@$PI_HOST 'sudo systemctl restart surge-xt-cli'` |
 | **Connect to Pi** | `ssh $PI_USER@$PI_HOST` |
 | **Git status** | `git status` |
@@ -379,7 +379,7 @@ bash scripts/deploy-all.sh
 
 # 3. Verify
 ssh $PI_USER@$PI_HOST 'systemctl status surge-xt-cli'
-ssh $PI_USER@$PI_HOST 'tail -30 ~/surge-cli.log'
+ssh $PI_USER@$PI_HOST 'tail -30 /run/mpe/log/surge-cli.log'
 ```
 
 **Time:** 10-15 minutes
@@ -434,7 +434,7 @@ Add to `~/.bashrc` or `~/.bash_profile`:
 
 ```bash
 alias pi='ssh $PI_USER@$PI_HOST'
-alias pilogs='ssh $PI_USER@$PI_HOST "tail -f ~/surge-cli.log"'
+alias pilogs='ssh $PI_USER@$PI_HOST "tail -f /run/mpe/log/surge-cli.log"'
 alias pistatus='ssh $PI_USER@$PI_HOST "systemctl status surge-xt-cli"'
 alias pirestart='ssh $PI_USER@$PI_HOST "sudo systemctl restart surge-xt-cli"'
 alias backup='bash scripts/sync-from-device.sh'

@@ -6,7 +6,12 @@ PartOf=uac2-stall-watchdog.service
 [Service]
 Type=simple
 User=@MPE_PI_USER@
-WorkingDirectory=@MPE_MODULE_REPO@
+# /run/mpe holds its log (log/mic-to-uac2-bridge.log). Declared here so the directory exists, owned
+# by this user, before ExecStart: run_dir() would otherwise fall back to /tmp/mpe
+# and split writer from reader. Preserve: stopping this unit must not remove it.
+RuntimeDirectory=mpe mpe/log
+RuntimeDirectoryPreserve=yes
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 ExecStart=@MPE_MODULE_REPO@/scripts/mic-to-uac2-bridge.sh
 Restart=on-failure

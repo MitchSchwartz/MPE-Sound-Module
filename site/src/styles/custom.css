@@ -1,0 +1,45 @@
+/*
+ * The device's own look: a dark grey surface with a purple accent
+ * (around #7c6cf0). Dark is Starlight's default; light mode keeps a darker
+ * purple so links stay readable on white.
+ */
+
+:root {
+	--sl-color-accent-low: hsl(248, 35%, 20%);
+	--sl-color-accent: #7c6cf0;
+	--sl-color-accent-high: hsl(248, 90%, 86%);
+}
+
+:root[data-theme='light'] {
+	--sl-color-accent-low: hsl(248, 80%, 92%);
+	--sl-color-accent: #5a48d6;
+	--sl-color-accent-high: hsl(248, 60%, 28%);
+}
+
+/* Screenshots are 800×480; keep them at their own size on wide screens. */
+.sl-markdown-content img,
+.screen {
+	max-width: min(100%, 800px);
+	height: auto;
+	border-radius: 6px;
+}
+
+/* Generated mpe.env reference */
+.env-table td {
+	vertical-align: top;
+}
+.env-table .env-note {
+	white-space: pre-line;
+	font-size: var(--sl-text-sm);
+}
+
+/* The home page's full-size screen, under the hero. */
+.screen {
+	display: block;
+	margin-bottom: 1.5rem;
+}
+
+/* Scrolling the sidebar stops at its ends instead of moving the page. */
+.sidebar-pane {
+	overscroll-behavior: contain;
+}

@@ -202,9 +202,10 @@ class TouchBrowserSurgeAudioModalMixin:
     def _handle_surge_buffer_modal_pointer_down(self, pos: tuple[int, int]) -> None:
         self._clear_modal_pointer()
         hit = self._surge_buffer_modal_hit_at(pos)
-        self._modal_press_hit(pos, hit)
         scroll = getattr(self, "_surge_buffer_scroll", None)
         scroll_vp = getattr(self, "_surge_buffer_scroll_vp", None)
+        in_scroll = scroll_vp is not None and scroll_vp.contains(*pos) and scroll is not None
+        self._modal_press_hit(pos, hit, delayed=in_scroll)
         if scroll is not None and scroll_vp is not None and scroll_vp.contains(*pos):
             scroll.pointer_down(pos)
 
@@ -213,7 +214,7 @@ class TouchBrowserSurgeAudioModalMixin:
         if scroll is not None:
             scroll.pointer_move(pos)
             if scroll.scroll_gesture_active:
-                self._touch_press.clear()
+                self._touch_press.cancel()
 
     def _handle_surge_buffer_modal_pointer_up(self, pos: tuple[int, int]) -> None:
         scroll = getattr(self, "_surge_buffer_scroll", None)
@@ -227,6 +228,7 @@ class TouchBrowserSurgeAudioModalMixin:
             self._clear_modal_pointer()
             return
         hit = self._modal_pending_key
+        self._touch_press.release()
         self._clear_modal_pointer()
         if hit == "cancel":
             self._close_surge_audio_modal()

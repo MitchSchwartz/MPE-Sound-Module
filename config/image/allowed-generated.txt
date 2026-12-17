@@ -1,0 +1,79 @@
+# Paths that package scripts, Python or the build's own tools generate at
+# install time, for the allowlist guard (scripts/image/mpe_release.py
+# allowlist; docs/IMAGE-LAYOUT.md, "The allowlist guard").
+#
+# Each line:   GLOB  # reason
+# A line without a reason is refused, and so is the release.
+#
+# Globs are matched against root-relative paths (a leading / is ignored), one
+# path component at a time:
+#   *     any run of characters within one component, a leading dot included
+#   ?     one character
+#   [..]  one character of the set
+#   **    as a whole component: zero or more whole components, so DIR/** is
+#         DIR itself and everything under it
+# A * never crosses a /: etc/ssl/certs/* is one level, etc/ssl/certs/** all of it.
+#
+# Never use a glob for our own files: name them in allowed-paths.txt.
+# First cut, 2026-12-15. To be refined against the first real offline build
+# (spec: offline-image-build, task 5): every line should still be needed then.
+
+etc/passwd  # useradd (the appliance user), changed from the base copy
+etc/passwd-  # useradd's backup of the previous passwd
+etc/group  # useradd and groupadd
+etc/group-  # their backup
+etc/shadow  # useradd; the seal locks every hash
+etc/shadow-  # useradd's backup
+etc/gshadow  # groupadd
+etc/gshadow-  # groupadd's backup
+etc/subuid  # useradd
+etc/subuid-  # useradd's backup
+etc/subgid  # useradd
+etc/subgid-  # useradd's backup
+etc/alternatives/*  # update-alternatives links made by package postinst scripts
+var/lib/dpkg/**  # dpkg's own database (status, info, triggers, alternatives)
+var/lib/apt/**  # apt's lists and extended_states
+var/lib/ucf/**  # ucf's registry of package-managed config files
+var/lib/systemd/deb-systemd-helper-enabled/**  # deb-systemd-helper's record of enabled units
+var/lib/systemd/deb-systemd-helper-masked/**  # deb-systemd-helper's record of masked units
+var/cache/**  # package and font caches; contents rebuilt, never device state
+etc/ssl/certs/**  # update-ca-certificates hashes and bundle
+etc/ld.so.cache  # ldconfig after every library install
+boot/initrd.img-*  # update-initramfs for each installed kernel
+usr/lib/modules/*/modules.*  # depmod indexes for each kernel
+**/__pycache__/**  # Python bytecode, compiled at install
+usr/share/info/dir  # install-info index
+usr/share/info/dir.old  # its backup
+usr/lib/python3/dist-packages/*.egg-info/**  # metadata written by python packaging at install
+etc/systemd/system/*.wants  # systemctl enable creates the wants directory
+etc/systemd/system/*.requires  # systemctl enable creates the requires directory
+usr/share/fonts/**/fonts.dir  # mkfontdir
+usr/share/fonts/**/fonts.scale  # mkfontscale
+usr/share/mime/**  # update-mime-database output
+usr/share/icons/*/icon-theme.cache  # gtk-update-icon-cache
+usr/lib/*/gdk-pixbuf-2.0/*/loaders.cache  # gdk-pixbuf-query-loaders
+usr/lib/*/gio/modules/giomodule.cache  # gio-querymodules
+usr/share/glib-2.0/schemas/gschemas.compiled  # glib-compile-schemas
+etc/initramfs-tools/conf.d/**  # initramfs-tools configuration written by package hooks
+var/lib/sgml-base/**  # update-catalog
+var/lib/polkit-1/**  # polkit package state
+var/lib/pam/**  # pam-auth-update state
+var/lib/python/**  # python3 package trigger state
+# Added from the first CI build (image-build.yml, 2026-12-15): each one written
+# by a package script or trigger during the step-8 installs.
+var/lib/systemd/deb-systemd-user-helper-enabled/**  # deb-systemd-helper's record of enabled user units (fluidsynth)
+etc/systemd/user/fluidsynth.service  # fluidsynth postinst: deb-systemd-helper --user enable (its Alias=)
+etc/systemd/user/default.target.wants/fluidsynth.service  # fluidsynth postinst: the user unit's wants link
+etc/rc[0-6S].d/[KS][0-9][0-9]*  # update-rc.d links for /etc/init.d scripts (systemd-sysv-install on enable, package postinst)
+etc/fonts/conf.d/10-hinting-slight.conf  # fontconfig-config postinst: the hinting choice, a link into /usr/share/fontconfig
+etc/fonts/conf.d/70-no-bitmaps-except-emoji.conf  # fontconfig-config postinst: the bitmap-font choice
+usr/local/share/fonts  # fontconfig postinst creates the local font directory
+etc/lighttpd/conf-enabled  # javascript-common postinst (lighty-enable-mod javascript-alias)
+etc/lighttpd/conf-enabled/90-javascript-alias.conf  # javascript-common postinst: the link it enables
+usr/lib/*/libblas.so.3  # update-alternatives link (libblas3, numpy's BLAS)
+usr/lib/*/liblapack.so.3  # update-alternatives link (liblapack3)
+usr/lib/*/gtk-3.0/3.0.0/immodules.cache  # gtk-query-immodules-3.0 trigger
+usr/share/icons/default/index.theme  # update-alternatives link (x-cursor-theme)
+usr/share/sounds/sf2/default-GM.sf2  # update-alternatives link (fluid-soundfont-gm)
+usr/share/sounds/sf3  # created by update-alternatives for the sf3 link below
+usr/share/sounds/sf3/default-GM.sf3  # update-alternatives link (fluid-soundfont-gm)

@@ -3,7 +3,7 @@
 
 Calls ``build_snapshot()`` **in-process**. Never invoke the module CLI on a timer:
 measured 418 ms per invocation against 42 ms in-process, 360 ms of which is
-interpreter start. See docs/measurements/systemd-liveness-cost-2026-08-19.md.
+interpreter start (measured 2026-08-19).
 
 Default cadence is 1 Hz, not 2. Nothing in the snapshot changes faster than a second
 except ``loop_pos``, which the HUD owns on its own path, and 1 Hz halves the dominant

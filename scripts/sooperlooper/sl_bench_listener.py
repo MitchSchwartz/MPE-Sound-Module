@@ -47,7 +47,7 @@ class SlBenchStateListener:
             # this existed the lookup ran first and returned on None, so every
             # tail peak died here: `saw_loud` never set, and the ring-out was
             # cut at a fixed window regardless of how the note actually decayed
-            # (PI5-LOOPER-SEAM-WRAP.md, corrected 2026-08-26). Peaks reach the
+            # (measured and corrected 2026-08-26). Peaks reach the
             # gesture whether or not that loop currently has a pad bound.
             target = self._by_loop.get(loop_index)
             if target is not None:

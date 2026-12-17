@@ -12,7 +12,7 @@ PartOf=mpe-jackd.service
 [Service]
 Type=simple
 User=@MPE_PI_USER@
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 RuntimeDirectory=mpe
 RuntimeDirectoryPreserve=yes

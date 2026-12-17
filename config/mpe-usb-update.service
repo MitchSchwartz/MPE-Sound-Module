@@ -1,0 +1,20 @@
+[Unit]
+Description=MPE update: look for an update release or a signing key on a USB stick
+Documentation=file:@MPE_MODULE_REPO@/docs/IMAGE-LAYOUT.md
+# Started by config/99-mpe-usb-update.rules on every USB block add and remove, and
+# nowhere else. Writes /run/mpe/usb-update.json for the touch UI's Software view.
+
+[Service]
+Type=oneshot
+WorkingDirectory=-@MPE_MODULE_REPO@
+ExecStart=/usr/bin/python3 -I @MPE_MODULE_REPO@/scripts/update/mpe_usb_offer.py scan
+# A scan must never take CPU or I/O from the audio cores (2-3).
+CPUAffinity=0 1
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=120
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+# No install section: started by the udev rule only.

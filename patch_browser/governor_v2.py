@@ -132,8 +132,7 @@ def adaptive_poll_interval(
 
 
 # --- The emergency rule: the ONE place it is decided ---------------------------
-# Measured 2026-10-12 (docs/measurements/capacity-fx-96x2-pi5-2026-10-12.md),
-# 96 x 2, Pi 5:
+# Measured 2026-10-12, 96 x 2, Pi 5, FX host on:
 #   * Note-on overruns happen at ANY load. Every Cloud Horn and Crystals window
 #     overran in its 2 s note-on lead-in, 4 notes included (meter 21-27). In the
 #     Cloud Horn governor cell, single added notes overran at raw 15-26, each

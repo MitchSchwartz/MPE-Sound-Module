@@ -148,6 +148,15 @@ clone)
         fi
         git clone "$MPE_LIBRARY_PERSONAL_URL" "$DIR"
     fi
+    # A device checkout commits on its own (favorites migration, settings writeback), and a
+    # fresh device has no global git identity: the first commit fails without one. Set a
+    # repo-local identity only where none is set, so a rerun never overwrites a chosen one.
+    if [ -z "$(git -C "$DIR" config --local --get user.name 2>/dev/null)" ]; then
+        git -C "$DIR" config --local user.name "mpe-device $(hostname -s 2>/dev/null || echo device)"
+    fi
+    if [ -z "$(git -C "$DIR" config --local --get user.email 2>/dev/null)" ]; then
+        git -C "$DIR" config --local user.email "mpe-device@localhost"
+    fi
     if [ -n "${MPE_LIBRARY_UPSTREAM_URL:-}" ]; then
         if git -C "$DIR" remote get-url upstream >/dev/null 2>&1; then
             git -C "$DIR" remote set-url upstream "$MPE_LIBRARY_UPSTREAM_URL"

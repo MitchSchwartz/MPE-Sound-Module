@@ -1,0 +1,6 @@
+# Lines the image's config.txt must carry for boot=mpe (task 2.2). Consumed by the
+# release/flash-image tooling (tasks 2.1/2.3); installed as
+# /usr/share/mpe/boot/config.txt.mpe. Goes before the final `include mpe-device.txt`.
+[all]
+dtparam=watchdog=on
+auto_initramfs=1

@@ -17,7 +17,8 @@ source "$SCRIPT_DIR/lib/paths.sh"
 
 METHOD="${1:-manual}"
 NOTE="${2:-}"
-LOG_DIR="$MPE_MODULE_REPO/logs"
+# Beside the app trace (patch_browser/shutdown_trace.py), never in the code tree.
+LOG_DIR="$MPE_STATE_DIR/logs"
 MARKER="$LOG_DIR/shutdown-test-marker.json"
 
 mkdir -p "$LOG_DIR"

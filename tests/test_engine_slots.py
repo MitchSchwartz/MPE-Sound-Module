@@ -705,9 +705,14 @@ class NoWordsForTheDeletedPicker(unittest.TestCase):
                 self.assertNotIn("picker", self.read(*parts).lower())
 
     def test_the_docs_do_not_describe_the_grouping_or_pop_up_pickers(self):
-        text = self.read("docs", "TOUCH_PATCH_BROWSER.md")
-        self.assertNotIn("pop-up picker", text)
-        self.assertNotIn("Drum kits", text)
+        # The touch UI's user docs moved to the docs site (site/src/content/docs).
+        pages = sorted((Path(__file__).resolve().parents[1] / "site" / "src" / "content" / "docs").rglob("*.md"))
+        self.assertTrue(pages)
+        for page in pages:
+            with self.subTest(page=page.name):
+                text = page.read_text()
+                self.assertNotIn("pop-up picker", text)
+                self.assertNotIn("Drum kits", text)
 
     def test_the_start_script_does_not_say_the_sound_stays_dry(self):
         self.assertNotIn("stays dry", self.read("scripts", "start-sampler.sh"))

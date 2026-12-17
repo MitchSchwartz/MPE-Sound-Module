@@ -6,6 +6,7 @@
 #   ./scripts/image/build-appliance.sh --platform auto
 #   ./scripts/image/build-appliance.sh --platform pi4 --state state/raspberrypi2-2026-08-23
 #   ./scripts/image/build-appliance.sh --platform pi5 --git-ref dev
+#   ./scripts/image/build-appliance.sh --platform pi5 --library-repo OWNER/NAME
 #
 # See docs/PI4-GOLDEN-IMAGE.md Workflow D
 
@@ -21,10 +22,11 @@ HOSTNAME=""
 WITH_LOOPER=false
 SKIP_STATE=false
 WAIT_S=300
+LIBRARY_REPO=""
 DRY=false
 
 usage() {
-    echo "Usage: $0 [--platform pi4|pi5|auto] [--state DIR] [--git-ref REF] [--hostname NAME] [--with-looper] [--skip-state] [--wait SEC] [--dry-run]" >&2
+    echo "Usage: $0 [--platform pi4|pi5|auto] [--state DIR] [--git-ref REF] [--hostname NAME] [--with-looper] [--skip-state] [--wait SEC] [--library-repo OWNER/NAME] [--dry-run]" >&2
     exit 2
 }
 
@@ -37,6 +39,7 @@ while [ $# -gt 0 ]; do
         --with-looper) WITH_LOOPER=true; shift ;;
         --skip-state) SKIP_STATE=true; shift ;;
         --wait) WAIT_S="${2:-}"; shift 2 ;;
+        --library-repo) LIBRARY_REPO="${2:-}"; shift 2 ;;
         --dry-run) DRY=true; shift ;;
         -h|--help) usage ;;
         *) echo "Unknown option: $1" >&2; usage ;;
@@ -127,30 +130,33 @@ echo ""
 
 repo_path="$(mpe_pi_repo_path)"
 
-echo "[1/9] Clone or update MPE-Module on Pi ..."
+echo "[1/10] Clone or update MPE-Module on Pi ..."
+# Raspberry Pi OS Lite ships without git, and the day-0 apt step that would install it
+# lives in the repo this step clones. Found on the first rehearsal (2026-12-14).
+_run_remote "command -v git >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq git; }"
 if [ -n "$GIT_REF" ]; then
     _run_remote "if [ -d '$repo_path/.git' ]; then cd '$repo_path' && git fetch origin && git checkout '$GIT_REF' && git pull; \
-        else git clone https://github.com/MitchSchwartz/MPE-Module.git '$repo_path' && cd '$repo_path' && git checkout '$GIT_REF'; fi"
+        else git clone https://github.com/MitchSchwartz/MPE-Sound-Module.git '$repo_path' && cd '$repo_path' && git checkout '$GIT_REF'; fi"
 else
     _run_remote "if [ -d '$repo_path/.git' ]; then cd '$repo_path' && git pull; \
-        else git clone https://github.com/MitchSchwartz/MPE-Module.git '$repo_path'; fi"
+        else git clone https://github.com/MitchSchwartz/MPE-Sound-Module.git '$repo_path'; fi"
 fi
 
 echo ""
-echo "[2/9] Day-0 apt ($PLAT) ..."
+echo "[2/10] Day-0 apt ($PLAT) ..."
 _run_remote "cd '$repo_path' && $DAY0"
 
 if [ "$PLAT" = pi5 ]; then
     echo ""
-    echo "[3/9] Pi 5 player Tier 3 (touch deps) ..."
+    echo "[3/10] Pi 5 player Tier 3 (touch deps) ..."
     _run_remote "cd '$repo_path' && ./scripts/install-pi5-player-tier3.sh"
 else
     echo ""
-    echo "[3/9] Pi 5 Tier 3 — skipped (pi4)"
+    echo "[3/10] Pi 5 Tier 3 — skipped (pi4)"
 fi
 
 echo ""
-echo "[4/9] Deploy Surge binary + patches from private assets ..."
+echo "[4/10] Deploy Surge binary + patches from private assets ..."
 if [ "$DRY" = true ]; then
     echo "would: deploy-all.sh (binary + patches + user-data)"
 else
@@ -162,33 +168,39 @@ if [ "$PLAT" = pi5 ]; then
 fi
 
 echo ""
-echo "[5/9] Touch UI setup (MPE_UI_MODE=touch) ..."
+echo "[5/10] Touch UI setup (MPE_UI_MODE=touch) ..."
+# The UI mode is an appliance setting: it goes in /etc/mpe/mpe.env, like every
+# other one, never in the repo's config/mpe.env (the code tree is read-only in
+# an image, and paths.sh sources that file last, over the appliance's own).
 _run_remote "cd '$repo_path' && \
-    grep -q '^MPE_UI_MODE=touch' config/mpe.env 2>/dev/null || echo 'MPE_UI_MODE=touch' >> config/mpe.env; \
+    sudo mkdir -p /etc/mpe && \
+    if sudo grep -q '^MPE_UI_MODE=' /etc/mpe/mpe.env 2>/dev/null; then \
+        sudo sed -i 's|^MPE_UI_MODE=.*|MPE_UI_MODE=\"touch\"|' /etc/mpe/mpe.env; \
+    else echo 'MPE_UI_MODE=\"touch\"' | sudo tee -a /etc/mpe/mpe.env >/dev/null; fi && \
     export MPE_UI_MODE=touch && ./scripts/setup-touch-pi.sh"
 
 echo ""
-echo "[6/9] Native instruments (peak meter, xrun probe) ..."
+echo "[6/10] Native instruments (peak meter, xrun probe) ..."
 _run_remote "cd '$repo_path' && ./scripts/build-mpe-peak-meter.sh --required && ./scripts/build-mpe-xrun-probe.sh"
 
 if [ "$WITH_LOOPER" = true ]; then
     echo ""
-    echo "[7/9] SooperLooper (optional — manual build) ..."
+    echo "[7/10] SooperLooper (optional — manual build) ..."
     _run_remote "[ -d \"\$HOME/src/sooperlooper-1.7.9\" ] && echo '  found existing tree' || echo '  no tree — build manually'"
 else
     echo ""
-    echo "[7/9] SooperLooper — skipped (use --with-looper to check for existing build)"
+    echo "[7/10] SooperLooper — skipped (use --with-looper to check for existing build)"
 fi
 
 echo ""
-echo "[8/9] first-boot (units, hygiene, parity, DSI, audio.conf) ..."
+echo "[8/10] first-boot (units, hygiene, parity, DSI, audio.conf) ..."
 extra_env=""
 [ -n "$HOSTNAME" ] && extra_env="MPE_HOSTNAME=$HOSTNAME"
 _run_remote "cd '$repo_path' && sudo env $extra_env ./scripts/provision/first-boot.sh"
 
 if [ "$SKIP_STATE" = false ] && [ -n "$STATE" ]; then
     echo ""
-    echo "[9/9] Apply external state ..."
+    echo "[9/10] Apply external state ..."
     if [ "$DRY" = true ]; then
         echo "would: apply-external-state.sh --state $STATE"
     else
@@ -197,9 +209,36 @@ if [ "$SKIP_STATE" = false ] && [ -n "$STATE" ]; then
     fi
 else
     echo ""
-    echo "[9/9] External state — skipped"
+    echo "[9/10] External state — skipped"
     echo "  Capture: ./scripts/provision/capture-external-state.sh"
     echo "  Re-run with: --state state/<host>-YYYY-MM-DD"
+fi
+
+# A fresh unit has no personal library: since the library split (#174) Surge plays
+# through links into a checkout of it. Pair the device (deploy key, laptop side),
+# clone the library on the device, then link. The device-side steps are the ones
+# docs/LIBRARY-MIGRATION.md runs by hand. `link` verifies against a saved snapshot and
+# rolls itself back without one, so snapshot first: on a fresh unit the "before" counts
+# are near zero and verify only sees them go up.
+if [ -n "$LIBRARY_REPO" ]; then
+    echo ""
+    echo "[10/10] Personal library ($LIBRARY_REPO) ..."
+    lib_dir="\$HOME/MPE-Library"
+    if [ "$DRY" = true ]; then
+        echo "would: library-pair-device.sh --repo $LIBRARY_REPO"
+        echo "would remote: library-migrate-device.sh snapshot, clone --dir $lib_dir, link --dir $lib_dir"
+    else
+        PI_HOST="$PI_HOST" PI_USER="$PI_USER" \
+            "$REPO_ROOT/scripts/library-pair-device.sh" --repo "$LIBRARY_REPO"
+        _run_remote "cd '$repo_path' && \
+            export MPE_LIBRARY_PERSONAL_URL='git@github-library:$LIBRARY_REPO.git' && \
+            ./scripts/library-migrate-device.sh snapshot && \
+            ./scripts/library-migrate-device.sh clone --dir $lib_dir && \
+            ./scripts/library-migrate-device.sh link --dir $lib_dir"
+    fi
+else
+    echo ""
+    echo "[10/10] Personal library — skipped (pass --library-repo OWNER/NAME)"
 fi
 
 echo ""

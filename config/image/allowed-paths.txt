@@ -1,0 +1,83 @@
+# Exact paths the build writes outside the build-owned prefixes, for the
+# allowlist guard (scripts/image/mpe_release.py allowlist; docs/IMAGE-LAYOUT.md,
+# "The allowlist guard"). make-release.sh and sign-release.sh read it.
+#
+# One root-relative path per line (a leading / is ignored), '#' starts a comment.
+# No globs: a pattern here would let an unknown file through. A file a package
+# script or Python generates belongs in allowed-generated.txt, with its reason.
+#
+# Not listed here, generated from config/ instead (config_unit_paths):
+#   /etc/systemd/system/<unit>            each config/*.service
+#   /usr/lib/systemd/system/<unit>        each config/boot-mpe/*.service
+#   /etc/systemd/system/<target>.wants/<unit>  each [Install] WantedBy=/RequiredBy=
+#   /etc/systemd/system/<timer>           each config/*.timer (and its timers.target.wants link)
+#   /etc/udev/rules.d/<rule>              each config/*.rules
+#   /etc/systemd/system/<unit> -> /dev/null    FIRSTBOOT_UNITS masks
+#   each /state bind mount point          config/platform/state-binds.list
+#
+# A path the base image already ships (/etc/fstab, /etc/hostname, /etc/hosts) is
+# in the base list and need not be named, even when the build rewrites it: the
+# guard is about which paths exist; their contents are the leak scan's.
+#
+# First cut, 2026-12-15, from the installers' own path lists. To be refined
+# against the first real offline build (spec: offline-image-build, task 5).
+
+# seal-appliance.sh: the /state mount point, cloud-init's off switch
+/state
+/etc/cloud/cloud-init.disabled
+
+# scripts/image/build-image.sh (step 4): the appliance user's sudo rule,
+# from config/image/sudoers.d/
+/etc/sudoers.d/010_pi-nopasswd
+# scripts/image/build-image.sh (step 5): the wired-port NetworkManager defaults,
+# from config/image/NetworkManager/conf.d/ (a global default, not a profile)
+/etc/NetworkManager/conf.d/10-mpe-wired-default.conf
+# scripts/image/build-image.sh (step 5): systemctl enable ssh.service (stock
+# Lite ships it off); the unit's Alias= and its wants link
+/etc/systemd/system/sshd.service
+/etc/systemd/system/multi-user.target.wants/ssh.service
+
+# scripts/state/install-boot-mpe.sh
+/etc/initramfs-tools/hooks/mpe
+/etc/initramfs-tools/scripts/mpe
+/etc/initramfs-tools/scripts/mpe-functions
+/usr/lib/systemd/system-generators/mpe-slot
+/etc/systemd/system/emergency.service.d
+/etc/systemd/system/emergency.service.d/mpe-reboot-if-trial.conf
+/etc/systemd/system/rescue.service.d
+/etc/systemd/system/rescue.service.d/mpe-reboot-if-trial.conf
+/etc/systemd/journald.conf.d
+/etc/systemd/journald.conf.d/mpe-volatile.conf
+/etc/systemd/system.conf.d
+/etc/systemd/system.conf.d/mpe-watchdog.conf
+/etc/ssh/sshd_config.d/mpe-state.conf
+
+# apply-appliance-hygiene.sh and the provisioning scripts
+# (the maintenance timers it masks: links to /dev/null)
+/etc/systemd/system/apt-daily.timer
+/etc/systemd/system/apt-daily-upgrade.timer
+/etc/systemd/system/dpkg-db-backup.timer
+/etc/systemd/system/logrotate.timer
+/etc/systemd/system/man-db.timer
+/etc/systemd/system/e2scrub_all.timer
+/etc/systemd/system/fstrim.timer
+/etc/systemd/system/systemd-tmpfiles-clean.timer
+/etc/systemd/system.conf.d/mpe-appliance.conf
+/etc/systemd/logind.conf.d
+/etc/systemd/logind.conf.d/mpe-appliance.conf
+/etc/systemd/journald.conf.d/mpe-journal.conf
+/etc/modprobe.d/blacklist-v3d-mpe.conf
+/etc/modprobe.d/mpe-idle-sink.conf
+/etc/modules-load.d/mpe-idle-sink.conf
+/etc/security/limits.d/audio.conf
+
+# seal-appliance.sh step 4: pip's entry points (requirements.txt, system-wide)
+/usr/local/bin/cbor2
+
+# configure-pi-paths.sh
+/etc/systemd/system/usb-audio-gadget.service.d
+/etc/systemd/system/usb-audio-gadget.service.d/home.conf
+
+# scripts/install-units.sh: the NetworkManager dispatcher that asks for an
+# update check when a network joins (config/nm-dispatcher/)
+/etc/NetworkManager/dispatcher.d/90-mpe-update

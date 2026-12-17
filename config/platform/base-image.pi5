@@ -1,0 +1,13 @@
+# The Raspberry Pi OS image a Pi 5 release is built from (scripts/image/build-image.sh).
+# make-release.sh and sign-release.sh read this file at the release's git_sha and
+# refuse a root whose release.json base_image_sha256 is not the sha256 below.
+#
+# Format: '#' comments, then exactly one of each line:
+#   url=<https URL of the .img.xz>
+#   sha256=<64 lowercase hex: the sha256 of that .img.xz, as published beside it>
+# Parsed by scripts/image/mpe_release.py (read_base_pin; CLI: base-pin).
+#
+# Raspberry Pi OS Lite, arm64, trixie, 2026-12-11. sha256 from the .sha256 file
+# published next to the image, and checked against the downloaded .img.xz.
+url=https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-2026-12-11/2026-12-11-raspios-trixie-arm64-lite.img.xz
+sha256=90ecad90745ae6eaaed5d3ae1641496ad076d77a9117a752ed98afbbd6ad92d4

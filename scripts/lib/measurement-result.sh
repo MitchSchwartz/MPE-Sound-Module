@@ -9,9 +9,9 @@ MPE_RESULT_STRICT="${MPE_RESULT_STRICT:-1}"
 
 # Plausibility floors: 20% of minimum confirmed *loaded* dsp_median (V9/W1).
 # Same absolute work → higher % as buffer shrinks → floors increase 1024 < 512 < 256.
-#   1024: V9 Duduk @3 — 38.0% (docs/measurements/v9-probe-duration-2026-08-22.md)
-#   512:  W1-b 512×3 — 62.4% (docs/measurements/w1-instrumented-window-2026-08-21.md)
-#   256:  W1-c 256×3 — 76.1% (docs/measurements/w1-instrumented-window-2026-08-21.md)
+#   1024: V9 Duduk @3 — 38.0% (Pi 4, 2026-08-22)
+#   512:  W1-b 512×3 — 62.4% (Pi 4, 2026-08-21)
+#   256:  W1-c 256×3 — 76.1% (Pi 4, 2026-08-21)
 # V11 idle/mistimed signatures (0.9%, 1.6%) sit far below these floors.
 if [ -z "${_MPE_MEASUREMENT_RESULT_SOURCED:-}" ]; then
     readonly MPE_DSP_FLOOR_1024="7.6"

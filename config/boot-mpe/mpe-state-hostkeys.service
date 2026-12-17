@@ -1,0 +1,18 @@
+# Generate any missing SSH host key on /state (/state/etc/ssh), before sshd.
+# Update plan §2, task 2.2. The image ships no host keys (make-release excludes
+# them); sshd reads /state/etc/ssh first through sshd_config.d/mpe-state.conf, the
+# arrangement setup-state-partition.sh chose in phase 1. On the tmpfs fallback
+# the keys are generated into the tmpfs and change at the next good boot.
+[Unit]
+Description=Generate SSH host keys on /state
+After=local-fs.target
+Before=ssh.service sshd.service ssh.socket
+ConditionPathExists=!/state/etc/ssh/ssh_host_ed25519_key
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/mkdir -p /state/etc/ssh
+ExecStart=/usr/bin/ssh-keygen -A -f /state
+
+[Install]
+WantedBy=multi-user.target

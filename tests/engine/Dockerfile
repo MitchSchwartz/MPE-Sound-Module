@@ -1,7 +1,7 @@
 # SooperLooper 1.7.9 on headless JACK — the engine the appliance runs, on a laptop or in CI.
 #
 # Built from the upstream v1.7.9 tag with the liblo 0.32 handler patch the Pi
-# carries (docs/measurements/archive/sooperlooper-eval-2026-08-14.md), on Debian
+# carries, on Debian
 # trixie, like the Pi. Single stage on purpose: the runtime library names on
 # trixie (t64 transition) are easy to get wrong, and a fat image that is right
 # beats a slim one that is a guess. Trim once it has run in CI.

@@ -152,7 +152,7 @@ When `/state` lands, these move off the mutable root (today scattered under `~`)
 | Today | File / directory |
 |-------|------------------|
 | Patch browser prefs | `~/.patch_browser_favorites.json`, `~/.patch_browser_normalization.json`, `~/.patch_browser_pressure.json`, `~/.patch_browser_ui.json`, `~/.patch_browser_last_patch.json` |
-| Looper HUD / clock | `~/.mpe_sl_hud_state.json`, `~/.mpe_midi_clock_state.json` |
+| Looper HUD / clock | `/run/mpe/sl-hud-state.json`, `/run/mpe/midi-clock.json` (runtime, not backed up) |
 | Surge | `~/.local/share/Surge XT/SurgeXTUserDefaults.xml` |
 | Calibration | `~/surge-cli-calibration.log`, `~/.patch_browser_calibration_backups/` |
 | Appliance config | `/etc/mpe/mpe.env` (may stay separate or join `/state` — TBD) |
@@ -184,7 +184,6 @@ Runtime-only (stay tmpfs — already correct):
 | [`SHUTDOWN.md`](SHUTDOWN.md) | Graceful shutdown — reduces but does not replace ro root |
 | [`PI-BOOT-RECOVERY.md`](PI-BOOT-RECOVERY.md) | Cmdline/config rollback when kernel still boots |
 | [`BACKUP_GUIDE.md`](BACKUP_GUIDE.md) | Developer/laptop backup — not customer-facing recovery |
-| [`Documents/specs/session-control-plane-spec.md`](../Documents/specs/session-control-plane-spec.md) | D6 — `/run/mpe` tmpfs snapshot design |
 | [`Documents/DECISIONS.md`](../Documents/DECISIONS.md) | Locked engineering decisions |
 
 ---

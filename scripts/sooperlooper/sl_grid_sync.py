@@ -11,8 +11,7 @@ Canon: https://sonosaurus.com/sooperlooper/doc_sync.html
 
 **Never apply a sync_source whose clock is not running.** SL parks in WaitStart
 forever waiting for a boundary that never arrives, the pad stops responding, and
-nothing in the UI says why. That failure mode cost an evening on 2026-08-14 —
-see Documents/specs/looper-transport-clock-spec.md §J.
+nothing in the UI says why. That failure mode cost an evening on 2026-08-14.
 """
 
 from __future__ import annotations

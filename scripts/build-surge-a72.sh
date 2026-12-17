@@ -14,7 +14,10 @@ set -o pipefail
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-SURGE_COMMIT="${SURGE_COMMIT:-253f8d86}"
+# The pin lives in config/platform/surge-commit (the one place it is written).
+_PIN_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/config/platform/surge-commit"
+SURGE_COMMIT="${SURGE_COMMIT:-$(grep -v '^#' "$_PIN_FILE" 2>/dev/null | grep -v '^[[:space:]]*$' | head -1 || true)}"
+[ -n "$SURGE_COMMIT" ] || { echo "ERROR: no Surge commit in $_PIN_FILE; set SURGE_COMMIT" >&2; exit 1; }
 SURGE_SRC="${SURGE_SRC:-$HOME/surge-src}"
 BUILD_DIR="${BUILD_DIR:-$SURGE_SRC/build-a72}"
 LOG="${LOG:-$HOME/surge-build-a72.log}"

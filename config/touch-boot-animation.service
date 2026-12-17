@@ -8,7 +8,7 @@ Conflicts=boot-animation.service
 [Service]
 Type=simple
 User=@MPE_PI_USER@
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 Environment=SDL_VIDEODRIVER=kmsdrm
 Environment=SDL_MOUSE_TOUCH_EVENTS=1

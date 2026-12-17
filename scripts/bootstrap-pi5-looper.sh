@@ -55,7 +55,7 @@ _ensure_env_kv MPE_SL_LOOPS 15
 # It is ON because a threshold that is wrong in the quiet direction is
 # invisible without it: every tail just exits on the cap, which is also what a
 # DEAD peak meter looks like. Unset the key in /etc/mpe/mpe.env to stop.
-_ensure_env_kv MPE_SL_TAIL_TRACE /home/pi/tail-trace.csv
+_ensure_env_kv MPE_SL_TAIL_TRACE "$HOME/tail-trace.csv"
 
 # Classic-MIDI routing. Without this the router binds only MPE controllers, so
 # a plain keyboard plugged into a cold-booted appliance is silent -- which is

@@ -1,0 +1,4 @@
+# A USB stick appears or goes: rescan it for an update (mpe-usb-update.service).
+# One service, no template: the scan covers every stick, so removal is handled the
+# same way as adding. The unit has no [Install] section; this rule is its only start.
+ACTION=="add|remove", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", RUN+="/usr/bin/systemctl start --no-block mpe-usb-update.service"

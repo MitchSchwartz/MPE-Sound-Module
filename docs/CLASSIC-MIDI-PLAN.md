@@ -118,13 +118,13 @@ Each phase ends at a gate. No phase starts before the previous gate passes.
 
 | # | Phase | Deliverable | Gate |
 |---|---|---|---|
-| ~~0~~ | **Latency spike — DONE** | +0.053 ms p50, +0.115 ms p99; `translate()` 2.87 µs | Passed. [`classic-midi-router-hop-2026-08-28.md`](measurements/classic-midi-router-hop-2026-08-28.md) |
+| ~~0~~ | **Latency spike — DONE** | +0.053 ms p50, +0.115 ms p99; `translate()` 2.87 µs | Passed 2026-08-28. |
 | ~~1~~ | **Pure translator — DONE** | `scripts/midi_translate.py` + 37 tests | Passed. Mutation-checked: un-scaled bend, sustain to member channels, and immediate channel reuse each fail the suite, so it is not passing vacuously |
-| ~~2~~ | **Router daemon — DONE** | `scripts/midi_router.py` + per-source dispatch in `mpe-pressure-remap.py`, behind `MPE_ROUTE_CLASSIC` (now =1 on pi5) | **Passed.** MPE path byte-identical over 128 status bytes × 4 floors; port selection with flag off identical to the old daemon; APC played into Surge on hardware 2026-08-28. [`classic-midi-phase2-hardware-2026-08-28.md`](measurements/classic-midi-phase2-hardware-2026-08-28.md) |
+| ~~2~~ | **Router daemon — DONE** | `scripts/midi_router.py` + per-source dispatch in `mpe-pressure-remap.py`, behind `MPE_ROUTE_CLASSIC` (now =1 on pi5) | **Passed.** MPE path byte-identical over 128 status bytes × 4 floors; port selection with flag off identical to the old daemon; APC played into Surge on hardware 2026-08-28. |
 | 3 | **Classification + hot-plug + display** | ~~MCM detection~~, ~~hot-plug re-binding~~, ~~behavioural self-correction~~ **done**; still to do: **read-only device list in the touch UI** | Hot-plug logic proven pure (6 cases incl. the ROLI-shaped teardown bug). **Not yet done:** the 20× physical plug/unplug run, and the UI |
-| ~~4~~ | **Boot path + override — CODE DONE** | Daemon waits instead of exiting when no ports open; `MPE_MIDI_OVERRIDE`; `MPE_ROUTER_EXCLUDE`; `MPE_ROUTE_CLASSIC=1` written by bootstrap. Surge's Midi Through selection was already unconditional (keys off `MPE_PRESSURE_REMAP`) | **Passed 2026-08-28.** Three real cold boots: both-attached, classic-only, MPE-only. Nothing-attached is not reachable while the Scarlett DIN enumerates; its code path was covered separately. Found three defects the unit tests could not. [`classic-midi-phase4-coldboot-2026-08-28.md`](measurements/classic-midi-phase4-coldboot-2026-08-28.md) |
+| ~~4~~ | **Boot path + override — CODE DONE** | Daemon waits instead of exiting when no ports open; `MPE_MIDI_OVERRIDE`; `MPE_ROUTER_EXCLUDE`; `MPE_ROUTE_CLASSIC=1` written by bootstrap. Surge's Midi Through selection was already unconditional (keys off `MPE_PRESSURE_REMAP`) | **Passed 2026-08-28.** Three real cold boots: both-attached, classic-only, MPE-only. Nothing-attached is not reachable while the Scarlett DIN enumerates; its code path was covered separately. Found three defects the unit tests could not. |
 | 5 | **Ear pass** | Mitch, both controllers | Bend depth correct on both; chords and pedal correct. **This is the ROLI's only regression check** — treat it as blocking, not confirmatory |
-| 6 | **Close out** | Measured latency and classification results written to `docs/measurements/` | Numbers recorded, not adjectives |
+| 6 | **Close out** | Measured latency and classification results recorded with dates | Numbers recorded, not adjectives |
 
 ### Phase 2 gate note — the ROLI regression proof (2026-08-28)
 
@@ -330,8 +330,7 @@ if (mpeEnabled) noHold = noHold && !channelState[0].hold;
 **7.8 Router-hop latency — measured 2026-08-28, negligible.** +0.053 ms p50,
 +0.115 ms p99 on Pi 5 idle; `translate()` itself is 2.87 µs, so the cost is ALSA
 transport rather than the translation. About 1% of one 64×2 JACK period and two
-orders of magnitude below perceptible. Full result and method:
-[`classic-midi-router-hop-2026-08-28.md`](measurements/classic-midi-router-hop-2026-08-28.md).
+orders of magnitude below perceptible (measured 2026-08-28).
 
 `measure_midi_osc_latency.py`, which this plan originally named, measured
 pad-down → OSC for the bench and was the wrong shape for a forwarding hop

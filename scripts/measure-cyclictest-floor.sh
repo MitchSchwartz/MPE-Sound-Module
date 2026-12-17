@@ -1,5 +1,5 @@
 #!/bin/bash
-# Record cyclictest wakeup latency floor — Step 0 of low-latency-512-256-spec.md
+# Record cyclictest wakeup latency floor.
 #
 # Appends results; never truncates the output file. Exits non-zero if cyclictest
 # is missing or the run fails.
@@ -42,8 +42,7 @@ fi
 # Run FIRST, validate, and only then append. A previous version piped cyclictest
 # straight into the log: when -n became invalid in rt-tests 2.6, it wrote the
 # tool's usage text into the measurement file, printed a success message and
-# exited 0. Per docs/measurements/README.md, a reading must not look the same
-# broken or fine.
+# exited 0. A reading must not look the same broken or fine.
 RAW="$(cyclictest -m -t1 -p 80 -i 200 -l 300000 2>&1)"
 RC=$?
 

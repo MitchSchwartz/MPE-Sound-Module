@@ -495,6 +495,7 @@ class TouchBrowserRackScenesMixin:
         self._scenes_scroll = ContentScrollArea(self._scenes_viewport())
         self._scenes_scroll.content_height = scenes_content_height(len(self._scene_tiles()))
         self._scenes_press = None
+        self._touch_press.cancel()
         warm = [Path(font) for scene in self.scene_store.scenes for font in scene.state.fonts()]
         warm += [Path(font) for font in engine_slots.marker_offsets() or ()]
         for font in dict.fromkeys(warm):
@@ -503,6 +504,7 @@ class TouchBrowserRackScenesMixin:
 
     def _close_scenes_screen(self) -> None:
         self._scenes_press = None
+        self._touch_press.cancel()
         self.screen_state = Screen.BROWSER
         self.home_view = VIEW_RACK
         self._layout()
@@ -551,26 +553,37 @@ class TouchBrowserRackScenesMixin:
                 self._scenes_scroll.viewport = self._scenes_viewport()
                 self._scenes_scroll.content_height = scenes_content_height(len(self._scene_tiles()))
                 self._scenes_scroll.pointer_down(pos)
+            # The highlight is the shared press state's: a tile waits out the press
+            # delay inside the list; Done sits outside it and shows at once.
+            self._touch_press.set(target, delayed=self._scroll_delays_press(self._scenes_scroll, pos))
             return
         press = self._scenes_press
         if kind == "motion":
             if press is None:
                 return
             self._scenes_scroll.pointer_move(pos)
+            if self._scenes_scroll.scroll_gesture_active:
+                self._touch_press.cancel()  # the press became a scroll: never shown
             if self._pointer_move_distance(press["origin"], pos) > TAP_MOVE_THRESHOLD_PX:
                 press["target"] = None  # a drag, not a tap
+                self._touch_press.cancel()
             return
         self._scenes_press = None
         scrolled = self._scenes_scroll.pointer_up(pos)
         if press is None or press["fired"] or scrolled:
+            self._touch_press.cancel()
             return
         target = press["target"]
         if target == "done":
+            self._touch_press.clear()
             if scenes_done_rect(self.width).contains(*pos):
                 self._close_scenes_screen()
             return
         if target is not None and self._scene_tile_at(pos) == target:
+            self._touch_press.release()  # a quick tap still flashes
             self._scene_tile_tap(target)
+        else:
+            self._touch_press.cancel()
 
     def _tick_scenes_screen(self, dt: float) -> bool:
         """The list's momentum, and a scene tile held for LONG_PRESS_S (its
@@ -591,6 +604,7 @@ class TouchBrowserRackScenesMixin:
         if tile is None or tile[0] != TILE_SCENE or tile[1] is None:
             return  # the action tiles have no menu (nor a tile no longer listed)
         press["fired"] = True
+        self._touch_press.cancel()
         self._scenes_press = None  # the lift goes to the menu, which ignores it
         self._scenes_scroll.pointer_up(press["origin"])
         scene = tile[1]
@@ -913,7 +927,8 @@ class TouchBrowserRackScenesMixin:
         self.screen.blit(sub, (SCENES_MARGIN + title.get_width() + 12, ty + title.get_height() - sub.get_height() - 1))
         done = scenes_done_rect(self.width)
         press = self._scenes_press
-        done_pressed = press is not None and press["target"] == "done"
+        pressed = self._touch_press.pressed_id  # the shared state: delayed inside the list
+        done_pressed = pressed == "done"
         if theme.soft:
             if done_pressed:  # bare at rest, an icon button; pressed in under a finger
                 self._draw_soft_button_face(done, INSTRUMENT.button, pressed=True)
@@ -930,7 +945,6 @@ class TouchBrowserRackScenesMixin:
         scroll = self._scenes_scroll.scroll_pixels
         clip = self.screen.get_clip()
         self.screen.set_clip(viewport.pygame_rect)
-        pressed = press["target"] if press is not None else None
         for index, (kind, scene) in enumerate(tiles):
             rect = scene_tile_rect(index, viewport, scroll)
             if rect.bottom < viewport.y or rect.y > viewport.bottom:

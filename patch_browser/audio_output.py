@@ -1,6 +1,5 @@
 """Audio output selection — which DAC the graph binds.
 
-Spec: Documents/specs/audio-output-selection-spec.md.
 
 The appliance has never had a STATED audio output. It had a guess, re-derived on
 every start by whichever heuristic was nearest to hand, and the guess was wrong
@@ -200,15 +199,17 @@ def menu_rows(
 
 
 def output_settings_label() -> str:
+    """The Audio device row's value. The row's title already says "Audio
+    device", so this is the device alone."""
     selection, label = current_selection()
     if selection == AUTO:
-        return "Audio device — Automatic"
+        return "Automatic"
     if selection == SILENT:
-        return "Audio device — Silent"
+        return "Silent"
     for device in list_outputs():
         if device.key == selection:
-            return f"Audio device — {device.product}"
-    return f"Audio device — {label or selection} (not connected)"
+            return device.product
+    return f"{label or selection} (not connected)"
 
 
 def apply_output(key: str, label: str = "") -> tuple[bool, str]:

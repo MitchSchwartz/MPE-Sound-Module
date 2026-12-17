@@ -1,8 +1,8 @@
 #!/bin/bash
 # Surge XT CLI - Headless startup script
 #
-# JACK is the only audio engine (spec Documents/specs/jack-audio-engine-spec.md,
-# amended 2026-08-13 — ALSA removed entirely as a product audio path). Surge is
+# JACK is the only audio engine (since 2026-08-13, ALSA is removed entirely as a
+# product audio path). Surge is
 # always started as a JACK client; jackd owns the device and assigns the client
 # audio thread its priority.
 #
@@ -26,6 +26,10 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && 
 source "$SCRIPT_DIR/lib/paths.sh"
 # shellcheck source=lib/audio-engine.sh
 source "$SCRIPT_DIR/lib/audio-engine.sh"
+
+# The log lives in /run/mpe/log (paths.sh). Surge's own stdout goes to it too,
+# so the directory has to exist before the first append or Surge never starts.
+LOG_FILE="$(mpe_prepare_log "$LOG_FILE")"
 
 echo "$(date): Starting Surge XT CLI..." >> "$LOG_FILE"
 

@@ -78,6 +78,7 @@ from patch_browser.dsi_splash import (
     signal_browser_ready,
 )
 from patch_browser.touch_press import TouchPressState
+from patch_browser.update_ready import clear_update_ready, signal_update_ready
 from patch_browser.nav_session import NavSessionsMixin
 from patch_browser.ui_theme import DEFAULT_ACCENT_RGB, THEME_VIEW_COLORS, THEME_VIEW_MAIN, reload_theme_from_prefs, theme_for_mode
 
@@ -121,6 +122,8 @@ class TouchPatchBrowser(
 
     def __init__(self) -> None:
         clear_browser_ready_flag()
+        clear_update_ready()
+        self._update_ready_signalled = False
         windowed = os.environ.get("MPE_TOUCH_WINDOWED") == "1"
         if windowed:
             pygame.init()
@@ -281,6 +284,10 @@ class TouchPatchBrowser(
         self._terminal_esc_armed = False
         self._term_font = None
         self._restart_bench_toast_shown = False
+        # Update status files, read by mtime from the frame loop (update_status.py).
+        self._update_reader = None
+        self._pending_update: dict | None = None
+        self._pending_key: dict | None = None
         self._settings_slide = 0.0
         self._settings_view = "root"
         self._settings_advanced_open = False
@@ -395,6 +402,15 @@ class TouchPatchBrowser(
             return False
         return True
 
+    def _signal_update_ready_once(self) -> None:
+        """Tell the update health check this start finished: after the first full
+        frame (the caller runs only once the boot splash is done) and once no
+        last-patch restore is pending. One write per process, never repeated."""
+        if self._update_ready_signalled or self._pending_last_patch is not None:
+            return
+        self._update_ready_signalled = True
+        signal_update_ready()
+
     def _complete_boot_splash(self) -> None:
         """End boot splash after the first full UI frame is on screen."""
         if self._boot_splash_done:
@@ -420,10 +436,26 @@ class TouchPatchBrowser(
         self._modal_pending_key = None
         self._touch_press.clear()
 
-    def _modal_press_hit(self, pos: tuple[int, int], hit: str | None) -> None:
+    def _modal_press_hit(
+        self, pos: tuple[int, int], hit: str | None, *, delayed: bool = False
+    ) -> None:
+        """`delayed`: the press began inside a scrollable area, so it is drawn only
+        after PRESS_DELAY_S with no scroll (see touch_press.py)."""
         self._modal_pointer_down_pos = pos
         self._modal_pending_key = hit
-        self._touch_press.set(hit)
+        self._touch_press.set(hit, delayed=delayed)
+
+    @staticmethod
+    def _scroll_delays_press(scroll, pos: tuple[int, int]) -> bool:
+        """True when a press at `pos` is inside a scroll container.
+
+        Every scroll container delays the highlight, whether or not its content
+        overflows right now (Android's ViewGroup.shouldDelayChildPressedState,
+        iOS delaysContentTouches): a short list is still swiped, and a card that
+        lit up under that swipe is the flash this exists to stop. Every screen
+        that holds a ContentScrollArea asks this one question.
+        """
+        return scroll is not None and scroll.viewport.contains(*pos)
 
     def _modal_release_hit(self, pos: tuple[int, int]) -> str | None:
         if (
@@ -434,8 +466,23 @@ class TouchPatchBrowser(
             self._clear_modal_pointer()
             return None
         hit = self._modal_pending_key
+        self._touch_press.release()
         self._clear_modal_pointer()
         return hit
+
+    def _press_feedback_pending(self) -> bool:
+        """A delayed highlight is about to appear, or a quick tap's flash is about
+        to end: those frames must run at the active rate, like a spinner's."""
+        presses = [self._touch_press]
+        for owner in (
+            getattr(self, "nav_list", None),
+            getattr(self, "_looper_list", None),
+            getattr(self, "_context_action_sheet", None),
+        ):
+            press = getattr(owner, "_press", None)
+            if press is not None:
+                presses.append(press)
+        return any(press.needs_frames() for press in presses)
 
     def _pressed(self, target_id: str) -> bool:
         return self._touch_press.is_pressed(target_id)
@@ -621,6 +668,7 @@ class TouchPatchBrowser(
                 self._scan_dirty = False
                 self._apply_scan_results()
             self._retry_pending_load()
+            self._signal_update_ready_once()
             touched = self._drain_evdev_touch_queue()
             self._poll_audio_profile_switch()
             self._poll_surge_audio_switch()
@@ -631,6 +679,7 @@ class TouchPatchBrowser(
             self._poll_engine_recovery_toast()
             self._poll_engine_load()
             self._poll_restart_bench_result()
+            update_dirty = self._poll_update_status()
             terminal_dirty = self._poll_terminal()
             self._tick_loader_toast()
             self._poll_midi_sync_switch()
@@ -639,7 +688,7 @@ class TouchPatchBrowser(
             self._handle_screen_recorder_signals()
             # A touch report from the evdev bridge is input as much as an SDL
             # event is: without it an evdev drag ran at the idle frame rate.
-            busy = bool(terminal_dirty) or touched
+            busy = bool(terminal_dirty) or touched or bool(update_dirty)
             for event in pygame.event.get():
                 if self._ignore_sdl_pointer_event(event):
                     continue
@@ -678,6 +727,7 @@ class TouchPatchBrowser(
                     scroll.tick_edge_hints(dt)
                     busy |= bool(scroll.tick(dt))
             busy |= self._tick_nav_frame(dt)
+            busy |= self._press_feedback_pending()
             busy |= self._tick_scenes_screen(dt)
             self._tick_engine_slot_press()
             self._draw()

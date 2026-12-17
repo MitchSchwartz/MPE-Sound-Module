@@ -1,24 +1,16 @@
-# Python dependencies for Pi-Surge-MPE
-# Install with: pip3 install -r requirements.txt
+# Python packages for the touch build (the Pi 5 player and the card image).
+# Install with: pip3 install --break-system-packages -r requirements.txt
+#
+# Two packages come from apt instead, and must not be listed here:
+#   python3-pygame   the touch screen. A pip copy would shadow the system one.
+#   python3-rtmidi   MIDI. The installers and the image use the apt build.
+#
+# The encoder and OLED build has its own list: requirements-encoder.txt.
+# Development tools (tests, the docs screenshot tool, the docs site) are not
+# installed on the Pi; each lists what it needs in its own README or CI job.
 
-# MIDI and GPIO
-python-rtmidi>=1.4.9
-gpiozero>=1.6.2
-RPi.GPIO>=0.7.1
-
-# OLED Display (for patch browser UI)
-luma.oled>=3.12.0
-pillow>=10.0.0
-
-# Encoder input handling
-python-evdev>=1.6.0  # Kernel-level driver (best with hardware caps)
-pigpio>=1.78  # Hardware-timed GPIO sampling (best for noisy encoders)
-
-# OSC (for patch loading)
+# OSC: patch loading, the CPU meter, the poly governor
 python-osc>=1.9.0
 
-# Touch patch browser (5" DSI — optional on encoder-only builds)
-pygame>=2.5.0
-
-# Live peak meter (optional — parallel JACK tap; on Pi: sudo apt install python3-jack-client)
-# JACK-Client>=0.5.3
+# Touch input straight from the kernel, and the foot pedal
+evdev>=1.6.0  # PyPI name is "evdev" (python-evdev does not exist there)

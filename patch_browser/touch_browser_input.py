@@ -12,6 +12,7 @@ from patch_browser.geometry import Rect
 from patch_browser.lift_rollback import Grab, lift_tracker, touch_time
 from patch_browser.shutdown_trace import begin_shutdown_session, log_shutdown_event
 from patch_browser.touch_ui_constants import (
+    SETTINGS_DRILL_VIEWS,
     SETTINGS_PANEL_HEADER_H,
     TAP_MOVE_THRESHOLD_PX,
 )
@@ -296,6 +297,9 @@ class TouchBrowserInputMixin:
             self._open_fx_effect_modal()
             return
 
+        if self._try_looper_back_tap_at(pos):
+            return
+
         if self._try_looper_menu_tap_at(pos):
             return
 
@@ -366,7 +370,7 @@ class TouchBrowserInputMixin:
         if close.contains(*pos):
             return "close"
 
-        if getattr(self, "_settings_view", "root") == "audio":
+        if getattr(self, "_settings_view", "root") in SETTINGS_DRILL_VIEWS:
             back = self._panel_local_to_screen(self._settings_back_btn)
             if back.contains(*pos):
                 return "settings_back"
@@ -376,9 +380,12 @@ class TouchBrowserInputMixin:
             return "power"
 
         local_pos = self._settings_local_pos(pos)
-        audio_view = getattr(self, "_settings_view", "root") == "audio"
+        view = getattr(self, "_settings_view", "root")
 
-        if audio_view:
+        if view == "software":
+            return self._software_hit_at(local_pos)
+
+        if view == "audio":
             if self._settings_rect_hit(self.audio_profile_row_rect, local_pos):
                 return "audio_profile"
             if self._settings_rect_hit(self.audio_output_row_rect, local_pos):
@@ -399,6 +406,8 @@ class TouchBrowserInputMixin:
 
         if self._settings_rect_hit(self.settings_audio_drill_rect, local_pos):
             return "audio_drill"
+        if self._settings_rect_hit(self.settings_software_drill_rect, local_pos):
+            return "software_drill"
         if self._settings_rect_hit(self.midi_routing_row_rect, local_pos):
             return "midi_routing"
         for engine, rect in self.engine_toggle_rects.items():
@@ -436,11 +445,13 @@ class TouchBrowserInputMixin:
             self._layout_settings_content()
             self._settings_content_scroll.reset()
             self._sync_settings_scroll_viewport()
-        elif hit == "audio_drill":
-            self._settings_view = "audio"
+        elif hit in ("audio_drill", "software_drill"):
+            self._settings_view = hit.removesuffix("_drill")
             self._layout_settings_content()
             self._settings_content_scroll.reset()
             self._sync_settings_scroll_viewport()
+        elif hit.startswith("software_"):
+            self._execute_software_hit(hit)
         elif hit == "advanced_toggle":
             self._settings_advanced_open = not getattr(self, "_settings_advanced_open", False)
             self._layout_settings_content()
@@ -539,7 +550,10 @@ class TouchBrowserInputMixin:
             self._settings_content_scroll.pointer_down(pos)
             self._settings_swipe_start = pos
             if hit is not None:
-                self._touch_press.set(f"settings:{hit}")
+                self._touch_press.set(
+                    f"settings:{hit}",
+                    delayed=self._scroll_delays_press(self._settings_content_scroll, pos),
+                )
             return
 
         if hit is not None:
@@ -560,6 +574,7 @@ class TouchBrowserInputMixin:
             if down_hit in ("close", "settings_back", "power"):
                 hit = down_hit
             if hit is not None:
+                self._touch_press.release()  # a tap lifted inside the press delay still flashes
                 self._execute_settings_hit(hit, pos)
 
         if (
@@ -716,10 +731,11 @@ class TouchBrowserInputMixin:
     def _handle_theme_modal_pointer_down(self, pos: tuple[int, int]) -> None:
         self._clear_modal_pointer()
         if self._theme_view() == THEME_VIEW_COLORS:
+            delayed = self._scroll_delays_press(self._theme_colors_scroll, pos)
             if self._theme_colors_scroll.viewport.contains(*pos):
                 self._theme_colors_scroll.pointer_down(pos)
             hit = self._theme_modal_hit_at(pos)
-            self._touch_press.set(hit)
+            self._touch_press.set(hit, delayed=delayed)
             return
         hit = self._theme_modal_hit_at(pos)
         if hit is None:
@@ -747,6 +763,7 @@ class TouchBrowserInputMixin:
             if tap_ok:
                 hit = self._theme_modal_hit_at(pos)
                 if hit is not None:
+                    self._touch_press.release()
                     self._apply_theme_modal_hit(hit)
             self._picker_slider_channel = None
             self._clear_modal_pointer()
@@ -782,9 +799,20 @@ class TouchBrowserInputMixin:
             self._clear_modal_pointer()
             return
         if self._modal_pending_index == 0:
+            if str(getattr(self, "_pending_confirm_kind", "")).startswith("update_install"):
+                self._update_card_controller().cancel_confirm()
             self.screen_state = Screen.SETTINGS
         elif getattr(self, "_pending_confirm_kind", "calibrate") == "terminal":
             self._open_terminal()
+        elif getattr(self, "_pending_confirm_kind", "calibrate").startswith("update_install"):
+            self._start_update_install()
+            self.screen_state = Screen.SETTINGS
+        elif getattr(self, "_pending_confirm_kind", "calibrate") == "trust_key":
+            self._trust_usb_key()
+            self.screen_state = Screen.SETTINGS
+        elif getattr(self, "_pending_confirm_kind", "calibrate") == "unsigned_toggle":
+            self._set_update_toggle("allow-unsigned", True)
+            self.screen_state = Screen.SETTINGS
         elif getattr(self, "_pending_confirm_kind", "calibrate") == "restart_bench":
             from patch_browser.restart_bench import trigger
 
@@ -1097,11 +1125,13 @@ class TouchBrowserInputMixin:
                 and self._theme_view() == THEME_VIEW_COLORS
             ):
                 self._theme_colors_scroll.pointer_move(event.pos)
+                if self._theme_colors_scroll.scroll_gesture_active:
+                    self._touch_press.cancel()
             elif self.screen_state == Screen.SETTINGS:
                 self._sync_settings_scroll_viewport()
                 self._settings_content_scroll.pointer_move(event.pos)
                 if self._settings_content_scroll.scroll_gesture_active:
-                    self._touch_press.clear()
+                    self._touch_press.cancel()
             elif self.screen_state == Screen.WIFI_MODAL:
                 self._handle_wifi_modal_pointer_move(event.pos)
             elif self.screen_state == Screen.SURGE_BUFFER_MODAL:

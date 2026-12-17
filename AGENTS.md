@@ -36,17 +36,15 @@ to write a value of this kind, stop and put it somewhere else.
 
 **Before looper work — the code is the documentation.** No document in this repo
 describes what the looper does, and several state the opposite of what it does.
-Start at [`Documents/looper-audit-2026-09-07.md`](Documents/looper-audit-2026-09-07.md),
+Start at the looper table at the top of [`docs/CODE-MAP.md`](docs/CODE-MAP.md),
 which maps which module answers which question, then read that module. Timing
 (does an action wait for the boundary?) is `scripts/sooperlooper/looper_timing.py`
 and nowhere else; routing (what a control does on which edge) is
 `scripts/sooperlooper/binding_table.py` and nowhere else. Both refuse a second
 opinion, in the test suite and at import.
 
-[`Documents/DIRECTION.md`](Documents/DIRECTION.md) and
-[`Documents/DECISIONS.md`](Documents/DECISIONS.md) are history: read them for
+[`Documents/DECISIONS.md`](Documents/DECISIONS.md) is history: read it for
 *why* something was decided and what was measured, never for what is true now.
-Everything in `Documents/specs/` is stamped HISTORY for the same reason.
 
 **Before adding any polling loop, watchdog tick, or timer:** CPU is the scarcest resource
 on this appliance — a `python3` fork is ~400 ms on the Pi, so once every 5 s is **9% of a
@@ -218,6 +216,17 @@ Hard rules for agents:
 | Apply `main` on Pi | `scripts/configure-pi-paths.sh [--force]` (uses `PI_HOST` from `config/mpe.env`) |
 | Soak a feature branch | Laptop: merge to `dev`, then `ssh … 'cd ~/MPE-Module && git fetch && git checkout dev && git pull && ./scripts/configure-pi-paths.sh --local --force'` — **return Pi to `main` after soak** |
 
+**On the image** the app tree `/opt/mpe/MPE-Module` is read-only (inside the image), so a code change needs a build unless dev mode is on:
+
+| Step | Command (on the unit) |
+|------|-----------------------|
+| Turn on | `sudo /opt/mpe/MPE-Module/scripts/dev-mode.sh on [--branch X]`, then reboot |
+| Deploy | `mpe deploy`, or `sudo /opt/mpe/MPE-Module/scripts/dev-mode.sh deploy [--branch X]` (CI gate first, then fast-forward and restart) |
+| Turn off | `sudo /opt/mpe/MPE-Module/scripts/dev-mode.sh off`, then reboot |
+| Check | `scripts/dev-mode.sh status` |
+
+Dev mode binds the checkout `/state/dev/MPE-Module` over the app tree at boot. While it is on, the unit does not check for or install updates, and `deploy-all.sh` pulls into the checkout. Without it, `deploy-all.sh` refuses on an image.
+
 Repo path on Pi: `~/MPE-Module` (override via `MPE_MODULE_REPO` in `/etc/mpe/mpe.env`).
 
 **Archived Pi-only work:** `archive/yolo-looper-phase0-pi-snapshot` on origin (73 commits from retired `yolo/looper-phase0`; SooperLooper superseded it).
@@ -229,10 +238,10 @@ Repo path on Pi: `~/MPE-Module` (override via `MPE_MODULE_REPO` in `/etc/mpe/mpe
 | Topic | Doc |
 |-------|-----|
 | **Code map (function-level, boot/lifecycle)** | [`docs/CODE-MAP.md`](docs/CODE-MAP.md) |
-| **What the looper does** | the code — [`Documents/looper-audit-2026-09-07.md`](Documents/looper-audit-2026-09-07.md) maps it |
+| **What the looper does** | the code — [`docs/CODE-MAP.md`](docs/CODE-MAP.md) maps it |
 | **When an action takes effect** | `scripts/sooperlooper/looper_timing.py` (the only place) |
 | **What a control does** | `scripts/sooperlooper/binding_table.py` (the only place) |
-| Phase 2 direction + why decisions were made (history) | [`Documents/DIRECTION.md`](Documents/DIRECTION.md) · [`Documents/DECISIONS.md`](Documents/DECISIONS.md) |
+| Why decisions were made (history) | [`Documents/DECISIONS.md`](Documents/DECISIONS.md) |
 | Git branches + Pi testing | [`docs/GIT-WORKFLOW.md`](docs/GIT-WORKFLOW.md) |
 | Paths / env vars | [`docs/PATHS.md`](docs/PATHS.md) |
 | USB desk tether (`usb-host`) | [`docs/USB-AUDIO-HOST.md`](docs/USB-AUDIO-HOST.md) |
@@ -244,6 +253,16 @@ Repo path on Pi: `~/MPE-Module` (override via `MPE_MODULE_REPO` in `/etc/mpe/mpe
 | **CPU budget / no forks in loops** | [`Documents/DECISIONS.md`](Documents/DECISIONS.md) § *2026-08-18* |
 
 ---
+
+## Touch UI
+
+**Settings cards wrap their own text** (Mitch, 2026-12-16, after asking several times). Every label and subtitle in a settings row is wrapped to the card's width inside the shared row helpers; a caller passes plain text and never wraps or truncates it. Why: wrapping done per row was forgotten on each new row (the USB install row was the latest). `tests/test_settings_text_fits.py` draws every settings view and fails if any text runs past its card, so a new row cannot ship unwrapped.
+
+**Settings cards: one fact per detail line, and the update card is one of them** (Mitch, 2026-12-16: "this should be templated. We shouldn't be rederiving it each time"). A card's detail is a list of facts (`settings_detail_lines`): a version, a build, a time, a message each on its own line, never joined with punctuation ("Up to date. Checked yesterday 18:10" wrapped mid-time on the 800x480 screen). The Software cards (Version, Dev mode, the update card, Last update) go through the same row helpers as every other card; `tests/test_settings_text_fits.py` draws the update card in every phase and fails if a fact is split or text leaves its card.
+
+**A press inside any scroll container is delayed, scrolling or not** (Mitch, 2026-12-16: cards still flashed during swipes). The highlight waits `PRESS_DELAY_S` wherever the finger lands in a scroll container, even when its content fits right now (Android `shouldDelayChildPressedState`). Screens ask `_scroll_delays_press`, lists use `ScrollList` / `ScrollableActionList`, and the highlight is always the shared `TouchPressState`, never a screen's own flag. `tests/test_press_delay_scroll_areas.py` swipes every scrollable screen and fails on any that draws a highlight.
+
+**UI behaviour follows platform conventions** (Mitch, 2026-12-16: "this kind of stuff should be standard patterns"). Before building an interaction (press feedback, scrolling, progress, loading, text overflow, confirmations), look up how Material Design and Apple's HIG handle it and follow that, naming the source in a comment beside the constants. Why: three gaps in one day (a card highlighting while scrolling, a progress number with no motion, text running off cards) were each a solved problem on phones that had been rebuilt ad hoc without the standard behaviour.
 
 ## Tests
 
@@ -273,9 +292,9 @@ He is needed for exactly three things:
 Everything else is yours: unit tests, xrun runs, CPU sampling, DSP load, latency
 harnesses, crash-recovery timing, snapshot cost. MIDI input is **not** a reason to
 involve him — `scripts/midi-load.py` drives Surge, and a virtual ALSA port connected to
-the bench's input drives pads (see `docs/measurements/archive/looper-midi-osc-latency-2026-08-19.md`).
+the bench's input drives pads.
 
-### Self-test the instrument before it costs him anything
+### Self-test the instrument before it costs him anything (Rule -1)
 
 > **Doctrine, 2026-08-22 — nine occurrences, one root cause.** Every instrument here returns
 > its value and its failure *through the same channel*, so a broken instrument is
@@ -285,13 +304,13 @@ the bench's input drives pads (see `docs/measurements/archive/looper-midi-osc-la
 > the reading matches); **a negative control** (break it deliberately, assert the harness
 > halts); **physics assertions** rejecting impossible results in-harness. Run
 > **`./scripts/instrument-conformance.sh`** (≤ 15 min, offline) before any Pi measurement or
-> shipping claim. Full rule: `docs/measurements/MEASUREMENT-DISCIPLINE.md` **Rule -1**. **Do not
+> shipping claim. **Do not
 > weaken an assertion to make a test pass.**
 
 On 2026-08-19 Mitch tapped pads **382 times across two sessions** and both produced zero
 samples, because the harness was hooking a code path pads never touch. Four separate
 measurements in that work order exited cleanly having recorded nothing (nine instances
-project-wide — see MEASUREMENT-DISCIPLINE Rule −1):
+project-wide by 2026-08-22):
 
 | instrument | failure | looked like |
 |---|---|---|
@@ -320,7 +339,7 @@ assumed.** Both would have passed every check in the previous section.
 
 | instrument | produced | actually meant |
 |---|---|---|
-| `mpe-xrun-probe` xrun count | non-zero every run, self-tests clean | an **event count with no magnitude**, conflating ALSA underruns with JACK graph overruns — see `docs/measurements/xrun-counter-audit-2026-08-21.md` |
+| `mpe-xrun-probe` xrun count | non-zero every run, self-tests clean | an **event count with no magnitude**, conflating ALSA underruns with JACK graph overruns (audited 2026-08-21) |
 | proposed 10-20 Hz fill poller | a smooth, legible trace | **sub-Nyquist** against period rates of 47/94/188 Hz — a confident trace of nothing |
 
 So two more checks, before an instrument informs any decision:
@@ -335,13 +354,16 @@ So two more checks, before an instrument informs any decision:
    ~1 s at 2776/min but ~4 hours at 0.13/min. When the shortest useful version comes out
    implausibly long, **the metric is wrong for the question**, not a reason to run a soak.
 
-**Before designing any measurement, read [`docs/measurements/MEASUREMENT-DISCIPLINE.md`](docs/measurements/MEASUREMENT-DISCIPLINE.md).** It carries the checklist, the audited
-instrument facts, and the rules for writing a measurement prompt for another agent — use it
-before opening a Pi window, before handing a prompt to an agent, and when interpreting
-results.
+**The rest of the measurement rules**, before opening a Pi window, before handing a
+measurement prompt to another agent, and when reading a result:
 
-**Full doctrine: [`docs/measurements/MEASUREMENT-DISCIPLINE.md`](docs/measurements/MEASUREMENT-DISCIPLINE.md)**
-— cheap-check-first ordering, per-cell pre-registration (prediction **and** falsifier written
-before the run), claim classes and minimum n, and the requirement that the harness stamp
-**actual** state into every result rather than intended state. Read it before designing a
-measurement.
+- **Cheap check before an expensive window.** Pilot every new harness or harness change
+  before running it at length.
+- **Pre-register every cell:** write the prediction and the falsifier before the run.
+- **The harness records actual state, never intended state.** Stamp the real `jackd`
+  command line, buffer and patch into every result.
+- **One variable per comparison.** Write both configs side by side before calling it one
+  variable; a bundle of changes is not an experiment, and say so when it is one.
+- **Say what kind of result it is, and respect n.** A result about a distribution's shape needs n >= 10.
+- **Any window over 30 minutes needs Mitch's approval first**, with the expected event
+  rate, the events the conclusion needs, and why a shorter window can't answer it.

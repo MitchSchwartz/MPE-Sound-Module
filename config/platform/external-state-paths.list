@@ -2,13 +2,20 @@
 # and apply-external-state.sh. One path per line; # comments and blank lines ignored.
 # Paths are relative to the Pi user's home unless absolute.
 #
-# Pi 5 audit: run capture --check on the Pi 5 and diff against actual home
-# (includes .patch_browser_poly_state.json — ceiling_poly / effective_poly).
+# Pi 5 audit: run capture --check on the Pi 5 and diff against actual home.
+#
+# Runtime files are NOT here: they live in the runtime dir (/run/mpe, tmpfs) and
+# are rebuilt at every start, so there is nothing to carry. Moved there from the
+# home dir: .patch_browser_poly_state.json (run/poly-state.json),
+# .patch_browser_pressure_live.json (pressure-live.json), .mpe_sl_hud_state.json
+# (sl-hud-state.json), .mpe_midi_clock_state.json (midi-clock.json),
+# .mpe_sl_watchdog.json (sl-watchdog.json). Dropped because nothing reads or
+# writes them any more: .mpe_sl_master_clock.json, .mpe_looper_timing.json.
 #
 # NEVER captured (hard-coded in capture script):
 #   ~/.ssh/*  host keys, authorized_keys, known_hosts
 #   /var/lib/tailscale/*  Tailscale node identity — never in an image
-#   ~/.mpe_clock_*.json  tempfile scratch from midi_clock.py
+#   ~/.mpe_clock_*.json  temp files the old midi_clock.py writer leaked (swept at its start)
 #   NetworkManager WiFi profiles (PSKs), shell history, machine-id
 #
 # Built by build-appliance.sh (not external state):
@@ -29,9 +36,7 @@ surge-cli-calibration.log
 .patch_browser_midi_routing.json
 .patch_browser_engines_off
 .patch_browser_normalization.json
-.patch_browser_poly_state.json
 .patch_browser_pressure.json
-.patch_browser_pressure_live.json
 .patch_browser_sampler_favorites.json
 .patch_browser_sampler_metadata.json
 .patch_browser_sampler_preset_fx.json
@@ -40,15 +45,12 @@ surge-cli-calibration.log
 .patch_browser_sampler_b_soundfont
 .patch_browser_sampler_soundfont
 .patch_browser_scenes.json
+.patch_browser_rack_levels.json
+.patch_browser_rack_octave.json
 .patch_browser_ui.json
 .patch_browser_volume.json
 .patch_browser_calibration_backups
 .patch_browser_favorites_backups
-.mpe_sl_hud_state.json
-.mpe_midi_clock_state.json
-.mpe_sl_watchdog.json
-.mpe_sl_master_clock.json
-.mpe_looper_timing.json
 # Looper saved songs and multigrid clips (WAV + JSON, tens of MB).
 # Default locations; MPE_LOOPER_SONGS_DIR / MPE_SL_CLIPS_DIR overrides are not followed.
 .mpe/looper-songs

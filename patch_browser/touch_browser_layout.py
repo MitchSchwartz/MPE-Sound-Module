@@ -71,7 +71,7 @@ from patch_browser.rack_home import (
 from patch_browser.audio_engine import engine_hud_label, engine_hud_should_show
 from patch_browser.all_patches_index import AZ_RAIL_LETTERS
 from patch_browser.touch_ui_enums import LeftNavMode, Screen, audio_profile_display
-from patch_browser.ui_text import text_block_height, wrap_text_lines, wrapped_row_height
+from patch_browser.ui_text import text_block_height, wrap_text_lines
 
 
 LOOPER_TAB_MIN_W = 76
@@ -419,21 +419,13 @@ class TouchBrowserLayoutMixin:
         hidden_x = self.width
         shown_x = self.settings_panel_rect.x
         return int(hidden_x + (shown_x - hidden_x) * self._settings_slide)
-    def _settings_toggle_label_width(self, inner_w: int) -> int:
-        return max(1, inner_w - 16 - SETTINGS_TOGGLE_W - 16)
-    def _settings_action_label_width(self, inner_w: int) -> int:
-        return max(1, inner_w - 32)
-    def _settings_row_height(self, label: str, inner_w: int, *, toggle: bool = False) -> int:
-        max_w = (
-            self._settings_toggle_label_width(inner_w)
-            if toggle
-            else self._settings_action_label_width(inner_w)
-        )
-        return wrapped_row_height(self.font_md, label, max_w)
     def _open_settings_panel(self, *, focus: str | None = None) -> None:
+        self._refresh_wifi_label()
         self._reset_settings_navigation()
         if focus == "audio_profile":
             self._settings_view = "audio"
+        elif focus == "software":
+            self._settings_view = "software"
         self._layout_settings_content()
         self._settings_content_scroll.reset()
         self._sync_settings_scroll_viewport()

@@ -24,6 +24,7 @@ from patch_browser.touch_ui_constants import (
     COMPACT_TOGGLE_H,
     COMPACT_TOGGLE_W,
     MOD_WHEEL_LABEL_GAP,
+    SETTINGS_ROW_H,
     SETTINGS_TOGGLE_H,
     SETTINGS_TOGGLE_W,
 )
@@ -128,7 +129,10 @@ class TouchBrowserNormalizationMixin:
         tw = COMPACT_TOGGLE_W if compact else SETTINGS_TOGGLE_W
         th = COMPACT_TOGGLE_H if compact else SETTINGS_TOGGLE_H
         pad = (row.h - th) // 2
-        return Rect(row.right - pad - tw, row.y + pad, tw, th)
+        # A row grown tall by a wrapped label keeps its switch where a normal row
+        # has it, so the label's room at the right does not depend on the height.
+        pad_x = min(pad, (SETTINGS_ROW_H - th) // 2)
+        return Rect(row.right - pad_x - tw, row.y + pad, tw, th)
 
     def _toggle_label_budget(self, rect: Rect, *, compact: bool | None = None) -> tuple:
         """(font, max width in px) for a toggle row's label: the one budget the
@@ -147,6 +151,7 @@ class TouchBrowserNormalizationMixin:
         label: str = "Norm.",
         compact: bool | None = None,
         label_max_w: int | None = None,
+        max_lines: int | None = 2,
     ) -> None:
         """`compact` and `label_max_w` are for a row sized to its label (the mod
         switch): the row is narrower than its label budget, so both come from
@@ -161,7 +166,7 @@ class TouchBrowserNormalizationMixin:
 
         text_color = self.theme.muted if disabled else self.theme.text
         label_font, budget_w = self._toggle_label_budget(rect, compact=compact)
-        lines = wrap_text_lines(label_font, label, label_max_w or budget_w, max_lines=2)
+        lines = wrap_text_lines(label_font, label, label_max_w or budget_w, max_lines=max_lines)
         block_h = text_block_height(label_font, len(lines), line_spacing=2)
         start_y = rect.y + max(0, (rect.h - block_h) // 2)
         text_x = rect.x + 16 if not compact else rect.x + 12
@@ -248,21 +253,27 @@ class TouchBrowserNormalizationMixin:
     def _calibration_duration_hint(self, targets: int) -> str:
         return format_calibration_duration_hint(targets)
     def _calibration_mode_label(self, mode: CalibrateMode) -> str:
+        """The Audio screen's button for `mode`; its confirmation has the same title."""
         if mode == CalibrateMode.FORCE_FULL:
-            return "Force full normalization"
-        return "Normalize missing only"
+            return "Force full re-calibration"
+        return "Calibrate missing patches"
     def _calibration_mode_description(self, mode: CalibrateMode, targets: int, total: int) -> str:
         if mode == CalibrateMode.FORCE_FULL:
+            which = "the 1 Quick Select patch" if total == 1 else f"all {total} Quick Select patches"
             return (
-                f"Re-measure loudness for all {total} Quick Select patches "
-                "(including subfolders; overwrites existing gain_db entries)."
+                f"Measures {which} again, including those in folders. "
+                "The new levels replace the old ones."
             )
         if targets == 0:
-            return "Every Quick Select patch already has a gain_db entry."
-        return (
-            f"Calibrate {targets} Quick Select patch(es) missing gain_db entries "
-            f"({total - targets} already done)."
-        )
+            return "Every Quick Select patch already has a level."
+        done = total - targets
+        if targets == 1:
+            measure = "Measures 1 Quick Select patch that has no level yet."
+        else:
+            measure = f"Measures {targets} Quick Select patches that have no level yet."
+        if done <= 0:
+            return measure
+        return f"{measure} {done} already {'has' if done == 1 else 'have'} one."
     def _launch_calibration_loader(self) -> None:
         argv = [sys.executable, "-u", str(CALIBRATION_LOADER_SCRIPT), "--favorites-only"]
         if self._pending_calibrate_mode == CalibrateMode.FORCE_FULL:

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://soundmodule.mitchschwartz.co/sitemap-index.xml

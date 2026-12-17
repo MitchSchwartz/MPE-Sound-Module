@@ -25,38 +25,7 @@ import re
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-SPECS = REPO / "Documents" / "specs"
-AUDIT = REPO / "Documents" / "looper-audit-2026-09-07.md"
-
-STAMP = "HISTORY — this file does not describe the instrument."
-
-
-class SpecsAreStampedTests(unittest.TestCase):
-    """A spec is a statement of intent. It must not be read as a report."""
-
-    def test_there_are_specs_to_check(self) -> None:
-        """Guard against this whole file passing because the glob broke."""
-        self.assertGreater(len(list(SPECS.glob("*.md"))), 15)
-
-    def test_every_spec_says_it_is_history(self) -> None:
-        missing = [
-            p.name for p in sorted(SPECS.glob("*.md"))
-            if STAMP not in p.read_text()
-        ]
-        self.assertEqual(missing, [], (
-            "these files read as current behaviour:\n  "
-            + "\n  ".join(missing)
-            + "\n\nAdd the HISTORY stamp used by the others, or delete the "
-              "file. A spec with no stamp is what the last audit had to "
-              "untangle."
-        ))
-
-    def test_the_stamp_points_somewhere_a_reader_can_go(self) -> None:
-        """'Read the code' is useless without saying which part."""
-        for p in sorted(SPECS.glob("*.md")):
-            with self.subTest(spec=p.name):
-                head = p.read_text()[:1200]
-                self.assertIn("looper-audit-2026-09-07.md", head)
+CODE_MAP = REPO / "docs" / "CODE-MAP.md"
 
 
 class TheLogSaysItIsALogTests(unittest.TestCase):
@@ -66,22 +35,12 @@ class TheLogSaysItIsALogTests(unittest.TestCase):
         self.assertIn("absence of a correction is not", s,
                       "a reader must not take an unmarked row as current")
 
-    def test_direction_does_not_promise_currency(self) -> None:
-        s = (REPO / "Documents" / "DIRECTION.md").read_text()
-        self.assertNotIn("read before looper work", s.split("\n")[0])
-        self.assertIn("not a description of the instrument", s)
 
-
-class TheAuditDescribesNothingTests(unittest.TestCase):
-    """The one document this work added, held to its own rule."""
-
-    def test_it_says_so_in_its_first_lines(self) -> None:
-        head = AUDIT.read_text()[:600]
-        self.assertIn("describes no behaviour", head)
-        self.assertIn("will not be updated", head)
+class TheCodeMapPointsAtTheCodeTests(unittest.TestCase):
+    """'Read the code' is useless without saying which part."""
 
     def test_it_maps_the_modules_that_do_describe_behaviour(self) -> None:
-        s = AUDIT.read_text()
+        s = CODE_MAP.read_text()
         for module in ("looper_timing.py", "binding_table.py",
                        "sl_grid_state.py", "tail_phase.py"):
             with self.subTest(module=module):
@@ -91,8 +50,8 @@ class TheAuditDescribesNothingTests(unittest.TestCase):
 class AgentsPointsAtCodeFirstTests(unittest.TestCase):
     """What an agent reads before touching the looper.
 
-    The old line sent it to DIRECTION.md and DECISIONS.md — one weeks stale,
-    the other holding a false statement about `eighth_per_cycle` that had
+    The old line sent it to a direction document and DECISIONS.md — one weeks
+    stale, the other holding a false statement about `eighth_per_cycle` that had
     stood since 2026-08-30.
     """
 

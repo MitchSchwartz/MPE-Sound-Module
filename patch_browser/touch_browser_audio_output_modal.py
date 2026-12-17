@@ -1,6 +1,5 @@
 """Audio output picker — which DAC the graph binds.
 
-Spec: Documents/specs/audio-output-selection-spec.md.
 
 Two things here are deliberate and are the whole point of the feature:
 

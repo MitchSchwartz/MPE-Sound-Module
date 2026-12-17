@@ -15,8 +15,14 @@
 #           Does not modify the system.
 #
 # See docs/PI4-GOLDEN-IMAGE.md § "Never in an image"
+#
+# Offline image build (MPE_OFFLINE_BUILD=1, scripts/lib/offline-build.sh): the files
+# are removed the same way; nothing running is stopped, reset or logged out.
 
 set -euo pipefail
+
+# shellcheck source=SCRIPTDIR/../lib/offline-build.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/offline-build.sh"
 
 DRY=false
 VERIFY=false
@@ -90,10 +96,10 @@ _rearm_regenerate_ssh_host_keys() {
         echo "would: systemctl reset $svc; systemctl enable $svc"
         return 0
     fi
-    systemctl reset-failed "$svc" 2>/dev/null || true
-    systemctl disable "$svc" 2>/dev/null || true
-    systemctl enable "$svc" 2>/dev/null || true
-    systemctl reset "$svc" 2>/dev/null || true
+    mpe_sctl reset-failed "$svc" 2>/dev/null || true
+    mpe_sctl disable "$svc" 2>/dev/null || true
+    mpe_sctl enable "$svc" 2>/dev/null || true
+    mpe_sctl reset "$svc" 2>/dev/null || true
     echo "  enabled for next boot when /etc/ssh/ssh_host_* are absent"
 }
 
@@ -101,11 +107,11 @@ _recover_sshd_after_sanitize() {
     echo "--- recover sshd on live unit (--recover-sshd) ---"
     _run ssh-keygen -A
     if systemctl list-unit-files ssh.service &>/dev/null 2>&1; then
-        _run systemctl enable ssh 2>/dev/null || true
-        _run systemctl restart ssh
+        _run mpe_sctl enable ssh 2>/dev/null || true
+        _run mpe_sctl restart ssh
     elif systemctl list-unit-files sshd.service &>/dev/null 2>&1; then
-        _run systemctl enable sshd 2>/dev/null || true
-        _run systemctl restart sshd
+        _run mpe_sctl enable sshd 2>/dev/null || true
+        _run mpe_sctl restart sshd
     else
         echo "  WARN: neither ssh nor sshd unit found" >&2
     fi
@@ -128,7 +134,7 @@ _sanitize_authorized_keys() {
 _sanitize_tailscale() {
     echo "--- Tailscale node credentials (never ship in an image) ---"
     if [ "$DRY" = false ] && [ "$VERIFY" = false ]; then
-        if command -v tailscale >/dev/null 2>&1; then
+        if ! mpe_offline && command -v tailscale >/dev/null 2>&1; then
             tailscale logout 2>/dev/null || true
             systemctl stop tailscaled 2>/dev/null || true
         fi

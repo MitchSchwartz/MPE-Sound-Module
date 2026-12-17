@@ -1,7 +1,7 @@
 """Explicit output selection: preference, never command.
 
-Spec: Documents/specs/audio-output-selection-spec.md section 4 -- "This is the
-section that matters. Get it wrong and the whole feature is a liability."
+This is the part of output selection that matters. Get it wrong and the whole
+feature is a liability.
 
 Mitch resolved the rule 2026-09-01: a stored selection is applied only when the
 device is actually PRESENT. When it is not, the appliance falls through to

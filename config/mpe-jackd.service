@@ -17,7 +17,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 User=@MPE_PI_USER@
-WorkingDirectory=@MPE_MODULE_REPO@
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 # PipeWire/pulse hold ALSA via the reservation plugin; without this jackd fails to
 # open the tier device under systemd even when nothing else is playing audio.
@@ -30,7 +30,8 @@ LimitMEMLOCK=infinity
 # /run/mpe holds engine + cooldown state, shared with Surge and the supervisor.
 # Preserved so it survives a jackd restart — the supervisor's rate limiting
 # depends on state outliving the process it supervises.
-RuntimeDirectory=mpe
+# mpe/log: runtime logs (scripts/lib/paths.sh MPE_LOG_DIR), created with the same owner.
+RuntimeDirectory=mpe mpe/log
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
 # Undo a settings change that never completed (SIGKILL mid-change, or a reboot
@@ -90,14 +91,12 @@ StandardError=journal
 # The experiment changed two variables and so cannot cleanly answer the crowding
 # question -- it refuted the CONFIGURATION, not the hypothesis. But on four cores
 # no arrangement gives audio three interrupt-free cores, and this was the only
-# alternative split, so 2 IRQ cores + 2 audio cores stands as the best available.
-# docs/measurements/e1-three-cores-T1-2026-08-20.md
+# alternative split, so 2 IRQ cores + 2 audio cores stands as the best available
+# (measured on the Pi 4, 2026-08-20).
 #
 # sooperlooper is included because it is a JACK graph client -- its callback
 # runs in the process chain, so leaving it on cores 0-1 puts graph work back
 # next to the interrupts.
-#
-# docs/measurements/low-latency-step0-step1-2026-08-19.md
 CPUAffinity=2 3
 
 [Install]

@@ -14,14 +14,20 @@ OSC_PORT = 53280
 from patch_browser.audio_engine import read_engine_state
 
 
+def default_surge_log() -> Path:
+    """Where start-surge-cli.sh logs when MPE_SURGE_LOG is unset (scripts/lib/paths.sh)."""
+    log_dir = os.environ.get("MPE_LOG_DIR") or str(
+        Path(os.environ.get("MPE_RUN_DIR") or "/run/mpe") / "log"
+    )
+    return Path(log_dir) / "surge-cli.log"
+
+
 class SurgeMonitor:
     """Monitors Surge XT CLI process health and provides restart capability."""
 
     def __init__(self, log_file=None):
         if log_file is None:
-            log_file = os.environ.get(
-                "MPE_SURGE_LOG", os.path.expanduser("~/surge-cli.log")
-            )
+            log_file = os.environ.get("MPE_SURGE_LOG") or default_surge_log()
         self.log_file = Path(log_file)
         self.surge_pid = None
         self.last_check_time = 0

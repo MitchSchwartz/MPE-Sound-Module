@@ -9,6 +9,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"
 # shellcheck source=lib/paths.sh
 source "$SCRIPT_DIR/lib/paths.sh"
+# shellcheck source=SCRIPTDIR/lib/offline-build.sh
+source "$SCRIPT_DIR/lib/offline-build.sh"
 
 _install_one() {
     local rule="$1"
@@ -25,10 +27,12 @@ echo "Installing udev rules (MPE_MODULE_REPO=$MPE_MODULE_REPO)..."
 for rule in "$MPE_MODULE_REPO/config/99-backlight-permissions.rules" \
             "$MPE_MODULE_REPO/config/99-usb-audio.rules" \
             "$MPE_MODULE_REPO/config/99-roli-seaboard.rules" \
-            "$MPE_MODULE_REPO/config/99-apc-looper.rules"; do
+            "$MPE_MODULE_REPO/config/99-apc-looper.rules" \
+            "$MPE_MODULE_REPO/config/99-mpe-usb-update.rules"; do
     if [ -f "$rule" ]; then
         _install_one "$rule"
     fi
 done
-sudo udevadm control --reload-rules
-sudo udevadm trigger
+# No udev runs in an offline image build: the rules are read at boot.
+mpe_runtime_only sudo udevadm control --reload-rules
+mpe_runtime_only sudo udevadm trigger

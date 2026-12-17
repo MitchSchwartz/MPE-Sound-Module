@@ -27,6 +27,9 @@ DEST="/etc/systemd/system"
 
 # Units that must be enabled at boot.
 ENABLED=(
+    # Dev mode's bind of /state/dev/MPE-Module over the app tree. Skipped by
+    # ConditionPathExists unless /state/mpe/dev-mode exists (scripts/dev-mode.sh).
+    mpe-dev-mode
     mpe-irq-affinity
     mpe-jackd
     surge-xt-cli
@@ -40,6 +43,14 @@ ENABLED=(
     # The trunk's level stage (start-mpe-fx-host.sh): every patch's
     # normalization and the trim-mode Vol fader live in it.
     mpe-fx-host
+    # The A/B update's boot-time halves (docs/IMAGE-LAYOUT.md). Both are skipped by
+    # ConditionPathExists unless an update is open, so on every other boot they
+    # cost nothing. mpe-update-install is in neither list: started on request only.
+    mpe-update-rollback-restore
+    mpe-update-health
+    # The hourly update check. A timer: its entry carries the suffix, the rest are
+    # services. It starts mpe-update-check.service, which has no [Install].
+    mpe-update-check.timer
     # The engine units (mpe-sampler, mpe-sooperlooper) are added below, from the
     # authority's list. They are enabled CONSTANTLY: whether an engine runs is the
     # owner's switch, not systemd's enable state (patch_browser/engine_switch.py is
@@ -56,6 +67,10 @@ ENABLED=(
 
 # shellcheck source=lib/engine-switch-check.sh
 source "$ROOT/scripts/lib/engine-switch-check.sh"
+# systemctl goes through mpe_sctl: an offline image build (MPE_OFFLINE_BUILD=1)
+# writes the enable links and starts, stops or reloads nothing.
+# shellcheck source=SCRIPTDIR/lib/offline-build.sh
+source "$ROOT/scripts/lib/offline-build.sh"
 mapfile -t _ENGINE_ENABLE < <(mpe_engine_enable_units "$ROOT/config")
 if [ "${#_ENGINE_ENABLE[@]}" -eq 0 ]; then
     echo "ERROR: patch_browser/engine_switch.py listed no engine units to enable." >&2
@@ -97,8 +112,7 @@ DISABLED=(
     # clean exit 69, no restart loop, but a start for nothing).
     mpe-looper-session
     # Phase 1 snapshot publisher. Installed, not started: measured at 0.39% of a
-    # core at 1 Hz — see docs/measurements/systemd-liveness-cost-2026-08-19.md —
-    # which clears criterion 7 comfortably. But it is a new always-on poll on an
+    # core at 1 Hz (2026-08-19), which clears criterion 7 comfortably. But it is a new always-on poll on an
     # instrument whose scarcest resource is CPU, so switching it on is an operator
     # decision, not a deploy side effect. Enable with:
     #   sudo systemctl enable --now mpe-session-publisher
@@ -152,7 +166,7 @@ RENDER_TMP="$(mktemp -d)"
 trap 'rm -rf "$RENDER_TMP"' EXIT
 
 changed=0
-for f in "$SRC"/*.service; do
+for f in "$SRC"/*.service "$SRC"/*.timer; do
     unit="$(basename "$f")"
     rendered="$RENDER_TMP/$unit"
     render_unit "$f" > "$rendered"
@@ -193,6 +207,31 @@ for f in "$SRC"/*.service; do
     esac
 done
 
+# NetworkManager dispatcher: asks for an update check when a network joins. A
+# plain script, no placeholders, root 0755. Installed here so the dev install and
+# the offline image build (seal-appliance.sh step 7 runs this script) both get it.
+NM_SRC="$SRC/nm-dispatcher/90-mpe-update"
+NM_DEST="/etc/NetworkManager/dispatcher.d/90-mpe-update"
+case "$MODE" in
+    diff)
+        if [ ! -f "$NM_DEST" ]; then
+            echo "--- MISSING on system: $NM_DEST"; changed=1
+        elif ! diff -q "$NM_SRC" "$NM_DEST" >/dev/null 2>&1; then
+            echo "--- DRIFT: $NM_DEST"; diff -u "$NM_DEST" "$NM_SRC" || true; changed=1
+        fi
+        ;;
+    dry-run)
+        if [ ! -f "$NM_DEST" ]; then echo "  would install (new):     $NM_DEST"
+        elif ! diff -q "$NM_SRC" "$NM_DEST" >/dev/null 2>&1; then echo "  would overwrite (drift): $NM_DEST"
+        else echo "  unchanged:               $NM_DEST"; fi
+        ;;
+    install)
+        install -d -m 0755 -o root -g root "$(dirname "$NM_DEST")"
+        install -m 0755 -o root -g root "$NM_SRC" "$NM_DEST"
+        echo "  installed: $NM_DEST"
+        ;;
+esac
+
 if [ "$MODE" != "install" ]; then
     [ "$MODE" = "diff" ] && [ "$changed" -eq 0 ] && echo "  no drift — installed units match the repo"
     exit 0
@@ -212,6 +251,8 @@ missing_exec=0
 # mpe-looper-session is udev-started, not enabled, but it carries the engine
 # gate like the rest, so a missing gate must warn for it too.
 for u in "${ENABLED[@]}" mpe-looper-session; do
+    # A timer has no Exec lines; the service it starts is checked on its own.
+    case "$u" in *.timer) continue ;; esac
     # The RENDERED copy — the template's @MPE_MODULE_REPO@ is not a path on disk,
     # so checking the template would warn on every unit and mean nothing.
     # Every Exec* line, not just ExecStart. ExecCondition counts: a gate that is
@@ -266,21 +307,22 @@ fi
 # 9953 and the APC MIDI port before enabling the merged session.
 RETIRED_LOOPER_CLIENTS=(mpe-apc-bench sl-hud-monitor)
 for u in "${RETIRED_LOOPER_CLIENTS[@]}"; do
-    if systemctl is-active --quiet "$u.service" 2>/dev/null; then
+    if mpe_sctl is-active --quiet "$u.service" 2>/dev/null; then
         echo "  stopping retired unit: $u (merged into mpe-looper-session)"
-        systemctl stop --now "$u.service" 2>/dev/null || true
+        mpe_sctl stop --now "$u.service" 2>/dev/null || true
     fi
 done
 
 echo "Reloading systemd ..."
-systemctl daemon-reload
+mpe_sctl daemon-reload
 
 echo "Applying recorded enable state ..."
 for u in "${ENABLED[@]}"; do
-    systemctl enable "$u.service" >/dev/null 2>&1 && echo "  enabled:  $u"
+    case "$u" in *.timer) unit="$u" ;; *) unit="$u.service" ;; esac
+    mpe_sctl enable "$unit" >/dev/null 2>&1 && echo "  enabled:  $u"
 done
 for u in "${DISABLED[@]}"; do
-    systemctl disable "$u.service" >/dev/null 2>&1 || true
+    mpe_sctl disable "$u.service" >/dev/null 2>&1 || true
     echo "  disabled: $u (intentional)"
 done
 for u in "${STATIC[@]}"; do

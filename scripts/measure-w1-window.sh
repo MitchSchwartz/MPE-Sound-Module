@@ -1,5 +1,5 @@
 #!/bin/bash
-# W1 — four-instrument window (PROMPT-W1-instrumented-window.md).
+# W1 — four-instrument window.
 #
 # Order: poller sanity → control (1024x3 with/without poller) → W1-a/b/c ladder.
 # Load: condition A only (75-voice midi-load via measure-latency-run.sh default).

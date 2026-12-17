@@ -171,7 +171,7 @@ class SwitchTests(VocabularyCase):
         """And not one byte of it before the wrap.
 
         `load_loop` swaps the buffer the instant it lands — measured
-        2026-08-26, it does NOT halt playback (PI5-LOOPER-SEAM-WRAP.md). Sent
+        2026-08-26, it does NOT halt playback. Sent
         at press it therefore replaces the audio under the player's fingers
         part-way through a bar, which is exactly what "switching isn't
         quantized" sounded like.

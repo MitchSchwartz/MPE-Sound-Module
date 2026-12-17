@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Pi 5 IRQ census capture — Phase 0 of docs/measurements/PI5-IRQ-INVESTIGATION-PLAN.md
-# Run ON the Pi. Read-only except writing output dir under repo or $OUT_DIR.
+# Pi 5 IRQ census capture: /proc/interrupts, softirqs, USB topology and boot config.
+# Run ON the Pi. Read-only except writing the output dir: $OUT_DIR, or by default
+# ${MPE_CAPTURE_DIR:-$HOME/mpe-captures}/pi5-irq-census-<date> (outside the repo).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DATE_TAG="$(date +%Y-%m-%d)"
-OUT="${OUT_DIR:-$REPO_ROOT/appliance-state/pi5-irq-census-$DATE_TAG}"
+OUT="${OUT_DIR:-${MPE_CAPTURE_DIR:-$HOME/mpe-captures}/pi5-irq-census-$DATE_TAG}"
 
 mkdir -p "$OUT"
 

@@ -534,8 +534,8 @@ def read_engine_grid(probe: LooperSongProbe) -> GridState | None:
     `cycle_s` is computed from the SNAPPED bar count rather than from the raw
     reading, so what the manifest stores is what a reload will actually send
     back. A bar count is the only unit this system can express
-    (`looper-timing-model-spec.md` §1a: "`eighth_per_cycle = 8 * bars` is the
-    one place the subdivision is expressed"), so recording a cycle it cannot
+    (`eighth_per_cycle = 8 * bars` is the one place the subdivision is
+    expressed), so recording a cycle it cannot
     reproduce would be storing a number that is right and useless.
     """
     tempo = probe.get("tempo", -1)
@@ -560,8 +560,8 @@ def stop_playback(
 ) -> None:
     """Silence everything, then reset the grid PHASE — keeping the grid.
 
-    Same rule as Stop All on the surface (`looper-timing-model-spec.md` §5:
-    "resets the grid phase to zero, and **keeps the grid**").
+    Same rule as Stop All on the surface: it resets the grid phase to zero,
+    and **keeps the grid**.
 
     The last two lines used to be a raw `/set tempo` of whatever the engine
     already held, unexplained. What it was doing is the phase reset —

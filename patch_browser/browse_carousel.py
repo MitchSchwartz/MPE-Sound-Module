@@ -1,8 +1,6 @@
 """Home <-> Filter horizontal browse track carousel.
 
-Two-stop horizontal pan driven by a left-edge swipe. See
-Documents/specs/touch-browser-browse-carousel-spec.md §Browse carousel
-interaction. This module only tracks offset/stop state; wiring it to
+Two-stop horizontal pan driven by a left-edge swipe. This module only tracks offset/stop state; wiring it to
 real pointer events is Phase C (`touch_browser_browse.py`).
 """
 

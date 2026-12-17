@@ -63,20 +63,20 @@ class PatchScannerTests(unittest.TestCase):
         self.assertEqual([p["name"] for p in sub_patches], ["Deep"])
 
     def test_favorites_display_name_idempotent(self) -> None:
-        self.assertEqual(favorites_display_name("Quick Access"), "!Quick Access")
-        self.assertEqual(favorites_display_name("!Quick Access"), "!Quick Access")
+        self.assertEqual(favorites_display_name("Quick Select"), "!Quick Select")
+        self.assertEqual(favorites_display_name("!Quick Select"), "!Quick Select")
 
     def test_favorites_folder_matches_the_virtual_label_only(self) -> None:
-        self.assertTrue(favorites_folder_matches("!quick access"))
-        self.assertTrue(favorites_folder_matches("!Quick Access"))
+        self.assertTrue(favorites_folder_matches("!quick select"))
+        self.assertTrue(favorites_folder_matches("!Quick Select"))
         # the folder of that name on disk is an ordinary category
-        self.assertFalse(favorites_folder_matches("Quick Access"))
+        self.assertFalse(favorites_folder_matches("Quick Select"))
 
     def test_quick_access_category_and_nested_scan(self) -> None:
         qa = self.root / "patches_factory"
         user = self.root / "user_patches"
         user.mkdir()
-        qa_dir = user / "Quick Access"
+        qa_dir = user / "Quick Select"
         qa_dir.mkdir()
         nested = qa_dir / "Gig A"
         nested.mkdir()
@@ -92,7 +92,7 @@ class PatchScannerTests(unittest.TestCase):
         patches = scanner.get_patches_in_category(label)
         self.assertEqual(len(patches), 2)
         self.assertEqual(scanner.get_subfolders(label), ["Gig A"])
-        self.assertIn("Quick Access", scanner.get_categories())
+        self.assertIn("Quick Select", scanner.get_categories())
 
     def test_quick_scan_category_recursive(self) -> None:
         sub = self.factory / "Keys" / "Electric"

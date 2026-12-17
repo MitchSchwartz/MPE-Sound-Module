@@ -8,7 +8,7 @@
 
 **Golden-image scripts** are board-neutral: [`capture-golden.sh`](../scripts/image/capture-golden.sh) and [`bake-golden.sh`](../scripts/image/bake-golden.sh) take `--platform {pi4|pi5|auto}`. Pi 4 wrappers (`capture-pi4-golden.sh`, `bake-pi4-golden.sh`) remain for back-compat.
 
-**Status:** scripts shipped; **first full rehearsal not done yet** — fill the row in [`RESTORE.md`](RESTORE.md) when complete.
+**Status:** Workflow D rehearsed on Pi 5, 2026-12-14 (fresh Lite → `build-appliance.sh` → cold boot → sound); see the row in [`RESTORE.md`](RESTORE.md). The SD-clone path and Pi 4 are still unrehearsed.
 
 Companion: [`STORAGE-ROBUSTNESS.md`](STORAGE-ROBUSTNESS.md) Phase 1 (future `/state` partition).
 
@@ -31,7 +31,7 @@ Companion: [`STORAGE-ROBUSTNESS.md`](STORAGE-ROBUSTNESS.md) Phase 1 (future `/st
 
 | Category | Items | Mechanism |
 |---|---|---|
-| **External state** (capture/apply) | `/etc/mpe/mpe.env`, `~/.patch_browser_*`, `.patch_browser_*_backups`, looper HUD JSON (`.mpe_sl_*`, `.mpe_midi_clock_state.json`, `.mpe_looper_timing.json`), looper songs and clips (`~/.mpe/looper-songs`, `~/.mpe/looper-clips`), `~/surge-cli-calibration.log`, `~/.local/share/Surge XT/` | [`external-state-paths.list`](../config/platform/external-state-paths.list) |
+| **External state** (capture/apply) | `/etc/mpe/mpe.env`, `~/.patch_browser_*`, `.patch_browser_*_backups`, looper songs and clips (`~/.mpe/looper-songs`, `~/.mpe/looper-clips`), `~/surge-cli-calibration.log`, `~/.local/share/Surge XT/` | [`external-state-paths.list`](../config/platform/external-state-paths.list) |
 | **Built on each unit** | Pi OS Lite, apt/JACK/pygame, Surge binary + patches, MPE-Module @ ref, systemd units, cmdline hygiene, **`apply-dsi-config.sh`** (DSI overlay), **`install-jack-audio-limits.sh`**, native meters, touch setup | [`build-appliance.sh`](../scripts/image/build-appliance.sh) |
 | **External state extras** | systemd drop-ins (`mpe-*`, `surge-*`, `sl-*`, `touch-*`), boot DSI snippet (audit), `platform.json` kernel stamp | capture/apply provision scripts |
 | **Per-unit manual** (not captured) | **SSH `authorized_keys`** (your choice per device), **Tailscale** (`sudo tailscale up` — node creds never in image), WiFi (`NetworkManager` profiles contain PSKs), hostname (unless `--hostname`) | You configure after build |
@@ -69,7 +69,12 @@ Player tuning defaults (when not restoring a full capture): [`player-env-parity.
 
 # Pi 5 (uses appliance-git-ref.pi5 → main):
 ./scripts/image/build-appliance.sh --platform pi5 --state state/<pi5-host>-2026-08-23
+
+# Pi 5 with the personal library (since #174 Surge plays through links into it):
+./scripts/image/build-appliance.sh --platform pi5 --library-repo OWNER/NAME
 ```
+
+`--library-repo` pairs the device with the library repo (deploy key, needs `gh` with admin rights on it), then clones and links it on the device: the same steps [LIBRARY-MIGRATION.md](LIBRARY-MIGRATION.md) runs by hand. Without it, step 10 is skipped and the unit has only the patches `deploy-all.sh` put down.
 
 5. Add **your** SSH public key to the new Pi (`authorized_keys` — not copied from reference).
 6. WiFi / Tailscale if needed. Reboot. Play.
@@ -79,6 +84,18 @@ Capture reference state first (once):
 ```bash
 ./scripts/provision/capture-external-state.sh
 ```
+
+---
+
+## Workflow E — sealed release image (A/B layout)
+
+A public release built from a clean Workflow D build: seal the device, capture its root on the laptop, then make a signed `.mpeu` and a flashable card image from it. Never from a played unit, and never after `--state` or `--library-repo`.
+
+1. On the device: `sudo ./scripts/image/seal-appliance.sh --yes` (one-way; it powers off).
+2. On the laptop, with the device's storage mounted read-only: `sudo ./scripts/image/make-release.sh --root … --boot … --surge-src … --key … --out …`.
+3. `./scripts/image/make-flash-image.sh --mpeu … --out …img [--size <card bytes>]`, then `dd` it to the card.
+
+The layout, the contract with the boot side and the release format: [`IMAGE-LAYOUT.md`](IMAGE-LAYOUT.md). Each script's header lists its options and checks.
 
 ---
 
@@ -215,6 +232,9 @@ Push to another bench unit:
 | [`bake-pi4-golden.sh`](../scripts/image/bake-pi4-golden.sh) | Laptop | Wrapper → `bake-golden.sh --platform pi4` |
 | [`bake-pi5-golden.sh`](../scripts/image/bake-pi5-golden.sh) | Laptop | Wrapper → `bake-golden.sh --platform pi5` |
 | [`flash-and-provision.sh`](../scripts/image/flash-and-provision.sh) | Laptop | SSH wait → first-boot → state |
+| [`seal-appliance.sh`](../scripts/image/seal-appliance.sh) | Pi (sudo) | Workflow E: turn a clean build into a release root, then power off |
+| [`make-release.sh`](../scripts/image/make-release.sh) | Laptop (sudo) | Workflow E: leak scan, squashfs, signed `.mpeu`, Surge source, SOURCES notice |
+| [`make-flash-image.sh`](../scripts/image/make-flash-image.sh) | Laptop | Workflow E: `.mpeu` → flashable A/B card image, rootless |
 
 Legacy: [`backup-appliance-state.sh`](../scripts/backup-appliance-state.sh) (calibration only) — use `capture-external-state.sh` instead.
 

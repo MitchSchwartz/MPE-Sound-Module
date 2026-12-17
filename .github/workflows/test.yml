@@ -25,6 +25,24 @@ jobs:
       - name: Install test dependencies
         timeout-minutes: 3
         run: pip install python-osc numpy
+      # The release pipeline tests (tests/test_image_release.py,
+      # tests/test_flash_image.py, tests/test_update_install.py) build a
+      # squashfs, sign with a throwaway gpg key and assemble FAT/ext4
+      # partitions, all rootless. They skip without
+      # these tools, so a missing package here would hide them: CI must run them.
+      - name: Install image tools
+        timeout-minutes: 3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends squashfs-tools gnupg mtools dosfstools e2fsprogs fdisk
+          for t in mksquashfs unsquashfs gpg gpgv mcopy mmd mkfs.vfat mke2fs debugfs sfdisk; do
+            command -v "$t" >/dev/null || { echo "missing $t"; exit 1; }
+          done
+      # tests/test_offline_build.py runs the install scripts as root in a user and
+      # mount namespace. Ubuntu's AppArmor blocks unprivileged namespaces by
+      # default; MPE_REQUIRE_SANDBOX makes those tests fail here instead of skipping.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Run unit tests
         timeout-minutes: 10
         # The FX DSP self-test has its own job (fx-selftest, below). The
@@ -32,7 +50,29 @@ jobs:
         # here and use its parser; only the DSP checks are skipped.
         env:
           FX_SELFTEST_SKIP: "1"
+          MPE_REQUIRE_SANDBOX: "1"
         run: python3 -m unittest discover -s tests
+
+  # tools/docs-capture renders the touch UI headless with real pygame (the
+  # unittest job above uses the tests' fake). Its own job on a Python that has
+  # a pygame wheel; the clip half of the test skips where ffmpeg is missing.
+  docs-capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        timeout-minutes: 3
+        run: |
+          pip install python-osc numpy pygame
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+      - name: Render a still twice
+        timeout-minutes: 5
+        run: python3 -m unittest tests.test_docs_capture -v
 
   # The FX DSP self-test (native/mpe-fx-host/fx_selftest.c), run only when
   # what it tests changes: the FX host's C, its Python protocol and tests, or
@@ -150,6 +190,9 @@ jobs:
         run: |
           mapfile -t _sh < <(find scripts -name '*.sh' -type f | sort)
           shellcheck -S error -x "${_sh[@]}"
+          # boot=mpe initramfs files: POSIX sh, no .sh suffix (initramfs-tools naming)
+          shellcheck -S error -x -s sh config/initramfs/hooks/mpe \
+            config/initramfs/scripts/mpe config/initramfs/scripts/mpe-functions
       - name: Run shell tests
         timeout-minutes: 5
         run: |

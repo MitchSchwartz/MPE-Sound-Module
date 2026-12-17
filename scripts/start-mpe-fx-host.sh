@@ -29,15 +29,26 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
 fi
 
 BIN="$MPE_MODULE_REPO/native/mpe-fx-host/mpe-fx-host"
-if [ ! -x "$BIN" ]; then
-    "$MPE_MODULE_REPO/scripts/build-mpe-fx-host.sh" --required
-fi
+FX_DIR="$MPE_MODULE_REPO/native/mpe-fx-host"
+# shellcheck source=lib/native-bin.sh
+source "$SCRIPT_DIR/lib/native-bin.sh"
+mpe_native_require mpe-fx-host "$BIN" "$MPE_MODULE_REPO/scripts/build-mpe-fx-host.sh" || exit 1
 # The binary is gitignored, so a pull leaves the old one in place. An old host
 # ignores the `gain` datagram while the browser has stopped cutting in Surge,
 # which plays every normalization cut and the Vol fader at full. Rebuild
 # whenever a source is newer, and refuse to start a binary that failed to.
-if ! make -s -C "$MPE_MODULE_REPO/native/mpe-fx-host" all; then
-    echo "mpe-fx-host: rebuild failed; not starting a possibly stale binary" >&2
+# A read-only tree (the image's code tree) cannot rebuild, and the image ships
+# no `make`: there the binary counts as current unless a C source or header
+# beside it is newer, and a stale one is refused, loudly. Until 2026-12-16 this
+# asked `make -q`, which on the image failed for want of `make`, so the stage
+# gain never started there (570 restarts in one boot).
+if mpe_native_dir_writable "$FX_DIR"; then
+    if ! make -s -C "$FX_DIR" all; then
+        echo "mpe-fx-host: rebuild failed; not starting a possibly stale binary" >&2
+        exit 1
+    fi
+elif [ -n "$(find "$FX_DIR" -maxdepth 1 -type f \( -name '*.c' -o -name '*.h' \) -newer "$BIN" -print -quit)" ]; then
+    echo "mpe-fx-host: $BIN is older than its sources and $FX_DIR is not writable (read-only code tree); not starting a possibly stale binary" >&2
     exit 1
 fi
 if [ ! -x "$BIN" ]; then

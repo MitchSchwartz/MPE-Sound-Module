@@ -1,0 +1,163 @@
+name: Image build
+
+# A release's unsigned parts, built from a commit without a Pi (spec:
+# offline-image-build, task 6). scripts/image/build-image.sh runs on GitHub's
+# native arm64 runner: the pinned Raspberry Pi OS Lite image, never booted, the
+# installs in a chroot, the seal, then make-release.sh --no-sign. The parts are
+# uploaded as an artifact with a build attestation per file; the laptop checks,
+# signs and packs them (scripts/image/sign-release.sh --attest-repo).
+#
+# Started by:
+#   - pushing a tag image-YYYY.MM.DD[.N]: the workflow file at the tagged commit
+#     runs, and the version is the tag's (works from any branch, dev included)
+#   - workflow_dispatch with a version (once this file is on the default branch)
+#
+# No secrets: the job sees none, and the image's chroot gets a clean
+# environment (build-image.sh runs every command there with env -i).
+
+on:
+  push:
+    tags:
+      - "image-*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version, CalVer YYYY.MM.DD[.N]
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  surge:
+    uses: ./.github/workflows/surge-build.yml
+
+  image:
+    needs: surge
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    # Paths under $RUNNER_TEMP (the runner context is not available at job level):
+    #   surge/  the Surge job's binary   mpe-build/  build-image.sh --work
+    #   mpe-parts/  the release parts (--out)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            v="$INPUT_VERSION"
+          elif [ "$REF_TYPE" = tag ]; then
+            v="${REF_NAME#image-}"
+          else
+            echo "::error::no version: push a tag image-YYYY.MM.DD[.N] or dispatch with one"
+            exit 1
+          fi
+          if ! [[ "$v" =~ ^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$ ]]; then
+            echo "::error::version must be CalVer YYYY.MM.DD[.N], got '$v'"
+            exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Release version: $v"
+
+      - name: Host tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends squashfs-tools xz-utils e2fsprogs fdisk >/dev/null
+          for t in mksquashfs unsquashfs xz sfdisk losetup e2fsck resize2fs; do
+            command -v "$t" >/dev/null || { echo "::error::missing $t"; exit 1; }
+          done
+
+      - name: Disk before
+        run: df -h
+
+      - name: Download the Surge binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.surge.outputs.artifact }}
+          path: ${{ runner.temp }}/surge
+
+      - name: Build the image and its release parts
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SURGE_COMMIT: ${{ needs.surge.outputs.commit }}
+        run: |
+          set -euo pipefail
+          SURGE_DIR="$RUNNER_TEMP/surge" WORK_DIR="$RUNNER_TEMP/mpe-build" OUT_DIR="$RUNNER_TEMP/mpe-parts"
+          chmod 755 "$SURGE_DIR/surge-xt-cli"
+          pinned="$(tr -d '[:space:]' < config/platform/surge-commit)"
+          [ "$SURGE_COMMIT" = "$pinned" ] || { echo "::error::Surge job built $SURGE_COMMIT, the pin is $pinned"; exit 1; }
+          # Peak disk use: sampled every 5 s while the build runs.
+          ( while sleep 5; do df -B1 --output=used / | tail -1; done ) > "$RUNNER_TEMP/df.log" &
+          sampler=$!
+          start=$(date +%s)
+          rc=0
+          sudo bash scripts/image/build-image.sh --version "$VERSION" --platform pi5 \
+            --surge-bin "$SURGE_DIR/surge-xt-cli" --work "$WORK_DIR" --out "$OUT_DIR" \
+            --commit "$GITHUB_SHA" || rc=$?
+          wall=$(( $(date +%s) - start ))
+          kill "$sampler" 2>/dev/null || true
+          base=$(sort -n "$RUNNER_TEMP/df.log" | head -1)
+          peak=$(sort -n "$RUNNER_TEMP/df.log" | tail -1)
+          echo "build-image.sh: exit $rc, ${wall} s; disk used on / from $(( base / 1048576 )) MiB to a peak of $(( peak / 1048576 )) MiB (+$(( (peak - base) / 1048576 )) MiB)"
+          {
+            echo "### Image build $VERSION"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Commit | \`$GITHUB_SHA\` |"
+            echo "| Surge commit | \`$SURGE_COMMIT\` |"
+            echo "| build-image.sh exit | $rc |"
+            echo "| build-image.sh wall time | ${wall} s |"
+            echo "| Peak disk used on / | $(( peak / 1048576 )) MiB (lowest sample $(( base / 1048576 )) MiB) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Disk after
+        if: always()
+        run: df -h
+
+      - name: Part sizes
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/mpe-parts"
+          sudo chown -R "$(id -u):$(id -g)" "$OUT_DIR"
+          ls -l "$OUT_DIR"
+          {
+            echo ""
+            echo "| Part | Bytes | sha256 |"
+            echo "|---|---|---|"
+            for f in "$OUT_DIR"/*; do
+              echo "| $(basename "$f") | $(stat -c %s "$f") | \`$(sha256sum "$f" | cut -c1-16)…\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest the parts
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/mpe-parts/*
+
+      - name: Upload the parts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mpe-${{ steps.version.outputs.version }}-parts
+          path: ${{ runner.temp }}/mpe-parts/*
+          if-no-files-found: error
+          compression-level: 0

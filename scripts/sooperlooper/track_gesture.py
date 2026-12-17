@@ -139,7 +139,7 @@ TAIL_WRAP = "wrap"          # the playhead came round
 #: The drop is COUNTED and logged, never silent. Losing peaks silently is the
 #: precise failure this whole phase was rebuilt after: every tail peak was
 #: dropped by a listener guard in 2026-08-26 and the ring-out was cut to a fixed
-#: window with nobody the wiser (PI5-LOOPER-SEAM-WRAP.md). A queue that discards
+#: window with nobody the wiser. A queue that discards
 #: evidence quietly reads exactly like a queue that is working.
 #:
 #: Control events (begin/abandon/wrap) are never dropped: there are at most a
@@ -493,8 +493,8 @@ class TrackGesture:
         window starts where the ring-out did rather than where the idle loop
         happened to look.
 
-        The cap is one CYCLE — `GridState.cycle_s`, the first take's own length
-        (`looper-timing-model-spec.md` §6). Not one bar: since `d06fb08` a first
+        The cap is one CYCLE — `GridState.cycle_s`, the first take's own length.
+        Not one bar: since `d06fb08` a first
         take may read as 2, 4 or 8 bars, and `bar_s` is a description of the
         cycle, never a boundary (§1).
         """
@@ -566,7 +566,7 @@ class TrackGesture:
         The queue is bounded and the overflow is COUNTED, not swallowed: a
         peak stream that quietly loses samples looks exactly like a healthy one
         at the reading site, which is how the ring-out came to be cut at a
-        fixed window for weeks (PI5-LOOPER-SEAM-WRAP.md).
+        fixed window for weeks.
         """
         if len(self._tail_inbox) >= TAIL_INBOX_LIMIT:
             self._tail_peaks_dropped += 1
@@ -579,7 +579,7 @@ class TrackGesture:
         Deliberately not dependent on the meter: if `in_peak_meter` never
         arrives — unregistered, dropped by a listener guard, input silent — the
         overdub must still end. Every tail peak being silently dropped is a
-        thing that has actually happened here (PI5-LOOPER-SEAM-WRAP.md), and
+        thing that has actually happened here (2026-08-26), and
         the result was tails cut to a fixed window with nobody the wiser.
 
         Called from `poll_track_gestures`, which the bench runs on every
@@ -1305,7 +1305,7 @@ def stop_all_loops(
         # that also skipped `smart_eighths` and `eighth_per_cycle`. Harmless
         # while those happen to still hold from establishment, which is exactly
         # the "inferred from something that happens to be true right now" shape
-        # `looper-timing-model-spec.md` §7 names as the root of every bug here.
+        # that has been the root of every bug here.
         #
         # `arm_loops=False`: Stop All "resets the grid phase to zero, and keeps
         # the grid" (spec §5). It is not an establishment and must not re-arm.

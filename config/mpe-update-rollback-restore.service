@@ -1,0 +1,30 @@
+[Unit]
+Description=MPE update: after a rollback, restore the settings snapshot
+Documentation=file:@MPE_MODULE_REPO@/docs/IMAGE-LAYOUT.md
+# Only while an update is open; on every other boot this unit is skipped without a fork.
+ConditionPathExists=/state/mpe/update/pending.json
+# Before every MPE service, so nothing holds a settings file while it is put back.
+# tests/test_update_trial.py checks that this list names every unit in config/.
+Before=boot-animation.service foot-pedal.service mic-to-uac2-bridge.service
+Before=midi-clock-in.service midi-clock-out.service mpe-audio-profile-sync.service
+Before=mpe-cpu-governor.service mpe-fx-host.service mpe-irq-affinity.service
+Before=mpe-jackd.service mpe-live-monitor.service mpe-looper-session.service
+Before=mpe-peak-meter.service mpe-pressure-remap.service mpe-restart-bench.service
+Before=mpe-sampler.service mpe-session-publisher.service mpe-shutdown-splash.service
+Before=mpe-sooperlooper.service patch-browser.service shutdown-animation.service
+Before=sl-watchdog.service surge-poly-governor.service surge-watchdog.service
+Before=surge-xt-cli.service touch-boot-animation.service touch-patch-browser.service
+Before=uac2-stall-watchdog.service usb-audio-gadget.service
+Before=mpe-update-check.service mpe-update-health.service mpe-update-install.service
+Before=mpe-usb-update.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/mpe/mpe.env
+ExecStart=/usr/bin/python3 -I @MPE_MODULE_REPO@/scripts/update/mpe_trial.py boot
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -85,6 +85,44 @@ class MigrateTests(unittest.TestCase):
     def is_linked(self) -> bool:
         return all(p.is_symlink() for p in (self.res / "patches_factory", self.res / "patches_3rdparty", self.docs / "Patches"))
 
+    def test_clone_sets_a_repo_local_git_identity_and_keeps_a_chosen_one(self) -> None:
+        origin = self.root / "origin.git"
+        seed = self.root / "seed"
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"]
+        subprocess.run([*git, "init", "-q", str(seed)], check=True)
+        (seed / "f").write_text("x")
+        subprocess.run([*git, "-C", str(seed), "add", "f"], check=True)
+        subprocess.run([*git, "-C", str(seed), "commit", "-q", "-m", "seed"], check=True)
+        subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(origin)], check=True)
+        target = self.root / "device-library"
+        env_extra = {"MPE_LIBRARY_PERSONAL_URL": str(origin), "GIT_CONFIG_GLOBAL": "/dev/null",
+                     "GIT_CONFIG_SYSTEM": "/dev/null"}
+        base = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.home), "MPE_HOME": str(self.home),
+                "MPE_ENV_FILE": "", "MPE_APPLIANCE_ENV_FILE": str(self.env_file), **env_extra}
+
+        def clone() -> subprocess.CompletedProcess:
+            return subprocess.run(["bash", str(SCRIPT), "clone", "--dir", str(target)],
+                                  capture_output=True, text=True, env=base)
+
+        def cfg(key: str) -> str:
+            return subprocess.run(["git", "-C", str(target), "config", "--local", "--get", key],
+                                  capture_output=True, text=True).stdout.strip()
+
+        proc = clone()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(cfg("user.name").startswith("mpe-device"))
+        self.assertTrue(cfg("user.email"))
+        # the first on-device commit now works with no global identity
+        (target / "g").write_text("y")
+        subprocess.run(["git", "-C", str(target), "add", "g"], check=True, env={**base})
+        done = subprocess.run(["git", "-C", str(target), "commit", "-q", "-m", "device"],
+                              capture_output=True, text=True, env={**base})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        # a rerun keeps an identity someone chose
+        subprocess.run(["git", "-C", str(target), "config", "--local", "user.name", "Chosen"], check=True)
+        self.assertEqual(clone().returncode, 0)
+        self.assertEqual(cfg("user.name"), "Chosen")
+
     def test_link_needs_a_snapshot_first(self) -> None:
         proc = self.run_step("link", "--dir", str(self.new))
         self.assertNotEqual(proc.returncode, 0)

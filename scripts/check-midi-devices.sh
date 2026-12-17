@@ -41,7 +41,7 @@ if pgrep -f surge-xt-cli > /dev/null; then
     echo "✓ Surge XT CLI is running"
     echo ""
     echo "Recent Surge MIDI log entries:"
-    grep -i "midi\|opened.*input" ~/surge-cli.log 2>/dev/null | tail -5 || echo "  No MIDI entries in log"
+    grep -i "midi\|opened.*input" "${MPE_SURGE_LOG:-${MPE_LOG_DIR:-${MPE_RUN_DIR:-/run/mpe}/log}/surge-cli.log}" 2>/dev/null | tail -5 || echo "  No MIDI entries in log"
 else
     echo "✗ Surge XT CLI is NOT running"
 fi

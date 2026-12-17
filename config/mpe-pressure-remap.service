@@ -7,7 +7,12 @@ Before=surge-xt-cli.service
 [Service]
 Type=simple
 User=@MPE_PI_USER@
-WorkingDirectory=@MPE_MODULE_REPO@
+# /run/mpe holds the pressure-live handoff it reads. Declared here so the directory exists, owned
+# by this user, before ExecStart: run_dir() would otherwise fall back to /tmp/mpe
+# and split writer from reader. Preserve: stopping this unit must not remove it.
+RuntimeDirectory=mpe
+RuntimeDirectoryPreserve=yes
+WorkingDirectory=-@MPE_MODULE_REPO@
 EnvironmentFile=-/etc/mpe/mpe.env
 Environment=PYTHONUNBUFFERED=1
 ExecStart=@MPE_MODULE_REPO@/scripts/start-mpe-pressure-remap.sh

@@ -190,7 +190,14 @@ class FlatIsUnchanged(_FadersCase):
         b._open_scenes_screen()
         b._draw_scenes_screen()
         frames["scenes"] = rec.take()
-        b._open_settings_panel()
+        # The Wi-Fi row reads a cache that a background nmcli call fills: pin it
+        # so the frame does not depend on the machine's network.
+        b._wifi_label_cache = "Wi‑Fi — Not connected"
+        with mock.patch(
+            "patch_browser.touch_browser_wifi_modal.wifi_settings_row_label",
+            return_value="Wi‑Fi — Not connected",
+        ):
+            b._open_settings_panel()
         b._draw_settings()
         frames["settings"] = rec.take()
         return frames

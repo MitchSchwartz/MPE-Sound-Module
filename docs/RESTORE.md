@@ -4,7 +4,7 @@
 
 *Last updated: 2026-08-23 (America/Toronto).*
 
-> **⚠️ UNREHEARSED.** This procedure has been written from the live appliance's actual state but has **never been executed end to end**. An untested recovery path is an asserted one. Until someone reflashes and gets sound out, treat every time estimate below as a guess and the whole document as a draft.
+> **⚠️ PARTLY REHEARSED.** The build-from-assets path ([`PI4-GOLDEN-IMAGE.md`](PI4-GOLDEN-IMAGE.md) Workflow D) was run end to end on a Pi 5 on 2026-12-14 and produced sound after a cold boot (see the Rehearsal log). The rest of this procedure — SD clone, external state, Tailscale, Pi 4 — has **never been executed**. Treat those parts and every time estimate as a draft.
 
 ---
 
@@ -50,9 +50,16 @@ Surge XT (see [`SURGE_ARM_BUILD.md`](SURGE_ARM_BUILD.md)) and sooperlooper 1.7.9
 
 **Shortcut: keep the built binary.** Of the 238 MB under `~/surge`, the hours of compilation produce exactly one artifact — `build/surge_xt_products/surge-xt-cli`, **25 MB**. The other 214 MB is `resources/` (wavetables, factory content), which is *data from the source checkout* and costs no build time. So a restore only needs the 25 MB binary plus an upstream source extract, turning hours into minutes.
 
-> **⚠️ Do not attach that binary to a public GitHub Release.** Surge XT is **GPL-3.0**. Publishing a compiled binary is redistribution and carries the corresponding-source obligation; bolting a GPL binary onto releases of this (differently licensed) repo is sloppy at best.
->
-> The goal here is *restore speed*, not distribution — so keep the artifact **private**: a copy on the laptop, an external drive, or the spare SD card. Same minutes-instead-of-hours benefit, no licensing question. Record its Surge version and build date alongside it, or you will not know what you are restoring.
+**Publishing the binary (decided 2026-12-14).** Surge XT is **GPL-3.0-or-later**, and a public release image necessarily contains the compiled binary. That is redistribution, and it is allowed on these terms, which every release carries:
+
+- the complete Surge source at the commit the binary was built from, plus `build-surge.sh` and the binary's provenance, as the release asset `mpe-<version>.surge-source.tar.gz`
+- a written source notice, `mpe-<version>.SOURCES.md`, covering Surge and the Raspberry Pi OS packages in the image, several of them GPL
+- inside the image, the GPL texts, the build script and the provenance (`/usr/share/doc/mpe/licenses/`, from `install-license-payload.sh`)
+- the own-key install path (GPL-3.0 §6 Installation Information), which comes with the installer
+
+`make-release.sh` produces the first two and refuses to build a release without the Surge source at the right commit. Images come only from a clean Workflow D build, sealed with `seal-appliance.sh` ([`PI4-GOLDEN-IMAGE.md`](PI4-GOLDEN-IMAGE.md) Workflow E), never from a live unit: nothing private, no other vendor's binary and no licence file may ride along.
+
+For restore speed alone, a private copy of the binary (laptop, external drive, spare SD card) still works, with its Surge version and build date recorded beside it.
 
 ### 4. Config
 
@@ -63,7 +70,7 @@ MPE_SURGE_SAMPLE_RATE=48000
 EOF
 ```
 
-**Do not restore `MPE_SURGE_BUFFER_SIZE`.** It is dead config under the JACK graph server — nothing reads it for the period, and the value on the live appliance (512) disagreed with what the server actually ran (256), which is where `LATENCY-SPIKE.md`'s stale headline came from.
+**Do not restore `MPE_SURGE_BUFFER_SIZE`.** It is dead config under the JACK graph server — nothing reads it for the period, and the value on the live appliance (512) disagreed with what the server actually ran (256), which is where an old latency write-up's stale headline came from.
 
 The period comes from `MPE_JACK_BUFFER_DEFAULT` in `scripts/lib/audio-engine.sh`, overridable per-appliance with `MPE_JACK_BUFFER` in this file. Set it explicitly if this hardware wants something other than the default — measured good on the Sound Blaster Play! 3 is **256 × 3 @ 48 kHz, zero xruns**.
 
@@ -201,4 +208,4 @@ sudo ./scripts/install-units.sh --diff
 
 | Date | Outcome | Wall-clock | Notes |
 |---|---|---|---|
-| — | **never performed** | — | Until this row is filled in, "the appliance is expendable" is a hope |
+| 2026-12-14 | **Partial pass — Workflow D on Pi 5.** Fresh Pi OS Lite (Imager) on a USB stick booted in the player Pi 5; `build-appliance.sh --platform pi5 --library-repo …` to exit 0, then cold reboot: no failed units, `deployed-version.sh` OK, Surge sounds (peak 0.095 on a test note, 0 xruns), touch UI on DSI, sampler up, Patches linked to the personal library | ~5 min per re-run on a provisioned stick; first pass not timed | Twelve bugs found and fixed on the way (PR #236): git missing on Lite, RT-limit check, evdev PyPI name, remote sourcing of gadget-persist, hygiene without sudo, Surge user-defaults path, quoted `MPE_UI_MODE` grep, `irqaffinity=0,1` never written (JACK refused to start), gadget enabled with no UDC, sampler packages missing, packaged fluidsynth user unit grabbing audio on login, busy-binary deploy. **Not covered:** the SD-clone path, external state (`--state`), Tailscale, Pi 4. |

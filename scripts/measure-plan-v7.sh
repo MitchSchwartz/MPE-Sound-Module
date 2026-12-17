@@ -45,7 +45,7 @@ _set_env_var() {
 }
 
 echo "=== Plan V7 + V3 $(date -Is) artifacts=$ARTIFACT_DIR patch=${PATCH_NAME} ==="
-echo "poly_state=$(cat "${USER_HOME}/.patch_browser_poly_state.json" 2>/dev/null || echo missing)"
+echo "poly_state=$(cat "${MPE_POLY_STATE_FILE:-${MPE_RUN_DIR:-/run/mpe}/poly-state.json}" 2>/dev/null || echo missing)"
 
 # Standing conditions
 _set_env_var MPE_POLY_GOVERNOR 0

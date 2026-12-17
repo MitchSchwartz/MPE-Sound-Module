@@ -33,6 +33,8 @@ binary is given to anyone else** — including for free, including to a friend. 
 | **JACK2** (`jackd2`) | GPL-2.0 (server) | Debian package | Debian archive |
 | **libjack** | LGPL-2.1 | Dynamically linked by `mpe-peak-meter`, `mpe-xrun-probe` | Debian archive |
 | **pygame** | LGPL-2.1 | Debian package (touch UI) | Debian archive |
+| **FluidSynth** | LGPL-2.1-or-later | Debian package `fluidsynth` (the two samplers, run as a separate process) | Debian archive · [FluidSynth/fluidsynth](https://github.com/FluidSynth/fluidsynth) |
+| **FluidR3 GM SoundFont** (Frank Wen) | MIT | Debian package `fluid-soundfont-gm` (the samplers' default sounds) | Debian archive |
 | **python-rtmidi** | MIT | Debian package `python3-rtmidi` | Debian archive |
 | **Raspberry Pi OS / Debian** | Mixed | Base OS | Debian archive |
 

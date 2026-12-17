@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import unittest
 from unittest import mock
 
@@ -129,6 +130,34 @@ class WifiManagerTests(unittest.TestCase):
         self.assertTrue(potato.saved)
         self.assertEqual(potato.signal, 70)
         self.assertEqual(potato.bssid, "E0:63:DA:EA:B2:6D")
+
+class NmcliFailureTests(unittest.TestCase):
+    """A hung or missing NetworkManager must never raise into the UI."""
+
+    @mock.patch(
+        "patch_browser.wifi_manager.subprocess.run",
+        side_effect=subprocess.TimeoutExpired(cmd=["nmcli"], timeout=10.0),
+    )
+    def test_status_helpers_survive_timeout(self, _run: mock.Mock) -> None:
+        from patch_browser import wifi_manager as wm
+
+        self.assertEqual(wm.current_wifi_label(), "Unavailable")
+        self.assertEqual(wm.wifi_settings_row_label(), "Wi‑Fi — unavailable")
+        self.assertEqual(wm.known_connection_names(), set())
+        self.assertIsNone(wm.resolve_bssid("Cafe"))
+        networks, error = wm.scan_wifi()
+        self.assertEqual(networks, [])
+        self.assertTrue(error)
+        ok, message = wm.connect_wifi("Cafe", "secret-pass")
+        self.assertFalse(ok)
+        self.assertTrue(message)
+
+    @mock.patch("patch_browser.wifi_manager.subprocess.run", side_effect=FileNotFoundError("nmcli"))
+    def test_status_helpers_survive_missing_binary(self, _run: mock.Mock) -> None:
+        from patch_browser import wifi_manager as wm
+
+        self.assertEqual(wm.current_wifi_label(), "Unavailable")
+        self.assertEqual(wm.scan_wifi()[0], [])
 
 
 if __name__ == "__main__":

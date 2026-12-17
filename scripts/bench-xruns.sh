@@ -2,7 +2,7 @@
 # Audio stability bench — play for N seconds at a given JACK period, count xruns, PASS/FAIL.
 #
 # This exists because every crackle regression so far was found by ear, argued about in
-# prose, and recorded in docs/measurements/*.md as a sentence. A claim like "256 x 3,
+# prose, and recorded as a sentence. A claim like "256 x 3,
 # zero xruns" should be a command anyone can re-run, not a memory.
 #
 # Usage:

@@ -3,14 +3,32 @@
 *Last updated: 2026-08-17 (America/Toronto)*
 
 > **A map, and a stale one.** It lists where things live; it does not say what
-> they do, and it predates several modules. For looper behaviour read the code —
-> [`../Documents/looper-audit-2026-09-07.md`](../Documents/looper-audit-2026-09-07.md)
-> maps it. Notably missing below: `looper_timing.py`, the only place that
-> decides when a player action takes effect.
+> they do, and it predates several modules. For looper behaviour read the code;
+> the table below says which file to read. Notably missing from the older
+> sections: `looper_timing.py`, the only place that decides when a player
+> action takes effect.
+
+## Looper: which file answers which question
+
+| Question | File |
+|---|---|
+| When does an action take effect? | `looper_timing.py` |
+| Which control does what, on which edge? | `binding_table.py` |
+| What verbs does a pad press send? | `loop_model.plan_gesture` |
+| What does a press mean in the matrix? | `slot_matrix.plan_slot_press` |
+| What is the grid, and what drops it? | `sl_grid_state.py` |
+| How is the grid told to the engine? | `sl_grid_sync.py` |
+| How does a take end? | `tail_phase.py` |
+| What does a lamp show? | `led_compositor.py` |
+
+Each of those owns its answer and refuses to share it. `binding_table` refuses
+a second claim on a control at import; `looper_timing` refuses a second opinion
+on timing in the test suite. That is the pattern, and it is the only one here
+that has ever held.
 
 Function-level map of the Raspberry Pi MPE sound appliance: boot order, systemd units, shell/Python entrypoints, call relationships, runtime state, and test coverage.
 
-**Orientation:** [`AGENTS.md`](../AGENTS.md) · [`docs/PATHS.md`](PATHS.md) · [`COMMANDS.md`](../COMMANDS.md) · [`Documents/DIRECTION.md`](../Documents/DIRECTION.md) · [`Documents/DECISIONS.md`](../Documents/DECISIONS.md) · [`Documents/specs/session-control-plane-spec.md`](../Documents/specs/session-control-plane-spec.md) (planned control plane — D15/D16 looper gates)
+**Orientation:** [`AGENTS.md`](../AGENTS.md) · [`docs/PATHS.md`](PATHS.md) · [`COMMANDS.md`](../COMMANDS.md) · [`Documents/DECISIONS.md`](../Documents/DECISIONS.md)
 
 ---
 
@@ -108,7 +126,7 @@ stateDiagram-v2
 | `jack-device` | `jackd-prestart.sh` | `JACK_DEVICE`, `JACK_CARD_ID`, `TIER` |
 | `planned-promote` | `mpe_promote_surge_planned()` | timestamp |
 
-**Python reader:** `patch_browser/audio_engine.py` (`read_engine_state`, HUD helpers). **Touch HUD looper file:** `~/.mpe_sl_hud_state.json` (from `mpe-looper-session` HUD thread).
+**Python reader:** `patch_browser/audio_engine.py` (`read_engine_state`, HUD helpers). **Touch HUD looper file:** `/run/mpe/sl-hud-state.json` (from `mpe-looper-session` HUD thread).
 
 ### 2.4 Engine state transitions
 
@@ -215,7 +233,7 @@ stateDiagram-v2
 | `acquire_browser_display()` | dsi_splash.py | `__init__` (fullscreen) | DRM/kmsdrm | Display handoff from boot anim |
 | `frame_rate_for()` | frame_pacing.py:26 | main loop | — | Adaptive FPS |
 | `read_engine_state()` | audio_engine.py:162 | draw/HUD | filesystem | `/run/mpe/engine.state` |
-| `read_sl_hud_state()` | sl_hud_state.py:17 | looper bar | `~/.mpe_sl_hud_state.json` | Transport/BPM |
+| `read_sl_hud_state()` | sl_hud_state.py:17 | looper bar | `/run/mpe/sl-hud-state.json` | Transport/BPM |
 
 #### Function table — patch pipeline
 
@@ -231,7 +249,7 @@ stateDiagram-v2
 
 ### 3.4 SooperLooper (eval — supervised when units enabled)
 
-**Marking:** Production **supervised** path on shipped appliance (units in `ENABLED` since 2026-08-17). Binary lives **outside repo** at `~/src/sooperlooper-1.7.9/...` (eval build). Adopt/kill verdict per [`Documents/DIRECTION.md`](../Documents/DIRECTION.md).
+**Marking:** Production **supervised** path on shipped appliance (units in `ENABLED` since 2026-08-17). Binary lives **outside repo** at `~/src/sooperlooper-1.7.9/...` (eval build).
 
 **Entry points:**
 - `mpe-sooperlooper.service` → `run-sooperlooper.sh` (foreground `exec`)
@@ -307,7 +325,7 @@ stateDiagram-v2
 |----------|---------|
 | JACK visibility first | Detect orphan after jackd restart |
 | Repair `common_out` → `system:playback` | Non-destructive |
-| Alarm on wedge / high xrun rate | Writes `~/.mpe_sl_watchdog.json` |
+| Alarm on wedge / high xrun rate | Writes `/run/mpe/sl-watchdog.json` |
 | Optional CPU governor repair | `systemctl restart mpe-cpu-governor` |
 
 ---
@@ -406,7 +424,7 @@ flowchart LR
     ENG --> JACK
     BENCH --> OSC
     HUD --> OSC
-    HUD --> FILE["~/.mpe_sl_hud_state.json"]
+    HUD --> FILE["/run/mpe/sl-hud-state.json"]
     FILE --> UI
     WDOG[sl-watchdog.py] --> JACK
     WDOG --> OSC
@@ -477,7 +495,7 @@ Run: `python3 -m unittest discover -s tests -q`
 |------|----------|-------|
 | **`MPE_LOOPER_ENABLED` / `engine-guard.sh`** | Product | Guard says looper impossible on JACK; SooperLooper demonstrably works. Setting `=1` may still block via stale guard paths. Needs product decision ([`engine-guard.sh`](../scripts/lib/engine-guard.sh) comment 2026-08-17). |
 | **`looper=` state label** | Low | `mpe_looper_state_label()` returns `guarded` when enabled — nothing emits `enabled` yet. |
-| **SooperLooper binary path** | Deploy | Not in repo; default `~/src/sooperlooper-1.7.9/...`. B8 persistence still open per DIRECTION.md. |
+| **SooperLooper binary path** | Deploy | Not in repo; default `~/src/sooperlooper-1.7.9/...`. B8 persistence was still open at the time of this map. |
 | **OLED patch browser** | Parallel UI | `patch-browser.service` + `patch_browser_ui.py` — less detail in this map (touch is default `MPE_UI_MODE`). |
 | **Dead code suspects** | Low | `mpe_guard_looper_engine()` — no systemd consumer after `mpe-looper.service` deletion. |
 | **Manual / eval scripts** | Info | `scripts/sooperlooper/smoke-16-loops.sh`, `diagnose-16loop-crackle.sh`, `scripts/manual/*` — not boot path. |
@@ -485,7 +503,7 @@ Run: `python3 -m unittest discover -s tests -q`
 
 ### Human input needed
 
-Tracked in [`session-control-plane-spec.md`](../Documents/specs/session-control-plane-spec.md) as **D15** (looper adopt/kill gate) and **D16** (`MPE_LOOPER_ENABLED` semantics):
+Open as of this map (looper adopt/kill gate, and `MPE_LOOPER_ENABLED` semantics):
 
 1. Should `MPE_LOOPER_ENABLED=1` remain, and should it gate anything now that SooperLooper is supervised?
 2. Is SooperLooper **adopt** or **eval-only** for the next release branch (affects whether APC bench units stay in default `ENABLED`)?

@@ -395,7 +395,7 @@ class SlotRuntime:
         }
         #: Launches held until the track's next wrap, by track index.
         #: `load_loop` swaps the buffer the instant it lands (measured
-        #: 2026-08-26, PI5-LOOPER-SEAM-WRAP.md: it does NOT halt playback), so
+        #: 2026-08-26 on the Pi 5: it does NOT halt playback), so
         #: sending it at press time replaces the audio under the player's
         #: fingers mid-bar. Held here instead and fired at the boundary.
         self._deferred: dict[int, tuple[SlotPlan, float]] = {}

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Phase 0 appliance hygiene — timers, services, USB runtime PM, WiFi powersave, cmdline.
+# Phase 0 appliance hygiene — timers, services, WiFi powersave, cmdline.
 #
 # Idempotent. Run on the Pi after install-units:
 #   sudo ./scripts/apply-appliance-hygiene.sh
@@ -29,9 +29,17 @@ _env_var() {
         | tr -d '"' | tr -d "'" || true
 }
 
+# shellcheck source=SCRIPTDIR/lib/offline-build.sh
+source "$SCRIPT_DIR/lib/offline-build.sh"
+
+# systemctl goes through mpe_sctl: in an offline image build (MPE_OFFLINE_BUILD=1)
+# disable and mask still write their links, and nothing is stopped or restarted.
 _run() {
     if [ "$DRY" = true ]; then
         echo "would: $*"
+    elif [ "$1" = systemctl ]; then
+        shift
+        mpe_sctl "$@"
     else
         "$@"
     fi
@@ -111,31 +119,18 @@ else
     _disable_unit usb-audio-gadget.service
 fi
 
-echo "=== USB runtime PM -> on (audio path) ==="
-for ctrl in /sys/bus/usb/devices/*/power/control; do
-    [ -f "$ctrl" ] || continue
-    dev="$(dirname "$ctrl")"
-    base="$(basename "$dev")"
-    case "$base" in
-        1-1|1-1.*|usb1|usb2) ;;
-        *) continue ;;
-    esac
-    if [ "$DRY" = true ]; then
-        echo "would: echo on > $ctrl (was $(cat "$ctrl" 2>/dev/null || echo '?'))"
-    else
-        echo on >"$ctrl" 2>/dev/null && echo "USB PM on: $base" || true
-    fi
-done
-
 echo "=== WiFi powersave off ==="
-if command -v iw >/dev/null 2>&1; then
+# iw and nmcli talk to a running kernel and NetworkManager: none in an offline build.
+if mpe_offline; then
+    _mpe_offline_skip "WiFi powersave (iw, nmcli)"
+elif command -v iw >/dev/null 2>&1; then
     if [ "$DRY" = true ]; then
         echo "would: iw dev wlan0 set power_save off"
     else
         iw dev wlan0 set power_save off 2>/dev/null && echo "iw power_save off" || true
     fi
 fi
-if command -v nmcli >/dev/null 2>&1; then
+if ! mpe_offline && command -v nmcli >/dev/null 2>&1; then
     if [ "$DRY" = true ]; then
         echo "would: nmcli radio wifi on; nmcli dev set wlan0 powersave 2"
     else
@@ -157,12 +152,19 @@ if command -v nmcli >/dev/null 2>&1; then
     done < <(nmcli -t -f NAME,TYPE con show 2>/dev/null || true)
 fi
 
-echo "=== cmdline HDMI disable (requires reboot) ==="
+echo "=== cmdline: IRQ affinity + HDMI disable (requires reboot) ==="
 CMDLINE_FILE="/boot/firmware/cmdline.txt"
 [ -f "$CMDLINE_FILE" ] || CMDLINE_FILE="/boot/cmdline.txt"
 if [ -f "$CMDLINE_FILE" ]; then
-    ADD=(video=HDMI-A-1:d video=HDMI-A-2:d)
+    # irqaffinity=0,1 is asserted by mpe-jackd ExecStartPre (boot-assert-cmdline.sh):
+    # without it JACK refuses to start. threadirqs goes with it.
+    ADD=(irqaffinity=0,1 threadirqs video=HDMI-A-1:d video=HDMI-A-2:d)
     content="$(cat "$CMDLINE_FILE")"
+    # A different irqaffinity= value is someone's deliberate choice: report it, don't stack a second.
+    if [[ " $content " =~ \ irqaffinity=([^ ]*)\  ]] && [ "${BASH_REMATCH[1]}" != "0,1" ]; then
+        echo "WARN: cmdline has irqaffinity=${BASH_REMATCH[1]} (expected 0,1) — left unchanged; mpe-jackd will refuse to start"
+        ADD=(threadirqs video=HDMI-A-1:d video=HDMI-A-2:d)
+    fi
     changed=0
     for token in "${ADD[@]}"; do
         case " $content " in
@@ -175,14 +177,14 @@ if [ -f "$CMDLINE_FILE" ]; then
     done
     if [ "$changed" -eq 1 ]; then
         if [ "$DRY" = true ]; then
-            echo "would append HDMI disable tokens to $CMDLINE_FILE"
+            echo "would append cmdline tokens (${ADD[*]}) to $CMDLINE_FILE"
         else
             cp -a "$CMDLINE_FILE" "${CMDLINE_FILE}.bak-hygiene-$(date +%Y%m%d-%H%M%S)"
             printf '%s\n' "$content" >"$CMDLINE_FILE"
-            echo "cmdline updated: HDMI-A-1/A-2 disabled — reboot required"
+            echo "cmdline updated (irqaffinity/threadirqs/HDMI off) — reboot required"
         fi
     else
-        echo "cmdline already has HDMI disable tokens"
+        echo "cmdline already has required tokens"
     fi
 fi
 
@@ -208,6 +210,9 @@ fi
 echo "=== movable IRQ affinity ==="
 if [ "$DRY" = true ]; then
     echo "would: apply-movable-irq-affinity.sh"
+elif mpe_offline; then
+    # /proc/irq: a running kernel's. mpe-irq-affinity.service applies it at boot.
+    _mpe_offline_skip "movable IRQ affinity (/proc/irq; mpe-irq-affinity.service does it at boot)"
 else
     bash "$SCRIPT_DIR/apply-movable-irq-affinity.sh"
 fi
@@ -232,6 +237,27 @@ if [ -f "$MANAGER_SRC" ]; then
     fi
 else
     echo "warn: missing $MANAGER_SRC" >&2
+fi
+
+echo "=== logind: keep the audio user's IPC (RemoveIPC=no) ==="
+LOGIND_SRC="$REPO_ROOT/config/systemd/logind-mpe-appliance.conf"
+LOGIND_DST="/etc/systemd/logind.conf.d/mpe-appliance.conf"
+if [ -f "$LOGIND_SRC" ]; then
+    if [ -f "$LOGIND_DST" ] && cmp -s "$LOGIND_SRC" "$LOGIND_DST"; then
+        echo "logind conf already current ($LOGIND_DST)"
+    elif [ "$DRY" = true ]; then
+        echo "would: install $LOGIND_SRC -> $LOGIND_DST and restart systemd-logind"
+    else
+        _run mkdir -p /etc/systemd/logind.conf.d
+        _run cp "$LOGIND_SRC" "$LOGIND_DST"
+        # logind reads its config only at start; a restart keeps existing
+        # sessions. Without it the setting waits for the next boot, and a
+        # logout before then can still wipe JACK's semaphores.
+        _run systemctl restart systemd-logind
+        echo "installed $LOGIND_DST (RemoveIPC=no)"
+    fi
+else
+    echo "warn: missing $LOGIND_SRC" >&2
 fi
 
 echo "apply-appliance-hygiene: done"

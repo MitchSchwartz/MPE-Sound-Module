@@ -13,6 +13,9 @@ SETTINGS_ROW_GAP = 8
 SETTINGS_DRILL_SUBTITLE_GAP = 4
 SETTINGS_SECTION_HEADER_H = 24
 SETTINGS_SECTION_GAP = 6
+# Settings views that drill in from the root: view name -> panel title. Each has
+# a back button; "root" is not one.
+SETTINGS_DRILL_VIEWS = {"audio": "Audio", "software": "Software"}
 SETTINGS_PANEL_HEADER_H = 56
 SETTINGS_PANEL_FOOTER_H = 72
 SETTINGS_PANEL_ANIM_SPEED = 10.0
@@ -21,7 +24,7 @@ SETTINGS_PANEL_ANIM_SPEED = 10.0
 # button (right - 114) runs into the All button (ends at x + 126).
 LEFT_NAV_WIDTH = 250
 LEFT_NAV_COLLAPSED_WIDTH = 36
-# Browse carousel track (touch-browser-browse-carousel-spec.md). The panes
+# Browse carousel track. The panes
 # are sized to the 800 px DSI panel.
 DSI_SCREEN_W = 800
 BROWSE_EDGE_GRAB_W = 48
@@ -84,6 +87,14 @@ NAV_SECTION_HEADER_H = 30
 JUMP_STRIP_W = 40
 JUMP_STRIP_GAP = 2
 JUMP_STRIP_THUMB_MIN_H = 28
+# Press feedback inside a scrollable area (the Android/iOS pattern, not ours):
+# ViewConfiguration.getTapTimeout() is 100 ms, and a pressed state is only
+# drawn once that passes with no scroll; a tap lifted sooner still shows pressed
+# for ViewConfiguration.PRESSED_STATE_DURATION (64 ms). iOS delaysContentTouches
+# is the same idea at about 150 ms. Mitch, 2026-12-16: a card flashed pressed
+# for half a second before the scroll took over.
+PRESS_DELAY_S = 0.1
+PRESS_RELEASE_FLASH_S = 0.064
 SCROLL_DRAG_THRESHOLD_PX = 10
 SCROLL_DRAG_THRESHOLD_CATCH_PX = 5
 SCROLL_VELOCITY_DRAG_PX_S = 220.0

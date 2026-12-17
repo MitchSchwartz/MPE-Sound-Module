@@ -1,7 +1,5 @@
 """The output menu: what is offered, and what is deliberately not.
 
-Spec: Documents/specs/audio-output-selection-spec.md sections 3 and 4.
-
 Mitch, 2026-09-01, on the first draft: "why is a not-available device shown?"
 That reframed the feature. The menu lists PRESENT devices only, which turns
 "chosen but absent" from a menu problem into a startup problem. The single
@@ -117,17 +115,17 @@ class SettingsLabelTests(unittest.TestCase):
              mock.patch.object(ao, "current_selection",
                                         return_value=(SCARLETT.key, "Scarlett 4i4 USB")):
             self.assertEqual(ao.output_settings_label(),
-                             "Audio device — Scarlett 4i4 USB (not connected)")
+                             "Scarlett 4i4 USB (not connected)")
 
     def test_present_selection_names_the_device(self):
         with mock.patch.object(ao, "list_outputs", return_value=(KA1,)), \
              mock.patch.object(ao, "current_selection",
                                         return_value=(KA1.key, "FiiO KA1")):
-            self.assertEqual(ao.output_settings_label(), "Audio device — FiiO KA1")
+            self.assertEqual(ao.output_settings_label(), "FiiO KA1")
 
     def test_automatic(self):
         with mock.patch.object(ao, "current_selection", return_value=(ao.AUTO, "")):
-            self.assertEqual(ao.output_settings_label(), "Audio device — Automatic")
+            self.assertEqual(ao.output_settings_label(), "Automatic")
 
 
 class EnumerationIsNotReimplementedTests(unittest.TestCase):

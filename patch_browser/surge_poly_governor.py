@@ -72,7 +72,7 @@ DEFAULT_XRUN_NUDGE = 8.0
 DEFAULT_MIN_HEADROOM = 3
 DEFAULT_REST_CAP = 0
 # --- always_on jack constants: the ONE place they are set ----------------------
-# Derived 2026-10-12 from docs/measurements/capacity-fx-96x2-pi5-2026-10-12.md
+# Derived from a 2026-10-12 capacity run
 # (Pi 5, period 96 x 2 = 2000 us, 48 kHz, FX host on the trunk, corrected meter).
 # Replaces the #154 derivation (floor at raw 90), whose falsifier fired: overruns
 # began at dsp median 51-55 while that curve still allowed 38 voices at raw 55.
@@ -430,8 +430,8 @@ def append_verbose_trace(line: str) -> None:
 class SurgePolyGovernor:
     """Background CPU-aware poly limit adjuster.
 
-    Surge voice stealing on limit drop is engine behaviour — see
-    docs/measurements/poly-governor-instrumentation-2026-08-21.md (Task C).
+    Surge voice stealing on limit drop is engine behaviour (read from the Surge XT
+    source, SurgeSynthesizer.cpp and SurgeVoice.cpp, 2026-08-21).
 
     Lowering Surge's limit does not stop sounding voices (allocation denial,
     docs/POLY-GOVERNOR.md). With ``MPE_POLY_SHED=1`` (default) a step-down below
