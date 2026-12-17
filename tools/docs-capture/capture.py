@@ -48,18 +48,19 @@ def run_worker(name: str, out_root: Path) -> None:
     sys.path.insert(0, str(HERE))
     import harness as H
 
+    import shots  # imports nothing from the UI, so it may come before prepare()
+
+    shot = shots.by_name()[name]
     real_popen = subprocess.Popen  # kept for ffmpeg before guard() cuts subprocesses off
-    paths = H.prepare()
+    paths = H.prepare(shot.library)
     clock = H.Clock()
     clock.install()
     H.guard()
     import pygame
 
-    import shots
     import touch
 
-    shot = shots.by_name()[name]
-    browser = H.build(paths, clock)
+    browser = H.build(paths, clock, shot.favorites)
     driver = H.Driver(browser, clock)
     driver.idle(3)
     H.seed(browser, paths)

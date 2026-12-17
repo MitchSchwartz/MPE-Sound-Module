@@ -96,15 +96,22 @@ class Paths:
         self.sf2 = root / "sf2"
 
 
-def prepare() -> Paths:
+#: The tree `prepare()` made, for a step that needs it.
+PATHS: list = []
+
+
+def prepare(extra_library: dict[str, list[str]] | None = None) -> Paths:
     """Make the temporary tree and point the environment at it. Call once,
-    before importing pygame or anything from patch_browser."""
+    before importing pygame or anything from patch_browser. `extra_library`
+    adds folders of Surge patches for one shot (`Shot.library`), so the
+    library every other shot sees stays as it is."""
     root = Path(tempfile.mkdtemp(prefix="docs-capture-"))
     atexit.register(shutil.rmtree, root, ignore_errors=True)
     p = Paths(root)
+    PATHS[:] = [p]
     for d in (p.run, p.factory, p.sf2, root / "surge-docs" / "Patches"):
         d.mkdir(parents=True, exist_ok=True)
-    for folder, names in SURGE_LIBRARY.items():
+    for folder, names in {**SURGE_LIBRARY, **(extra_library or {})}.items():
         (p.factory / folder).mkdir()
         for name in names:
             (p.factory / folder / f"{name}.fxp").write_bytes(b"")
@@ -141,6 +148,7 @@ def prepare() -> Paths:
         "TZ": "UTC",
     }
     os.environ.update(env)
+    time.tzset()  # TZ=UTC takes effect now: a time on screen reads the same on any machine
     for key in ("MPE_TOUCH_WINDOWED", "MPE_TOUCH_SCRIPT", "DISPLAY", "WAYLAND_DISPLAY"):
         os.environ.pop(key, None)
     if str(REPO) not in sys.path:
@@ -328,6 +336,83 @@ def script_succeeds(script: str, effect=None) -> None:
     COMMAND_ANSWERS[("sudo", path)] = answer
 
 
+def systemctl_succeeds() -> None:
+    """Answer the engine switches' `sudo -n systemctl ...` with success, as the
+    appliance does when a unit starts or stops, and run their background batch
+    on the fake clock (DeferredThread) so it ends at the same frame every run.
+    Nothing runs."""
+    import threading
+
+    from patch_browser import engine_slots
+
+    COMMAND_ANSWERS[("sudo", "-n", "systemctl")] = (0, "")
+    engine_slots.threading = SimpleNamespace(Thread=DeferredThread, Lock=threading.Lock)
+
+
+#: The Wi‑Fi networks a scan finds: (name, signal %, security, in use, saved).
+#: Made-up names; "Studio" is the one the unit is on (see COMMAND_ANSWERS).
+WIFI_NETWORKS = [
+    ("Studio", 82, "WPA2", True, True),
+    ("Rehearsal Room", 64, "WPA2", False, False),
+    ("Venue Guest", 51, "--", False, False),
+    ("Backstage", 38, "WPA2 WPA3", False, False),
+]
+
+
+def wifi_answers() -> None:
+    """Answer the Wi‑Fi screen's nmcli calls from WIFI_NETWORKS (a scan, the
+    saved profiles, a saved network's key) and run its scan on the fake clock
+    (DeferredThread), so the list appears at the same frame every run. Nothing
+    runs and nothing is joined."""
+    import threading
+
+    from patch_browser import touch_browser_wifi_modal
+
+    rows = []
+    for i, (ssid, signal, security, in_use, _saved) in enumerate(WIFI_NETWORKS, start=1):
+        bssid = "\\:".join(["02", "00", "00", "00", "00", f"{i:02d}"])
+        rows.append(f"{bssid}:{ssid}:{signal}:{security}:{'*' if in_use else ''}")
+    scan = (0, "\n".join(rows) + "\n")
+    COMMAND_ANSWERS[("nmcli", "-t", "-f", "BSSID,SSID,SIGNAL,SECURITY,IN-USE")] = scan
+    COMMAND_ANSWERS[("sudo", "-n", "nmcli", "-t", "-f", "BSSID,SSID,SIGNAL,SECURITY,IN-USE")] = scan
+    saved = [ssid for ssid, *_r, is_saved in WIFI_NETWORKS if is_saved]
+    COMMAND_ANSWERS[("nmcli", "-t", "-f", "NAME,TYPE", "connection", "show")] = (
+        0, "".join(f"{ssid}:802-11-wireless\n" for ssid in saved))
+    for ssid in saved:
+        COMMAND_ANSWERS[("nmcli", "-s", "-g", "802-11-wireless-security.psk", "connection", "show", ssid)] = (
+            0, "not-a-real-key\n")
+    touch_browser_wifi_modal.threading = SimpleNamespace(Thread=DeferredThread, Lock=threading.Lock)
+
+
+#: What a released unit reports: /usr/lib/mpe/release.json's fields.
+RELEASE = {"version": "2026.12.01.1", "build": 101}
+
+
+def released_unit(browser, paths: Paths | None = None) -> None:
+    """Make the Software rows read as on a unit installed from a release image
+    instead of "Development checkout". The UI decides that from two inputs
+    (patch_browser/update_status.py): release.json exists, and the kernel
+    command line names one boot slot (`mpe.slot=`). Both are faked here, in
+    the temporary tree, with a last check that found nothing newer; the
+    browser's update reader is rebuilt to read them. Product code is untouched."""
+    from patch_browser.update_status import UpdatePaths, UpdateStatusReader
+
+    paths = paths or PATHS[0]
+    state, run = paths.root / "state" / "update", paths.run
+    state.mkdir(parents=True, exist_ok=True)
+    release = Path(os.environ["MPE_RELEASE_JSON"])
+    release.write_text(json.dumps(RELEASE))
+    cmdline = paths.root / "cmdline"
+    cmdline.write_text("console=tty1 root=/dev/mmcblk0p2 mpe.slot=a quiet\n")
+    # A fixed past date: the row prints it as a date, not "today", on any day.
+    (state / "status.json").write_text(json.dumps({
+        "installed": RELEASE, "result": "current", "checked_at": "2026-12-01T18:00:00Z"}))
+    browser._update_reader = UpdateStatusReader(UpdatePaths(
+        state_dir=state, run_dir=run, release_json=release, cmdline=cmdline,
+        dev_flag=paths.root / "no-dev-mode", dev_checkout=paths.root / "no-dev-checkout"))
+    browser._update_layout_stale = True
+
+
 # --- the app -------------------------------------------------------------------
 
 class FakeOsc:
@@ -340,8 +425,9 @@ class FakeOsc:
         self.sent.append((address, list(args) if isinstance(args, (list, tuple)) else [args]))
 
 
-def build(paths: Paths, clock: Clock):
-    """The browser, built and laid out, on an 800x480 off-screen surface."""
+def build(paths: Paths, clock: Clock, favorites: list[str] | tuple[str, ...] = ()):
+    """The browser, built and laid out, on an 800x480 off-screen surface.
+    `favorites` adds patches to Quick Select for one shot (`Shot.favorites`)."""
     import pygame
 
     pygame.init()
@@ -419,7 +505,7 @@ def build(paths: Paths, clock: Clock):
     # Quick Select, added the way the heart adds a patch; then the scan again,
     # as the browser rescans after a change.
     scanner = browser.surge_scanner
-    for name in QUICK_SELECT:
+    for name in [*QUICK_SELECT, *favorites]:
         scanner.add_patch_to_favorites(surge_patch(browser, name))
     scanner.scan_patches()
     browser._scan_dirty = True

@@ -35,6 +35,14 @@ Add a `Shot` to `SHOTS` in `shots.py`, then run it with `--only` and look at the
 
 The state every shot starts from is in `harness.py`: the library (`SURGE_LIBRARY`, `SOUNDFONTS`, `CONTROLLERS`, `QUICK_SELECT`) and `seed()`.
 
+A shot can add to that library for itself alone: `library` adds folders of Surge patches and `favorites` adds Quick Select patches, by name. Every other shot keeps the usual library, so its output doesn't change.
+
 Some screens need a system script to answer, such as the audio switches. A shot stands in for one with `harness.script_succeeds()` in a `call` step (see `buffer_script_succeeds` in `shots.py`); the script never runs. The UI's background jobs for those switches run on the fake clock, `harness.JOB_S` after they start, so they finish at the same frame every run.
+
+Other stand-ins, each called from one shot's `call` step:
+
+- `harness.systemctl_succeeds()`: the sampler and looper switches' `sudo -n systemctl` answers success, on the fake clock.
+- `harness.wifi_answers()`: nmcli answers with the made-up networks in `WIFI_NETWORKS`, so the Wi‑Fi list and its scan render. Nothing is joined.
+- `harness.released_unit(browser)`: the Software rows read as on a unit installed from a release (`RELEASE`), instead of "Development checkout". The UI decides that from `release.json` and the kernel command line's `mpe.slot=`; both are written in the temporary tree, and the product code is untouched.
 
 `tests/test_docs_capture.py` renders one still, checks that a still, a marked-up still and a clip come out the same twice, and checks where labels go. It skips without pygame, and skips the clip without ffmpeg.
