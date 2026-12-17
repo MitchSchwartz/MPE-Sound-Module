@@ -941,9 +941,9 @@ class TouchBrowserSettingsMixin:
             self._software_lines[attr] = (label, self._settings_row_lines(kind, label, detail, inner_w)[1])
             y += h + SETTINGS_ROW_GAP
 
-        place("software_version_rect", "info", "Version", view.version_line)
+        place("software_version_rect", "info", "Version", list(view.version_lines))
         if view.dev_mode:
-            place("software_dev_rect", "info", "Dev mode", view.dev_line)
+            place("software_dev_rect", "info", "Dev mode", list(view.dev_lines))
         if view.is_image:
             # ONE primary card, always in this slot. Its label, detail, indicator
             # and action all come from the card description (update_card.py).
@@ -974,7 +974,7 @@ class TouchBrowserSettingsMixin:
                         fingerprint_groups(str(view.usb_key["fingerprint"])),
                     )
                 if view.outcome and not view.finish_pending and card.phase is not Phase.FAILED:
-                    place("software_outcome_rect", "info", "Last update", view.outcome[1])
+                    place("software_outcome_rect", "info", "Last update", list(view.outcome_lines))
             y = self._layout_settings_section_header(pad, inner_w, y, "Advanced")
             for attr, label in (
                 ("software_beta_rect", "Beta updates"),

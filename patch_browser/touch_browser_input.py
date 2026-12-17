@@ -549,7 +549,7 @@ class TouchBrowserInputMixin:
             if hit is not None:
                 self._touch_press.set(
                     f"settings:{hit}",
-                    delayed=self._settings_content_scroll._max_scroll_pixels() > 0,
+                    delayed=self._scroll_delays_press(self._settings_content_scroll, pos),
                 )
             return
 

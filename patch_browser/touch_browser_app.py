@@ -447,12 +447,15 @@ class TouchPatchBrowser(
 
     @staticmethod
     def _scroll_delays_press(scroll, pos: tuple[int, int]) -> bool:
-        """True when a press at `pos` is inside a scroll area that can scroll."""
-        return (
-            scroll is not None
-            and scroll.viewport.contains(*pos)
-            and scroll._max_scroll_pixels() > 0
-        )
+        """True when a press at `pos` is inside a scroll container.
+
+        Every scroll container delays the highlight, whether or not its content
+        overflows right now (Android's ViewGroup.shouldDelayChildPressedState,
+        iOS delaysContentTouches): a short list is still swiped, and a card that
+        lit up under that swipe is the flash this exists to stop. Every screen
+        that holds a ContentScrollArea asks this one question.
+        """
+        return scroll is not None and scroll.viewport.contains(*pos)
 
     def _modal_release_hit(self, pos: tuple[int, int]) -> str | None:
         if (

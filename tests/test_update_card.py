@@ -49,7 +49,7 @@ def _view(**kw) -> us.UpdateView:
 
 
 def _facts(**kw) -> ReaderFacts:
-    base = dict(check_subtitle="Up to date. Checked today 12:00", progress_line="Preparing")
+    base = dict(check_lines=("Up to date", "Checked today 12:00"), progress_line="Preparing")
     base.update(kw)
     return ReaderFacts(**base)
 
@@ -121,9 +121,9 @@ class PhaseTable(unittest.TestCase):
             _, view, facts, ui, now, *_ = by_name[name]
             return " | ".join(card_for(view, facts, ui, now).detail)
 
-        self.assertEqual(detail("idle"), "Up to date. Checked today 12:00")
+        self.assertEqual(detail("idle"), "Up to date | Checked today 12:00")
         self.assertEqual(detail("checking"), "Checking…")
-        self.assertIn("Version 2026.12.20 is ready", detail("available"))
+        self.assertIn("Version 2026.12.20", detail("available"))
         self.assertIn("Faster patch loading.", detail("available"))
         self.assertEqual(detail("verifying"), "Checking for a newer version…")
         self.assertEqual(detail("starting"), "Starting…")
@@ -269,7 +269,7 @@ class Machine(_Files):
         self.settle()
         self.assertIs(self.phase, Phase.AVAILABLE)
         self.assertEqual(self.shown[0], "Install update")
-        self.assertIn("Version 2026.12.20 is ready", self.shown[1])
+        self.assertIn("Version 2026.12.20", self.shown[1])
 
     def test_a_check_that_never_answers_returns_to_idle(self):
         self.tap()
@@ -300,7 +300,7 @@ class Machine(_Files):
         self.settle()
         self.assertIs(self.phase, Phase.AVAILABLE)
         self.assertEqual(self.b.screen_state, Screen.SETTINGS)
-        self.assertIn("Version 2026.12.21 is ready", self.shown[1])
+        self.assertIn("Version 2026.12.21", self.shown[1])
         self.assertIn("Newer than 2026.12.20, found just now", self.shown[1])
 
     def test_verifying_to_idle_when_the_release_is_withdrawn(self):
