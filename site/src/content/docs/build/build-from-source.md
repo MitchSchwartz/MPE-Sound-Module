@@ -10,7 +10,7 @@ This walks you from a blank card to a working module. It takes an afternoon, mos
 
 The repo is a reference design you build yourself, not a finished product with an installer. You'll need to be at ease with SSH, git, CMake and systemd, or have an AI assistant open beside you.
 
-You don't need a private assets repo for this. That's an optional place to back up your own patches, not part of the build.
+You don't need a private assets repo for this. That's an optional place for your own patches, extra SoundFonts and backups, not part of the build. [Set up your assets repo](/your-sounds/set-up-your-assets-repo/) adds one afterwards.
 
 ## What you need
 

@@ -20,6 +20,10 @@ The browser picks up new patches when it scans the library, and it always scans 
 
 Sampler A and Sampler B play SoundFonts. Both slots list the same fonts.
 
+Two fonts come ready to use. FluidR3 GM comes with the build. [GeneralUser GS](https://www.schristiancollins.com/generaluser.php) comes in the library template; [Set up your assets repo](/your-sounds/set-up-your-assets-repo/) adds it.
+
+To add more, put `.sf2` or `.sf3` files in `assets/soundfonts/` in your assets repo, commit and push, then `git pull` on the Pi. They show up after the next scan.
+
 The folders the samplers search are set in `soundfont_roots` in [`patch_browser/engine_slots.py`](https://github.com/MitchSchwartz/MPE-Sound-Module/blob/main/patch_browser/engine_slots.py). One of them is `assets/soundfonts` in your assets repo, so a font you commit there travels the same way your patches do.
 
 ## Big fonts and memory

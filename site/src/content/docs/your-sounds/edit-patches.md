@@ -29,13 +29,13 @@ Two repos sit side by side in the same folder:
 | Repo | Holds |
 |---|---|
 | This one (MPE-Module) | The code, the docs and the deploy scripts |
-| Your assets repo | Your patches in `assets/user-data/Patches/`, and optionally a copy of the factory and third-party patches and the Surge binary. Keep it private |
+| Your assets repo | Your patches in `assets/user-data/Patches/`, a copy of the factory and third-party patches, and SoundFonts. Keep it private. [Set up your assets repo](/your-sounds/set-up-your-assets-repo/) makes one from the template |
 
 Surge on your computer saves into the assets repo through a link, and a script copies changes to the Pi. The scripts find the assets repo by itself as `../mpe-assets`, `../MPE-Library` or `../MPE-Personal`; anywhere else, set `MPE_PERSONAL_REPO`.
 
 ### Set up once
 
-1. Clone this repo and your assets repo into the same folder.
+1. Clone this repo and your assets repo into the same folder. If you don't have an assets repo yet, [make one from the template](/your-sounds/set-up-your-assets-repo/).
 2. In this repo, run `./scripts/setup-windows-symlinks.sh`. It links Surge XT's `Patches` folder to `assets/user-data/Patches` in your assets repo. The script is written for Windows (Git Bash); on another system, make the same link yourself.
 3. Open Surge XT's patch browser. Your folders (such as `Live/`) should be there.
 
@@ -112,7 +112,7 @@ Running this weekly is a good backup habit.
 
 When you first set up the Pi, or the clone paths change:
 
-1. Clone this repo and your assets repo on the Pi (both in your home folder by default).
+1. Clone this repo and your assets repo on the Pi (both in your home folder by default). [Set up your assets repo](/your-sounds/set-up-your-assets-repo/) covers the key the Pi needs for a private repo.
 2. Run `./scripts/configure-pi-paths.sh`. It writes `/etc/mpe/mpe.env` and installs the services.
 3. Run `./scripts/setup-pi-symlinks.sh`. It points Surge's patch folders at your assets repo.
 4. Restart the services.
