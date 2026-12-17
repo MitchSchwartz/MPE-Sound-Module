@@ -2,7 +2,7 @@
 
 Patches, Surge binary backup, and user prefs are **not stored in this repo**.
 
-Use a **private git repo** (your choice of name) as a sibling of `MPE-Module`, with an `assets/` tree:
+Use a **private git repo** (your choice of name) as a sibling of `MPE-Module`, with an `assets/` tree. Start it from the public [library template](https://github.com/MitchSchwartz/MPE-Library-Template); the steps are in [Set up your assets repo](https://soundmodule.mitchschwartz.co/your-sounds/set-up-your-assets-repo/).
 
 ```
 parent/
