@@ -1,10 +1,10 @@
 # MPE Sound Module
 
-Turn your MPE controller or USB MIDI keyboard into a standalone instrument. A Raspberry Pi running [Surge XT](https://surge-synthesizer.github.io/), a 5-inch touch screen, and no laptop.
+Turn your MPE controller or USB MIDI keyboard into a standalone instrument. A Raspberry Pi running [Surge XT](https://surge-synthesizer.github.io/) and two [FluidSynth](https://www.fluidsynth.org/) SoundFont samplers, a 5-inch touch screen, and no laptop.
 
 Plug a Roli into a Raspberry Pi. Turn it on. Play. That's the whole interaction.
 
-Works with Seaboard, LinnStrument, Osmose, Lumi and plain USB MIDI keyboards · 3,192 Surge XT patches · Raspberry Pi 5
+Works with Seaboard, LinnStrument, Osmose, Lumi and plain USB MIDI keyboards · 3,192 Surge XT patches · two SoundFont samplers · Raspberry Pi 5
 
 https://github.com/user-attachments/assets/e5875064-644f-459f-acdb-6f6bf30de0cc
 
@@ -180,10 +180,12 @@ Still wrong? [Open a bug report](https://github.com/MitchSchwartz/MPE-Sound-Modu
 
 This runs on top of **[Surge XT](https://surge-synthesizer.github.io/)**, a free, open-source synth engine by the **Surge Synth Team** (originally released under GPL-3.0 by Claes Johanson/Vember Audio in 2018). The sound engine, MPE handling and patch format are Surge's work; this repo is the headless Pi wrapper around it.
 
+The two samplers run **[FluidSynth](https://www.fluidsynth.org/)** (LGPL-2.1 or later). Their default sounds are the **FluidR3 GM SoundFont** by Frank Wen (MIT), from Debian's `fluid-soundfont-gm` package.
+
 The 3,192 patches are Surge XT's own library, not custom content for this project: **639 factory patches** by the Surge Synth Team and **2,553 third-party patches** from the wider Surge community. Get them by [installing Surge XT](https://surge-synthesizer.github.io/), not by cloning this repo. Optional CC0 and permissive community packs are credited in [docs/README.md](docs/README.md#credits-in-full).
 
 ## License
 
 [PolyForm Noncommercial 1.0.0](LICENSE): free for personal use, modification and non-commercial purposes. No resale or commercial use without a separate agreement.
 
-MPE-Module drives Surge as a **separate process** over OSC, MIDI and JACK, which is what lets this repo carry a different license from Surge's GPL-3.0. Components, source pointers and obligations: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+MPE-Module drives Surge as a **separate process** over OSC, MIDI and JACK, which is what lets this repo carry a different license from Surge's GPL-3.0. FluidSynth also runs as a separate process. Components, source pointers and obligations: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

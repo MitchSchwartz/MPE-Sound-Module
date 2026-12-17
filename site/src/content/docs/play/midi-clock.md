@@ -6,7 +6,7 @@ sidebar:
   order: 9
 ---
 
-The module can follow a looper pedal's tempo over USB. The reference pedal is a Boss RC-5.
+The module can follow a looper pedal's tempo over USB. The reference pedal is a [Boss RC-5](https://www.boss.info/global/products/rc-5/); its manuals are on [Boss's support page](https://www.boss.info/global/products/rc-5/support/).
 
 By default the pedal leads: it sends clock and the module follows. Playing solo with a looper, you'll usually play in free time or let the first loop or the pedal's tap tempo set the grid, so the synth follows the looper, not the other way round.
 

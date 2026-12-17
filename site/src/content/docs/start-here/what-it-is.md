@@ -1,6 +1,6 @@
 ---
 title: What it is
-description: A Raspberry Pi that runs Surge XT in MPE mode with a touch screen, so an MPE controller becomes a standalone instrument.
+description: A Raspberry Pi that runs Surge XT in MPE mode and two FluidSynth samplers with a touch screen, so an MPE controller becomes a standalone instrument.
 type: explanation
 sidebar:
   order: 1

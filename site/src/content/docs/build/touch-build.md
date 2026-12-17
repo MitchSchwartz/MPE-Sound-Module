@@ -11,7 +11,7 @@ The touch build is the recommended way to build the module. A 5″ touch screen 
 ## Parts
 
 - Raspberry Pi 5, 4 GB
-- Freenove 5″ IPS DSI touch panel, 800×480 (FNK0078A)
+- Freenove 5″ IPS DSI touch panel, 800×480 (FNK0078A), with Freenove's [setup guide](https://github.com/Freenove/Freenove_Touchscreen_Monitor_for_Raspberry_Pi)
 - A USB audio interface or DAC, such as the FiiO KA1 ([tested devices](/start-here/what-you-need/#tested-audio-interfaces))
 - Official 27 W power supply
 
