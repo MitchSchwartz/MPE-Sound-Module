@@ -89,18 +89,23 @@ class IsInvalidMeasurementTests(unittest.TestCase):
 
 
 class CalibrationDurationHintTests(unittest.TestCase):
-    def test_sixteen_patches_about_six_minutes(self) -> None:
+    def test_sixteen_patches_about_twelve_minutes(self) -> None:
         from patch_browser.calibration_constants import format_calibration_duration_hint
 
-        self.assertEqual(
-            format_calibration_duration_hint(16),
-            "Approx. 12 min (16 patch(es)).",
-        )
+        self.assertEqual(format_calibration_duration_hint(16), "Takes about 12 minutes.")
+
+    def test_units_are_singular_or_plural(self) -> None:
+        from patch_browser.calibration_constants import format_calibration_duration_hint
+
+        self.assertEqual(format_calibration_duration_hint(1), "Takes about 45 seconds.")
+        self.assertEqual(format_calibration_duration_hint(80), "Takes about 1 hour.")
+        self.assertEqual(format_calibration_duration_hint(82), "Takes about 1 hour 2 minutes.")
+        self.assertEqual(format_calibration_duration_hint(3192), "Takes about 39 hours 54 minutes.")
 
     def test_zero_targets(self) -> None:
         from patch_browser.calibration_constants import format_calibration_duration_hint
 
-        self.assertIn("Nothing to calibrate", format_calibration_duration_hint(0))
+        self.assertEqual(format_calibration_duration_hint(0), "Nothing to measure.")
 
 
 class NormCapIntegrityTests(unittest.TestCase):

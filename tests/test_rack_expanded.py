@@ -229,7 +229,9 @@ class PanelControlsRunAgainstTheOpenSlot(_Expanded):
     def test_dragging_a_strips_level_pins_that_slot_not_the_open_one(self):
         b = self.open("sampler")
         level = next(c for c in b.rack_channels if c.engine == "sampler_b")
-        self.drag("pygame", b, level, 0.2, 0.7)
+        # Down: an unmeasured preset has no boost, so a drag up moves nothing
+        # and pins nothing.
+        self.drag("pygame", b, level, 0.7, 0.2)
         self.assertIsNotNone(b.level_pins.get("sampler_b"))
         self.assertIsNone(b.level_pins.get("sampler"))
 
@@ -275,7 +277,8 @@ class AnOpenCardsFadersStayOnItsSlotMidDrag(_Expanded):
         self.assertEqual(level.engine, "sampler", "the open card's faders are bound to its slot")
         t = level.track_rect
         x = level.column_rect.centerx
-        down, mid, end = (t.bottom - int(t.h * f) for f in (0.2, 0.5, 0.8))
+        # Down: an unmeasured preset has no boost, so a drag up would move nothing.
+        down, mid, end = (t.bottom - int(t.h * f) for f in (0.8, 0.5, 0.2))
         b._handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (x, down), "button": 1}))
         b._handle_event(pygame.event.Event(pygame.MOUSEMOTION, {"pos": (x, mid), "rel": (0, 0), "buttons": (1, 0, 0)}))
         b._set_active_engine("sampler_b")  # B's playing() changed under the finger

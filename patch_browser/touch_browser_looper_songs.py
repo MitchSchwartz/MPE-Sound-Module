@@ -150,6 +150,15 @@ class TouchBrowserLooperSongsMixin:
         self._looper_load_btn = Rect(x, y + btn_h + gap, w, btn_h)
         self._looper_list.rect = Rect(x, list_y, w, max(0, pane.bottom - list_y - 8))
 
+    def _set_looper_pane_view(self, view: str) -> None:
+        """Switch the pane's view and place its parts for it now. The layout
+        pass only runs on resize and carousel moves, so a view change that
+        skipped it left Back unplaced and the title at 0,0."""
+        self._looper_pane_view = view
+        pane = getattr(self, "browse_filter_rect", None)
+        if pane is not None:
+            self._layout_looper_pane(pane=pane)
+
     def _refresh_looper_song_list(self) -> None:
         from looper_songs import list_songs
 
@@ -228,12 +237,12 @@ class TouchBrowserLooperSongsMixin:
 
     def _looper_pane_go_back(self) -> None:
         if self._looper_pane_view in ("save_list", "load_list"):
-            self._looper_pane_view = "menu"
+            self._set_looper_pane_view("menu")
             self._looper_selected_slug = None
             return
         if self.screen_state == Screen.LOOPER_NAME:
             self.screen_state = Screen.BROWSER
-            self._looper_pane_view = "save_list"
+            self._set_looper_pane_view("save_list")
             self._refresh_looper_song_list()
             return
         if self.screen_state == Screen.LOOPER_CONFIRM:
@@ -241,9 +250,9 @@ class TouchBrowserLooperSongsMixin:
             self._looper_pending_load_slug = None
             self._close_looper_confirm()
             if kind == "load_replace":
-                self._looper_pane_view = "load_list"
+                self._set_looper_pane_view("load_list")
             elif kind == "overwrite":
-                self._looper_pane_view = "save_list"
+                self._set_looper_pane_view("save_list")
 
     def _try_looper_back_tap_at(self, pos: tuple[int, int]) -> bool:
         if (
@@ -260,7 +269,7 @@ class TouchBrowserLooperSongsMixin:
 
     def _apply_looper_menu_tap(self, action: str) -> None:
         if action == "save":
-            self._looper_pane_view = "save_list"
+            self._set_looper_pane_view("save_list")
             self._refresh_looper_song_list()
             return
         if action == "load":
@@ -460,7 +469,7 @@ class TouchBrowserLooperSongsMixin:
         if not self._looper_song_slugs:
             self._toast("No saved songs yet", 2.0)
             return
-        self._looper_pane_view = "load_list"
+        self._set_looper_pane_view("load_list")
         self._looper_list.items = list(self._looper_song_labels)
 
     def _begin_looper_load_slug(self, slug: str) -> None:
@@ -583,7 +592,7 @@ class TouchBrowserLooperSongsMixin:
             slug = self._looper_pending_load_slug
             if hit == "looper:confirm:yes":
                 self._close_looper_confirm()
-                self._looper_pane_view = "save_list"
+                self._set_looper_pane_view("save_list")
                 self._open_looper_name_prompt(after_save_load_slug=slug)
                 return
             if hit == "looper:confirm:no" and slug:
@@ -786,7 +795,7 @@ class TouchBrowserLooperSongsMixin:
             )
             return
 
-        self._looper_pane_view = "menu"
+        self._set_looper_pane_view("menu")
         self._looper_pending_load_slug = None
         self._refresh_looper_song_list()
         if result.ok:
