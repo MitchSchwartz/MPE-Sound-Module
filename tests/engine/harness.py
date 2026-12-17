@@ -197,6 +197,16 @@ class Engine:
         if drops is not None:
             print(f"engine OSC socket: {drops} datagram(s) dropped by the kernel",
                   file=sys.stderr)
+        # Evidence for a late bar (see the bar-wait note at the top of test_engine_claims): what
+        # jackd and SooperLooper said about xruns or a late cycle.
+        try:
+            noted = [ln for ln in self.logs().splitlines()
+                     if any(w in ln.lower() for w in ("xrun", "late", "delay", "timeout", "zombie"))]
+        except OSError:
+            noted = []
+        print(f"engine log: {len(noted)} xrun/late line(s)", file=sys.stderr)
+        for ln in noted[-10:]:
+            print(f"  {ln}", file=sys.stderr)
         subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
         if self._server is not None:
             self._server.shutdown()
@@ -406,8 +416,11 @@ class Engine:
         The appliance's value is its own business; this is the harness saying
         what it needs.
         """
-        for loop in range(self.num_loops):
-            self.hit(loop, "undo_all")
+        # The grid comes down before the clear. A test that failed mid-bar can
+        # leave a quantized `mute_on` or `trigger` pending; with the grid still
+        # up, that event lands after the `undo_all` and leaves a full loop in
+        # MUTE (CI 2026-12-17: one failed test took the next one's setUp with
+        # it, "loop 0 would not go OFF on reset (state=10)").
         # The appliance's resting state, sent by the appliance's own code: the
         # bench applies `apply_grid_sync` at startup (internal tempo clock,
         # default BPM) and `set_grid_active(active=False)` when the grid drops.
@@ -417,12 +430,21 @@ class Engine:
         apply_grid_sync(self.send, num_loops=self.num_loops)
         set_grid_active(self.send, num_loops=self.num_loops, active=False)
         for loop in range(self.num_loops):
+            self.hit(loop, "undo_all")
+        for loop in range(self.num_loops):
             self.set(loop, "rec_thresh", 0.0)
         # MEASURED 2026-09-07: undo_all empties a PLAYING, PAUSED or WAIT_START
         # loop to OFF, but a muted empty loop stays OFF_MUTED (20) through it.
         # Only mute_off lifts that, so Stop All's mute_on on an empty pad
         # outlives a clear -- which is why EMPTY_STATES has two members.
+        # Reset is setup, not a claim, so a loop that is still full gets a
+        # second clear (`undo_all` on an empty loop does nothing) before the
+        # harness gives up.
         for loop in range(self.num_loops):
+            for _attempt in range(2):
+                if self.wait_state_in(loop, EMPTY_STATES, timeout=2.0) is not None:
+                    break
+                self.hit(loop, "undo_all")
             if self.wait_state_in(loop, EMPTY_STATES, timeout=2.0) == SL_STATE_OFF_MUTED:
                 self.hit(loop, "mute_off")
             if not self.wait_state(loop, SL_STATE_OFF, timeout=2.0):
