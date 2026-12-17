@@ -44,8 +44,67 @@ def rect_of(browser, name: str):
     - "routing:<controller>:<Surge|A|B|Layer>": a control in the MIDI routing sheet
     - "fx:<effect>" / "fxlevel:<effect>": an effect's row or its level slider
     - "choice:<attr>:<value>": the row for a value in a picker's (rect, value) list
+    - "scene:<name>": a tile on the Scenes screen ("scene:+" is + Save current
+      as scene); "scenes:done" is its ✓
+    - "key:<label>": a key of the on-screen keyboard that is up ("key:space",
+      "key:backspace")
+    - "chip:<instrument>": a chip in the instrument filter pane ("chip:__all__" is All)
+    - "az:<letter>": a letter on the A to Z list's rail
+    - "swatch:<id>": a colour in the theme's colour list ("swatch:preset:1",
+      "swatch:custom_new")
+    - "wifi:<network>": a network's row in the Wi‑Fi list
     """
     from patch_browser.geometry import Rect
+
+    if name.startswith("scene:"):
+        from patch_browser.rack_home import scene_tile_rect
+
+        want = name[6:]
+        viewport = browser._scenes_viewport()
+        scroll = browser._scenes_scroll.scroll_pixels
+        for index, (_kind, scene) in enumerate(browser._scene_tiles()):
+            if (scene is None and want == "+") or (scene is not None and scene.name == want):
+                return scene_tile_rect(index, viewport, scroll)
+        raise LookupError(f"no scene tile {want!r}")
+    if name == "scenes:done":
+        from patch_browser.rack_home import scenes_done_rect
+
+        return scenes_done_rect(browser.width)
+    if name.startswith("key:"):
+        label = {"space": " ", "backspace": "backspace"}.get(name[4:], name[4:])
+        keyboard = (getattr(browser, "_wifi_keyboard", None)
+                    if browser.screen_state.name == "WIFI_MODAL" else None) or browser._name_entry_keyboard
+        if label == " ":
+            return keyboard.space_rect
+        if label == "backspace":
+            return keyboard.backspace_rect
+        for rect, key in keyboard.keys:
+            if key == label:
+                return rect
+        raise LookupError(f"no key {label!r} on the keyboard")
+    if name.startswith("chip:"):
+        for tag_id, rect in browser.browse_filter_tag_rects:
+            if tag_id == name[5:]:
+                return rect
+        raise LookupError(f"no chip {name[5:]!r} (it has {[t for t, _r in browser.browse_filter_tag_rects]})")
+    if name.startswith("az:"):
+        for letter, rect in browser.az_rail_letter_rects:
+            if letter == name[3:]:
+                return rect
+        raise LookupError(f"no letter {name[3:]!r} on the A to Z rail")
+    if name.startswith("swatch:"):
+        viewport = browser._theme_colors_scroll.viewport
+        scroll = int(browser._theme_colors_scroll.scroll_pixels)
+        for r, _rgb, hit_id in browser._theme_color_swatch_rects_content:
+            if hit_id == name[7:]:
+                return Rect(viewport.x + r.x, viewport.y + r.y - scroll, r.w, r.h)
+        raise LookupError(f"no swatch {name[7:]!r}")
+    if name.startswith("wifi:"):
+        scroll = int(browser._wifi_scroll.scroll_pixels)
+        for r, network in browser._wifi_network_rows:
+            if network.ssid == name[5:]:
+                return Rect(r.x, r.y - scroll, r.w, r.h)
+        raise LookupError(f"no network {name[5:]!r} in the Wi‑Fi list")
 
     if name.startswith("nav:"):
         label = name[4:]

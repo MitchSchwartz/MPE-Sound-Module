@@ -6,6 +6,8 @@ sidebar:
   order: 3
 ---
 
+import Walkthrough from '../../../components/Walkthrough.astro';
+
 A scene is a saved Rack. Loading one puts back the patches, the samplers, each slot's level and octave, and the routing, in one tap.
 
 ![Scenes: saved Racks, most recently used first](../../../assets/screens/scenes.png)
@@ -33,11 +35,17 @@ The scene is named after what plays in it: the first patch and how many more, su
 
 If that name is taken, a number is added, as in **Kick +2 (2)**. The new scene becomes the loaded one.
 
+
+<Walkthrough name="save-a-scene" alt="The Scenes screen. A tap on + Save current as scene adds Acid Reese +2 (2) as the second tile, marked loaded, and a message says Saved Acid Reese +2 (2)." />
+
 Saving always works. If the scene's fonts come within 300 MB of the memory the sampler can use, it saves with a warning: **Saved. Close to the memory limit: it may not load later.**
 
 ## Load a scene
 
 Tap the scene. The Rack comes back with it loaded.
+
+
+<Walkthrough name="load-a-scene" alt="The Rack with Acid Reese +2 loaded. A tap on Scenes opens the Scenes screen, and a tap on Warm Pad +1 brings back the Rack with Warm Pad in Surge and Strings in Sampler A. Dragging Surge's Level down to -20.3 puts a dot after Warm Pad +1 in the top bar." />
 
 Before it changes anything, it checks the scene can load. It won't while another load is still running (**Still loading X**), or if its fonts won't fit in memory (**Not enough memory for X**, or **X is too large for the memory**). In those cases nothing changes.
 
@@ -56,7 +64,7 @@ Once you change something a scene keeps, a dot shows next to its name in the top
 
 Double-tap **Level** or **Oct** to put that slot back to the scene's value. The dot clears when nothing else differs.
 
-To throw away every change, tap the loaded scene. It asks **Revert to <name>?**; **Revert** reloads the saved version and **Cancel** keeps your changes. Tapping any other scene loads it without asking.
+To throw away every change, tap the loaded scene. It asks **Revert to &lt;name>?**; **Revert** reloads the saved version and **Cancel** keeps your changes. Tapping any other scene loads it without asking.
 
 ## Overwrite, rename or delete
 
@@ -64,9 +72,14 @@ Long-press a scene's tile:
 
 - **Overwrite with current** saves the Rack as it is now over the scene.
 - **Rename** opens the on-screen keyboard. Two scenes can't share a name (**Another scene has that name**). A renamed scene keeps its name when you overwrite it; one still on its automatic name is renamed from its new contents.
-- **Delete** asks first (**Delete <name>?** **This can't be undone.**). Deleting the loaded scene sets the button back to **Scenes ▾**.
+- **Delete** asks first (**Delete &lt;name>?** **This can't be undone.**). Deleting the loaded scene sets the button back to **Scenes ▾**.
 
 Overwriting is only on this menu, so a stray tap can't replace a scene. The menu closes back to the Scenes screen.
+
+
+<Walkthrough name="rename-a-scene" alt="The Scenes screen. Holding the Warm Pad +1 tile opens its menu: Overwrite with current, Rename and Delete. A tap on Rename opens the keyboard with the name in the field. Three taps on Backspace and typing a space and intro make it Warm Pad intro, and a tap on Save shows the renamed tile." />
+
+<Walkthrough name="delete-a-scene" alt="The Scenes screen. Holding the Warm Pad +1 tile opens its menu, and a tap on Delete asks Delete Warm Pad +1? This can't be undone. A tap on Delete removes the tile, and a message says Deleted Warm Pad +1." />
 
 ## Where scenes are kept
 
