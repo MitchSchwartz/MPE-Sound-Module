@@ -12,6 +12,7 @@ real font to overflow.
 
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import replace
 import unittest
@@ -23,6 +24,7 @@ install_fake_pygame()
 
 from patch_browser.geometry import Rect  # noqa: E402
 from tests.test_update_ui import (  # noqa: E402
+    INSTALLED_BUILD,
     NEW_BUILD,
     _Files,
     _offer,
@@ -60,6 +62,7 @@ class _Sweep(_Files):
     def setUp(self):
         super().setUp()
         self.pg = sys.modules["pygame"]
+        self.blits: list[str] = []  # every text drawn in the settings panel, one entry per line drawn
 
     # -- recording ----------------------------------------------------------
 
@@ -114,6 +117,7 @@ class _Sweep(_Files):
         panel = b._settings_panel_screen_rect()
         in_panel = [(t, r) for t, r in texts if r.x >= panel.x]
         self.assertTrue(in_panel, f"{view}: nothing drawn in the settings panel")
+        self.blits.extend(text for text, _ in in_panel)
         cards = [c for c in cards if c.x >= panel.x]
         scroll = b._settings_scroll_viewport_screen()
         problems = []
@@ -308,6 +312,116 @@ class RealViews(_Sweep):
         b = self.software("rolled back")
         self.assertGreater(b.software_outcome_rect.h, 0)
         self.sweep(b, "software, rolled back", expect=["Rolled back: audio check failed"])
+
+
+class UpdateCardPhases(_Sweep):
+    """The update card, drawn in every phase through the shared row helpers.
+
+    Mitch, 2026-12-16: the card read "Last updated to" with the date cut off, and
+    "we had a standard for these cards ... this should be templated". The standard
+    is the one every settings row uses: wrapped by the shared helpers, never
+    clipped, and one fact per detail line, so a version or a time is never split
+    by a wrap. Each phase is swept at every scroll position for text outside its
+    card, and every fact must come out of the wrap as one whole line.
+    """
+
+    LONG = LONG_SUMMARY * 2
+
+    def open(self, *, status=None, files=(), dev=False, tap=None, ui=None):
+        if status is not None:
+            self.put("status.json", status)
+        for name, data, where in files:
+            self.put(name, data, where=where)
+        if dev:
+            git = self.dev_checkout / ".git"
+            (git / "refs" / "heads").mkdir(parents=True)
+            (git / "HEAD").write_text("ref: refs/heads/dev\n")
+            (git / "refs" / "heads" / "dev").write_text("5e6125e7aa" * 4 + "\n")
+            self.dev_flag.write_text("")
+        if tap:
+            self.reader.note_check_tap(tap)
+        b = self.browser()
+        if ui:
+            ctl = b._update_card_controller()
+            ctl.ui = replace(ctl.ui, **ui)
+        self.open_view(b, "software")
+        return b
+
+    def assert_facts_whole(self, name, facts):
+        """Each fact is drawn as one whole line: a wrap never splits a version or a time."""
+        for fact in facts:
+            pattern = fact if isinstance(fact, re.Pattern) else re.compile(re.escape(fact))
+            self.assertTrue(
+                any(pattern.fullmatch(line) for line in self.blits),
+                f"{name}: no line says {pattern.pattern!r} whole; drawn: {sorted(set(self.blits))}",
+            )
+
+    def phase(self, name, b, *, expect, facts):
+        self.assertEqual(b._software_card_laid.phase.value, expect, name)
+        self.assertGreater(b.software_check_rect.h, 0, name)
+        self.blits.clear()
+        self.sweep(b, f"update card, {name}")
+        self.assert_facts_whole(name, facts)
+
+    VERSION = ["2026.12.15.11", f"Build {INSTALLED_BUILD}"]
+    CHECKED = re.compile(r"Checked (today|yesterday)? ?[0-9:\- ]+")
+
+    def test_idle(self):
+        self.phase("idle", self.open(status=_status("current")), expect="idle",
+                   facts=[*self.VERSION, "Check for updates", "Up to date", self.CHECKED])
+
+    def test_idle_after_an_update(self):
+        with mock.patch.object(
+            sys.modules["patch_browser.update_status"].UpdateStatusReader,
+            "_record_outcome",
+            return_value=("updated", "Updated to 2026.12.15.11"),
+        ):
+            b = self.open(status=_status("current"), files=[("pending.json", {"build": 1}, None)])
+            self.assertGreater(b.software_outcome_rect.h, 0)
+            self.phase("idle, after an update", b, expect="idle",
+                       facts=["Last update", "Updated", "Version 2026.12.15.11", "Up to date", self.CHECKED])
+
+    def test_dev_mode(self):
+        self.phase("dev mode", self.open(status=_status("current"), dev=True), expect="dev-mode",
+                   facts=[*self.VERSION, "Dev mode", "Branch dev", "Commit 5e6125e", "Up to date", self.CHECKED])
+
+    def test_checking(self):
+        self.put("update-check.json", {"schema": 1, "request_id": None, "attempt_at": "x", "outcome": "ok"}, where=self.run)
+        self.phase("checking", self.open(status=_status("current"), tap="7.5"), expect="checking",
+                   facts=[*self.VERSION, "Check for updates", "Checking…"])
+
+    def test_available_with_a_long_summary(self):
+        status = _status()
+        status["available"]["summary"] = self.LONG
+        self.phase("available", self.open(status=status), expect="available",
+                   facts=[*self.VERSION, "Install update", "Version 2026.12.20"])
+
+    def test_installing(self):
+        progress = {"schema": 1, "state": "downloading", "source": "online", "chunk": 10, "of": 32,
+                    "version": "2026.12.20"}
+        b = self.open(status=_status(), files=[("update-progress.json", progress, self.run)])
+        self.phase("installing", b, expect="installing",
+                   facts=["Installing", "Version 2026.12.20", "Downloading 10 of 32"])
+
+    def test_failed(self):
+        progress = {"schema": 1, "state": "failed", "source": "online", "error": {"code": 9, "message": "x"}}
+        ui = dict(install_asked_at=0.0, install_baseline=None, install_version="2026.12.20")
+        b = self.open(status=_status(), files=[("update-progress.json", progress, self.run)], ui=ui)
+        self.phase("failed", b, expect="failed", facts=[*self.VERSION, "Update failed"])
+
+    def test_finish_pending(self):
+        progress = {"schema": 1, "state": "failed", "source": "online", "error": {"code": 11, "message": "x"}}
+        b = self.open(
+            status=_status("current"),
+            files=[
+                ("pending.json", {"build": NEW_BUILD + 1, "to_slot": "b", "version": "2026.12.21"}, None),
+                ("update-progress.json", progress, self.run),
+                ("usb-update.json", {"schema": 1, "updated": 1, "offers": [_offer(version="2026.12.21")], "keys": []},
+                 self.run),
+            ],
+        )
+        self.phase("finish pending", b, expect="finish-pending",
+                   facts=[*self.VERSION, "Version 2026.12.21"])
 
 
 class LongRows(_Sweep):

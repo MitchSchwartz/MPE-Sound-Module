@@ -27,6 +27,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Callable
 
+from patch_browser.ui_text import settings_detail_lines
 from patch_browser.update_status import UpdateStatusReader, UpdateView
 
 # No progress record within this long of the install request being written
@@ -74,7 +75,7 @@ class ReaderFacts:
 
     checking: bool = False
     check_message: str | None = None
-    check_subtitle: str = ""
+    check_lines: tuple[str, ...] = ()
     progress_line: str | None = None
     progress_fraction: float | None = None
 
@@ -83,7 +84,7 @@ def reader_facts(reader: UpdateStatusReader) -> ReaderFacts:
     return ReaderFacts(
         checking=reader.checking,
         check_message=reader.check_message(),
-        check_subtitle=reader.check_subtitle(),
+        check_lines=reader.check_lines(),
         progress_line=reader.progress_line(),
         progress_fraction=reader.progress_fraction(),
     )
@@ -176,7 +177,7 @@ def update_phase(view: UpdateView, facts: ReaderFacts, ui: UiState, now: float) 
 def _available_detail(view: UpdateView, facts: ReaderFacts, ui: UiState) -> tuple[str, ...]:
     available = view.available or {}
     version = str(available.get("version", ""))
-    lines = [f"Version {version} is ready"] if version else []
+    lines = [f"Version {version}"] if version else []
     if ui.newer_note and _as_int(available.get("build")) == ui.newer_note[0]:
         lines.append(ui.newer_note[1])
     summary = str(available.get("summary") or "")
@@ -206,7 +207,7 @@ def card_for(view: UpdateView, facts: ReaderFacts, ui: UiState, now: float) -> C
     if phase is Phase.NOT_IMAGE:
         return Card(phase)
     if phase in (Phase.IDLE, Phase.DEV_MODE):
-        detail = [facts.check_subtitle] + ([facts.check_message] if facts.check_message else [])
+        detail = settings_detail_lines(*facts.check_lines, facts.check_message or "")
         return Card(phase, "Check for updates", tuple(detail), action="software_check")
     if phase is Phase.CHECKING:
         return Card(phase, "Check for updates", ("Checking…",), Indicator.SPINNER)

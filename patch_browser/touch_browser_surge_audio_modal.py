@@ -204,12 +204,7 @@ class TouchBrowserSurgeAudioModalMixin:
         hit = self._surge_buffer_modal_hit_at(pos)
         scroll = getattr(self, "_surge_buffer_scroll", None)
         scroll_vp = getattr(self, "_surge_buffer_scroll_vp", None)
-        in_scroll = (
-            scroll is not None
-            and scroll_vp is not None
-            and scroll_vp.contains(*pos)
-            and scroll._max_scroll_pixels() > 0
-        )
+        in_scroll = scroll_vp is not None and scroll_vp.contains(*pos) and scroll is not None
         self._modal_press_hit(pos, hit, delayed=in_scroll)
         if scroll is not None and scroll_vp is not None and scroll_vp.contains(*pos):
             scroll.pointer_down(pos)

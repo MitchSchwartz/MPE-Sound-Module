@@ -169,8 +169,8 @@ class ScrollList:
         if hit is None:
             self._press.clear()
         else:
-            # Inside a list that can scroll the highlight waits out PRESS_DELAY_S.
-            self._press.set(str(hit), delayed=self._max_scroll_pixels() > 0)
+            # Inside a list the highlight waits out PRESS_DELAY_S, scrolling or not.
+            self._press.set(str(hit), delayed=True)
         return True
 
     @property
@@ -885,7 +885,7 @@ class ScrollableActionList:
         if action_id is None:
             self._press.cancel()
         else:
-            self._press.set(action_id, delayed=self.is_scrollable)
+            self._press.set(action_id, delayed=True)
 
     @property
     def is_scrollable(self) -> bool:

@@ -64,6 +64,7 @@ UNSIGNED_WARNING = (
 )
 
 NOT_AN_IMAGE = "Development checkout"
+UPDATED_TO = "Updated to "  # the outcome text of a finished install, then the version
 
 _FPR_RE = re.compile(r"[0-9A-Fa-f]{40}")
 
@@ -178,10 +179,24 @@ class UpdateView:
     dev_commit: str | None = None
 
     @property
-    def dev_line(self) -> str:
-        """The detail of the Dev mode row."""
-        parts = [p for p in (self.dev_branch, self.dev_commit) if p]
-        return ", ".join(parts) if parts else "Checkout not readable"
+    def dev_lines(self) -> tuple[str, ...]:
+        """The detail of the Dev mode row: each fact on its own line."""
+        lines = []
+        if self.dev_branch:
+            lines.append(f"Branch {self.dev_branch}")
+        if self.dev_commit:
+            lines.append(f"Commit {self.dev_commit}")
+        return tuple(lines) or ("Checkout not readable",)
+
+    @property
+    def outcome_lines(self) -> tuple[str, ...]:
+        """The detail of the Last update row: the verdict, then its version on its own line."""
+        if not self.outcome:
+            return ()
+        kind, text = self.outcome
+        if kind == "updated" and text.startswith(UPDATED_TO):
+            return ("Updated", f"Version {text[len(UPDATED_TO):]}")
+        return (text,)
 
     @property
     def finish_remove_stick(self) -> bool:
@@ -224,12 +239,13 @@ class UpdateView:
         return self.installing and (self.progress or {}).get("state") == "restarting"
 
     @property
-    def version_line(self) -> str:
+    def version_lines(self) -> tuple[str, ...]:
+        """The detail of the Version row: the version, then its build on its own line."""
         if not self.is_image:
-            return NOT_AN_IMAGE
+            return (NOT_AN_IMAGE,)
         if self.installed_version and self.installed_build:
-            return f"{self.installed_version} (build {self.installed_build})"
-        return self.installed_version or "Unknown"
+            return (self.installed_version, f"Build {self.installed_build}")
+        return (self.installed_version or "Unknown",)
 
     @property
     def root_subtitle(self) -> str:
@@ -521,7 +537,7 @@ class UpdateStatusReader:
         if state == "ok":
             result = _read_json(files["result"]) or {}
             shown = result.get("version") or (version if _as_int(result.get("build")) == build else None)
-            return "updated", f"Updated to {shown}" if shown else "Updated"
+            return "updated", f"{UPDATED_TO}{shown}" if shown else "Updated"
         return None
 
     # -- derived text ----------------------------------------------------
@@ -595,18 +611,22 @@ class UpdateStatusReader:
             return None
         return CHECK_FAILURES.get(self._view.check_outcome)
 
-    def check_subtitle(self) -> str:
+    def check_lines(self) -> tuple[str, ...]:
+        """When this unit last asked and what it found, one fact per line.
+
+        Phones say so on the page after a check finds nothing (iOS "iOS is up
+        to date", Android "Your system is up to date"), with when it checked.
+        Each fact is its own detail line, so a time is never split by a wrap.
+        """
         if self.checking:
-            return "Checking…"
+            return ("Checking…",)
         stamp = self._view.checked_at
         if not stamp:
-            return "Not checked yet"
+            return ("Not checked yet",)
         try:
             when = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone()
         except ValueError:
-            return "Not checked yet"
-        # Phones say so on the page after a check finds nothing (iOS "iOS is up
-        # to date", Android "Your system is up to date"), with when it checked.
+            return ("Not checked yet",)
         today = datetime.now().astimezone().date()
         if when.date() == today:
             stamp_text = f"today {when.strftime('%H:%M')}"
@@ -614,6 +634,7 @@ class UpdateStatusReader:
             stamp_text = f"yesterday {when.strftime('%H:%M')}"
         else:
             stamp_text = when.strftime('%Y-%m-%d %H:%M')
+        checked = f"Checked {stamp_text}"
         if self._view.check_result == "current":
-            return f"Up to date. Checked {stamp_text}"
-        return f"Last checked {stamp_text}"
+            return ("Up to date", checked)
+        return (checked,)

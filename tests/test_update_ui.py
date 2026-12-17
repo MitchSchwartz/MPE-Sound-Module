@@ -287,27 +287,29 @@ class ViewModel(_Files):
         self.refresh()
         self.reader.note_check_tap("111.5")
         self.assertTrue(self.reader.checking)
-        self.assertEqual(self.reader.check_subtitle(), "Checking…")
+        self.assertEqual(self.reader.check_lines(), ("Checking…",))
         self.put("update-check.json", {"schema": 1, "request_id": "111.5", "attempt_at": "x", "outcome": "offline"}, where=self.run)
         import os
         os.utime(self.run / "update-check.json", ns=(10**18 + 9,) * 2)
         self.refresh()
         self.assertFalse(self.reader.checking)
-        self.assertTrue(self.reader.check_subtitle().startswith("Up to date. Checked"))
+        self.assertEqual(self.reader.check_lines()[0], "Up to date")
 
     def test_a_check_that_finds_nothing_says_up_to_date(self):
         # Mitch, 2026-12-16: the check finished and the row went back to
         # "Check for updates" with no sign it had found nothing.
         self.put("status.json", _status("current"))
         self.refresh()
-        self.assertTrue(self.reader.check_subtitle().startswith("Up to date. Checked "))
+        self.assertEqual(self.reader.check_lines()[0], "Up to date")
+        self.assertTrue(self.reader.check_lines()[1].startswith("Checked "))
 
     def test_a_check_with_no_answer_yet_says_last_checked(self):
         status = _status("current")
         status["result"] = "error"
         self.put("status.json", status)
         self.refresh()
-        self.assertTrue(self.reader.check_subtitle().startswith("Last checked "))
+        self.assertEqual(len(self.reader.check_lines()), 1)
+        self.assertTrue(self.reader.check_lines()[0].startswith("Checked "))
 
     def test_a_check_today_says_today(self):
         from datetime import datetime, timezone
@@ -315,7 +317,7 @@ class ViewModel(_Files):
         status["checked_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.put("status.json", status)
         self.refresh()
-        self.assertIn("Checked today ", self.reader.check_subtitle())
+        self.assertIn("Checked today ", self.reader.check_lines()[-1])
 
     def test_checking_gives_up_after_30_seconds(self):
         self.reader.note_check_tap("222.5")
@@ -328,10 +330,10 @@ class ViewModel(_Files):
     def test_a_failed_check_leaves_last_checked_unchanged(self):
         self.put("status.json", _status("current"))
         self.refresh()
-        before = self.reader.check_subtitle()
+        before = self.reader.check_lines()
         self.put("update-check.json", {"schema": 1, "request_id": "5", "attempt_at": "x", "outcome": "offline"}, where=self.run)
         self.refresh()
-        self.assertEqual(self.reader.check_subtitle(), before)
+        self.assertEqual(self.reader.check_lines(), before)
 
     def test_a_non_image_unit_hides_everything_to_do_with_updates(self):
         self.cmdline.write_text("console=tty1 quiet")
@@ -339,7 +341,7 @@ class ViewModel(_Files):
         self.refresh()
         self.assertFalse(self.reader.view.is_image)
         self.assertFalse(self.reader.view.badge)
-        self.assertEqual(self.reader.view.version_line, "Development checkout")
+        self.assertEqual(self.reader.view.version_lines, ("Development checkout",))
 
 
 class OutcomeParity(_Files):
@@ -434,7 +436,8 @@ class SoftwareView(_Files):
         self.assertIn("Install update", texts)
         self.assertNotIn("Check for updates", texts)
         self.assertTrue(any("2026.12.20" in t for t in texts))
-        self.assertTrue(any("2026.12.15.11" in t and "build" in t for t in texts))
+        self.assertIn("2026.12.15.11", texts)
+        self.assertIn(f"Build {INSTALLED_BUILD}", texts)
         self.assertEqual(self.hit_center(b, b.software_check_rect), "software_install")
         self.assertFalse(hasattr(b, "software_install_rect"))
 
@@ -622,7 +625,7 @@ class OneUpdateButton(_Files):
         label, lines = self.b._software_lines["software_check_rect"]
         self.assertEqual(label, "Install update")
         text = " ".join(lines)
-        self.assertIn("Version 2026.12.20 is ready", text)
+        self.assertIn("Version 2026.12.20", text)
         self.assertIn("Wi-Fi", text)
         self.assertEqual(self.b.software_cancel_rect.h, 0)
 
@@ -659,7 +662,7 @@ class OneUpdateButton(_Files):
         label, lines = self.b._software_lines["software_check_rect"]
         self.assertEqual(label, "Install update")
         text = " ".join(lines)
-        self.assertIn("Version 2026.12.21 is ready", text)
+        self.assertIn("Version 2026.12.21", text)
         self.assertIn("Newer than 2026.12.20, found just now", text)
         # Tapping again goes through the check, then the warning for the new build.
         self.tap()
@@ -1488,7 +1491,8 @@ class DevMode(_Files):
         self.assertGreater(b.software_dev_rect.h, 0)
         text = " ".join(self.drawn_text(b, b._draw_settings))
         self.assertIn("Dev mode", text)
-        self.assertIn("feat/x, 0123456", text)
+        self.assertIn("Branch feat/x", text)
+        self.assertIn("Commit 0123456", text)
 
     def test_no_line_and_no_badge_without_dev_mode(self):
         self.put("status.json", _status())
