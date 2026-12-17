@@ -14,7 +14,7 @@ You'll start from the [library template](https://github.com/MitchSchwartz/MPE-Li
 
 - Surge XT's 3,192 factory and third-party patches, copied from the Surge version the module builds
 - the [GeneralUser GS](https://www.schristiancollins.com/generaluser.php) SoundFont, with its levels already measured
-- four free patch packs, credited in its [`CREDITS.md`](https://github.com/MitchSchwartz/MPE-Library-Template/blob/main/CREDITS.md)
+- four free patch packs, credited in its [`CREDITS.md`](https://github.com/MitchSchwartz/MPE-Library-Template/blob/main/CREDITS.md). They sit in their own folders under `assets/`, where neither the device nor Surge on your computer looks. To use one, copy its folder into `assets/user-data/Patches/`
 
 It's about 290 MB.
 
@@ -33,6 +33,8 @@ Don't fork the template or use GitHub's template button. Your copy keeps the tem
    git push -u origin main
    ```
 
+If you use HTTPS with GitHub rather than an SSH key, the `origin` address is `https://github.com/YOUR-NAME/mpe-assets.git`.
+
 The scripts find the repo by itself when it sits beside `MPE-Module` as `mpe-assets`. Anywhere else, set `MPE_PERSONAL_REPO` to its path.
 
 ## 2. Give the Pi access
@@ -45,6 +47,8 @@ PI_HOST=your-pi.local PI_USER=your-pi-username \
 ```
 
 It makes a key on the Pi (the private half never leaves it), adds it to your repo as a deploy key, checks the Pi can reach the repo, and prints the address to clone from: `git@github-library:YOUR-NAME/mpe-assets.git`. Add `--dry-run` to see what it would do first.
+
+It logs in with your SSH key and never asks for a password, so `ssh your-pi-username@your-pi.local` has to work without one first.
 
 ## 3. Clone it on the Pi
 
@@ -98,6 +102,12 @@ When the template changes, run this from `MPE-Module` on your computer:
 
 It merges the template into your repo. Where you've changed a file the template also changed, your version wins. Push the result, then run `git pull` in `~/mpe-assets` on the Pi.
 
-## Next
+## Next: edit and sync
 
-[Edit patches in Surge XT](/your-sounds/edit-patches/) covers linking Surge on your computer to the same repo and sending patches to the Pi.
+From here, every change follows the same loop:
+
+1. Edit or save a patch in Surge XT on your computer. It lands in `mpe-assets` through a link.
+2. Commit and push it from `mpe-assets`.
+3. On the Pi, `git pull` in `~/mpe-assets` and restart the screen.
+
+[Edit patches in Surge XT](/your-sounds/edit-patches/) sets up the link on your computer and has the exact commands.

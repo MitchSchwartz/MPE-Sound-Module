@@ -31,15 +31,30 @@ Two repos sit side by side in the same folder:
 | This one (MPE-Module) | The code, the docs and the deploy scripts |
 | Your assets repo | Your patches in `assets/user-data/Patches/`, a copy of the factory and third-party patches, and SoundFonts. Keep it private. [Set up your assets repo](/your-sounds/set-up-your-assets-repo/) makes one from the template |
 
-Surge on your computer saves into the assets repo through a link, and a script copies changes to the Pi. The scripts find the assets repo by itself as `../mpe-assets`, `../MPE-Library` or `../MPE-Personal`; anywhere else, set `MPE_PERSONAL_REPO`.
+Surge on your computer saves into the assets repo through a link. You commit and push from there, and the Pi pulls. The scripts find the assets repo by itself as `../mpe-assets`, `../MPE-Library` or `../MPE-Personal`; anywhere else, set `MPE_PERSONAL_REPO`.
 
 ### Set up once
 
-1. Clone this repo and your assets repo into the same folder. If you don't have an assets repo yet, [make one from the template](/your-sounds/set-up-your-assets-repo/).
-2. In this repo, run `./scripts/setup-windows-symlinks.sh`. It links Surge XT's `Patches` folder to `assets/user-data/Patches` in your assets repo. The script is written for Windows (Git Bash); on another system, make the same link yourself.
+1. Clone this repo and your assets repo into the same folder. If you don't have an assets repo yet, [make one from the template](/your-sounds/set-up-your-assets-repo/), which also sets up the Pi.
+2. Link Surge XT's `Patches` folder on your computer to `assets/user-data/Patches` in your assets repo. Close Surge XT first.
+
+   On Windows, in Git Bash, from this repo:
+
+   ```bash
+   ./scripts/setup-windows-symlinks.sh
+   ```
+
+   On a Mac or Linux, from this repo. If you already have patches in Surge's `Patches` folder, copy them into `../mpe-assets/assets/user-data/Patches/` first:
+
+   ```bash
+   SURGE="$HOME/Documents/Surge XT"
+   [ -e "$SURGE/Patches" ] && mv "$SURGE/Patches" "$SURGE/Patches.before-link"
+   ln -s "$(cd ../mpe-assets && pwd)/assets/user-data/Patches" "$SURGE/Patches"
+   ```
+
 3. Open Surge XT's patch browser. Your folders (such as `Live/`) should be there.
 
-If your folders aren't where the script expects, set them before running it (see [mpe.env settings](/reference/mpe-env/)):
+If your folders aren't where the Windows script expects, set them before running it (see [mpe.env settings](/reference/mpe-env/)):
 
 ```bash
 export MPE_PERSONAL_REPO="../mpe-assets"
@@ -50,7 +65,7 @@ export SURGE_XT_DIR="$HOME/Documents/Surge XT"
 ### Each time you edit
 
 1. Save the patch in Surge XT, in one of your folders. It lands in your assets repo through the link.
-2. Commit the change in your assets repo, not this one:
+2. Commit and push it from your assets repo, not this one:
 
    ```bash
    cd ../mpe-assets
@@ -59,27 +74,26 @@ export SURGE_XT_DIR="$HOME/Documents/Surge XT"
    git push
    ```
 
-3. From this repo, send it to the Pi. It takes about 5 to 10 seconds:
+3. On the Pi, pull it and restart Surge and the screen, so the patch list picks it up:
 
    ```bash
-   cd ../MPE-Module
-   ./scripts/deploy-patches.sh
+   cd ~/mpe-assets && git pull
+   sudo systemctl restart surge-xt-cli touch-patch-browser
    ```
+
+   On the encoder build the screen's service is `patch-browser`.
 
 4. Load the patch on the device and play it.
 
-The deploy script reads `PI_HOST`, `PI_USER` and `SSH_KEY` from `config/mpe.env` on your computer.
+### A Pi without its own clone
 
-### Or let the Pi pull from git
-
-If the Pi's patch folders link to its own clone of your assets repo, push from your computer as above, then on the Pi:
+If you haven't cloned the assets repo on the Pi, copy your patches over SSH instead. It takes about 5 to 10 seconds:
 
 ```bash
-cd ~/mpe-assets && git pull
-sudo systemctl restart surge-xt-cli patch-browser
+./scripts/deploy-patches.sh
 ```
 
-Use your own clone path if it isn't in your home folder. On the touch build the screen's service is `touch-patch-browser`.
+It reads `PI_HOST`, `PI_USER` and `SSH_KEY` from `config/mpe.env` on your computer. Use one way or the other. On a Pi whose patch folder links into its own clone, the script stops without copying anything and tells you to pull, because copied files would block the next `git pull`.
 
 ## Put patches straight into Quick Select
 
@@ -147,11 +161,17 @@ On the Pi:
 ## Quick reference
 
 ```bash
-# Once, on your computer
+# Once, on your computer (Windows; on a Mac or Linux, make the link by hand)
 cd MPE-Module && ./scripts/setup-windows-symlinks.sh
 
-# Each edit
-cd ../mpe-assets && git add assets/user-data/Patches/ && git commit -m "patches"
+# Each edit, on your computer
+cd ../mpe-assets && git add assets/user-data/Patches/ && git commit -m "patches" && git push
+
+# Then on the Pi
+cd ~/mpe-assets && git pull
+sudo systemctl restart surge-xt-cli touch-patch-browser
+
+# A Pi without its own clone: copy over SSH instead
 cd ../MPE-Module && ./scripts/deploy-patches.sh
 
 # Setting up the Pi's paths

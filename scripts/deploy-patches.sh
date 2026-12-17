@@ -50,17 +50,34 @@ fi
 cd "$MPE_ASSETS_DIR/user-data" && tar czf /tmp/user-patches.tar.gz Patches/
 scp -i "$SSH_KEY" /tmp/user-patches.tar.gz "$PI_USER@$PI_HOST:/tmp/"
 
-mpe_pi_ssh bash -s <<EOF
+# A Pi whose Patches folder links into its own clone of the assets repo gets
+# patches with git pull. Unpacking here would leave uncommitted copies in that
+# clone, and the next pull would refuse to overwrite them.
+if ! mpe_pi_ssh bash -s <<EOF
 $(mpe_pi_source_line)
+_dest="\$(readlink -f "\$MPE_SURGE_DOCS/Patches" 2>/dev/null || true)"
+if [ -L "\$MPE_SURGE_DOCS/Patches" ] && git -C "\$_dest" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    rm -f /tmp/user-patches.tar.gz
+    echo "The Pi's Patches folder is a link into a git clone (\$_dest)."
+    echo "Push your assets repo, then on the Pi: cd \$(git -C "\$_dest" rev-parse --show-toplevel) && git pull"
+    exit 3
+fi
 mkdir -p "\$MPE_SURGE_DOCS"
 cd "\$MPE_SURGE_DOCS"
 tar xzf /tmp/user-patches.tar.gz
 rm /tmp/user-patches.tar.gz
 EOF
+then
+    rm -f /tmp/user-patches.tar.gz
+    echo "Nothing was copied." >&2
+    exit 1
+fi
 
 rm /tmp/user-patches.tar.gz
 
-mpe_pi_ssh 'sudo systemctl restart surge-xt-cli patch-browser 2>/dev/null || true'
+# The browser's unit depends on the Pi's UI mode, so it is looked up on the Pi.
+# shellcheck disable=SC2016  # expanded on the device, deliberately
+mpe_pi_ssh "$(mpe_pi_source_line)"' && source "$MPE_MODULE_REPO/scripts/lib/mpe-services.sh" && sudo systemctl restart surge-xt-cli "$(mpe_patch_browser_unit)"' 2>/dev/null || true
 
 echo ""
 echo "✅ Custom patches deployed"
