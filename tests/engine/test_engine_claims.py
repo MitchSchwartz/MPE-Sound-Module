@@ -51,6 +51,14 @@ LEN_TOL_S = 2 * PERIOD_S + 0.03
 #: production sends when the defining take lands, so the offset is the
 #: latency of that round trip -- tens of milliseconds, not hundreds.
 BAR_TOL_S = 0.10
+#: Waits for an event that lands on a bar get `2 * cycle + 1.0` s of wall
+#: clock, not `cycle + 1.0`. The "not mid-bar" half of each claim is checked
+#: separately and stays tight; this budget only says how long to wait for the
+#: bar itself. Raised 2026-12-17: in 183 CI runs since 2026-12-08, two failed
+#: because a bar event that was at most one cycle away had not landed after
+#: `cycle + 1.0` s (lines 316 and 444 at the time). Why the engine ran late is
+#: not known; it never reproduced on the laptop under CPU load or a 0.15-CPU
+#: container cap. `Engine.stop` now prints what jackd logged, for next time.
 
 
 @unittest.skipUnless(RUN, SKIP_REASON)
@@ -268,15 +276,30 @@ class EngineClaims(unittest.TestCase):
         stays on record and a reintroduction fails here: mute_on, trigger,
         pause_on with both quantizers at 0 leaves a grid clip PLAYING.
         MEASURED 2026-09-07, 5 of 5 bar phases, still playing a cycle later.
+
+        It is a race, though, not a rule: CI on 2026-12-08 and 2026-12-14
+        read PAUSED (2 of 183 runs). Which JACK period each datagram of the
+        burst lands in decides it, and that is scheduling. So the claim is
+        "usually", and the test passes if any of three bursts leaves the clip
+        playing a cycle later. A reintroduced trigger in production is still
+        caught by test_stop_all_pauses_a_clip_on_the_grid, which drives
+        `stop_all_loops` itself.
         """
         e = self.e
-        grid = self._establish(2.0)
-        time.sleep(0.5)
-        self._stop_all_sends(trigger=True)
-        time.sleep(0.4)
-        self.assertEqual(e.state(0), SL_STATE_PLAYING)
-        time.sleep(grid.cycle_s)
-        self.assertEqual(e.state(0), SL_STATE_PLAYING)
+        readings = []
+        for attempt in range(3):
+            if attempt:
+                e.reset()
+            grid = self._establish(2.0)
+            time.sleep(0.5)
+            self._stop_all_sends(trigger=True)
+            time.sleep(0.4)
+            first = e.state(0)
+            time.sleep(grid.cycle_s)
+            readings.append((first, e.state(0)))
+            if readings[-1] == (SL_STATE_PLAYING, SL_STATE_PLAYING):
+                return
+        self.fail(f"the burst with a trigger paused the clip in 3 of 3 tries: {readings}")
 
     def test_stop_all_without_its_trigger_pauses_and_relaunches_from_the_top(self) -> None:
         """MEASURED 2026-09-07, five bar phases: the burst minus `trigger`
@@ -296,7 +319,7 @@ class EngineClaims(unittest.TestCase):
         time.sleep(grid.cycle_s + 0.3)
         self.assertEqual(e.state(0), SL_STATE_PAUSED, "resumed after the restore")
         e.hit(0, "trigger")
-        self.assertTrue(e.wait_state(0, SL_STATE_PLAYING, grid.cycle_s + 1.0))
+        self.assertTrue(e.wait_state(0, SL_STATE_PLAYING, 2 * grid.cycle_s + 1.0))
         self.assertLess(e.get(0, "loop_pos"), 0.05, "relaunch did not start from the top")
 
     # --- the fake engine's model, checked against the engine ------------------
@@ -313,12 +336,12 @@ class EngineClaims(unittest.TestCase):
         e.hit(1, "record")
         self.assertEqual(e.wait_state_in(1, {SL_STATE_WAIT_START, SL_STATE_RECORDING}, 0.5),
                          SL_STATE_WAIT_START)
-        self.assertTrue(e.wait_state(1, SL_STATE_RECORDING, grid.cycle_s + 1.0))
+        self.assertTrue(e.wait_state(1, SL_STATE_RECORDING, 2 * grid.cycle_s + 1.0))
         time.sleep(2.5 * grid.cycle_s)
         e.hit(1, "record")
         self.assertEqual(e.wait_state_in(1, {SL_STATE_WAIT_STOP, SL_STATE_PLAYING}, 0.5),
                          SL_STATE_WAIT_STOP, "the close did not wait for the bar")
-        self.assertTrue(e.wait_state(1, SL_STATE_PLAYING, grid.cycle_s + 1.0))
+        self.assertTrue(e.wait_state(1, SL_STATE_PLAYING, 2 * grid.cycle_s + 1.0))
         self.assertAlmostEqual(e.loop_len(1) / grid.cycle_s, 3.0, delta=0.02)
 
     def test_overdub_while_recording_closes_the_take_on_the_bar(self) -> None:
@@ -330,12 +353,12 @@ class EngineClaims(unittest.TestCase):
         grid = self._establish(2.0)
         time.sleep(0.9)
         e.hit(1, "record")
-        self.assertTrue(e.wait_state(1, SL_STATE_RECORDING, grid.cycle_s + 1.0))
+        self.assertTrue(e.wait_state(1, SL_STATE_RECORDING, 2 * grid.cycle_s + 1.0))
         time.sleep(0.5)
         e.hit(1, "overdub")
         time.sleep(0.1)
         self.assertEqual(e.state(1), SL_STATE_WAIT_STOP)
-        self.assertTrue(e.wait_state(1, SL_STATE_OVERDUBBING, grid.cycle_s + 1.0))
+        self.assertTrue(e.wait_state(1, SL_STATE_OVERDUBBING, 2 * grid.cycle_s + 1.0))
         self.assertAlmostEqual(e.loop_len(1) / grid.cycle_s, 1.0, delta=0.02)
 
     def test_overdub_toggles_at_once_on_a_playing_loop_even_when_quantized(self) -> None:
@@ -441,12 +464,12 @@ class EngineClaims(unittest.TestCase):
         e.hit(0, "mute_on")
         self.assertEqual(e.wait_state_in(0, {SL_STATE_MUTE, SL_STATE_PLAYING}, 0.3),
                          SL_STATE_PLAYING, "a quantized mute must not land mid-bar")
-        self.assertTrue(e.wait_state(0, SL_STATE_MUTE, grid.cycle_s + 1.0))
+        self.assertTrue(e.wait_state(0, SL_STATE_MUTE, 2 * grid.cycle_s + 1.0))
         time.sleep(0.9)                      # mid-bar again, muted and running
         e.hit(0, "trigger")
         time.sleep(0.15)
         self.assertEqual(e.state(0), SL_STATE_MUTE, "trigger did not wait for the bar")
-        self.assertTrue(e.wait_state(0, SL_STATE_PLAYING, grid.cycle_s + 1.0))
+        self.assertTrue(e.wait_state(0, SL_STATE_PLAYING, 2 * grid.cycle_s + 1.0))
         self.assertLess(e.get(0, "loop_pos"), 0.1, "trigger did not start from the top")
 
     def test_trigger_from_paused_waits_for_the_bar_but_pause_off_does_not(self) -> None:
@@ -470,7 +493,7 @@ class EngineClaims(unittest.TestCase):
         e.hit(0, "trigger")
         time.sleep(0.15)
         self.assertEqual(e.state(0), SL_STATE_PAUSED, "trigger did not wait for the bar")
-        self.assertTrue(e.wait_state(0, SL_STATE_PLAYING, grid.cycle_s + 1.0))
+        self.assertTrue(e.wait_state(0, SL_STATE_PLAYING, 2 * grid.cycle_s + 1.0))
         self.assertLess(e.get(0, "loop_pos"), 0.1, "trigger did not start from the top")
 
         # And the other verb, from a mid-bar stop again.
