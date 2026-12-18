@@ -130,9 +130,15 @@ BOOT_REFERENCE_DIR = "usr/share/mpe/boot"
 #: userconfig.service is Pi OS's first-boot username prompt. Imager used to
 #: disable it on the build device; an image built offline never meets Imager,
 #: so the seal masks it and a flashed unit never asks for a username.
+#: rpi-zram-writeback.timer is rpi-swap's, generated from /etc/rpi/swap.conf. The
+#: image runs without swap (no swap file, the resize unit above masked), so the
+#: timer fails a few hours after boot with nothing to write back to (2026-12-17).
+#: apply-appliance-hygiene.sh masks it on a provisioned card; the seal does the
+#: same here. A mask in /etc/systemd/system outranks the generator's copy.
 FIRSTBOOT_UNITS = ("regenerate_ssh_host_keys.service", "rpi-resize.service",
                    "resize2fs_once.service", "rpi-resize-swap-file.service",
-                   "systemd-machine-id-commit.service", "userconfig.service")
+                   "systemd-machine-id-commit.service", "userconfig.service",
+                   "rpi-zram-writeback.timer")
 AUTOBOOT_SIZE = 512
 
 

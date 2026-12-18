@@ -960,6 +960,18 @@ class SealTemplateTests(unittest.TestCase):
         for d in ("var/lib/tailscale", "var/lib/systemd/timesync", "etc/mpe", "home/pi"):
             self.assertTrue((self.sys / d).is_dir(), d)
 
+    def test_zram_writeback_timer_is_masked_as_on_a_provisioned_card(self) -> None:
+        """The image has no swap, so rpi-swap's writeback timer failed hours after
+        boot (2026-12-17). The hygiene script masks it on a card; the seal must too."""
+        hygiene = (fx.REPO / "scripts" / "apply-appliance-hygiene.sh").read_text(encoding="utf-8")
+        self.assertIn("rpi-zram-writeback.timer", hygiene)
+        self.assertIn("rpi-zram-writeback.timer", mpe_release.FIRSTBOOT_UNITS)
+        p = subprocess.run(["bash", "-c", f'source "{SEAL}"; set +e; seal_mask_firstboot "$1"', "_",
+                            str(self.sys)], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(os.readlink(self.sys / "etc/systemd/system/rpi-zram-writeback.timer"),
+                         "/dev/null")
+
     def test_machine_id_commit_is_masked_because_machine_id_is_a_bind(self) -> None:
         """/etc/machine-id is bound from /state, so systemd-machine-id-commit
         (ConditionPathIsMountPoint=/etc/machine-id) ran and failed at every boot of
