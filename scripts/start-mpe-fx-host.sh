@@ -41,8 +41,10 @@ mpe_native_require mpe-fx-host "$BIN" "$MPE_MODULE_REPO/scripts/build-mpe-fx-hos
 # no `make`: there the binary counts as current unless a C source or header
 # beside it is newer, and a stale one is refused, loudly. Until 2026-12-16 this
 # asked `make -q`, which on the image failed for want of `make`, so the stage
-# gain never started there (570 restarts in one boot).
-if mpe_native_dir_writable "$FX_DIR"; then
+# gain never started there (570 restarts in one boot). Dev mode on the image is
+# the same case with a writable tree: no `make`, so the mtime check applies, and
+# dev-mode.sh has copied in the image's binary when the sources match it.
+if mpe_native_dir_writable "$FX_DIR" && command -v make >/dev/null 2>&1; then
     if ! make -s -C "$FX_DIR" all; then
         echo "mpe-fx-host: rebuild failed; not starting a possibly stale binary" >&2
         exit 1

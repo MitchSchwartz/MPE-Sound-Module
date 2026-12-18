@@ -24,6 +24,8 @@
 #   MPE_DEV_MOUNTS    /proc/self/mounts
 #   MPE_DEV_REPO_URL  the public repository
 #   MPE_DEV_SERVICES_LIB  the file that defines mpe_restart_core_services
+#   MPE_DEV_IMAGE_TREE    the image's own app tree, under the bind
+#                         (/run/mpe-overlay/lower/opt/mpe/MPE-Module)
 
 set -euo pipefail
 
@@ -32,6 +34,10 @@ CHECKOUT="${MPE_DEV_CHECKOUT:-/state/dev/MPE-Module}"
 TARGET="${MPE_DEV_TARGET:-/opt/mpe/MPE-Module}"
 MOUNTS="${MPE_DEV_MOUNTS:-/proc/self/mounts}"
 REPO_URL="${MPE_DEV_REPO_URL:-https://github.com/MitchSchwartz/MPE-Sound-Module.git}"
+IMAGE_TREE="${MPE_DEV_IMAGE_TREE:-/run/mpe-overlay/lower/opt/mpe/MPE-Module}"
+
+# shellcheck source=lib/dev-native.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/dev-native.sh"
 
 die() { echo "dev-mode: $*" >&2; exit 1; }
 
@@ -74,6 +80,7 @@ cmd_on() {
         echo "Cloning $branch into $CHECKOUT ..."
         git clone --branch "$branch" "$REPO_URL" "$CHECKOUT"
     fi
+    mpe_dev_seed_native "$IMAGE_TREE" "$CHECKOUT"
     if [ "$(id -u)" = 0 ]; then
         local u; u="$(owner)"
         if [ -n "$u" ]; then
@@ -155,6 +162,7 @@ cmd_deploy() {
         echo "Could not switch to $branch." >&2; return 3
     fi
     rgit merge --ff-only "origin/$branch" >/dev/null || { echo "$branch cannot be fast-forwarded." >&2; return 3; }
+    mpe_dev_seed_native "$IMAGE_TREE" "$CHECKOUT" "$(owner)"
     local lib="${MPE_DEV_SERVICES_LIB:-$TARGET/scripts/lib/mpe-services.sh}"
     ( export MPE_MODULE_REPO="$TARGET"; source "$lib"; mpe_restart_core_services ) \
         || echo "dev-mode: some services did not restart cleanly" >&2
