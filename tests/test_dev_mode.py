@@ -271,6 +271,65 @@ class DeployEntryPoint(Repos):
         self.assertIn("CI gate SKIPPED", p.stdout)
         self.assertTrue(p.stdout.strip().splitlines()[-1].startswith("deployed dev "))
 
+
+
+class NativeSeeding(DeployEntryPoint):
+    """The image has no compiler and the binaries are gitignored: dev mode copies
+    the image's binary when the checkout's sources match the image's."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.image = self.root / "image"
+        img = self.image / "native" / "mpe-x"
+        img.mkdir(parents=True)
+        (img / "mpe-x.c").write_text("int main(){return 0;}\n")
+        (img / "Makefile").write_text("all:\n")
+        (img / "mpe-x").write_text("#!/bin/sh\necho image-binary\n")
+        (img / "mpe-x").chmod(0o755)
+        src = self.origin / "native" / "mpe-x"
+        src.mkdir(parents=True)
+        (src / "mpe-x.c").write_text("int main(){return 0;}\n")
+        (src / "Makefile").write_text("all:\n")
+        (self.origin / ".gitignore").write_text("native/mpe-x/mpe-x\n")
+        self.commit_all("native")
+        self.bin = self.checkout / "native" / "mpe-x" / "mpe-x"
+
+    def deploy(self, *args: str, **extra: str) -> subprocess.CompletedProcess:
+        return super().deploy(*args, MPE_DEV_IMAGE_TREE=str(self.image), **extra)
+
+    def test_matching_sources_get_the_image_binary_newer_than_its_sources(self) -> None:
+        p = self.deploy()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.bin.read_text(), (self.image / "native/mpe-x/mpe-x").read_text())
+        self.assertTrue(os.access(self.bin, os.X_OK))
+        self.assertGreaterEqual(self.bin.stat().st_mtime,
+                                (self.checkout / "native/mpe-x/mpe-x.c").stat().st_mtime)
+        self.assertIn("mpe-x copied from the image", p.stdout)
+        self.assertEqual(git(self.checkout, "status", "--porcelain"), "")
+
+    def test_changed_sources_get_no_binary_and_a_reason(self) -> None:
+        self.assertEqual(self.deploy().returncode, 0)
+        self.assertTrue(self.bin.exists())
+        (self.origin / "native/mpe-x/mpe-x.c").write_text("int main(){return 1;}\n")
+        self.commit_all("change native")
+        p = self.deploy()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(self.bin.exists())
+        self.assertIn("native/mpe-x differs from the image's", p.stderr)
+
+    def test_on_seeds_too(self) -> None:
+        self.bin.unlink(missing_ok=True)
+        p = self.run_sh(DEV_MODE, "on", MPE_DEV_IMAGE_TREE=str(self.image))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(self.bin.exists())
+
+    def test_no_image_tree_is_not_an_error(self) -> None:
+        p = super().deploy(MPE_DEV_IMAGE_TREE=str(self.root / "nowhere"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("no image tree", p.stderr)
+
+
+class DispatchShape(unittest.TestCase):
     def test_the_dispatch_is_one_line_so_a_pull_cannot_rewrite_it_mid_run(self) -> None:
         # The script can be the checkout's own copy (through the bind): bash reads a
         # script as it runs, so the last statement must run everything and exit.

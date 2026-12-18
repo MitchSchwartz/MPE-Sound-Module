@@ -9,7 +9,12 @@ source "${BASH_SOURCE[0]%/*}/engine-switch-check.sh"
 source "${BASH_SOURCE[0]%/*}/offline-build.sh"
 
 _mpe_ui_mode_normalized() {
-    case "${MPE_UI_MODE:-oled}" in
+    # Units get MPE_UI_MODE through EnvironmentFile; sudo, ssh and the dev-mode
+    # deploy do not. Ask the appliance's own file before defaulting, or a touch
+    # unit restarts the OLED browser, which stops the touch one (2026-12-17).
+    local mode="${MPE_UI_MODE:-}"
+    [ -n "$mode" ] || mode="$(mpe_read_appliance_env_var MPE_UI_MODE 2>/dev/null || true)"
+    case "${mode:-oled}" in
         touch) echo touch ;;
         oled | encoder | *) echo oled ;;
     esac
@@ -24,9 +29,10 @@ mpe_patch_browser_unit() {
 }
 
 # Read one KEY=value from /etc/mpe/mpe.env (appliance canon — not repo config/mpe.env).
+# MPE_APPLIANCE_ENV points elsewhere (tests).
 mpe_read_appliance_env_var() {
     local key="$1"
-    local file="/etc/mpe/mpe.env"
+    local file="${MPE_APPLIANCE_ENV:-/etc/mpe/mpe.env}"
     [ -f "$file" ] || return 1
     grep -E "^${key}=" "$file" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"' | tr -d "'"
 }

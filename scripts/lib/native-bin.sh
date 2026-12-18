@@ -20,6 +20,11 @@ mpe_native_require() {
             echo "$name: not building at start. Build it into the image, or run $builder --required on a writable checkout." >&2
             return 1
         fi
+        if ! command -v make >/dev/null 2>&1; then
+            echo "$name: $bin is missing and this unit has no compiler (an image in dev mode)." >&2
+            echo "$name: scripts/dev-mode.sh deploy copies it from the image when native/$name matches the image's sources." >&2
+            return 1
+        fi
         "$builder" --required || return 1
     fi
     if [ ! -x "$bin" ]; then
