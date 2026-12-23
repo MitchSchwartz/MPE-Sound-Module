@@ -1,3 +1,3 @@
 # Hardware Wiring Guide
 
-Moved to https://soundmodule.mitchschwartz.co/build/encoder-build/
+Moved to https://ohmsynth.com/build/encoder-build/

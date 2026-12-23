@@ -1,5 +1,5 @@
 # Per-patch volume normalization
 
-Moved to https://soundmodule.mitchschwartz.co/your-sounds/calibrate-loudness/
+Moved to https://ohmsynth.com/your-sounds/calibrate-loudness/
 
-Also: https://soundmodule.mitchschwartz.co/look-after-it/troubleshooting/
+Also: https://ohmsynth.com/look-after-it/troubleshooting/

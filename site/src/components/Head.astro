@@ -20,7 +20,7 @@ const author = {
 const website = {
 	'@type': 'WebSite',
 	'@id': `${site}/#website`,
-	name: 'MPE Sound Module',
+	name: 'OhmSynth',
 	url: `${site}/`,
 	inLanguage: 'en',
 	publisher: { '@id': `${site}/#author` },
@@ -28,7 +28,7 @@ const website = {
 const project = {
 	'@type': 'SoftwareSourceCode',
 	'@id': `${site}/#project`,
-	name: 'MPE Sound Module',
+	name: 'OhmSynth',
 	description:
 		'A Raspberry Pi sound module for MPE controllers and USB MIDI keyboards. Surge XT runs headless, always in MPE mode, beside two FluidSynth SoundFont samplers, with a touch screen to pick and shape the sounds.',
 	url: `${site}/`,
@@ -46,7 +46,7 @@ const graph = [website, author, project];
 if (!isHome) {
 	// Two levels: the sections have no index pages of their own to point at.
 	const crumbs = [
-		{ name: 'MPE Sound Module', item: `${site}/` },
+		{ name: 'OhmSynth', item: `${site}/` },
 		{ name: entry.data.title, item: url },
 	];
 	graph.push(

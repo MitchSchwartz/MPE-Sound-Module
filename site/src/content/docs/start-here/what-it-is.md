@@ -6,7 +6,7 @@ sidebar:
   order: 1
 ---
 
-The MPE Sound Module turns your controller into a standalone instrument. You don't need a laptop. Just plug it in, turn it on, and play.
+OhmSynth turns your controller into a standalone instrument. You don't need a laptop. Just plug it in, turn it on, and play.
 
 It works with MPE controllers, such as the Roli Seaboard and the LinnStrument, and with plain USB MIDI keyboards.
 

@@ -1,3 +1,3 @@
 # MIDI clock
 
-Moved to https://soundmodule.mitchschwartz.co/play/midi-clock/
+Moved to https://ohmsynth.com/play/midi-clock/

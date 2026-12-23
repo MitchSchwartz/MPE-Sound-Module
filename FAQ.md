@@ -4,7 +4,7 @@
 
 ### Q: Why build this instead of using Zynthian?
 
-**A:** Zynthian is a good multi-engine workstation. Keeping MPE on in Surge XT there used to need Surge's own window over VNC after every start; Zynthian announced MPE support in its own interface in August 2026, starting with Surge XT in its testing release. This project is narrower on purpose: one instrument built around an MPE controller and a 5" touch screen, with Surge XT for expressive sounds and FluidSynth samplers beside it. See [Why headless Surge](https://soundmodule.mitchschwartz.co/under-the-hood/why-headless-surge/).
+**A:** Zynthian is a good multi-engine workstation. Keeping MPE on in Surge XT there used to need Surge's own window over VNC after every start; Zynthian announced MPE support in its own interface in August 2026, starting with Surge XT in its testing release. This project is narrower on purpose: one instrument built around an MPE controller and a 5" touch screen, with Surge XT for expressive sounds and FluidSynth samplers beside it. See [Why headless Surge](https://ohmsynth.com/under-the-hood/why-headless-surge/).
 
 ### Q: Can I use a different synth instead of Surge XT?
 
