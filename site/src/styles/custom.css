@@ -1,13 +1,23 @@
 /*
  * Brand colours: blueberry (#646ecb) with near-black (#191817). Dark is
- * Starlight's default; light mode uses a darker blueberry so links stay
- * readable on white.
+ * Starlight's default; small text on dark uses a lighter tint of it, because
+ * blueberry itself is too dark there to read comfortably.
  */
 
-/* The name is set in Federo (SIL Open Font License, public/fonts/). */
+/*
+ * The name is set in Federo and the line under it in Outfit Light
+ * (both SIL Open Font License, public/fonts/).
+ */
 @font-face {
 	font-family: 'Federo';
 	src: url('/fonts/Federo.ttf') format('truetype');
+	font-display: swap;
+}
+
+@font-face {
+	font-family: 'Outfit';
+	src: url('/fonts/Outfit.ttf') format('truetype');
+	font-weight: 100 900;
 	font-display: swap;
 }
 
@@ -19,14 +29,30 @@
 
 :root {
 	--sl-color-accent-low: hsl(234, 35%, 20%);
-	--sl-color-accent: #646ecb;
+	--brand: #646ecb;
+	--sl-color-accent: var(--brand);
 	--sl-color-accent-high: hsl(234, 80%, 86%);
+	--sl-color-text-accent: #8d95e0;
+	--sl-color-bg-accent: var(--brand);
+	--sl-color-text-invert: #fff;
 }
 
 :root[data-theme='light'] {
 	--sl-color-accent-low: hsl(234, 70%, 93%);
-	--sl-color-accent: #4a54b4;
+	--sl-color-accent: var(--brand);
 	--sl-color-accent-high: hsl(234, 50%, 28%);
+	--sl-color-text-accent: var(--brand);
+}
+
+.site-title {
+	color: var(--brand);
+}
+
+.sl-link-button.primary,
+.sl-link-button.primary:hover {
+	background: var(--brand);
+	border-color: var(--brand);
+	color: #fff;
 }
 
 /* Screenshots are 800×480; keep them at their own size on wide screens. */
@@ -55,4 +81,31 @@
 /* Scrolling the sidebar stops at its ends instead of moving the page. */
 .sidebar-pane {
 	overscroll-behavior: contain;
+}
+
+/* Home page: the way in, on its own row between the logo and the text. */
+.start {
+	text-align: center;
+}
+.start .sl-link-button {
+	margin: 0;
+}
+/* Same gap below the button as above it; the text's own line height adds the rest. */
+.sl-markdown-content .start + p {
+	margin-top: 2.25rem;
+}
+@media (min-width: 50rem) {
+	.sl-markdown-content .start + p {
+		margin-top: 4.25rem;
+	}
+}
+
+/* Home page: even gaps around the cards, and a quieter note under them. */
+[data-has-hero] .sl-markdown-content .card-grid {
+	margin-top: 2rem;
+}
+[data-has-hero] .sl-markdown-content .card-grid + p {
+	margin-top: 2rem;
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-sm);
 }

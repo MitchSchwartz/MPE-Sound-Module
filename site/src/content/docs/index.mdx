@@ -10,19 +10,15 @@ hero:
   image:
     file: ../../assets/screens/rack.png
     alt: The Rack, the home screen, with Surge and two samplers side by side.
-  tagline: Plug an MPE controller or a USB MIDI keyboard into a Raspberry Pi, turn it on, and play. Surge XT runs headless in MPE mode beside two SoundFont samplers, and a 5″ touch screen picks and shapes the sounds.
-  actions:
-    - text: Start here
-      link: /start-here/what-it-is/
-      icon: right-arrow
-    - text: Build one
-      link: /build/build-from-source/
-      variant: minimal
+  tagline: The Synth of Least Resistance
+editUrl: false
 ---
 
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { CardGrid, LinkButton, LinkCard } from '@astrojs/starlight/components';
 
-This is a DIY project for people who are comfortable with a terminal. It needs a Raspberry Pi 5. There is no installer yet, and you use it at your own risk.
+<div class="start"><LinkButton href="/start-here/what-it-is/" icon="right-arrow">Start here</LinkButton></div>
+
+Plug an MPE controller or a USB MIDI keyboard into a Raspberry Pi, turn it on, and play. Surge XT runs headless in MPE mode beside two SoundFont samplers, and a 5″ touch screen picks and shapes the sounds.
 
 <CardGrid>
 	<LinkCard title="Play it" href="/play/the-rack/" description="The Rack, patches, scenes, layering and effects." />
@@ -30,3 +26,5 @@ This is a DIY project for people who are comfortable with a terminal. It needs a
 	<LinkCard title="Your sounds" href="/your-sounds/edit-patches/" description="Edit patches in Surge XT on your computer, add SoundFonts for the samplers, and send them to the device." />
 	<LinkCard title="Hack on it" href="/contribute/dev-setup/" description="Run the tests, read the code map, open a pull request." />
 </CardGrid>
+
+This is a DIY project for people who are comfortable with a terminal. It needs a Raspberry Pi 5. There is no installer yet, and you use it at your own risk.
