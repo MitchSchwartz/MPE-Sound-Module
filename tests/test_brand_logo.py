@@ -2,15 +2,42 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from patch_browser import brand_logo, dsi_splash
+from tests.fake_pygame import install_fake_pygame
+
+install_fake_pygame()
+
+from patch_browser import brand_logo, dsi_splash  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+NO_PYGAME = 77
 
 BG = (29, 30, 33)
 ACCENT = (78, 205, 196)
+
+RENDER = f"""
+try:
+    import pygame
+except ImportError:
+    raise SystemExit({NO_PYGAME})
+from patch_browser import brand_logo
+bg, accent = {BG}, {ACCENT}
+screen = pygame.Surface((800, 480), 0, 32)
+screen.fill(bg)
+assert brand_logo.draw_mark(screen, bg, [accent] * 256, 400, 52)
+column = [tuple(screen.get_at((400, y)))[:3] for y in range(52, 282)]
+assert accent in column, "the top of the bowl"
+assert column[115] == bg, "inside the bowl"
+assert tuple(screen.get_at((286, 53)))[:3] == bg, "outside the mark"
+assert brand_logo.small_mark(accent) is not None
+"""
 
 
 class BootPaletteTests(unittest.TestCase):
@@ -87,14 +114,6 @@ class SharedClockTests(unittest.TestCase):
                 self.assertAlmostEqual(self._elapsed_at(500.0), brand_logo.LIGHT_AT)
 
 
-try:
-    import pygame
-
-    REAL_PYGAME = hasattr(pygame, "image") and hasattr(pygame, "version")
-except ImportError:
-    REAL_PYGAME = False
-
-
 class ArtFileTests(unittest.TestCase):
     def test_the_art_and_its_font_licences_ship_together(self) -> None:
         for name in ("ohm-mark.png", "ohm-mark-small.png", "Federo.ttf", "Federo-OFL.txt",
@@ -108,18 +127,13 @@ class ArtFileTests(unittest.TestCase):
             self.assertFalse(brand_logo.draw_mark(mock.Mock(), BG, [ACCENT] * 256, 400, 52))
             self.assertIsNone(brand_logo.small_mark(ACCENT))
 
-    @unittest.skipUnless(REAL_PYGAME, "needs the real pygame")
     def test_the_mark_is_drawn_in_the_accent(self) -> None:
-        brand_logo.clear_caches()
-        self.addCleanup(brand_logo.clear_caches)
-        screen = pygame.Surface((800, 480), 0, 32)
-        screen.fill(BG)
-        self.assertTrue(brand_logo.draw_mark(screen, BG, [ACCENT] * 256, 400, 52))
-        row = [tuple(screen.get_at((400, y)))[:3] for y in range(52, 282)]
-        self.assertIn(ACCENT, row)  # the top of the bowl
-        self.assertEqual(row[115], BG)  # inside it
-        corner = tuple(screen.get_at((286, 53)))[:3]
-        self.assertEqual(corner, BG)
+        # Its own process: the real pygame must not reach the tests that use the fake.
+        done = subprocess.run([sys.executable, "-c", RENDER], cwd=REPO_ROOT, capture_output=True, text=True,
+                              env={**os.environ, "SDL_VIDEODRIVER": "dummy"}, timeout=60)
+        if done.returncode == NO_PYGAME:
+            self.skipTest("needs the real pygame")
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 if __name__ == "__main__":

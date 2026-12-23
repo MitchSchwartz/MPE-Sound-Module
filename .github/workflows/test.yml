@@ -72,7 +72,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-dejavu-core
       - name: Render a still twice
         timeout-minutes: 5
-        run: python3 -m unittest tests.test_docs_capture -v
+        run: python3 -m unittest tests.test_docs_capture tests.test_brand_logo -v
 
   # The FX DSP self-test (native/mpe-fx-host/fx_selftest.c), run only when
   # what it tests changes: the FX host's C, its Python protocol and tests, or
