@@ -1,5 +1,7 @@
 ---
-// Starlight's Hero, changed to keep the 800x480 screen shape instead of cropping to 400x400.
+// Starlight's Hero, changed to keep the 800x480 screen shape instead of cropping
+// to 400x400, and to lead with the logo: mark, name and line.
+import mark from '../assets/brand/ohm-mark-large.svg?url';
 import { Image } from 'astro:assets';
 import DraftContentNotice from 'virtual:starlight/components/DraftContentNotice';
 // Same id Starlight uses for the page title (not exported by the package).
@@ -45,6 +47,7 @@ if (image) {
 	{rawHtml && <div class="hero-html sl-flex" set:html={rawHtml} />}
 	<div class="sl-flex stack">
 		<div class="sl-flex copy">
+			<img class="mark" src={mark} alt="" width="220" height="220" />
 			<h1 id={PAGE_TITLE_ID} data-page-title set:html={title} />
 			{data.draft && <DraftContentNotice />}
 			{tagline && <div class="tagline" set:html={tagline} />}
@@ -89,6 +92,7 @@ if (image) {
 
 		.stack {
 			flex-direction: column;
+			align-items: center;
 			gap: clamp(1.5rem, calc(1.5rem + 1vw), 2rem);
 			text-align: center;
 		}
@@ -99,6 +103,11 @@ if (image) {
 			align-items: center;
 		}
 
+		.mark {
+			width: clamp(8.5rem, 14vw, 11rem);
+			height: auto;
+		}
+
 		.copy > * {
 			max-width: 50ch;
 		}
@@ -106,13 +115,15 @@ if (image) {
 		h1 {
 			font-size: clamp(var(--sl-text-3xl), calc(0.25rem + 5vw), var(--sl-text-6xl));
 			line-height: var(--sl-line-height-headings);
-			font-weight: 600;
-			color: var(--sl-color-white);
+			font-weight: 400;
+			color: var(--brand);
 		}
 
 		.tagline {
-			font-size: clamp(var(--sl-text-base), calc(0.0625rem + 2vw), var(--sl-text-xl));
-			color: var(--sl-color-gray-2);
+			font-family: 'Outfit', system-ui, sans-serif;
+			font-weight: 300;
+			font-size: clamp(var(--sl-text-xl), calc(0.5rem + 2vw), var(--sl-text-2xl));
+			color: var(--brand);
 		}
 
 		.actions {
@@ -125,7 +136,7 @@ if (image) {
 			.hero {
 				grid-template-columns: 1fr 1fr;
 				gap: 3%;
-				padding-block: clamp(2.5rem, calc(1rem + 10vmin), 10rem);
+				padding-block: clamp(2.5rem, calc(1rem + 10vmin), 10rem) 3rem;
 			}
 
 			.hero > img,
@@ -134,11 +145,17 @@ if (image) {
 			}
 
 			.stack {
+				align-items: flex-start;
 				text-align: start;
 			}
 
 			.copy {
 				align-items: flex-start;
+			}
+
+			/* The drawing has blank space at its sides; line the ink up with the name. */
+			.mark {
+				transform: translateX(-11%);
 			}
 
 			.actions {
