@@ -29,19 +29,21 @@ Node comes from `site/.node-version` (24). Wrangler is pinned in `site/package.j
 
 The watch paths matter: without them, every push to the repo (appliance code included) would build the site. A change to `config/mpe.env.example` alone does not trigger a build, because the file is outside the root directory; the reference page built from it catches up on the next site build. Keep the root directory at `site`: at the repo root, Cloudflare finds the player's `requirements.txt` and fails trying to install it.
 
-## 2. One-time setup
+## 2. Domains and redirects
 
-Mitch does these once, in the Cloudflare dashboard, on the account that holds the `ohmsynth.com` and `mitchschwartz.co` zones:
+The Worker already exists and is connected to this repo. Nothing here needs doing for an ordinary change: merging to `main` publishes it.
 
-1. **Create the Worker from the repo.** **Workers & Pages** → **Create** → **Import a repository** → `MitchSchwartz/MPE-Sound-Module`. Name it `mpe-sound-module-docs` (it must match `name` in `wrangler.jsonc`), then enter the settings in section 1.
-2. **Attach the custom domains.** A production deploy from `main` creates all three from the `routes` entry in `wrangler.jsonc`. If one is missing, add it by hand: Worker → **Settings** → **Domains & Routes** → **Add** → **Custom domain**. Keep all three attached: a Redirect Rule only runs for a hostname that Cloudflare proxies.
-3. **Check workers.dev is off.** `"workers_dev": false` keeps production on the custom domains only. Preview URLs stay on, so each branch build gets its own `workers.dev` address.
-4. **Add the redirects**, once `https://ohmsynth.com` is live. In each zone: **Rules** → **Redirect Rules** → **Create rule** → custom filter expression, then a **Dynamic** redirect, status 301, **Preserve query string** on. The target is the same in both: `concat("https://ohmsynth.com", http.request.uri.path)`.
+**Domains.** Each production deploy attaches the three hostnames in the `routes` entry of `wrangler.jsonc`. Keep all three: a Redirect Rule only runs for a hostname that Cloudflare proxies. `"workers_dev": false` keeps production off `workers.dev`, while each branch build still gets its own preview address there.
 
-   | Zone | When incoming requests match |
-   |---|---|
-   | `mitchschwartz.co` | `http.host eq "soundmodule.mitchschwartz.co"` |
-   | `ohmsynth.com` | `http.host eq "www.ohmsynth.com"` |
-5. **Spot-check.** The home page, one page per section, search, and the `mpe.env` page.
+**Redirects.** These are two Cloudflare Redirect Rules, one in each zone. They're set once, after `https://ohmsynth.com` is live, and deploys don't touch them.
 
-Until the site's source reaches `main`, there is nothing to deploy to production; branch builds will still upload preview versions.
+| Zone | When incoming requests match |
+|---|---|
+| `mitchschwartz.co` | `http.host eq "soundmodule.mitchschwartz.co"` |
+| `ohmsynth.com` | `http.host eq "www.ohmsynth.com"` |
+
+Both are dynamic redirects with status 301 and the query string preserved. The target is `concat("https://ohmsynth.com", http.request.uri.path)`.
+
+**After a change to either,** check the home page, one page per section, search, the `mpe.env` page, and an old `soundmodule.mitchschwartz.co` link.
+
+**Setting it up again from nothing:** in Cloudflare, import this repo as a Worker named `mpe-sound-module-docs` (it must match `name` in `wrangler.jsonc`), with the settings in section 1. Use the account that holds both zones.
