@@ -605,6 +605,10 @@ class TouchBrowserLayoutMixin:
         self.nav_current_btn = Rect(x, y, icon_w, btn_h)
         x += icon_w + 6
         self.nav_all_btn = Rect(x, y, all_w, btn_h)
+        x += all_w + 6
+        # Favorites, beside All (Mitch, 2026-12-23): only when this tab has the folder.
+        has_favorites = self.scanner.favorites_label() in self.categories
+        self.nav_favorites_btn = Rect(x, y, icon_w, btn_h) if has_favorites else Rect(0, 0, 0, 0)
         self.browse_filter_open_btn = Rect(0, 0, 0, 0)
         self.browse_looper_open_btn = Rect(0, 0, 0, 0)
         if self.left_nav_mode != LeftNavMode.ALL_PATCHES:

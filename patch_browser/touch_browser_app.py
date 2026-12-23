@@ -209,6 +209,7 @@ class TouchPatchBrowser(
         self._jump_strip_capture = False
         self._jump_strip_cell: int | None = None
         self.nav_all_btn = Rect(0, 0, 0, 0)
+        self.nav_favorites_btn = Rect(0, 0, 0, 0)
         self.nav_current_btn = Rect(0, 0, 0, 0)
         self._all_patches_saved_scroll = 0.0
         self.browse_folder_index = 0
