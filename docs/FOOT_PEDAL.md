@@ -1,3 +1,3 @@
 # USB Foot Pedal
 
-Moved to https://soundmodule.mitchschwartz.co/play/foot-pedal/
+Moved to https://ohmsynth.com/play/foot-pedal/
