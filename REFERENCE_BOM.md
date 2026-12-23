@@ -1,5 +1,5 @@
 # Reference BOM
 
-Moved to https://soundmodule.mitchschwartz.co/start-here/what-you-need/
+Moved to https://ohmsynth.com/start-here/what-you-need/
 
-Also: https://soundmodule.mitchschwartz.co/build/encoder-build/
+Also: https://ohmsynth.com/build/encoder-build/

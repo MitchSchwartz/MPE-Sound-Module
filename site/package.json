@@ -2,7 +2,7 @@
   "name": "mpe-sound-module-docs",
   "private": true,
   "type": "module",
-  "description": "Docs site for MPE Sound Module (Starlight), deployed by Cloudflare Workers Builds (DEPLOY.md). Own lockfile; not part of any workspace.",
+  "description": "Docs site for OhmSynth (Starlight), deployed by Cloudflare Workers Builds (DEPLOY.md). Own lockfile; not part of any workspace.",
   "engines": {
     "node": ">=24"
   },

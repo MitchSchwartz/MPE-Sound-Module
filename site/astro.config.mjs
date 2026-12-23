@@ -22,12 +22,13 @@ const groups = [
 
 export default defineConfig({
 	// Served by a Cloudflare Worker at its own domain (DEPLOY.md).
-	site: 'https://soundmodule.mitchschwartz.co',
+	site: 'https://ohmsynth.com',
 	base: '/',
 	trailingSlash: 'ignore',
 	integrations: [
 		starlight({
-			title: 'MPE Sound Module',
+			title: 'OhmSynth',
+			logo: { src: './src/assets/brand/ohm-mark.svg', alt: '' },
 			description:
 				'A Raspberry Pi sound module for MPE controllers and USB MIDI keyboards: Surge XT in MPE mode and two FluidSynth SoundFont samplers, with a touch screen to choose and shape the sounds.',
 			social: [
