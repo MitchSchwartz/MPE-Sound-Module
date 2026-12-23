@@ -19,6 +19,10 @@ You can plug in both kinds at once. The module tells them apart and handles each
 
 What you get depends on what the controller sends. A keyboard with no aftertouch sends no pressure, and pads without velocity play every note at full velocity.
 
+## How MPE works here
+
+An MPE controller sends each note on its own channel, and Surge XT always runs in MPE mode. When you bend, press or slide one finger, only that finger's note changes. What each movement does to the sound depends on the patch.
+
 ## Choose what it plays
 
 Each controller plays one or more slots on the Rack: Surge, Sampler A or Sampler B.
