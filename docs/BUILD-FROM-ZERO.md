@@ -1,3 +1,3 @@
 # Build from zero
 
-Moved to https://soundmodule.mitchschwartz.co/build/build-from-source/
+Moved to https://ohmsynth.com/build/build-from-source/

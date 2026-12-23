@@ -1,6 +1,6 @@
 # Deploying the docs site
 
-The site will be served at https://soundmodule.mitchschwartz.co. Cloudflare Workers Builds deploys it from this repo: Worker `mpe-sound-module-docs`, static assets only (no script), from `site/dist/`. The Worker's settings are in `site/wrangler.jsonc`.
+The site is served at https://ohmsynth.com. Cloudflare Workers Builds deploys it from this repo: Worker `mpe-sound-module-docs`, static assets only (no script), from `site/dist/`. Cloudflare Redirect Rules send `www.ohmsynth.com` and the old address, `soundmodule.mitchschwartz.co`, to the same page on `ohmsynth.com`. The Worker's settings are in `site/wrangler.jsonc`.
 
 `npm run build` generates the `mpe.env` reference page from `config/mpe.env.example`, then builds the site. A broken internal link fails the build, and a failed build leaves nothing to deploy, so the last good version stays live.
 
@@ -31,11 +31,17 @@ The watch paths matter: without them, every push to the repo (appliance code inc
 
 ## 2. One-time setup
 
-Mitch does these once, in the Cloudflare dashboard, on the account that holds the `mitchschwartz.co` zone:
+Mitch does these once, in the Cloudflare dashboard, on the account that holds the `ohmsynth.com` and `mitchschwartz.co` zones:
 
 1. **Create the Worker from the repo.** **Workers & Pages** → **Create** → **Import a repository** → `MitchSchwartz/MPE-Sound-Module`. Name it `mpe-sound-module-docs` (it must match `name` in `wrangler.jsonc`), then enter the settings in section 1.
-2. **Attach the custom domain.** The first production deploy from `main` creates it from the `routes` entry in `wrangler.jsonc`. If it doesn't, add it by hand: Worker → **Settings** → **Domains & Routes** → **Add** → **Custom domain** → `soundmodule.mitchschwartz.co`.
-3. **Check workers.dev is off.** `"workers_dev": false` keeps production on the custom domain only. Preview URLs stay on, so each branch build gets its own `workers.dev` address.
-4. **Spot-check.** The home page, one page per section, search, and the `mpe.env` page.
+2. **Attach the custom domains.** A production deploy from `main` creates all three from the `routes` entry in `wrangler.jsonc`. If one is missing, add it by hand: Worker → **Settings** → **Domains & Routes** → **Add** → **Custom domain**. Keep all three attached: a Redirect Rule only runs for a hostname that Cloudflare proxies.
+3. **Check workers.dev is off.** `"workers_dev": false` keeps production on the custom domains only. Preview URLs stay on, so each branch build gets its own `workers.dev` address.
+4. **Add the redirects**, once `https://ohmsynth.com` is live. In each zone: **Rules** → **Redirect Rules** → **Create rule** → custom filter expression, then a **Dynamic** redirect, status 301, **Preserve query string** on. The target is the same in both: `concat("https://ohmsynth.com", http.request.uri.path)`.
+
+   | Zone | When incoming requests match |
+   |---|---|
+   | `mitchschwartz.co` | `http.host eq "soundmodule.mitchschwartz.co"` |
+   | `ohmsynth.com` | `http.host eq "www.ohmsynth.com"` |
+5. **Spot-check.** The home page, one page per section, search, and the `mpe.env` page.
 
 Until the site's source reaches `main`, there is nothing to deploy to production; branch builds will still upload preview versions.

@@ -1,3 +1,3 @@
 # USB audio to host PC
 
-Moved to https://soundmodule.mitchschwartz.co/play/usb-audio/
+Moved to https://ohmsynth.com/play/usb-audio/

@@ -1,3 +1,3 @@
 # Surge XT Patch Editing Workflow
 
-Moved to https://soundmodule.mitchschwartz.co/your-sounds/edit-patches/
+Moved to https://ohmsynth.com/your-sounds/edit-patches/

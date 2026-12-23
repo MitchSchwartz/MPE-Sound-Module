@@ -1,12 +1,12 @@
-# MPE Sound Module documentation
+# OhmSynth documentation
 
 This is the index for the engineering docs that live in the repo.
 
-New to the project? Read the [README](../README.md) first, then [Build from source](https://soundmodule.mitchschwartz.co/build/build-from-source/).
+New to the project? Read the [README](../README.md) first, then [Build from source](https://ohmsynth.com/build/build-from-source/).
 
 ## Documentation map
 
-User-facing guides (building, wiring, playing, settings) are on the [docs site](https://soundmodule.mitchschwartz.co). Measured latency and capacity are summarised on [Latency and measurements](https://soundmodule.mitchschwartz.co/reference/measurements/).
+User-facing guides (building, wiring, playing, settings) are on the [docs site](https://ohmsynth.com). Measured latency and capacity are summarised on [Latency and measurements](https://ohmsynth.com/reference/measurements/).
 
 ### Running a unit
 
@@ -115,7 +115,7 @@ Enable via `MPE_LOOPER_ENABLED=1` in `/etc/mpe/mpe.env` (Pi 5 only in practice).
 | **Role today**       | **Primary player platform** — daily use, looper, lower buffers                                                                                                                                             | **Legacy / measurement baseline** — still documented, not recommended for new builds                                                                                                                        |
 | **Touch UI + synth** | Playable at 64×2 @ 48 kHz on reference unit (ear-validated; no xrun soak)                                                                                                                                  | Worked for the original stack; **borderline** once you add governor, touch polish, or looper                                                                                                                |
 | **Looper**           | Reference stack runs here                                                                                                                                                                                  | Not a supported target for Phase 2 looper work                                                                                                                                                              |
-| **Validation**       | Player tuning in progress — [measurement summary](https://soundmodule.mitchschwartz.co/reference/measurements/) | Could not be certified at 512×2; see the [measurement summary](https://soundmodule.mitchschwartz.co/reference/measurements/). Clone-SD baseline [docs/PI4-CLONE-SD.md](PI4-CLONE-SD.md) |
+| **Validation**       | Player tuning in progress — [measurement summary](https://ohmsynth.com/reference/measurements/) | Could not be certified at 512×2; see the [measurement summary](https://ohmsynth.com/reference/measurements/). Clone-SD baseline [docs/PI4-CLONE-SD.md](PI4-CLONE-SD.md) |
 
 Pi 4 got this project off the ground and remains useful as a measurement control and golden-image baseline. **It is no longer supported for playing:** the samplers and layering have never been tested on it. Build on a Pi 5.
 
