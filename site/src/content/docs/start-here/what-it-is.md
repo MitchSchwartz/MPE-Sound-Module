@@ -6,38 +6,31 @@ sidebar:
   order: 1
 ---
 
-The MPE Sound Module turns an MPE controller, such as a Roli Seaboard or a LinnStrument, or a plain USB MIDI keyboard, into an instrument that needs no laptop. You plug the controller into a Raspberry Pi, turn it on, and play.
+The MPE Sound Module turns your controller into a standalone instrument. You don't need a laptop. Just plug it in, turn it on, and play.
+
+It works with MPE controllers, such as the Roli Seaboard and the LinnStrument, and with plain USB MIDI keyboards.
 
 ![The Rack: Surge and two samplers side by side, each with Level, Mod and FX faders](../../../assets/screens/rack.png)
 
 ## What's inside
 
-The sound engine is [Surge XT](https://surge-synthesizer.github.io/), the free, open-source synth, running headless on the Pi and always in MPE mode. Each note gets its own channel, so per-finger bends, pressure and timbre work the way MPE controllers expect.
+A Raspberry Pi runs a synth, [Surge XT](https://surge-synthesizer.github.io/), and two samplers.
 
-Two samplers sit beside Surge. Each runs [FluidSynth](https://www.fluidsynth.org/), which plays SoundFonts: recorded instruments such as pianos, strings and drum kits. All three can play at once, from one keyboard or from several.
+## What you can play
 
-The 5″ touch screen boots straight to the Rack, where you pick patches, set levels and save the whole setup as a scene.
+The module comes with thousands of sounds. Surge XT brings more than 3,000 patches, and the samplers bring pianos, strings, drums and other standard instruments. You can also [add your own](/your-sounds/add-patches-and-soundfonts/).
 
-## Where the sounds come from
-
-Building Surge XT gives you its stock library: 639 factory patches and 2,553 from the Surge community. You can design your own in the normal Surge XT app on your computer and send them to the device. [Edit patches in Surge XT](/your-sounds/edit-patches/) shows how.
-
-The samplers come with FluidR3 GM, a free General MIDI SoundFont with a full set of standard instruments and drum kits. It's installed from Debian's `fluid-soundfont-gm` package. You can add your own `.sf2` and `.sf3` SoundFonts as well. [Add patches and SoundFonts](/your-sounds/add-patches-and-soundfonts/) shows how.
-
-[Credits and licences](/under-the-hood/credits-and-licences/) lists who made each part and the terms it comes under.
-
-Plain MIDI keyboards work too. A keyboard without MPE plays the module with no setting to change.
+If you have more than one controller, you can [give each one its own instrument](/play/routing-and-layering/).
 
 ## Where it stands
 
-This is a reference design for builders, not a finished product. Expect SSH, git and a compiler, or an AI assistant to walk you through them.
+This is a reference design for builders, not a finished product. You'll need a Raspberry Pi 5. Expect SSH, git and a compiler, or an AI assistant to walk you through them.
 
-- The synth and the touch screen on a Pi 5 hold up for hours of playing.
-- The looper runs on a Pi 5 and is still being polished.
-- The encoder and OLED prototype is no longer developed. It only browses Surge patches.
-- It needs a Pi 5. The Pi 4 isn't supported any more: the samplers and layering have never been tested on one.
+It's built to be steadier than a laptop. A laptop is always busy with other things, and any of them can interrupt the sound. The module has one job, and the synth and touch screen hold up for hours of playing.
 
-Use it at your own risk. It is DIY hardware running a realtime audio stack, and things can go wrong.
+There's also a [looper](/play/looper/), which works but is still being polished.
+
+It's DIY hardware, and things can go wrong. Use it at your own risk.
 
 ## Next
 
