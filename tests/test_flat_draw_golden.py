@@ -150,6 +150,11 @@ class FlatIsUnchanged(_FadersCase):
             ui_theme.ACCENT, ui_theme.TEXT, ui_theme.MUTED, ui_theme.ACCENT_STYLE = saved
 
         self.addCleanup(restore)
+        # The golden was drawn with the Purple preset, which was then the default.
+        # The app reads its preferences again as it starts, so pin the default.
+        default = mock.patch.object(ui_theme, "DEFAULT_ACCENT_RGB", (127, 27, 228))
+        default.start()
+        self.addCleanup(default.stop)
         ui_theme.apply_theme_preferences(ui_theme.ThemePreferences(
             ui_theme.THEME_MODE_STANDARD, ui_theme.DEFAULT_ACCENT_RGB, ui_theme.DEFAULT_ACCENT_STYLE))
 

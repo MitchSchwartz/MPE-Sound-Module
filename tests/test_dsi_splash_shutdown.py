@@ -6,10 +6,8 @@ import unittest
 from unittest import mock
 
 from patch_browser.dsi_splash import (
-    BOOT_SPINNER_PERIOD,
     SHUTDOWN_FAILED_HINT_SECONDS,
     SHUTDOWN_SPLASH_UNIT,
-    boot_animation_phase,
     request_system_power_action,
     shutdown_animation_phase,
     shutdown_subtitle,
@@ -23,11 +21,6 @@ class ShutdownSplashHelperTests(unittest.TestCase):
         self.assertAlmostEqual(shutdown_animation_phase(0.0), 0.0)
         self.assertAlmostEqual(shutdown_animation_phase(0.6, period=1.2), 0.5)
         self.assertAlmostEqual(shutdown_animation_phase(1.2, period=1.2), 0.0)
-
-    def test_boot_animation_phase_cycles(self) -> None:
-        self.assertAlmostEqual(boot_animation_phase(0.0), 0.0)
-        self.assertAlmostEqual(boot_animation_phase(0.6, period=BOOT_SPINNER_PERIOD), 0.5)
-        self.assertAlmostEqual(boot_animation_phase(BOOT_SPINNER_PERIOD, period=BOOT_SPINNER_PERIOD), 0.0)
 
     def test_subtitle_before_slow_threshold(self) -> None:
         self.assertEqual(shutdown_subtitle(0.0), "Shutting down…")

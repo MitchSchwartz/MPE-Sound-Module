@@ -34,7 +34,7 @@ ACCENT_STYLE_FULL = ACCENT_STYLE_MONOCHROME  # legacy alias
 ACCENT_STYLES = (ACCENT_STYLE_MONOCHROME, ACCENT_STYLE_MINIMAL)
 LEGACY_ACCENT_STYLES = {"full": ACCENT_STYLE_MONOCHROME}
 
-DEFAULT_ACCENT_RGB: tuple[int, int, int] = (127, 27, 228)  # #7f1be4
+DEFAULT_ACCENT_RGB: tuple[int, int, int] = (100, 110, 203)  # #646ecb, the logo's blueberry
 DEFAULT_ACCENT_STYLE = ACCENT_STYLE_MONOCHROME
 
 MINIMAL_TEXT_STANDARD: tuple[int, int, int] = (232, 232, 236)
@@ -43,9 +43,9 @@ MINIMAL_MUTED_STANDARD: tuple[int, int, int] = (130, 130, 140)
 MINIMAL_MUTED_OLED: tuple[int, int, int] = (150, 150, 158)
 
 ACCENT_PRESETS: tuple[tuple[str, tuple[int, int, int]], ...] = (
-    ("Purple", DEFAULT_ACCENT_RGB),
+    ("Blueberry", DEFAULT_ACCENT_RGB),
+    ("Purple", (127, 27, 228)),
     ("Blue", (107, 159, 255)),
-    ("Violet", (100, 110, 203)),
     ("Teal", (78, 205, 196)),
     ("Amber", (255, 159, 67)),
     ("Rose", (230, 90, 130)),
@@ -59,15 +59,15 @@ THEME_VIEW_PICKER = "picker"
 
 # Primary label / title color (replaces near-white body text).
 TEXT: tuple[int, int, int] = DEFAULT_ACCENT_RGB
-TEXT_HEX = "#7f1be4"
+TEXT_HEX = "#646ecb"
 
 # Secondary labels, hints, list rows, slider captions (replaces gray "muted" white).
-MUTED: tuple[int, int, int] = (96, 40, 180)  # #6028b4
-MUTED_HEX = "#6028b4"
+MUTED: tuple[int, int, int] = (75, 71, 158)  # #4b479e
+MUTED_HEX = "#4b479e"
 
 # Interactive chrome — sliders, checkbox fills, accent buttons, progress fills, etc.
 ACCENT: tuple[int, int, int] = DEFAULT_ACCENT_RGB
-ACCENT_HEX = "#7f1be4"
+ACCENT_HEX = "#646ecb"
 
 # Active accent style — updated by apply_theme_preferences().
 ACCENT_STYLE: str = DEFAULT_ACCENT_STYLE
@@ -197,7 +197,7 @@ BLACK: RGB = (0, 0, 0)
 
 @lru_cache(maxsize=16)  # drawn every frame; the accent changes rarely
 def accent_tones(accent: RGB) -> AccentTones:
-    """Tones of the user's accent. On the brand purple (#7f1be4) they land on
+    """Tones of the user's accent. On the Purple preset (#7f1be4) they land on
     the reference look: bar and fill top #8a3cf0, fill foot #4b1890, accent
     text #b98cff, readouts #d9c4ff (each within a few steps)."""
     return AccentTones(

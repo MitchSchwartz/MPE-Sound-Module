@@ -12,6 +12,8 @@ install_fake_pygame()
 from patch_browser.touch_browser_app import TouchPatchBrowser  # noqa: E402
 from patch_browser.touch_ui_enums import Screen  # noqa: E402
 
+REAL_PAINT = TouchPatchBrowser._paint_boot_splash_frame  # _make_browser() replaces it
+
 
 def _default_surge_status() -> dict:
     return {
@@ -66,7 +68,8 @@ class TouchBrowserSmokeTests(unittest.TestCase):
             mock.patch.object(TouchPatchBrowser, "_start_background_scan"),
             mock.patch.object(TouchPatchBrowser, "_wait_for_initial_scan"),
             mock.patch.object(TouchPatchBrowser, "_complete_boot_splash"),
-            mock.patch.object(TouchPatchBrowser, "_paint_boot_splash_frame"),
+            # autospec: a call with the wrong arguments fails here, not at boot.
+            mock.patch.object(TouchPatchBrowser, "_paint_boot_splash_frame", autospec=True),
             mock.patch.object(TouchPatchBrowser, "_start_evdev_touch_bridge"),
             mock.patch(
                 "patch_browser.touch_browser_wifi_modal.wifi_settings_row_label",
@@ -80,6 +83,34 @@ class TouchBrowserSmokeTests(unittest.TestCase):
         browser = TouchPatchBrowser()
         self.addCleanup(browser.stop_monitors)
         return browser
+
+    def test_the_logo_fills_back_in_before_the_first_ui_frame(self) -> None:
+        from patch_browser import touch_browser_app as app
+
+        browser = self._make_browser()
+        for first_tick_at in (0.0, 9.0):  # a quick start, and one after a long scan
+            with self.subTest(first_tick_at=first_tick_at):
+                browser._boot_settle_started = None
+                paint = TouchPatchBrowser._paint_boot_splash_frame
+                paint.reset_mock()
+                now = first_tick_at
+                with mock.patch.object(browser, "_boot_splash_elapsed", side_effect=lambda: now):
+                    while not browser._tick_boot_splash_until_ready():
+                        now += 1 / 30
+                settles = [call.kwargs["settle"] for call in paint.call_args_list]
+                self.assertEqual(settles, sorted(settles))
+                self.assertEqual(settles[0], 0.0)
+                self.assertGreater(settles[-1], 0.9)
+                self.assertLessEqual(now, max(first_tick_at + app.BOOT_SETTLE_SECONDS, app.BOOT_MIN_SECONDS) + 0.05)
+
+    def test_the_boot_frame_reaches_the_splash_drawing(self) -> None:
+        from patch_browser import touch_browser_app as app
+
+        browser = self._make_browser()
+        with mock.patch.object(app, "draw_splash_frame", autospec=True) as draw:
+            REAL_PAINT(browser, settle=0.5)
+        self.assertEqual(draw.call_args.kwargs["settle"], 0.5)
+        self.assertGreaterEqual(draw.call_args.kwargs["elapsed"], 0.0)
 
     def test_handle_event_quit_stops_run_loop(self) -> None:
         browser = self._make_browser()

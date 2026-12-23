@@ -253,8 +253,8 @@ class FaderFill(unittest.TestCase):
 
 
 class AccentTones(unittest.TestCase):
-    def test_the_brand_purple_lands_near_the_reference_look(self):
-        tones = ui_theme.accent_tones(ui_theme.DEFAULT_ACCENT_RGB)
+    def test_the_purple_preset_lands_near_the_reference_look(self):
+        tones = ui_theme.accent_tones((127, 27, 228))
         for got, want in ((tones.fill_top, (0x8A, 0x3C, 0xF0)), (tones.fill_bottom, (0x4B, 0x18, 0x90)),
                           (tones.text, (0xB9, 0x8C, 0xFF)), (tones.lcd_text, (0xD9, 0xC4, 0xFF))):
             self.assertTrue(all(abs(a - b) <= 20 for a, b in zip(got, want)), (got, want))
@@ -283,7 +283,7 @@ class AccentTones(unittest.TestCase):
                 self.assertAlmostEqual(l, l1, delta=0.02)
                 dh = ((h - h1 + 180) % 360) - 180
                 self.assertAlmostEqual(dh, side * ui_theme.SLOT_ACCENT_TRIO_DEG, delta=3.0, msg=(accent, i))
-        purple = [ui_theme.slot_accent(ui_theme.DEFAULT_ACCENT_RGB, i) for i in range(3)]
+        purple = [ui_theme.slot_accent((127, 27, 228), i) for i in range(3)]
         self.assertGreater(purple[0][2], purple[0][0])  # slot 1 leans blue
         self.assertGreater(purple[2][0], purple[1][0])  # slot 3 leans pink
 
@@ -299,7 +299,7 @@ class AccentTones(unittest.TestCase):
             self.assertLess(light[0], light[2], accent)  # slot 1 is the darker outer slot
 
     def test_slot_shades_keep_their_colour_and_wide_spreads_further(self):
-        accent = ui_theme.DEFAULT_ACCENT_RGB
+        accent = (127, 27, 228)  # the Purple preset, which these spreads were tuned on
         _l0, chroma0, _h0 = ui_theme._rgb_to_oklch(accent)
         for spread in ui_theme.SLOT_ACCENT_SPREADS:
             for i in (1, 2):

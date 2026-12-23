@@ -70,9 +70,10 @@ from patch_browser.touch_ui_constants import TAP_MOVE_THRESHOLD_PX
 from patch_browser.touch_ui_enums import CalibrateMode, LeftNavMode, Screen
 from patch_browser.dsi_splash import (
     BOOT_MIN_SECONDS,
+    BOOT_SETTLE_SECONDS,
     SplashMode,
     acquire_browser_display,
-    boot_animation_phase,
+    boot_animation_elapsed,
     clear_browser_ready_flag,
     draw_splash_frame,
     signal_browser_ready,
@@ -168,7 +169,8 @@ class TouchPatchBrowser(
         self._picker_slider_channel = None
         self._boot_splash_started = time.monotonic()
         self._boot_splash_done = False
-        self._paint_boot_splash_frame(animation_phase=0.0)
+        self._boot_settle_started: float | None = None
+        self._paint_boot_splash_frame()
         self.font_lg = self._load_font(34)
         self.font_md = self._load_font(22)
         self.font_sm = self._load_font(18)
@@ -381,26 +383,33 @@ class TouchPatchBrowser(
         self.screen.fill(self.theme.bg)
         pygame.display.flip()
 
-    def _paint_boot_splash_frame(self, *, animation_phase: float) -> None:
+    def _paint_boot_splash_frame(self, *, settle: float = 0.0) -> None:
         draw_splash_frame(
             self.screen,
             mode=SplashMode.BOOT,
             theme=self.theme,
-            animation_phase=animation_phase,
+            elapsed=boot_animation_elapsed(),
+            settle=settle,
         )
 
     def _boot_splash_elapsed(self) -> float:
         return time.monotonic() - getattr(self, "_boot_splash_started", time.monotonic())
 
     def _tick_boot_splash_until_ready(self) -> bool:
-        """Animate boot splash until min time elapsed. True when ready for first UI draw."""
+        """Animate the boot splash until its minimum time is up and the logo has
+        filled back in. True when ready for the first UI draw."""
         if self._boot_splash_done:
             return True
         elapsed = self._boot_splash_elapsed()
-        if elapsed < BOOT_MIN_SECONDS:
-            self._paint_boot_splash_frame(animation_phase=boot_animation_phase(elapsed))
-            return False
-        return True
+        if self._boot_settle_started is None and elapsed >= BOOT_MIN_SECONDS - BOOT_SETTLE_SECONDS:
+            self._boot_settle_started = elapsed
+        settle = 0.0
+        if self._boot_settle_started is not None:
+            settle = (elapsed - self._boot_settle_started) / BOOT_SETTLE_SECONDS
+        if settle >= 1.0:
+            return True
+        self._paint_boot_splash_frame(settle=settle)
+        return False
 
     def _signal_update_ready_once(self) -> None:
         """Tell the update health check this start finished: after the first full

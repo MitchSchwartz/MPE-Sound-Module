@@ -20,6 +20,7 @@ try:
 except ImportError:
     pygame = None  # type: ignore[assignment]
 
+from patch_browser import brand_logo
 from patch_browser.ui_theme import reload_theme_from_prefs, theme_for_mode
 from patch_browser.shutdown_trace import (
     log_shutdown_event,
@@ -31,19 +32,27 @@ DEFAULT_WIDTH = 800
 DEFAULT_HEIGHT = 480
 BOOT_MIN_SECONDS = 1.2
 BOOT_MAX_SECONDS = 3.0
+BOOT_SETTLE_SECONDS = 0.5  # the logo fills back in before the app appears
 SHUTDOWN_SECONDS = 3.0
 BOOT_HOLD_MAX_SECONDS = 180.0
 SHUTDOWN_FAILED_HINT_SECONDS = 8.0
 SHUTDOWN_SPINNER_PERIOD = 1.2
-BOOT_SPINNER_PERIOD = 1.2
 SHUTDOWN_LOG = Path("/tmp/mpe-shutdown-splash.log")
 CAL_RETURN_HOLD_SECONDS = 1.2
 FAST_RESTART_DEBOUNCE_S = 30.0
 LAST_SPLASH_STAMP = Path("/tmp/mpe-dsi-splash-last.ts")
+BOOT_ANIMATION_STAMP = Path("/tmp/mpe-boot-animation-start")
 BROWSER_READY_FLAG = Path("/run/mpe-touch-browser-ready")
 DISPLAY_REQUEST_FLAG = Path("/run/mpe-touch-display-request")
 BOOT_SPLASH_UNIT = "touch-boot-animation.service"
 SHUTDOWN_SPLASH_UNIT = "mpe-shutdown-splash.service"
+# The splash layout on the 800x480 panel.
+MARK_TOP = 52
+NAME_TOP = 288
+NAME_SIZE = 58
+LINE_TOP = 366
+LINE_SIZE = 24
+_boot_animation_origin: float | None = None
 
 
 class SplashMode(str, Enum):
@@ -139,11 +148,6 @@ def shutdown_animation_phase(elapsed: float, *, period: float = SHUTDOWN_SPINNER
     return spinner_animation_phase(elapsed, period=period)
 
 
-def boot_animation_phase(elapsed: float, *, period: float = BOOT_SPINNER_PERIOD) -> float:
-    """Return 0..1 cycle phase for the boot splash spinner."""
-    return spinner_animation_phase(elapsed, period=period)
-
-
 def shutdown_subtitle(elapsed: float, *, failed: bool = False) -> str:
     if failed:
         return "Shutdown failed — check sudo/logs"
@@ -153,8 +157,6 @@ def shutdown_subtitle(elapsed: float, *, failed: bool = False) -> str:
 
 
 def _subtitle_for_mode(mode: SplashMode) -> str:
-    if mode == SplashMode.BOOT:
-        return "Starting…"
     if mode == SplashMode.SHUTDOWN:
         return "Shutting down…"
     if mode == SplashMode.CAL_ENTER:
@@ -295,46 +297,83 @@ def _draw_spinner(
         pygame.draw.circle(screen, color, (x, y), dot_radius)
 
 
+def start_boot_animation_clock() -> None:
+    """Start the boot animation now, and leave the time for the app to pick up."""
+    global _boot_animation_origin
+    _boot_animation_origin = time.monotonic()
+    try:
+        BOOT_ANIMATION_STAMP.write_text(f"{_boot_animation_origin:.3f}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def boot_animation_elapsed() -> float:
+    """Seconds into the boot animation, across the splash unit and the app.
+
+    The splash unit starts the animation and the app finishes it. They are two
+    processes, so the start time goes through a file; the monotonic clock is the
+    same in both and doesn't jump when the network sets the time. With no start
+    time to pick up (the app restarted on its own), the logo is already drawn
+    and the light is running.
+    """
+    global _boot_animation_origin
+    now = time.monotonic()
+    if _boot_animation_origin is None:
+        _boot_animation_origin = now - brand_logo.LIGHT_AT
+        try:
+            started = float(BOOT_ANIMATION_STAMP.read_text().strip())
+            if 0 <= now - started <= BOOT_HOLD_MAX_SECONDS:
+                _boot_animation_origin = started
+        except (OSError, ValueError):
+            pass
+    return now - _boot_animation_origin
+
+
+def _blit_centered(screen: "pygame.Surface", surface: "pygame.Surface", y: int, opacity: float = 1.0) -> None:
+    if opacity <= 0:
+        return
+    if opacity < 1:
+        surface = surface.copy()
+        surface.set_alpha(round(255 * opacity))
+    screen.blit(surface, ((screen.get_width() - surface.get_width()) // 2, y))
+
+
 def draw_splash_frame(
     screen: "pygame.Surface",
     *,
     mode: SplashMode,
     theme=None,
-    progress: float = 0.0,
-    animation_phase: float = 0.0,
-    subtitle_override: str | None = None,
-    title: str = "MPE Sound Module",
+    elapsed: float = 0.0,
+    settle: float = 0.0,
+    subtitle: str | None = None,
 ) -> None:
-    """Paint one branded splash frame onto *screen*."""
+    """Paint one branded frame, in the active accent colour, onto *screen*.
+
+    *elapsed* is seconds into the boot or shutdown animation. *settle* (0..1)
+    ends the boot animation: the light fades and the mark fills back in.
+    """
     if theme is None:
         theme = theme_for_mode(reload_theme_from_prefs().theme_mode)
     screen.fill(theme.bg)
+    accent = theme.accent
+    if mode == SplashMode.BOOT:
+        colors = brand_logo.boot_palette(theme.bg, accent, elapsed, settle)
+    elif mode == SplashMode.SHUTDOWN:
+        colors = brand_logo.shutdown_palette(theme.bg, accent, elapsed)
+    else:
+        colors = brand_logo.shutdown_palette(theme.bg, accent, 0.0)  # drawn, and still
+    brand_logo.draw_mark(screen, theme.bg, colors, screen.get_width() // 2, MARK_TOP)
 
-    title_font = _load_font(36)
-    sub_font = _load_font(22)
-    hint_font = _load_font(18)
-
-    title_surf = title_font.render(title, True, theme.text)
-    screen.blit(title_surf, ((screen.get_width() - title_surf.get_width()) // 2, 150))
-
-    subtitle = subtitle_override if subtitle_override is not None else _subtitle_for_mode(mode)
-    if subtitle:
-        sub_surf = sub_font.render(subtitle, True, theme.muted)
-        screen.blit(sub_surf, ((screen.get_width() - sub_surf.get_width()) // 2, 210))
-
-    if mode in (SplashMode.BOOT, SplashMode.SHUTDOWN):
-        if mode == SplashMode.SHUTDOWN:
-            slow = subtitle_override is not None and "Still" in subtitle_override
-            hint_text = "This may take a moment" if slow else "Please wait"
-            hint = hint_font.render(hint_text, True, theme.muted)
-            screen.blit(hint, ((screen.get_width() - hint.get_width()) // 2, 330))
-        _draw_spinner(
-            screen,
-            theme,
-            screen.get_width() // 2,
-            295,
-            animation_phase,
-        )
+    booting = mode == SplashMode.BOOT
+    if mode != SplashMode.SHUTDOWN:
+        name = brand_logo.name_font(NAME_SIZE).render(brand_logo.NAME, True, accent)
+        fade = brand_logo.ease((elapsed - brand_logo.NAME_AT) / brand_logo.FADE_SECONDS)
+        _blit_centered(screen, name, NAME_TOP, fade if booting else 1.0)
+    text = brand_logo.TAGLINE if booting else subtitle or _subtitle_for_mode(mode)
+    if text:
+        line = brand_logo.line_font(LINE_SIZE).render(text, True, brand_logo.tagline_color(accent))
+        fade = brand_logo.ease((elapsed - brand_logo.TAGLINE_AT) / brand_logo.FADE_SECONDS)
+        _blit_centered(screen, line, LINE_TOP, fade if booting else 1.0)
 
     pygame.display.flip()
 
@@ -342,6 +381,8 @@ def draw_splash_frame(
 def acquire_browser_display(
     width: int = DEFAULT_WIDTH,
     height: int = DEFAULT_HEIGHT,
+    *,
+    mode: SplashMode = SplashMode.BOOT,
 ) -> "pygame.Surface":
     """Stop the boot splash if needed and open kmsdrm with retries."""
     if pygame is None:
@@ -367,9 +408,9 @@ def acquire_browser_display(
         theme = theme_for_mode(reload_theme_from_prefs().theme_mode)
         draw_splash_frame(
             screen,
-            mode=SplashMode.BOOT,
+            mode=mode,
             theme=theme,
-            animation_phase=0.0,
+            elapsed=boot_animation_elapsed() if mode == SplashMode.BOOT else 0.0,
         )
         return screen
     except Exception:
@@ -388,10 +429,10 @@ def paint_immediate(
     """Open kmsdrm, paint one splash frame, return (screen, theme.bg). Caller keeps DRM."""
     if pygame is None:
         raise RuntimeError("pygame is required for dsi_splash")
-    screen = acquire_browser_display(width=width, height=height)
+    screen = acquire_browser_display(width=width, height=height, mode=mode)
     _hide_cursor()
     theme = theme_for_mode(reload_theme_from_prefs().theme_mode)
-    draw_splash_frame(screen, mode=mode, theme=theme, animation_phase=0.0)
+    draw_splash_frame(screen, mode=mode, theme=theme)
     return screen, theme.bg
 
 
@@ -420,6 +461,7 @@ def run_boot_animation(*, duration: float | None = None, debounce: bool = True) 
     total = max(BOOT_MIN_SECONDS, min(total, BOOT_MAX_SECONDS))
 
     start = time.monotonic()
+    start_boot_animation_clock()
     clock = pygame.time.Clock()
     _mark_splash_ran()
 
@@ -430,7 +472,7 @@ def run_boot_animation(*, duration: float | None = None, debounce: bool = True) 
                 screen,
                 mode=SplashMode.BOOT,
                 theme=theme,
-                animation_phase=boot_animation_phase(elapsed),
+                elapsed=boot_animation_elapsed(),
             )
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
@@ -490,8 +532,8 @@ def run_shutdown_animation(
             screen,
             mode=SplashMode.SHUTDOWN,
             theme=theme,
-            animation_phase=shutdown_animation_phase(elapsed),
-            subtitle_override=shutdown_subtitle(elapsed),
+            elapsed=elapsed,
+            subtitle=shutdown_subtitle(elapsed),
         )
         clock.tick(30)
 
@@ -584,7 +626,6 @@ def release_display_for_shutdown(
             screen,
             mode=SplashMode.SHUTDOWN,
             theme=theme,
-            animation_phase=0.0,
         )
         pygame.display.flip()
     if pygame.get_init():
@@ -668,6 +709,7 @@ def run_hold_loop() -> None:
     _mark_splash_ran()
     clock = pygame.time.Clock()
     hold_start = time.monotonic()
+    start_boot_animation_clock()
     exiting = False
 
     def _request_exit(*_args: object) -> None:
@@ -689,7 +731,7 @@ def run_hold_loop() -> None:
                 screen,
                 mode=SplashMode.BOOT,
                 theme=theme,
-                animation_phase=boot_animation_phase(elapsed),
+                elapsed=boot_animation_elapsed(),
             )
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
