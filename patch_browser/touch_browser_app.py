@@ -76,8 +76,8 @@ from patch_browser.dsi_splash import (
     boot_animation_elapsed,
     clear_browser_ready_flag,
     draw_splash_frame,
-    finish_splash_on_panel,
     signal_browser_ready,
+    show_on_panel,
     splash_on_panel,
 )
 from patch_browser.touch_press import TouchPressState
@@ -408,7 +408,8 @@ class TouchPatchBrowser(
         if self._boot_splash_done:
             return True
         if splash_on_panel():
-            finish_splash_on_panel()
+            self._draw()  # on the hidden screen, so the panel opens on a finished page
+            self.screen = show_on_panel(self.screen)
             return True
         elapsed = self._boot_splash_elapsed()
         if self._boot_settle_started is None and elapsed >= BOOT_MIN_SECONDS - BOOT_SETTLE_SECONDS:

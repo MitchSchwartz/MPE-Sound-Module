@@ -487,45 +487,63 @@ def draw_splash_frame(
     pygame.display.flip()
 
 
-def _open_beside_the_splash(width: int, height: int) -> "pygame.Surface | None":
-    """Open the panel while the splash is still drawing, or None if it can't be shared.
-
-    A splash on the kernel's framebuffer doesn't hold the panel, so the slow part
-    of opening it (the GL stack) is done under a moving logo. A splash on kmsdrm
-    does hold it, and this fails.
-    """
-    try:
-        screen = pygame.display.set_mode((width, height), pygame.FULLSCREEN)
-    except pygame.error:
-        return None
-    print(f"dsi-splash: display open at {time.monotonic():.2f}s, beside the splash", file=sys.stderr)
-    return screen
-
-
-#: The splash unit is still drawing on the panel this process has open.
+#: The splash unit has the panel, and this process draws on a hidden screen.
 _splash_on_panel = False
 
 
 def splash_on_panel() -> bool:
-    """True from `acquire_browser_display(keep_splash=True)` until `finish_splash_on_panel`."""
+    """True from `acquire_browser_display(keep_splash=True)` until `show_on_panel`."""
     return _splash_on_panel
 
 
-def finish_splash_on_panel(*, timeout: float = SPLASH_FINISH_TIMEOUT_SECONDS) -> None:
-    """Have the splash play its ending, and return when it has.
+def _open_hidden_surface(width: int, height: int) -> "pygame.Surface | None":
+    """A screen to draw on that isn't the panel, or None if there isn't one.
 
-    Its last frame stays on the panel until this process draws. The splash
-    removes the request on its way out. A dead one never does, so the wait is
-    short; the request stays, so a slow one still goes.
+    Opening it loads the same GL stack kmsdrm uses, over a second from a cold
+    card. After that the panel itself opens in about 0.2 s.
+    """
+    driver = os.environ.get("SDL_VIDEODRIVER")
+    os.environ["SDL_VIDEODRIVER"] = "offscreen"
+    try:
+        pygame.init()
+        return pygame.display.set_mode((width, height), 0, 32)
+    except pygame.error as exc:
+        print(f"dsi-splash: no hidden screen ({exc})", file=sys.stderr)
+        pygame.quit()
+        return None
+    finally:
+        if driver is None:
+            os.environ.pop("SDL_VIDEODRIVER", None)
+        else:
+            os.environ["SDL_VIDEODRIVER"] = driver
+
+
+def show_on_panel(hidden: "pygame.Surface") -> "pygame.Surface":
+    """Have the splash play its ending, then put *hidden* on the panel.
+
+    Returns the panel's surface, to draw on from here. Opening the panel takes it
+    from the splash at once, blank until something is drawn, which is why it
+    comes last and the picture is ready before it.
     """
     global _splash_on_panel
-    if not _splash_on_panel:
-        return
     _splash_on_panel = False
+    picture = hidden.copy()
     request_display_handoff()
-    deadline = time.monotonic() + timeout
+    pygame.display.quit()
+    configure_kmsdrm_env()
+    pygame.display.init()
+    # The splash removes the request on its way out.
+    deadline = time.monotonic() + SPLASH_FINISH_TIMEOUT_SECONDS
     while display_handoff_requested() and time.monotonic() < deadline:
-        time.sleep(0.01)
+        time.sleep(0.005)
+    if display_handoff_requested():
+        wait_for_boot_splash_release(timeout=1.0)
+        clear_display_handoff_request()
+    screen = _open_fullscreen_surface(*picture.get_size())
+    screen.blit(picture, (0, 0))
+    pygame.display.flip()
+    _hide_cursor()
+    return screen
 
 
 def acquire_browser_display(
@@ -537,10 +555,10 @@ def acquire_browser_display(
 ) -> "pygame.Surface":
     """Stop the boot splash if needed and open kmsdrm with retries.
 
-    With *keep_splash*, a splash that can share the panel goes on animating and
-    nothing is drawn here, so the caller's setup doesn't freeze the logo.
-    `splash_on_panel` says whether that happened; the caller then calls
-    `finish_splash_on_panel` when it is ready to draw its own screen.
+    With *keep_splash*, a running splash goes on animating and the surface is a
+    hidden one, so the caller's setup doesn't freeze the logo. `splash_on_panel`
+    says whether that happened; the caller draws its screen, then swaps the
+    surface for the one from `show_on_panel`.
     """
     global _splash_on_panel
     if pygame is None:
@@ -553,25 +571,23 @@ def acquire_browser_display(
         _hide_cursor()
         return screen
 
+    splash_running = boot_splash_service_active()
+    if keep_splash and splash_running:
+        hidden = _open_hidden_surface(width, height)
+        if hidden is not None:
+            _splash_on_panel = True
+            return hidden
+
     configure_kmsdrm_env()
     if not pygame.get_init():
         pygame.init()
     try:
-        screen = None
-        splash_running = boot_splash_service_active()
         if splash_running:
-            screen = _open_beside_the_splash(width, height)
-        beside = screen is not None
-        if splash_running and not beside:
             request_display_handoff()
             wait_for_boot_splash_release()
-        if screen is None:
-            clear_display_handoff_request()
-            screen = _open_fullscreen_surface(width, height)
+        clear_display_handoff_request()
+        screen = _open_fullscreen_surface(width, height)
         _hide_cursor()
-        if beside and keep_splash:
-            _splash_on_panel = True
-            return screen
         theme = theme_for_mode(reload_theme_from_prefs().theme_mode)
         draw_splash_frame(
             screen,
@@ -579,9 +595,6 @@ def acquire_browser_display(
             theme=theme,
             elapsed=boot_animation_elapsed() if mode == SplashMode.BOOT else 0.0,
         )
-        if beside:
-            # Our frame is up, so the splash can go. Nothing waits on it.
-            request_display_handoff()
         return screen
     except Exception:
         # Release pygame/DRM so systemd restart loops do not orphan /dev/dri/card*.
@@ -863,7 +876,7 @@ def paint_hold_black() -> None:
         pygame.quit()
 
 
-def _play_boot_ending(screen: "pygame.Surface", theme) -> None:
+def _play_boot_ending(screen: "pygame.Surface", theme, *, on_framebuffer: bool) -> None:
     """The light fades and the logo fills back in: the app is ready behind it."""
     clock = pygame.time.Clock()
     started = time.monotonic()
@@ -877,7 +890,8 @@ def _play_boot_ending(screen: "pygame.Surface", theme) -> None:
             elapsed=boot_animation_elapsed(),
             settle=settle,
         )
-        _write_frame_to_panel(screen)
+        if on_framebuffer:
+            _write_frame_to_panel(screen)
         clock.tick(30)
 
 
@@ -931,8 +945,8 @@ def run_hold_loop() -> None:
                 if event.type == pygame.QUIT:
                     return
             clock.tick(30)
-        if on_framebuffer and display_handoff_requested() and not exiting:
-            _play_boot_ending(screen, theme)
+        if display_handoff_requested() and not exiting:
+            _play_boot_ending(screen, theme, on_framebuffer=on_framebuffer)
         leave_frame_on_panel(screen)
     finally:
         pygame.quit()

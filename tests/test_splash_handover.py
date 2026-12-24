@@ -105,11 +105,11 @@ class FramebufferChoiceTests(unittest.TestCase):
 
 
 class AcquireDisplayTests(unittest.TestCase):
-    """The app's side: draw first, then let the splash go, when both can be open."""
+    """The app's side: get everything ready behind the splash, then open the panel."""
 
-    def acquire(self, *, shared: bool, keep_splash: bool = False) -> list[str]:
+    def run_app(self, *, keep_splash: bool = True, hidden: bool = True, answers: bool = True) -> list[str]:
         calls: list[str] = []
-        screen = mock.Mock()
+        waiting = [False]
 
         def note(name: str, result=None):
             def call(*_args, **_kwargs):
@@ -118,50 +118,57 @@ class AcquireDisplayTests(unittest.TestCase):
 
             return call
 
+        def request() -> None:
+            calls.append("request")
+            waiting[0] = not answers
+
+        page = mock.Mock()
+        page.copy.return_value.get_size.return_value = (800, 480)
+        panel = mock.Mock()
+        panel.blit.side_effect = note("show page")
         fake = mock.Mock(error=RuntimeError)
         with (
             mock.patch.object(dsi_splash, "pygame", fake),
             mock.patch.object(dsi_splash, "configure_kmsdrm_env"),
             mock.patch.object(dsi_splash, "boot_splash_service_active", return_value=True),
-            mock.patch.object(
-                dsi_splash, "_open_beside_the_splash", side_effect=note("beside", screen if shared else None)
-            ),
-            mock.patch.object(dsi_splash, "_open_fullscreen_surface", side_effect=note("open", screen)),
-            mock.patch.object(dsi_splash, "request_display_handoff", side_effect=note("request")),
-            mock.patch.object(dsi_splash, "wait_for_boot_splash_release", side_effect=note("wait")),
+            mock.patch.object(dsi_splash, "SPLASH_FINISH_TIMEOUT_SECONDS", 0.02),
+            mock.patch.object(dsi_splash, "_open_hidden_surface", side_effect=note("hide", page if hidden else None)),
+            mock.patch.object(dsi_splash, "_open_fullscreen_surface", side_effect=note("open panel", panel)),
+            mock.patch.object(dsi_splash, "request_display_handoff", side_effect=request),
+            mock.patch.object(dsi_splash, "display_handoff_requested", side_effect=lambda: waiting[0]),
+            mock.patch.object(dsi_splash, "wait_for_boot_splash_release", side_effect=note("wait or stop")),
             mock.patch.object(dsi_splash, "clear_display_handoff_request"),
-            mock.patch.object(dsi_splash, "draw_splash_frame", side_effect=note("draw")),
+            mock.patch.object(dsi_splash, "draw_splash_frame", side_effect=note("draw logo")),
             mock.patch.dict(os.environ),
         ):
             os.environ.pop("DISPLAY", None)
             os.environ.pop("MPE_TOUCH_WINDOWED", None)
-            self.assertIs(dsi_splash.acquire_browser_display(keep_splash=keep_splash), screen)
-            if keep_splash:
-                calls.append("setup")
-                self.assertEqual(dsi_splash.splash_on_panel(), shared)
-                dsi_splash.finish_splash_on_panel(timeout=0)
-                dsi_splash.finish_splash_on_panel(timeout=0)  # asks once
-                self.assertFalse(dsi_splash.splash_on_panel())
+            screen = dsi_splash.acquire_browser_display(keep_splash=keep_splash)
+            calls.append("setup")
+            if dsi_splash.splash_on_panel():
+                self.assertIs(screen, page)
+                screen = dsi_splash.show_on_panel(screen)
+            self.assertFalse(dsi_splash.splash_on_panel())
+            self.assertIs(screen, panel)
         return calls
 
-    def test_splash_goes_on_through_the_apps_setup(self) -> None:
-        self.assertEqual(self.acquire(shared=True, keep_splash=True), ["beside", "setup", "request"])
+    def test_panel_opens_last_with_the_page_ready(self) -> None:
+        self.assertEqual(self.run_app(), ["hide", "setup", "request", "open panel", "show page"])
 
-    def test_setup_draws_its_own_when_the_splash_had_to_go(self) -> None:
+    def test_a_splash_that_does_not_answer_is_stopped(self) -> None:
         self.assertEqual(
-            self.acquire(shared=False, keep_splash=True),
-            ["beside", "request", "wait", "open", "draw", "setup"],
+            self.run_app(answers=False),
+            ["hide", "setup", "request", "wait or stop", "open panel", "show page"],
         )
 
-    def test_draws_before_the_splash_goes(self) -> None:
-        self.assertEqual(self.acquire(shared=True), ["beside", "draw", "request"])
-
-    def test_asks_first_when_the_splash_holds_the_panel(self) -> None:
-        self.assertEqual(self.acquire(shared=False), ["beside", "request", "wait", "open", "draw"])
+    def test_takes_the_panel_first_without_a_hidden_screen(self) -> None:
+        early = ["request", "wait or stop", "open panel", "draw logo", "setup"]
+        self.assertEqual(self.run_app(hidden=False), ["hide", *early])
+        self.assertEqual(self.run_app(keep_splash=False), early)
 
 
 class EndingTests(unittest.TestCase):
-    """The splash plays the logo's ending itself when it can share the panel."""
+    """The splash plays the logo's ending when the app asks for the panel."""
 
     def settles(self, *, on_framebuffer: bool) -> list[float]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -196,25 +203,12 @@ class EndingTests(unittest.TestCase):
             return settles
 
     def test_ends_on_the_full_logo(self) -> None:
-        settles = self.settles(on_framebuffer=True)
-        self.assertGreater(len(settles), 3)
-        self.assertEqual(settles, sorted(settles))
-        self.assertEqual(settles[-1], 1.0)
-
-    def test_goes_at_once_when_the_app_is_waiting_for_the_panel(self) -> None:
-        self.assertEqual(self.settles(on_framebuffer=False), [0.0])
-
-    def test_app_does_not_wait_for_a_dead_splash(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            flag = Path(tmp) / "touch-display-request"
-            with (
-                mock.patch.object(dsi_splash, "DISPLAY_REQUEST_FLAG", flag),
-                mock.patch.object(dsi_splash, "_splash_on_panel", True),
-            ):
-                started = time.monotonic()
-                dsi_splash.finish_splash_on_panel(timeout=0.05)
-                self.assertLess(time.monotonic() - started, 1.0)
-            self.assertTrue(flag.exists())  # a slow one still gets the message
+        for on_framebuffer in (True, False):
+            with self.subTest(on_framebuffer=on_framebuffer):
+                settles = self.settles(on_framebuffer=on_framebuffer)
+                self.assertGreater(len(settles), 3)
+                self.assertEqual(settles, sorted(settles))
+                self.assertEqual(settles[-1], 1.0)
 
 
 class RequestFlagTests(unittest.TestCase):
@@ -228,8 +222,8 @@ class RequestFlagTests(unittest.TestCase):
             flag.write_text("1\n")
             frames = []
 
-            def frame(*_args, **_kwargs) -> None:
-                frames.append(1)
+            def frame(*_args, **kwargs) -> None:
+                frames.append("ending" if "settle" in kwargs else "animation")
                 flag.write_text("2\n")  # the app asks after the first frame
 
             fake = mock.Mock(error=RuntimeError)
@@ -237,6 +231,7 @@ class RequestFlagTests(unittest.TestCase):
             with (
                 mock.patch.object(dsi_splash, "pygame", fake),
                 mock.patch.object(dsi_splash, "DISPLAY_REQUEST_FLAG", flag),
+                mock.patch.object(dsi_splash, "BOOT_SETTLE_SECONDS", 0.01),
                 mock.patch.object(dsi_splash, "_open_framebuffer_surface", return_value=None),
                 mock.patch.object(dsi_splash, "configure_kmsdrm_env"),
                 mock.patch.object(dsi_splash, "_open_fullscreen_surface"),
@@ -247,7 +242,7 @@ class RequestFlagTests(unittest.TestCase):
                 mock.patch.object(dsi_splash.signal, "signal"),
             ):
                 dsi_splash.run_hold_loop()
-            self.assertEqual(len(frames), 1)
+            self.assertEqual(frames.count("animation"), 1)
             leave.assert_called_once()
             fake.quit.assert_called_once()
             self.assertFalse(flag.exists())
