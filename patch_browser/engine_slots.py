@@ -626,6 +626,15 @@ def _loaded_key(path: Path, fonts: Mapping[str, int]) -> str | None:
     return None
 
 
+def load_command(font: Path, offset: int, *, reset: bool) -> str:
+    """FluidSynth's shell command to load a font at a bank offset. The one place it
+    is written: the start config (`sampler_fonts.write_plan`) and the running swap
+    both use it. The shell refuses an explicit offset of 0, which has to be left
+    out instead. `reset` re-selects every channel's preset after the load."""
+    command = f"load {font} {int(reset)}"
+    return f"{command} {offset}" if offset else command
+
+
 def _open_command_channel() -> int:
     """The write end of the engine's command FIFO, non-blocking. ENXIO is the
     engine being gone (the FIFO has no reader), ENOENT its never having made one:
@@ -694,7 +703,7 @@ class _Shell:
             raise SwapFailed(f"unload {font_id} refused: {out.strip()}")
 
     def load(self, link: Path, offset: int) -> int:
-        out = self.run(f"load {link} 0 {offset}", LOAD_TIMEOUT_S)
+        out = self.run(load_command(link, offset, reset=False), LOAD_TIMEOUT_S)
         found = _LOADED_RE.search(out)
         if found is None:
             raise SwapFailed(f"load of {link.name} did not report: {out.strip()[:120]}")

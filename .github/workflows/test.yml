@@ -52,6 +52,15 @@ jobs:
           FX_SELFTEST_SKIP: "1"
           MPE_REQUIRE_SANDBOX: "1"
         run: python3 -m unittest discover -s tests
+      # After the suite, not with its dependencies: libfluidsynth would also switch on
+      # the calibration tests that render audio, which skip without it.
+      - name: Font commands against the real FluidSynth
+        timeout-minutes: 4
+        env:
+          MPE_REQUIRE_FLUIDSYNTH: "1"
+        run: |
+          sudo apt-get install -y --no-install-recommends fluidsynth timgm6mb-soundfont
+          python3 -m unittest tests.test_sampler_real_fluidsynth -v
 
   # tools/docs-capture renders the touch UI headless with real pygame (the
   # unittest job above uses the tests' fake). Its own job on a Python that has

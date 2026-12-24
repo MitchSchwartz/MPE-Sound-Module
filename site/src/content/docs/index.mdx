@@ -3,7 +3,11 @@ title: OhmSynth
 head:
   - tag: title
     content: OhmSynth, a Raspberry Pi synth for MPE controllers
-description: A Raspberry Pi sound module for MPE controllers and USB MIDI keyboards. Surge XT runs headless, always in MPE mode, beside two FluidSynth SoundFont samplers, with a touch screen to pick and shape your sounds.
+  - tag: meta
+    attrs:
+      property: og:type
+      content: website
+description: Turn your MPE controller or USB MIDI keyboard into a standalone instrument. OhmSynth is a Raspberry Pi synth you build yourself, with Surge XT, two samplers and a touch screen.
 type: landing
 template: splash
 hero:
@@ -18,13 +22,15 @@ import { CardGrid, LinkButton, LinkCard } from '@astrojs/starlight/components';
 
 <div class="start"><LinkButton href="/start-here/what-it-is/" icon="right-arrow">Start here</LinkButton></div>
 
-Plug an MPE controller or a USB MIDI keyboard into a Raspberry Pi, turn it on, and play. Surge XT runs headless in MPE mode beside two SoundFont samplers, and a 5″ touch screen picks and shapes the sounds.
+OhmSynth is a complete synth for your controller. Plug in, turn it on, and play. You don't need a laptop.
+
+It works with MPE controllers and plain USB MIDI keyboards. Thousands of sounds come with it, from the Surge XT synth and two samplers.
 
 <CardGrid>
-	<LinkCard title="Play it" href="/play/the-rack/" description="The Rack, patches, scenes, layering and effects." />
-	<LinkCard title="Build one" href="/start-here/what-you-need/" description="The parts list, then the build from a blank card." />
-	<LinkCard title="Your sounds" href="/your-sounds/edit-patches/" description="Edit patches in Surge XT on your computer, add SoundFonts for the samplers, and send them to the device." />
-	<LinkCard title="Hack on it" href="/contribute/dev-setup/" description="Run the tests, read the code map, open a pull request." />
+	<LinkCard title="Play it" href="/play/the-rack/" description="Choose sounds, layer them, and save the whole setup." />
+	<LinkCard title="Build one" href="/start-here/what-you-need/" description="The parts to buy, then each step from a blank SD card." />
+	<LinkCard title="Your sounds" href="/your-sounds/edit-patches/" description="Make patches on your computer, add SoundFonts, and send them over." />
+	<LinkCard title="Hack on it" href="/contribute/dev-setup/" description="Run the tests, read the code map, and open a pull request." />
 </CardGrid>
 
-This is a DIY project for people who are comfortable with a terminal. It needs a Raspberry Pi 5. There is no installer yet, and you use it at your own risk.
+You build it yourself, with a Raspberry Pi 5 and a 5″ touch screen. There's no installer yet, so you'll need to be comfortable with a terminal. Use it at your own risk.

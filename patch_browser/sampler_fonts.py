@@ -123,7 +123,7 @@ def write_plan(plan: FontPlan, directory: Path) -> None:
     for path, offset in plan.extra:
         link = directory / f"{LINK_STEM}{path.suffix.lower()}"
         os.symlink(path.resolve(), link)
-        lines.append(f"load {link} 1 {offset}\n")
+        lines.append(f"{engine_slots.load_command(link, offset, reset=True)}\n")
     if lines:
         (directory / CONFIG_NAME).write_text("".join(lines), encoding="utf-8")
     (directory / MARKER_NAME).write_text(

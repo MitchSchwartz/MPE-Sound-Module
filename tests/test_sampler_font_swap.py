@@ -79,7 +79,12 @@ class FakeShell(threading.Thread):
             else:
                 self.say(f"> fluidsynth: error: No SoundFont with id = {font_id}\nfailed to unload the SoundFont\n")
         elif command == "load":
-            path, _reset, offset = words[1].rsplit(" ", 2)
+            # `load file [reset] [bankofs]`. Fonts here have no space in their path.
+            path, _reset, *rest = words[1].split(" ")
+            offset = int(rest[0]) if rest else 0
+            if rest and offset == 0:
+                self.say("> load: only non-zero bank offsets are allowed, omit this parameter if zero was intended\n")
+                return
             time.sleep(self.load_delay)
             if self.silent_loads:
                 return
@@ -431,7 +436,7 @@ class AnEngineStartedWithAEmpty(SwapCase):
         self.assertEqual(self.select(es.SLOT_B, self.font_c, 8, 24), (True, None))
         self.settle()
         load = next(c for c in shell.commands if c.startswith("load"))
-        self.assertTrue(load.endswith(" 0 0"), load)
+        self.assertRegex(load, r"^load \S+ 0$")
         self.assertEqual(self.marker_text(), f"{self.font_c}\n")
         self.restarted.assert_not_called()
 
@@ -464,7 +469,7 @@ class AnEngineHoldingNoFontIsAValidSwapState(SwapCase):
         self.restarted.assert_not_called()
         self.assertEqual(list(es._failures), [])
         load = next(c for c in self.shell.commands if c.startswith("load"))
-        self.assertTrue(load.endswith(" 0 0"), load)
+        self.assertRegex(load, r"^load \S+ 0$")
         self.assertEqual(self.marker_text(), f"{self.font_c}\n")
 
     def test_emptying_only_a_keeps_an_empty_marker_and_the_next_pick_swaps(self):
