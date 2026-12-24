@@ -33,7 +33,7 @@ File: **`cmdline.txt`** (same folder as `config.txt`).
 - Restore from backup if present: `cmdline.txt.bak.*` (created by `apply-dsi-cmdline.sh`).
 - Or manually:
   - Ensure **`console=tty1`** is present (single line, space-separated tokens).
-  - Remove **`fbcon=map:0`**, **`logo.nologo`**, extra **`console=serial0,115200`** if you do not need serial.
+  - Remove **`fbcon=map:9`** (it keeps all text off the panel; older installs have `map:0`), **`logo.nologo`**, extra **`console=serial0,115200`** if you do not need serial.
 
 Reboot and test SSH.
 

@@ -43,7 +43,13 @@ FAST_RESTART_DEBOUNCE_S = 30.0
 LAST_SPLASH_STAMP = Path("/tmp/mpe-dsi-splash-last.ts")
 BOOT_ANIMATION_STAMP = Path("/tmp/mpe-boot-animation-start")
 BROWSER_READY_FLAG = Path("/run/mpe-touch-browser-ready")
-DISPLAY_REQUEST_FLAG = Path("/run/mpe-touch-display-request")
+# In /run/mpe, which the app's user owns: a file straight in /run needs root, so
+# the app's request was never written and the splash had to be killed.
+DISPLAY_REQUEST_FLAG = Path(os.environ.get("MPE_RUN_DIR") or "/run/mpe") / "touch-display-request"
+PANEL_FRAMEBUFFER = Path("/dev/fb0")
+PANEL_FRAMEBUFFER_INFO = Path("/sys/class/graphics/fb0")
+DISPLAY_OPEN_SECONDS = 12.0
+DISPLAY_RETRY_SECONDS = 0.1
 BOOT_SPLASH_UNIT = "touch-boot-animation.service"
 SHUTDOWN_SPLASH_UNIT = "mpe-shutdown-splash.service"
 # The splash layout on the 800x480 panel.
@@ -92,18 +98,53 @@ def _open_fullscreen_surface(
     windowed = os.environ.get("MPE_TOUCH_WINDOWED") == "1"
     if windowed:
         return pygame.display.set_mode((width, height))
-    last_error: pygame.error | None = None
-    for attempt in range(24):
+    started = time.monotonic()
+    attempts = 0
+    while True:
+        attempts += 1
         try:
-            return pygame.display.set_mode((width, height), pygame.FULLSCREEN)
+            surface = pygame.display.set_mode((width, height), pygame.FULLSCREEN)
         except pygame.error as exc:
-            last_error = exc
-            if "kmsdrm" not in str(exc).lower() or attempt >= 23:
+            waited = time.monotonic() - started
+            if "kmsdrm" not in str(exc).lower() or waited >= DISPLAY_OPEN_SECONDS:
                 raise
-            time.sleep(0.5)
-    if last_error is not None:
-        raise last_error
-    raise RuntimeError("failed to open kmsdrm display")
+            time.sleep(DISPLAY_RETRY_SECONDS)
+            continue
+        now = time.monotonic()
+        print(
+            f"dsi-splash: display open at {now:.2f}s ({attempts} tries, {now - started:.2f}s)",
+            file=sys.stderr,
+        )
+        return surface
+
+
+def leave_frame_on_panel(screen: "pygame.Surface") -> bool:
+    """Copy the current frame to the kernel's own framebuffer.
+
+    When a process lets go of the panel, the kernel shows that framebuffer until
+    the next process draws. With the last frame in it, the logo stays up through
+    the handover. Best effort: False when the panel isn't a plain 32-bit one.
+    """
+    if os.environ.get("MPE_TOUCH_WINDOWED") == "1" or os.environ.get("DISPLAY"):
+        return False
+    try:
+        width, height = screen.get_size()
+        info = PANEL_FRAMEBUFFER_INFO
+        size = (info / "virtual_size").read_text().strip()
+        depth = int((info / "bits_per_pixel").read_text())
+        stride = int((info / "stride").read_text())
+        if size != f"{width},{height}" or depth != 32 or stride < width * 4:
+            return False
+        pixels = pygame.image.tobytes(screen, "BGRA")
+        row = width * 4
+        if stride != row:
+            pad = bytes(stride - row)
+            pixels = b"".join(pixels[y * row : (y + 1) * row] + pad for y in range(height))
+        with PANEL_FRAMEBUFFER.open("r+b", buffering=0) as panel:
+            panel.write(pixels)
+        return True
+    except (OSError, ValueError, pygame.error):
+        return False
 
 
 def _load_font(size: int) -> "pygame.font.Font":
@@ -627,7 +668,7 @@ def release_display_for_shutdown(
             mode=SplashMode.SHUTDOWN,
             theme=theme,
         )
-        pygame.display.flip()
+        leave_frame_on_panel(screen)
     if pygame.get_init():
         log_shutdown_event("shutdown_step_pygame_quit")
         pygame.quit()
@@ -697,6 +738,7 @@ def run_hold_loop() -> None:
     """Hold branded boot frame until killed or display handoff is requested."""
     if pygame is None:
         sys.exit(0)
+    clear_display_handoff_request()  # one left from an earlier start isn't for this one
     configure_kmsdrm_env()
     pygame.init()
     windowed = os.environ.get("MPE_TOUCH_WINDOWED") == "1"
@@ -737,6 +779,8 @@ def run_hold_loop() -> None:
                 if event.type == pygame.QUIT:
                     return
             clock.tick(30)
+        leave_frame_on_panel(screen)
     finally:
         pygame.quit()
         clear_display_handoff_request()
+        print(f"dsi-splash: display released at {time.monotonic():.2f}s", file=sys.stderr)

@@ -101,7 +101,7 @@ Run this once on the Pi, then reboot:
 sudo ./scripts/apply-dsi-cmdline.sh
 ```
 
-It adds `console=serial0,115200 fbcon=map:0` to `/boot/firmware/cmdline.txt`, so kernel messages go to the serial port and the text console stays off the panel. It saves a dated backup of the file first.
+It adds `console=serial0,115200 fbcon=map:9` to `/boot/firmware/cmdline.txt`, so kernel messages go to the serial port and the text console stays off the panel. It saves a dated backup of the file first.
 
 By default it keeps `console=tty1`. Add `--strip-tty1` to remove that too, but only if you have a serial cable for recovery.
 
