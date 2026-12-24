@@ -47,6 +47,7 @@ from patch_browser.ui_text import (
 
 LOOPER_TEMPO_LABEL = "Show tempo bar"  # the row's height and its draw read one string
 SOFTWARE_SPINNER_ROOM = 40  # px kept at the right of the check row for its spinner
+SOFTWARE_BRAND_H = 52  # px for the logo and name above the version
 
 SETTINGS_LABEL_SPACING = 2  # px between wrapped label lines
 
@@ -935,6 +936,8 @@ class TouchBrowserSettingsMixin:
             self._software_lines[attr] = (label, self._settings_row_lines(kind, label, detail, inner_w)[1])
             y += h + SETTINGS_ROW_GAP
 
+        self.software_brand_rect = Rect(pad, y, inner_w, SOFTWARE_BRAND_H)
+        y += SOFTWARE_BRAND_H + SETTINGS_ROW_GAP
         place("software_version_rect", "info", "Version", list(view.version_lines))
         if view.dev_mode:
             place("software_dev_rect", "info", "Dev mode", list(view.dev_lines))
@@ -995,6 +998,18 @@ class TouchBrowserSettingsMixin:
         pygame.draw.rect(self.screen, bg, rect.pygame_rect, border_radius=10)
         self._draw_settings_row_text(rect, kind, label, lines, text_color, sub_color)
 
+    def _draw_software_brand(self, rect: Rect) -> None:
+        """The logo and name above the version, straight on the panel."""
+        from patch_browser import brand_logo
+
+        x = rect.x + 16
+        mark = brand_logo.small_mark(tuple(self.theme.accent))
+        if mark is not None:
+            self.screen.blit(mark, (x, rect.y + (rect.h - mark.get_height()) // 2))
+            x += mark.get_width() + 12
+        name = brand_logo.name_font(28).render(brand_logo.NAME, True, self.theme.accent)
+        self.screen.blit(name, (x, rect.y + (rect.h - name.get_height()) // 2))
+
     def _draw_check_spinner(self, rect: Rect) -> None:
         """The splash's rotating-dot spinner, small, at the right of the row."""
         from patch_browser.dsi_splash import _draw_spinner, spinner_animation_phase
@@ -1035,6 +1050,7 @@ class TouchBrowserSettingsMixin:
     def _draw_settings_software_rows(self) -> None:
         lines = getattr(self, "_software_lines", {})
         view = self._update_status_reader().view
+        self._draw_software_brand(self._panel_local_to_screen(self.software_brand_rect, scrolled=True))
         for attr, hit in (
             ("software_version_rect", None),
             ("software_dev_rect", None),

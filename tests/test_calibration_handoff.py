@@ -17,6 +17,7 @@ from patch_browser.calibration_constants import (
     REPO_ROOT,
 )
 from patch_browser.touch_ui_enums import CalibrateMode
+from patch_browser.ui_theme import SOFT_THEME
 
 import sys
 
@@ -207,8 +208,8 @@ class CalibrationLoaderLaunchTests(unittest.TestCase):
         self,
         execv_mock: mock.Mock,
     ) -> None:
-        self.mixin.screen = mock.Mock()
-        self.mixin.theme = mock.Mock()
+        self.mixin.screen = mock.Mock(**{"get_width.return_value": 800})
+        self.mixin.theme = SOFT_THEME
         self.mixin._launch_calibration_loader()
         execv_mock.assert_called_once()
         argv = execv_mock.call_args.args[1]
@@ -222,8 +223,8 @@ class CalibrationLoaderLaunchTests(unittest.TestCase):
         self,
         execv_mock: mock.Mock,
     ) -> None:
-        self.mixin.screen = mock.Mock()
-        self.mixin.theme = mock.Mock()
+        self.mixin.screen = mock.Mock(**{"get_width.return_value": 800})
+        self.mixin.theme = SOFT_THEME
         self.mixin._pending_calibrate_mode = CalibrateMode.FORCE_FULL
         self.mixin._launch_calibration_loader()
         argv = execv_mock.call_args.args[1]
@@ -238,8 +239,8 @@ class CalibrationLoaderLaunchTests(unittest.TestCase):
         execv_mock: mock.Mock,
         exit_mock: mock.Mock,
     ) -> None:
-        self.mixin.screen = mock.Mock()
-        self.mixin.theme = mock.Mock()
+        self.mixin.screen = mock.Mock(**{"get_width.return_value": 800})
+        self.mixin.theme = SOFT_THEME
         execv_mock.side_effect = OSError("exec failed")
         self.mixin._launch_calibration_loader()
         exit_mock.assert_called_once_with(1)

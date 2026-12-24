@@ -35,6 +35,8 @@ binary is given to anyone else** — including for free, including to a friend. 
 | **pygame** | LGPL-2.1 | Debian package (touch UI) | Debian archive |
 | **FluidSynth** | LGPL-2.1-or-later | Debian package `fluidsynth` (the two samplers, run as a separate process) | Debian archive · [FluidSynth/fluidsynth](https://github.com/FluidSynth/fluidsynth) |
 | **FluidR3 GM SoundFont** (Frank Wen) | MIT | Debian package `fluid-soundfont-gm` (the samplers' default sounds) | Debian archive |
+| **Federo** (Cyreal) | OFL-1.1 | Font file `patch_browser/brand/Federo.ttf`, for the name | `patch_browser/brand/Federo-OFL.txt` |
+| **Outfit** (The Outfit Project Authors) | OFL-1.1 | Font file `patch_browser/brand/Outfit-Light.ttf`: the light weight, Latin letters only | `patch_browser/brand/Outfit-OFL.txt` |
 | **python-rtmidi** | MIT | Debian package `python3-rtmidi` | Debian archive |
 | **Raspberry Pi OS / Debian** | Mixed | Base OS | Debian archive |
 

@@ -252,7 +252,6 @@ class CalibrationLoaderApp:
             self.screen,
             mode=SplashMode.CAL_ENTER,
             theme=self.theme,
-            progress=0.05,
         )
         pygame.display.flip()
 
@@ -516,7 +515,6 @@ class CalibrationLoaderApp:
                 self.screen,
                 mode=SplashMode.CAL_RETURN,
                 theme=self.theme,
-                progress=1.0,
             )
             time.sleep(CAL_RETURN_HOLD_SECONDS)
             pygame.quit()

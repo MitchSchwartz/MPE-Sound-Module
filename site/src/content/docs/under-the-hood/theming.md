@@ -6,11 +6,11 @@ sidebar:
   order: 4
 ---
 
-The player's side of theming is in [System settings](/reference/system-settings/#theme): pick a base theme, an accent style and an accent colour. This page is for changing the engine behind it. Everything lives in two files, `patch_browser/ui_theme.py` (the colours) and `patch_browser/soft_skin.py` (how the Soft theme draws), and nothing is an image file. Every shape is drawn in code.
+The player's side of theming is in [System settings](/reference/system-settings/#theme): pick a base theme, an accent style and an accent colour. This page is for changing the engine behind it. Everything lives in two files, `patch_browser/ui_theme.py` (the colours) and `patch_browser/soft_skin.py` (how the Soft theme draws), and every shape is drawn in code. The one exception is the logo, which is a small image coloured in code (`patch_browser/brand_logo.py`).
 
 ## Three settings, one file
 
-The choices are saved in `~/.patch_browser_ui.json` on the Pi as `theme_mode`, `accent_style` and `accent_rgb`. [Files the module keeps](/reference/state-files/) shows the file. A missing or unreadable value falls back to the default: Soft, Monochrome, and purple `#7f1be4`.
+The choices are saved in `~/.patch_browser_ui.json` on the Pi as `theme_mode`, `accent_style` and `accent_rgb`. [Files the module keeps](/reference/state-files/) shows the file. A missing or unreadable value falls back to the default: Soft, Monochrome, and blueberry `#646ecb`.
 
 | Setting | Stored as | What it changes |
 |---|---|---|
@@ -47,11 +47,11 @@ The player picks one colour. The engine works out the rest.
 
 The Theme popup previews as you choose. Each change is applied straight away without being saved. **Done** saves it to the file, and **Cancel** puts back what was saved when the popup opened. Changing the base theme also clears the drawing caches, because the shapes themselves change.
 
-The start-up, shut-down and calibration screens are separate programs. Each one reads the same file when it starts, so they match the theme you chose.
+The start-up, shut-down and calibration screens are separate programs. Each one reads the same file when it starts, so they match the theme you chose. The logo on them, and the one in **Settings → Software**, take your accent colour too.
 
 ## Adding to it
 
-- **An accent preset:** add a name and colour to `ACCENT_PRESETS` in `ui_theme.py`. It appears in **Choose color…** next to Purple, Blue and the rest.
+- **An accent preset:** add a name and colour to `ACCENT_PRESETS` in `ui_theme.py`. It appears in **Choose color…** next to Blueberry, Purple and the rest.
 - **A base theme:** add a `Theme`, a name for it in `THEME_MODES`, a case in `theme_for_mode()`, and the Minimal text colours for it. Then add it to the Theme popup's list of base themes in `patch_browser/touch_browser_draw.py`. Pick `skin="flat"` unless you're also giving it a palette for the Soft drawing code.
 - **Changing Soft's look:** edit the `INSTRUMENT` palette for colours, or the shadow styles in `soft_skin.py` for depth. A change to the shadows changes the cache keys, so nothing stale is drawn.
 

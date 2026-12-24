@@ -33,7 +33,7 @@ The theme file looks like this:
 {
   "theme_mode": "oled_black",
   "accent_style": "monochrome",
-  "accent_rgb": [127, 27, 228],
+  "accent_rgb": [100, 110, 203],
   "custom_accent_colors": [
     { "id": "a1b2c3d4", "name": "#ff0088", "rgb": [255, 0, 136] }
   ],

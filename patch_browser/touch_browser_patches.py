@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pygame
 
-from patch_browser.dsi_splash import boot_animation_phase
 from patch_browser.favorites_sections import HEADER_KIND, favorite_row_key, section_starts, sectioned_entries
 from patch_browser.instrument_filter import (
     filter_patches_by_instrument,
@@ -239,15 +238,10 @@ class TouchBrowserPatchesMixin:
         max_wait = 8.0
         while not self.surge_scanner.scan_complete.is_set():
             elapsed = time.monotonic() - start
-            boot_elapsed = time.monotonic() - getattr(
-                self, "_boot_splash_started", start
-            )
-            self._paint_boot_splash_frame(
-                animation_phase=boot_animation_phase(boot_elapsed),
-            )
+            self._keep_boot_splash_moving()
             if elapsed >= max_wait:
                 break
-            if self.surge_scanner.wait_for_scan(timeout=0.15):
+            if self.surge_scanner.wait_for_scan(timeout=0.01):
                 break
             clock.tick(30)
 

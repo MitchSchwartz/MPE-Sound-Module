@@ -66,7 +66,10 @@ add_token() {
 # Do NOT remove console=tty1 by default — some Pi/firmware combos hang early boot
 # without it. Use --strip-tty1 only after you have serial console to recover.
 add_token "console=serial0,115200"
-add_token "fbcon=map:0"
+# map:9 names a framebuffer that never exists, so the text console has nowhere to
+# draw. map:0, used until 2026-12, is the panel itself.
+remove_token "fbcon=map:0"
+add_token "fbcon=map:9"
 # Reduce kernel scroll noise on the panel without dropping tty1.
 add_token "loglevel=3"
 add_token "logo.nologo"
