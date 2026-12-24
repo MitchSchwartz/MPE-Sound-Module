@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import os
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -48,6 +49,8 @@ BROWSER_READY_FLAG = Path("/run/mpe-touch-browser-ready")
 DISPLAY_REQUEST_FLAG = Path(os.environ.get("MPE_RUN_DIR") or "/run/mpe") / "touch-display-request"
 PANEL_FRAMEBUFFER = Path("/dev/fb0")
 PANEL_FRAMEBUFFER_INFO = Path("/sys/class/graphics/fb0")
+VT_CONSOLES = Path("/sys/class/vtconsole")
+PANEL_FRAMEBUFFER_WAIT_SECONDS = 2.0
 DISPLAY_OPEN_SECONDS = 12.0
 DISPLAY_RETRY_SECONDS = 0.1
 BOOT_SPLASH_UNIT = "touch-boot-animation.service"
@@ -118,15 +121,8 @@ def _open_fullscreen_surface(
         return surface
 
 
-def leave_frame_on_panel(screen: "pygame.Surface") -> bool:
-    """Copy the current frame to the kernel's own framebuffer.
-
-    When a process lets go of the panel, the kernel shows that framebuffer until
-    the next process draws. With the last frame in it, the logo stays up through
-    the handover. Best effort: False when the panel isn't a plain 32-bit one.
-    """
-    if os.environ.get("MPE_TOUCH_WINDOWED") == "1" or os.environ.get("DISPLAY"):
-        return False
+def _write_frame_to_panel(screen: "pygame.Surface") -> bool:
+    """Copy *screen* to the kernel's framebuffer. False when it isn't a match."""
     try:
         width, height = screen.get_size()
         info = PANEL_FRAMEBUFFER_INFO
@@ -145,6 +141,77 @@ def leave_frame_on_panel(screen: "pygame.Surface") -> bool:
         return True
     except (OSError, ValueError, pygame.error):
         return False
+
+
+def leave_frame_on_panel(screen: "pygame.Surface") -> bool:
+    """Leave the current frame up for the next process.
+
+    When a process lets go of the panel, the kernel shows its own framebuffer
+    until the next one draws. With the last frame in it, the logo stays up
+    through the handover.
+    """
+    if os.environ.get("MPE_TOUCH_WINDOWED") == "1" or os.environ.get("DISPLAY"):
+        return False
+    return _write_frame_to_panel(screen)
+
+
+def _console_draws_on_a_framebuffer() -> bool:
+    """True when the text console is on a framebuffer, where it would write over us."""
+    for console in VT_CONSOLES.glob("vtcon*"):
+        try:
+            if "frame buffer" in (console / "name").read_text() and (console / "bind").read_text().strip() == "1":
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _light_panel_framebuffer() -> None:
+    """Ask the kernel to show its framebuffer, as the console does when it has one."""
+    import fcntl
+
+    get_info, put_info, activate_at, activate_now_force = 0x4600, 0x4601, 84, 128
+    with PANEL_FRAMEBUFFER.open("r+b", buffering=0) as panel:
+        info = bytearray(160)  # struct fb_var_screeninfo
+        fcntl.ioctl(panel, get_info, info)
+        struct.pack_into("I", info, activate_at, activate_now_force)
+        fcntl.ioctl(panel, put_info, info)
+
+
+def _open_framebuffer_surface() -> "pygame.Surface | None":
+    """A surface to copy to the kernel's framebuffer, or None to use kmsdrm.
+
+    kmsdrm loads the whole GL stack, over a second from a cold card at boot. The
+    logo needs none of it.
+    """
+    if os.environ.get("MPE_TOUCH_WINDOWED") == "1" or os.environ.get("DISPLAY"):
+        return None
+    if _console_draws_on_a_framebuffer():
+        return None
+    driver = os.environ.get("SDL_VIDEODRIVER")
+    os.environ["SDL_VIDEODRIVER"] = "dummy"
+    try:
+        pygame.display.init()
+        pygame.font.init()
+        screen = pygame.display.set_mode((DEFAULT_WIDTH, DEFAULT_HEIGHT), 0, 32)
+        screen.fill((0, 0, 0))
+        deadline = time.monotonic() + PANEL_FRAMEBUFFER_WAIT_SECONDS
+        while True:
+            if _write_frame_to_panel(screen):
+                _light_panel_framebuffer()
+                print(f"dsi-splash: framebuffer open at {time.monotonic():.2f}s", file=sys.stderr)
+                return screen
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+    except (OSError, pygame.error) as exc:
+        print(f"dsi-splash: framebuffer not usable ({exc}); using kmsdrm", file=sys.stderr)
+    pygame.quit()
+    if driver is None:
+        os.environ.pop("SDL_VIDEODRIVER", None)
+    else:
+        os.environ["SDL_VIDEODRIVER"] = driver
+    return None
 
 
 def _load_font(size: int) -> "pygame.font.Font":
@@ -739,13 +806,16 @@ def run_hold_loop() -> None:
     if pygame is None:
         sys.exit(0)
     clear_display_handoff_request()  # one left from an earlier start isn't for this one
-    configure_kmsdrm_env()
-    pygame.init()
-    windowed = os.environ.get("MPE_TOUCH_WINDOWED") == "1"
-    if windowed:
-        screen = pygame.display.set_mode((DEFAULT_WIDTH, DEFAULT_HEIGHT))
-    else:
-        screen = _open_fullscreen_surface()
+    screen = _open_framebuffer_surface()
+    on_framebuffer = screen is not None
+    if screen is None:
+        configure_kmsdrm_env()
+        pygame.init()
+        windowed = os.environ.get("MPE_TOUCH_WINDOWED") == "1"
+        if windowed:
+            screen = pygame.display.set_mode((DEFAULT_WIDTH, DEFAULT_HEIGHT))
+        else:
+            screen = _open_fullscreen_surface()
     _hide_cursor()
     theme = theme_for_mode(reload_theme_from_prefs().theme_mode)
     _mark_splash_ran()
@@ -775,6 +845,8 @@ def run_hold_loop() -> None:
                 theme=theme,
                 elapsed=boot_animation_elapsed(),
             )
+            if on_framebuffer:
+                _write_frame_to_panel(screen)
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     return

@@ -66,6 +66,44 @@ class LeaveFrameTests(unittest.TestCase):
                 self.assertEqual(panel, b"\xff" * 32)
 
 
+class FramebufferChoiceTests(unittest.TestCase):
+    def open_with(self, *, console: str, writes: bool = True) -> tuple[object, mock.Mock, str | None]:
+        with tempfile.TemporaryDirectory() as tmp:
+            con = Path(tmp) / "vtcon1"
+            con.mkdir()
+            (con / "name").write_text(f"(M) {console}\n")
+            (con / "bind").write_text("1\n")
+            fake = mock.Mock(error=RuntimeError)
+            with (
+                mock.patch.object(dsi_splash, "pygame", fake),
+                mock.patch.object(dsi_splash, "VT_CONSOLES", Path(tmp)),
+                mock.patch.object(dsi_splash, "PANEL_FRAMEBUFFER_WAIT_SECONDS", 0),
+                mock.patch.object(dsi_splash, "_write_frame_to_panel", return_value=writes),
+                mock.patch.object(dsi_splash, "_light_panel_framebuffer") as light,
+                mock.patch.dict(os.environ, {"SDL_VIDEODRIVER": "kmsdrm"}),
+            ):
+                os.environ.pop("DISPLAY", None)
+                os.environ.pop("MPE_TOUCH_WINDOWED", None)
+                screen = dsi_splash._open_framebuffer_surface()
+                return screen, light, os.environ.get("SDL_VIDEODRIVER")
+
+    def test_used_when_the_console_is_off_the_panel(self) -> None:
+        screen, light, _ = self.open_with(console="dummy device")
+        self.assertIsNotNone(screen)
+        light.assert_called_once()
+
+    def test_not_used_under_the_text_console(self) -> None:
+        screen, light, driver = self.open_with(console="frame buffer device")
+        self.assertIsNone(screen)
+        light.assert_not_called()
+        self.assertEqual(driver, "kmsdrm")
+
+    def test_falls_back_when_the_panel_does_not_match(self) -> None:
+        screen, _, driver = self.open_with(console="dummy device", writes=False)
+        self.assertIsNone(screen)
+        self.assertEqual(driver, "kmsdrm")
+
+
 class RequestFlagTests(unittest.TestCase):
     def test_flag_is_where_the_app_can_write(self) -> None:
         if "MPE_RUN_DIR" not in os.environ:
@@ -86,6 +124,7 @@ class RequestFlagTests(unittest.TestCase):
             with (
                 mock.patch.object(dsi_splash, "pygame", fake),
                 mock.patch.object(dsi_splash, "DISPLAY_REQUEST_FLAG", flag),
+                mock.patch.object(dsi_splash, "_open_framebuffer_surface", return_value=None),
                 mock.patch.object(dsi_splash, "configure_kmsdrm_env"),
                 mock.patch.object(dsi_splash, "_open_fullscreen_surface"),
                 mock.patch.object(dsi_splash, "start_boot_animation_clock"),
