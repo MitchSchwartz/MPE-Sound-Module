@@ -5,3 +5,7 @@
 # Must NOT carry root=, init=/usr/lib/raspberrypi-sys-mods/firstboot, or any
 # resize token: the root is built by the initramfs and partition 2 is a boot slot.
 panic=10
+# fbcon=map:9: keeps the text console off the touch panel, so nothing scrolls
+# past before the start-up animation. Same value as scripts/apply-dsi-cmdline.sh.
+# Boot errors do not show on the panel either.
+fbcon=map:9

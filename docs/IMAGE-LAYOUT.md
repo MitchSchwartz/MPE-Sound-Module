@@ -64,7 +64,7 @@ Each boot partition's `cmdline.txt` is one line, generated, never edited by hand
 Two kinds of tokens are image content and always present in it:
 
 - the appliance hygiene tokens: `irqaffinity=0,1 threadirqs video=HDMI-A-1:d video=HDMI-A-2:d`
-- the boot side's tokens from `cmdline.mpe` (today `panic=10`). Each replaces a build-device token with the same key, so a `panic=0` on the build device does not survive.
+- the boot side's tokens from `cmdline.mpe` (today `panic=10` and `fbcon=map:9`). Each replaces a build-device token with the same key, so a `panic=0` on the build device does not survive.
 
 There is no `root=`. The `boot=mpe` initramfs script finds the root through `mpe.system=`.
 

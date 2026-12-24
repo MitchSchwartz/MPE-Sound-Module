@@ -1319,6 +1319,22 @@ class SharedValuesTests(unittest.TestCase):
         with self.assertRaises(mpe_release.ReleaseError):
             mpe_release.cmdline_template("quiet", ["init=/bin/sh"])
 
+    def test_image_keeps_the_console_off_the_panel(self) -> None:
+        """The repo's own cmdline.mpe carries the fbcon= token that
+        apply-dsi-cmdline.sh sets, and it wins over an older map:0."""
+        repo = Path(__file__).resolve().parent.parent
+        dsi = (repo / "scripts/apply-dsi-cmdline.sh").read_text(encoding="utf-8")
+        wanted = re.findall(r'^add_token "(fbcon=[^"]+)"', dsi, re.M)
+        self.assertEqual(len(wanted), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            device = Path(tmp) / "cmdline.txt"
+            device.write_text("console=tty1 fbcon=map:0 rootwait\n", encoding="utf-8")
+            out = subprocess.run(
+                [sys.executable, "-I", str(repo / "scripts/image/mpe_release.py"), "cmdline-template",
+                 "--require", str(repo / "config/boot-mpe/cmdline.mpe"), str(device)],
+                check=True, capture_output=True, text=True).stdout
+        self.assertEqual([t for t in out.split() if t.startswith("fbcon=")], wanted)
+
     def test_cmdline_extra_cannot_redirect_the_boot(self) -> None:
         """A later boot= overrides boot=mpe and the initramfs panics: the extra
         file's boot=, root=, init= and mpe.* tokens are dropped."""
