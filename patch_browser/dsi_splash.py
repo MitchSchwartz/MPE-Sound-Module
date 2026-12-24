@@ -486,6 +486,21 @@ def draw_splash_frame(
     pygame.display.flip()
 
 
+def _open_beside_the_splash(width: int, height: int) -> "pygame.Surface | None":
+    """Open the panel while the splash is still drawing, or None if it can't be shared.
+
+    A splash on the kernel's framebuffer doesn't hold the panel, so the slow part
+    of opening it (the GL stack) is done under a moving logo. A splash on kmsdrm
+    does hold it, and this fails.
+    """
+    try:
+        screen = pygame.display.set_mode((width, height), pygame.FULLSCREEN)
+    except pygame.error:
+        return None
+    print(f"dsi-splash: display open at {time.monotonic():.2f}s, beside the splash", file=sys.stderr)
+    return screen
+
+
 def acquire_browser_display(
     width: int = DEFAULT_WIDTH,
     height: int = DEFAULT_HEIGHT,
@@ -507,11 +522,17 @@ def acquire_browser_display(
     if not pygame.get_init():
         pygame.init()
     try:
-        if boot_splash_service_active():
+        screen = None
+        splash_running = boot_splash_service_active()
+        if splash_running:
+            screen = _open_beside_the_splash(width, height)
+        beside = screen is not None
+        if splash_running and not beside:
             request_display_handoff()
             wait_for_boot_splash_release()
-        clear_display_handoff_request()
-        screen = _open_fullscreen_surface(width, height)
+        if screen is None:
+            clear_display_handoff_request()
+            screen = _open_fullscreen_surface(width, height)
         _hide_cursor()
         theme = theme_for_mode(reload_theme_from_prefs().theme_mode)
         draw_splash_frame(
@@ -520,6 +541,9 @@ def acquire_browser_display(
             theme=theme,
             elapsed=boot_animation_elapsed() if mode == SplashMode.BOOT else 0.0,
         )
+        if beside:
+            # Our frame is up, so the splash can go. Nothing waits on it.
+            request_display_handoff()
         return screen
     except Exception:
         # Release pygame/DRM so systemd restart loops do not orphan /dev/dri/card*.

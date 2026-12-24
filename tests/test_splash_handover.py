@@ -104,6 +104,47 @@ class FramebufferChoiceTests(unittest.TestCase):
         self.assertEqual(driver, "kmsdrm")
 
 
+class AcquireDisplayTests(unittest.TestCase):
+    """The app's side: draw first, then let the splash go, when both can be open."""
+
+    def acquire(self, *, shared: bool) -> list[str]:
+        calls: list[str] = []
+        screen = mock.Mock()
+
+        def note(name: str, result=None):
+            def call(*_args, **_kwargs):
+                calls.append(name)
+                return result
+
+            return call
+
+        fake = mock.Mock(error=RuntimeError)
+        with (
+            mock.patch.object(dsi_splash, "pygame", fake),
+            mock.patch.object(dsi_splash, "configure_kmsdrm_env"),
+            mock.patch.object(dsi_splash, "boot_splash_service_active", return_value=True),
+            mock.patch.object(
+                dsi_splash, "_open_beside_the_splash", side_effect=note("beside", screen if shared else None)
+            ),
+            mock.patch.object(dsi_splash, "_open_fullscreen_surface", side_effect=note("open", screen)),
+            mock.patch.object(dsi_splash, "request_display_handoff", side_effect=note("request")),
+            mock.patch.object(dsi_splash, "wait_for_boot_splash_release", side_effect=note("wait")),
+            mock.patch.object(dsi_splash, "clear_display_handoff_request"),
+            mock.patch.object(dsi_splash, "draw_splash_frame", side_effect=note("draw")),
+            mock.patch.dict(os.environ),
+        ):
+            os.environ.pop("DISPLAY", None)
+            os.environ.pop("MPE_TOUCH_WINDOWED", None)
+            self.assertIs(dsi_splash.acquire_browser_display(), screen)
+        return calls
+
+    def test_draws_before_the_splash_goes(self) -> None:
+        self.assertEqual(self.acquire(shared=True), ["beside", "draw", "request"])
+
+    def test_asks_first_when_the_splash_holds_the_panel(self) -> None:
+        self.assertEqual(self.acquire(shared=False), ["beside", "request", "wait", "open", "draw"])
+
+
 class RequestFlagTests(unittest.TestCase):
     def test_flag_is_where_the_app_can_write(self) -> None:
         if "MPE_RUN_DIR" not in os.environ:
