@@ -238,7 +238,7 @@ class TouchBrowserPatchesMixin:
         max_wait = 8.0
         while not self.surge_scanner.scan_complete.is_set():
             elapsed = time.monotonic() - start
-            self._paint_boot_splash_frame()
+            self._keep_boot_splash_moving()
             if elapsed >= max_wait:
                 break
             if self.surge_scanner.wait_for_scan(timeout=0.01):

@@ -36,6 +36,7 @@ BOOT_MAX_SECONDS = 3.0
 BOOT_SETTLE_SECONDS = 0.5  # the logo fills back in before the app appears
 SHUTDOWN_SECONDS = 3.0
 BOOT_HOLD_MAX_SECONDS = 180.0
+SPLASH_FINISH_TIMEOUT_SECONDS = BOOT_SETTLE_SECONDS + 1.0
 SHUTDOWN_FAILED_HINT_SECONDS = 8.0
 SHUTDOWN_SPINNER_PERIOD = 1.2
 SHUTDOWN_LOG = Path("/tmp/mpe-shutdown-splash.log")
@@ -501,13 +502,47 @@ def _open_beside_the_splash(width: int, height: int) -> "pygame.Surface | None":
     return screen
 
 
+#: The splash unit is still drawing on the panel this process has open.
+_splash_on_panel = False
+
+
+def splash_on_panel() -> bool:
+    """True from `acquire_browser_display(keep_splash=True)` until `finish_splash_on_panel`."""
+    return _splash_on_panel
+
+
+def finish_splash_on_panel(*, timeout: float = SPLASH_FINISH_TIMEOUT_SECONDS) -> None:
+    """Have the splash play its ending, and return when it has.
+
+    Its last frame stays on the panel until this process draws. The splash
+    removes the request on its way out. A dead one never does, so the wait is
+    short; the request stays, so a slow one still goes.
+    """
+    global _splash_on_panel
+    if not _splash_on_panel:
+        return
+    _splash_on_panel = False
+    request_display_handoff()
+    deadline = time.monotonic() + timeout
+    while display_handoff_requested() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
 def acquire_browser_display(
     width: int = DEFAULT_WIDTH,
     height: int = DEFAULT_HEIGHT,
     *,
     mode: SplashMode = SplashMode.BOOT,
+    keep_splash: bool = False,
 ) -> "pygame.Surface":
-    """Stop the boot splash if needed and open kmsdrm with retries."""
+    """Stop the boot splash if needed and open kmsdrm with retries.
+
+    With *keep_splash*, a splash that can share the panel goes on animating and
+    nothing is drawn here, so the caller's setup doesn't freeze the logo.
+    `splash_on_panel` says whether that happened; the caller then calls
+    `finish_splash_on_panel` when it is ready to draw its own screen.
+    """
+    global _splash_on_panel
     if pygame is None:
         raise RuntimeError("pygame is required for dsi_splash")
     windowed = os.environ.get("MPE_TOUCH_WINDOWED") == "1"
@@ -534,6 +569,9 @@ def acquire_browser_display(
             clear_display_handoff_request()
             screen = _open_fullscreen_surface(width, height)
         _hide_cursor()
+        if beside and keep_splash:
+            _splash_on_panel = True
+            return screen
         theme = theme_for_mode(reload_theme_from_prefs().theme_mode)
         draw_splash_frame(
             screen,
@@ -825,6 +863,24 @@ def paint_hold_black() -> None:
         pygame.quit()
 
 
+def _play_boot_ending(screen: "pygame.Surface", theme) -> None:
+    """The light fades and the logo fills back in: the app is ready behind it."""
+    clock = pygame.time.Clock()
+    started = time.monotonic()
+    settle = 0.0
+    while settle < 1.0:
+        settle = min(1.0, (time.monotonic() - started) / BOOT_SETTLE_SECONDS)
+        draw_splash_frame(
+            screen,
+            mode=SplashMode.BOOT,
+            theme=theme,
+            elapsed=boot_animation_elapsed(),
+            settle=settle,
+        )
+        _write_frame_to_panel(screen)
+        clock.tick(30)
+
+
 def run_hold_loop() -> None:
     """Hold branded boot frame until killed or display handoff is requested."""
     if pygame is None:
@@ -875,6 +931,8 @@ def run_hold_loop() -> None:
                 if event.type == pygame.QUIT:
                     return
             clock.tick(30)
+        if on_framebuffer and display_handoff_requested() and not exiting:
+            _play_boot_ending(screen, theme)
         leave_frame_on_panel(screen)
     finally:
         pygame.quit()

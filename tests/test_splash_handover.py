@@ -107,7 +107,7 @@ class FramebufferChoiceTests(unittest.TestCase):
 class AcquireDisplayTests(unittest.TestCase):
     """The app's side: draw first, then let the splash go, when both can be open."""
 
-    def acquire(self, *, shared: bool) -> list[str]:
+    def acquire(self, *, shared: bool, keep_splash: bool = False) -> list[str]:
         calls: list[str] = []
         screen = mock.Mock()
 
@@ -135,14 +135,86 @@ class AcquireDisplayTests(unittest.TestCase):
         ):
             os.environ.pop("DISPLAY", None)
             os.environ.pop("MPE_TOUCH_WINDOWED", None)
-            self.assertIs(dsi_splash.acquire_browser_display(), screen)
+            self.assertIs(dsi_splash.acquire_browser_display(keep_splash=keep_splash), screen)
+            if keep_splash:
+                calls.append("setup")
+                self.assertEqual(dsi_splash.splash_on_panel(), shared)
+                dsi_splash.finish_splash_on_panel(timeout=0)
+                dsi_splash.finish_splash_on_panel(timeout=0)  # asks once
+                self.assertFalse(dsi_splash.splash_on_panel())
         return calls
+
+    def test_splash_goes_on_through_the_apps_setup(self) -> None:
+        self.assertEqual(self.acquire(shared=True, keep_splash=True), ["beside", "setup", "request"])
+
+    def test_setup_draws_its_own_when_the_splash_had_to_go(self) -> None:
+        self.assertEqual(
+            self.acquire(shared=False, keep_splash=True),
+            ["beside", "request", "wait", "open", "draw", "setup"],
+        )
 
     def test_draws_before_the_splash_goes(self) -> None:
         self.assertEqual(self.acquire(shared=True), ["beside", "draw", "request"])
 
     def test_asks_first_when_the_splash_holds_the_panel(self) -> None:
         self.assertEqual(self.acquire(shared=False), ["beside", "request", "wait", "open", "draw"])
+
+
+class EndingTests(unittest.TestCase):
+    """The splash plays the logo's ending itself when it can share the panel."""
+
+    def settles(self, *, on_framebuffer: bool) -> list[float]:
+        with tempfile.TemporaryDirectory() as tmp:
+            flag = Path(tmp) / "touch-display-request"
+            settles: list[float] = []
+
+            def frame(*_args, settle: float = 0.0, **_kwargs) -> None:
+                settles.append(settle)
+                flag.write_text("1\n")
+
+            fake = mock.Mock(error=RuntimeError)
+            fake.event.get.return_value = []
+            fake.time.Clock.return_value.tick.side_effect = lambda _fps: time.sleep(0.01)
+            with (
+                mock.patch.object(dsi_splash, "pygame", fake),
+                mock.patch.object(dsi_splash, "BOOT_SETTLE_SECONDS", 0.05),
+                mock.patch.object(dsi_splash, "DISPLAY_REQUEST_FLAG", flag),
+                mock.patch.object(
+                    dsi_splash, "_open_framebuffer_surface", return_value=mock.Mock() if on_framebuffer else None
+                ),
+                mock.patch.object(dsi_splash, "configure_kmsdrm_env"),
+                mock.patch.object(dsi_splash, "_open_fullscreen_surface"),
+                mock.patch.object(dsi_splash, "start_boot_animation_clock"),
+                mock.patch.object(dsi_splash, "_mark_splash_ran"),
+                mock.patch.object(dsi_splash, "_write_frame_to_panel"),
+                mock.patch.object(dsi_splash, "leave_frame_on_panel"),
+                mock.patch.object(dsi_splash, "draw_splash_frame", side_effect=frame),
+                mock.patch.object(dsi_splash.signal, "signal"),
+            ):
+                dsi_splash.run_hold_loop()
+            self.assertFalse(flag.exists())  # what the app waits for
+            return settles
+
+    def test_ends_on_the_full_logo(self) -> None:
+        settles = self.settles(on_framebuffer=True)
+        self.assertGreater(len(settles), 3)
+        self.assertEqual(settles, sorted(settles))
+        self.assertEqual(settles[-1], 1.0)
+
+    def test_goes_at_once_when_the_app_is_waiting_for_the_panel(self) -> None:
+        self.assertEqual(self.settles(on_framebuffer=False), [0.0])
+
+    def test_app_does_not_wait_for_a_dead_splash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            flag = Path(tmp) / "touch-display-request"
+            with (
+                mock.patch.object(dsi_splash, "DISPLAY_REQUEST_FLAG", flag),
+                mock.patch.object(dsi_splash, "_splash_on_panel", True),
+            ):
+                started = time.monotonic()
+                dsi_splash.finish_splash_on_panel(timeout=0.05)
+                self.assertLess(time.monotonic() - started, 1.0)
+            self.assertTrue(flag.exists())  # a slow one still gets the message
 
 
 class RequestFlagTests(unittest.TestCase):

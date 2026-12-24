@@ -76,7 +76,9 @@ from patch_browser.dsi_splash import (
     boot_animation_elapsed,
     clear_browser_ready_flag,
     draw_splash_frame,
+    finish_splash_on_panel,
     signal_browser_ready,
+    splash_on_panel,
 )
 from patch_browser.touch_press import TouchPressState
 from patch_browser.update_ready import clear_update_ready, signal_update_ready
@@ -132,7 +134,7 @@ class TouchPatchBrowser(
             self.screen = pygame.display.set_mode((800, 480))
         else:
             try:
-                self.screen = acquire_browser_display()
+                self.screen = acquire_browser_display(keep_splash=True)
             except RuntimeError as exc:
                 print(f"FATAL: cannot acquire DSI display: {exc}", file=sys.stderr)
                 if pygame.get_init():
@@ -170,7 +172,7 @@ class TouchPatchBrowser(
         self._boot_splash_started = time.monotonic()
         self._boot_splash_done = False
         self._boot_settle_started: float | None = None
-        self._paint_boot_splash_frame()
+        self._keep_boot_splash_moving()
         self.font_lg = self._load_font(34)
         self.font_md = self._load_font(22)
         self.font_sm = self._load_font(18)
@@ -392,6 +394,11 @@ class TouchPatchBrowser(
             settle=settle,
         )
 
+    def _keep_boot_splash_moving(self) -> None:
+        """A splash frame during setup, unless the splash unit is still drawing them."""
+        if not splash_on_panel():
+            self._paint_boot_splash_frame()
+
     def _boot_splash_elapsed(self) -> float:
         return time.monotonic() - getattr(self, "_boot_splash_started", time.monotonic())
 
@@ -399,6 +406,9 @@ class TouchPatchBrowser(
         """Animate the boot splash until its minimum time is up and the logo has
         filled back in. True when ready for the first UI draw."""
         if self._boot_splash_done:
+            return True
+        if splash_on_panel():
+            finish_splash_on_panel()
             return True
         elapsed = self._boot_splash_elapsed()
         if self._boot_settle_started is None and elapsed >= BOOT_MIN_SECONDS - BOOT_SETTLE_SECONDS:
