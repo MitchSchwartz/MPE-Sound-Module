@@ -293,6 +293,12 @@ class TouchBrowserDrawMixin:
             draw_filter_icon(self.screen, rect, icon_color)
         elif icon == "looper":
             draw_looper_icon(self.screen, rect, icon_color)
+        elif icon == "favorites":
+            glyph = self.font_md.render("♥", True, icon_color)
+            self.screen.blit(
+                glyph,
+                (rect.x + (rect.w - glyph.get_width()) // 2, rect.y + (rect.h - glyph.get_height()) // 2),
+            )
         elif icon == "×" and self.theme.soft:
             # The Settings close button. Soft only: Flat's face is the panel's
             # own colour and never showed a mark, and Flat stays as it was.
@@ -410,6 +416,8 @@ class TouchBrowserDrawMixin:
             disabled=current_disabled,
         )
         self._draw_nav_all_button(self.nav_all_btn, selected=all_selected)
+        if self.nav_favorites_btn.w > 0:
+            self._draw_icon_button(self.nav_favorites_btn, "favorites", accent=self._favorites_is_open())
         if self.browse_filter_open_btn.w > 0:
             filter_view_open = (
                 self._browse_carousel_active()

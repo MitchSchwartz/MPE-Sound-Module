@@ -708,6 +708,12 @@ class TouchBrowserPatchesMixin:
         info = self.loaded_patch_info
         if not info:
             return None
+        favorite = self._favorite_location(info)
+        if favorite is not None:
+            # A favourite opens Favorites wherever it was loaded from (a scene,
+            # boot, a category tap), so the other favourites are one tap away
+            # (Mitch, 2026-12-23).
+            return favorite
         category, inner = info.get("category"), self._patch_inner_segments(info)
         scanner = self.scanner
         if category == scanner.favorites_label() and not scanner.is_patch_in_favorites(info):
@@ -717,6 +723,48 @@ class TouchBrowserPatchesMixin:
         if category not in self.categories:
             return None
         return self.categories.index(category), inner
+
+    def _favorites_folder_index(self) -> int | None:
+        """Where Favorites sits in this tab's folder list, or None without one."""
+        label = self.scanner.favorites_label()
+        return self.categories.index(label) if label in self.categories else None
+
+    def _favorite_location(self, info: dict) -> tuple[int, tuple[str, ...]] | None:
+        """The playing patch's place in Favorites: (folder index, the favourite's
+        own subfolder), or None when it is not a favourite."""
+        idx = self._favorites_folder_index()
+        scanner = self.scanner
+        if idx is None or not scanner.is_patch_in_favorites(info):
+            return None
+        key = scanner.favorite_stable_key_for_patch(info)
+        for row in scanner.get_patches_in_category(self.categories[idx]):
+            if not row.get("missing") and scanner.favorite_stable_key_for_patch(row) == key:
+                return idx, self._patch_inner_segments(row)
+        return idx, ()
+
+    def _favorites_is_open(self) -> bool:
+        idx = self._favorites_folder_index()
+        return (
+            idx is not None
+            and self.left_nav_mode == LeftNavMode.PATCHES
+            and self.browse_folder_index == idx
+        )
+
+    def _enter_favorites(self) -> None:
+        """The nav header's Favorites button: the Favorites folder, at its top."""
+        idx = self._favorites_folder_index()
+        if idx is None:
+            return
+        from_all = self.left_nav_mode == LeftNavMode.ALL_PATCHES
+        self._enter_nav_mode(
+            LeftNavMode.PATCHES,
+            browse_folder_index=idx,
+            browse_inner_segments=(),
+            left_nav_collapsed=False,
+            snapshot_all_scroll=from_all,
+            relayout=from_all,
+            reset_list_scroll=True,
+        )
 
     def _go_to_loaded_folder(self) -> None:
         location = self._loaded_folder_location()

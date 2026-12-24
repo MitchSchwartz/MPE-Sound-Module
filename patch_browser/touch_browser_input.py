@@ -340,6 +340,9 @@ class TouchBrowserInputMixin:
         ):
             self._enter_all_patches()
             return
+        if self.nav_favorites_btn.w > 0 and self.nav_favorites_btn.contains(*pos):
+            self._enter_favorites()
+            return
         if self.nav_back_btn.contains(*pos) and self.left_nav_mode in (
             LeftNavMode.PATCHES,
             LeftNavMode.ALL_PATCHES,

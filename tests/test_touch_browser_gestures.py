@@ -855,6 +855,52 @@ class NestedFolderBrowseTests(unittest.TestCase):
         self.assertEqual(host.browse_inner_segments, ("Sub",))
         self.assertEqual(host.browse_folder_index, 1)
 
+    def _favorites_host(self, favorited: set[str]) -> "_NestedBrowseHost":
+        host = _NestedBrowseHost()
+        host.scanner.favorites_label.return_value = "!Quick Access"
+        host.scanner.favorite_stable_key_for_patch.side_effect = lambda p: (p or {}).get("path")
+        host.scanner.is_patch_in_favorites.side_effect = lambda p: (p or {}).get("path") in favorited
+        return host
+
+    def test_go_to_loaded_folder_opens_favorites_for_a_favorite(self) -> None:
+        # Loaded by a scene (filed under its library category), but a favourite:
+        # Favorites opens, at the favourite's own subfolder.
+        host = self._favorites_host({"/qa/Gig A/Pad.fxp"})
+        host.loaded_patch_info = {"name": "Pad", "category": "Bass", "path": "/qa/Gig A/Pad.fxp"}
+        host.left_nav_mode = LeftNavMode.FOLDERS
+        host._go_to_loaded_folder()
+        self.assertEqual(host.browse_folder_index, 0)
+        self.assertEqual(host.browse_inner_segments, ("Gig A",))
+
+    def test_go_to_loaded_folder_keeps_category_for_a_non_favorite(self) -> None:
+        host = self._favorites_host(set())
+        host.loaded_patch_info = {
+            "name": "Deep", "category": "Bass", "path": "/factory/Bass/Sub/Deep.fxp", "inner_segments": ["Sub"],
+        }
+        host._go_to_loaded_folder()
+        self.assertEqual(host.browse_folder_index, 1)
+        self.assertEqual(host.browse_inner_segments, ("Sub",))
+
+    def test_favorites_button_opens_favorites_at_the_top(self) -> None:
+        host = self._favorites_host(set())
+        host.browse_folder_index = 1
+        host.browse_inner_segments = ("Sub",)
+        host.left_nav_mode = LeftNavMode.PATCHES
+        self.assertFalse(host._favorites_is_open())
+        host._enter_favorites()
+        self.assertEqual(host.left_nav_mode, LeftNavMode.PATCHES)
+        self.assertEqual(host.browse_folder_index, 0)
+        self.assertEqual(host.browse_inner_segments, ())
+        self.assertTrue(host._favorites_is_open())
+
+    def test_favorites_button_does_nothing_without_the_folder(self) -> None:
+        host = self._favorites_host(set())
+        host.scanner.favorites_label.return_value = "Favorites"  # not in this tab's folders
+        host.browse_folder_index = 1
+        host._enter_favorites()
+        self.assertEqual(host.browse_folder_index, 1)
+        self.assertEqual(host._enter_nav_calls, [])
+
     def test_browse_folder_title_shows_breadcrumb(self) -> None:
         host = _NestedBrowseHost()
         host.browse_folder_index = 1
