@@ -101,7 +101,7 @@ od -An -tu1 /proc/device-tree/chosen/bootloader/boot-mode   # 0 0 0 1 SD, 0 0 0 
 - `MPE_PI_USER=` in `/usr/share/mpe/mpe.env.image`. Without it, the home bind is skipped.
 - `/usr/share/mpe/state-template` laid out like `/state` (`home/<user>/...`, `etc/mpe/...`), with ownership preserved. Missing entries are seeded from the image instead.
 - `/etc/machine-id` empty or absent, and no `/etc/ssh/ssh_host_*`.
-- Each slot's `cmdline.txt`: the `boot=mpe` tokens plus `panic=10`. No `root=`, and no `init=` first-boot or resize hook from Raspberry Pi OS.
+- Each slot's `cmdline.txt`: the `boot=mpe` tokens plus `panic=10` and `fbcon=map:9`. No `root=`, and no `init=` first-boot or resize hook from Raspberry Pi OS.
 - Each slot's `config.txt`: `dtparam=watchdog=on` and `auto_initramfs=1`.
 
 ## What only hardware can confirm
